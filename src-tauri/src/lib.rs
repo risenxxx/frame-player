@@ -103,6 +103,15 @@ fn is_stream_arg(arg: &str) -> bool {
     })
 }
 
+/// Whether the command line asks for fullscreen: `-f`, `--fullscreen`, or mpv's
+/// own `--fs`. A request to *be* fullscreen, never a toggle — see
+/// `request_fullscreen`.
+fn wants_fullscreen(args: &[String]) -> bool {
+    args.iter()
+        .skip(1)
+        .any(|a| matches!(a.as_str(), "-f" | "--fullscreen" | "--fs"))
+}
+
 /// Buffer for files that arrive before the frontend subscribes to
 /// `OPEN_FILE_EVENT`. Needed because of macOS: Finder does not put the path in
 /// argv, it sends an Apple Event (`RunEvent::Opened`), and that arrives before
@@ -115,9 +124,19 @@ struct PendingOpen {
     /// argv files are handed out exactly once — otherwise a second drain (on
     /// window focus, say) would reopen the startup file on Windows.
     argv_taken: AtomicBool,
+    /// Fullscreen was asked for and the frontend has not taken the request yet:
+    /// this process's own argv to begin with, a second launch's after that.
+    fullscreen: AtomicBool,
 }
 
 impl PendingOpen {
+    fn from_args(args: &[String]) -> Self {
+        Self {
+            fullscreen: AtomicBool::new(wants_fullscreen(args)),
+            ..Self::default()
+        }
+    }
+
     fn take(&self) -> Vec<String> {
         std::mem::take(&mut *self.paths.lock().unwrap_or_else(|p| p.into_inner()))
     }
@@ -144,6 +163,24 @@ fn deliver_files(app: &tauri::AppHandle, paths: Vec<String>) {
     if state.ready.load(Ordering::SeqCst) {
         let _ = app.emit(OPEN_FILE_EVENT, ());
     }
+}
+
+/// A second launch asked for fullscreen. The same buffer-then-signal road as
+/// the files: the window may still be starting when the second process runs.
+/// Called *before* `deliver_files`, so the drain its event causes finds both.
+fn request_fullscreen(app: &tauri::AppHandle) {
+    let state = app.state::<PendingOpen>();
+    state.fullscreen.store(true, Ordering::SeqCst);
+    if state.ready.load(Ordering::SeqCst) {
+        let _ = app.emit(OPEN_FILE_EVENT, ());
+    }
+}
+
+/// Take the fullscreen request, once: a later drain must not put a viewer back
+/// into the fullscreen they left.
+#[tauri::command]
+fn take_fullscreen_request(state: tauri::State<'_, PendingOpen>) -> bool {
+    state.fullscreen.swap(false, Ordering::SeqCst)
 }
 
 /// Take whatever accumulated. Called at startup, on the signal and on window focus.
@@ -173,7 +210,7 @@ fn open_file_ready(app: tauri::AppHandle, state: tauri::State<'_, PendingOpen>) 
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .is_empty();
-    if !empty {
+    if !empty || state.fullscreen.load(Ordering::SeqCst) {
         let _ = app.emit(OPEN_FILE_EVENT, ());
     }
 }
@@ -1360,6 +1397,9 @@ pub fn run() {
                 let _ = win.unminimize();
                 let _ = win.set_focus();
             }
+            if wants_fullscreen(&args) {
+                request_fullscreen(app);
+            }
             deliver_files(
                 app,
                 pick_file_args(&args, Some(std::path::Path::new(&cwd))),
@@ -1386,7 +1426,7 @@ pub fn run() {
         .plugin(tauri_plugin_libmpv::init())
         .manage(step_engine::StepState::default())
         .manage(thumb_service::ThumbState::default())
-        .manage(PendingOpen::default())
+        .manage(PendingOpen::from_args(&std::env::args().collect::<Vec<_>>()))
         // An Arc rather than the value: the HTTP server's connection tasks
         // outlive any one command call and need a handle of their own.
         .manage(std::sync::Arc::new(torrent::TorrentService::default()))
@@ -1396,6 +1436,7 @@ pub fn run() {
         .manage(std::sync::Arc::new(dlna::DlnaService::default()))
         .invoke_handler(tauri::generate_handler![
             take_pending_files,
+            take_fullscreen_request,
             take_launch_magnet,
             open_file_ready,
             double_click_time,
@@ -1707,6 +1748,20 @@ mod tests {
                 "https://example.com/a.m3u8",
             ]
         );
+    }
+
+    #[test]
+    fn the_fullscreen_flag_is_read_and_is_not_a_file() {
+        for flag in ["-f", "--fullscreen", "--fs"] {
+            assert!(wants_fullscreen(&argv(&[flag])), "{flag}");
+            assert!(wants_fullscreen(&argv(&["film.mkv", flag])), "{flag}");
+            assert!(pick_file_args(&argv(&[flag]), Some(&std::env::temp_dir())).is_empty());
+        }
+        for other in ["f", "-F", "-fs", "/f", "--after-update=1", "https://example.com/?-f"] {
+            assert!(!wants_fullscreen(&argv(&[other])), "{other}");
+        }
+        // The executable's own name is not an argument.
+        assert!(!wants_fullscreen(&["-f".to_string()]));
     }
 
     /// Issue #66: a name relative to the launcher's directory is resolved

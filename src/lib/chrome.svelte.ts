@@ -480,6 +480,12 @@ export async function toggleFullscreen() {
   await getCurrentWindow().setFullscreen(true);
 }
 
+/// Into fullscreen and never out of it: the `-f` of a second launch may meet a
+/// window that is there already.
+export async function enterFullscreen() {
+  if (!chrome.fullscreen) await toggleFullscreen();
+}
+
 export async function exitFullscreen() {
   if (!chrome.fullscreen) return;
   await maskFullscreenTransition();

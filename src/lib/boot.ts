@@ -18,7 +18,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { command, destroy } from 'tauri-plugin-libmpv-api';
 import { runMenuAction } from './app-menu';
 import { playerHooks } from './bridge.svelte';
-import { chrome, pokeUi, scheduleVeilRelease } from './chrome.svelte';
+import { chrome, enterFullscreen, pokeUi, scheduleVeilRelease } from './chrome.svelte';
 import { flushPosition, loadHistoryPrefs, loadRecent, maybeRecordPosition } from './history.svelte';
 import { locale } from './i18n.svelte';
 import { refreshLeveling } from './leveling.svelte';
@@ -69,6 +69,14 @@ import { markZoomLuaLoaded, reclampPan } from './zoom.svelte';
 /// Everything that has to be torn down with the page.
 const unlisteners: Array<() => void> = [];
 
+/// The `-f` of the command line, this launch's or a second one's (lib.rs,
+/// `take_fullscreen_request`). Before the files, so a film opens straight into
+/// the size it is watched at; a failure must not cost the files themselves.
+async function enterRequestedFullscreen() {
+  const asked = await invoke<boolean>('take_fullscreen_request').catch(() => false);
+  if (asked) await enterFullscreen().catch((e) => console.warn('fullscreen request failed:', e));
+}
+
 /// Drains the "Open with" files buffered in Rust and opens them. Called from
 /// several places (the signal, window focus), hence the re-entry guard: two
 /// drains at once would split the list between them.
@@ -77,6 +85,7 @@ async function drainPendingFiles() {
   if (drainingFiles) return;
   drainingFiles = true;
   try {
+    await enterRequestedFullscreen();
     const paths = await invoke<string[]>('take_pending_files').catch(() => []);
     if (paths.length) await loadFiles(paths);
   } finally {
@@ -328,6 +337,9 @@ export async function boot() {
     }),
   );
   unlisteners.push(await getCurrentWindow().onResized(() => scheduleGeometrySave()));
+  // Here and not at show(): the transition needs the resize handler above to
+  // let its veil go, and the mirror and the geometry listeners to know it.
+  await enterRequestedFullscreen();
   void invoke('open_file_ready').catch(() => {});
   // Restore after an update restart: same file, same position with the
   // offset. An explicit file from the arguments takes priority.
