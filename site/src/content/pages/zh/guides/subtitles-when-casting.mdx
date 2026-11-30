@@ -1,0 +1,83 @@
+---
+title: "投屏到电视没有字幕？哪些能显示 · Frame Player"
+description: "为什么投屏到 Chromecast、DLNA 电视或 AirPlay 后字幕消失：各自能显示哪些格式，以及 SRT、ASS、PGS 该怎么办。"
+heading: "为什么投屏到电视后字幕消失"
+lede: "在电脑上，字幕由播放器绘制。投屏时，电视自己播放文件，只绘制它看得懂的内容，而每种投屏方式看得懂的都不一样。下面说明 Chromecast、DLNA 和 AirPlay 各能显示什么，以及如何把字幕送到电视上。"
+eyebrow: 指南
+short: "投屏时的字幕"
+updated: 2026-11-30
+translated: 2026-11-30
+order: 59
+related:
+  - cast-to-tv
+  - guides/subtitles-out-of-sync
+  - guides/dolby-vision-green-purple
+faq:
+  - q: "为什么电视上有电影却没有字幕？"
+    a: "因为播放文件的是电视，不是电脑。电影旁边的字幕文件不属于电影本身，必须以这台电视能理解的方式单独发送。而文件内部的字幕可能是电视无法绘制的格式，例如 PGS。"
+  - q: "Chromecast 能显示 SRT 字幕吗？"
+    a: "不能直接显示。Google Cast 接受 TTML、WebVTT 和 CEA-608/708，所以投屏的程序必须把 SRT 转成 WebVTT，和视频一起发送。Frame Player 目前还不做这一步。"
+  - q: "电视能显示 PGS（蓝光）字幕吗？"
+    a: "有些可以，但三星 2025 年的手册和 LG 的帮助页面都没有列出 PGS。承诺支持的程序（例如 Jellyfin）会把字幕烧录进画面，也就是要重新编码视频。"
+  - q: "我设置的字幕延迟在电视上有效吗？"
+    a: "通过 DLNA 时无效：电视根据收到的文件自己计算字幕时间。如果不同步，请先修正文件。"
+---
+
+import Mock from '../../../../components/prose/Mock.astro'
+import Note from '../../../../components/prose/Note.astro'
+
+你找到了合适的字幕，电脑上能显示，把电影发送到电视，字幕却没了。路上什么也没丢：电脑本来就不会去画它们。[投屏](/zh/cast-to-tv)时，电视取走文件自己播放，字幕就由电视负责了。
+
+## 各种投屏方式能显示什么
+
+| | Chromecast（Google Cast） | DLNA | AirPlay |
+|---|---|---|---|
+| 文件内部的字幕轨 | 不会自动显示 | 电视自己的菜单，前提是它认识该格式 | 只有以 HLS 流发送时 |
+| 电影旁边的 `.srt` | 只有程序以 WebVTT 发送时 | 只有程序告知电视、电视也肯读取时 | 只有程序将其转成 WebVTT 时 |
+| 带样式的 ASS/SSA | 不在文档列出的格式中 | 部分电视，在 MKV 内 | 变成纯文本 |
+| PGS、VobSub（图像） | 不在文档列出的格式中 | 取决于电视 | 不行：流里只能放文本 |
+
+**Chromecast** 的文档列出 TTML、WebVTT 和 CEA-608/708，作为单独的轨道提供。硬盘上的电影通常没有这些，所以需要程序来转换。
+
+**DLNA** 没有标准的办法给正在播放的电影添加字幕。现有的办法都是厂商自己做的：三星有自己的扩展，视频的描述信息里也可以写上第二个文件，电视读不读就不一定了。文件内部的字幕轨简单一些，电视看到它们就像从 U 盘上看到一样。
+
+**AirPlay** 显示 HLS 流中的字幕，在 Apple TV 或支持 AirPlay 的电视上必须是 WebVTT。封装在 MP4 里的字幕轨是另一回事：在我们测试的 LG 电视上一条也没有出现，标为默认的也不行。
+
+## 电视厂商说自己能读什么
+
+| | 文件内部 | 文件旁边 |
+|---|---|---|
+| 三星，2025 年手册 | MKV 中的 ASS、SSA、SRT、VobSub；MP4 中的 timed text | srt、smi、sub、ssa、ass、ttxt、txt、xml |
+| LG，帮助页面 | MKV 中的 ASS、SSA、SRT；MP4 中的 timed text | srt、smi、sub、ass、ssa、txt、psb、dcs |
+| 索尼 BRAVIA 3 II，帮助指南 | — | ass、ssa、srt、smi、sub，仅限 USB |
+
+<p class="table-note">来自厂商自己的页面，2026 年 11 月。这些列表主要针对 USB：索尼明确写了这一点，LG 则写明 SMI 在 DLNA 下受限。没有一家列出 PGS。</p>
+
+## Frame Player 会发送什么
+
+<Mock kind="cast">
+  选择电视。“自动”会选择传输方式；设备行上的齿轮可以固定它。
+</Mock>
+
+- **通过 DLNA** 发送的是整个文件，所以里面的每条字幕轨都可以在电视自己的字幕菜单中选择。在播放器中选择的字幕文件会一起发送：SRT 和 SMI 保持原样，ASS、WebVTT 和其他文本格式转成普通 SRT。电视播放期间换一个字幕文件，电影会从同一时刻重新发送。
+- **通过 AirPlay**（在 Mac 上），文本字幕会变成流中的 WebVTT，播放器自己的菜单可以立即在电视上切换，包括你添加的文件。我们在一台 LG 电视上实测：1080p 及以下的普通动态范围可用。这台电视拒绝以这种方式发送的 4K 和 HDR，这时电影以原始画质播放，没有字幕。选项在齿轮里：**自动**、**音轨**或**原画**。
+- **投屏到 Chromecast** 时，Frame Player 目前还不发送字幕。
+
+<Note>
+  **我们没有测过的**：某台电视会不会绘制通过 DLNA 单独发送的字幕文件。文件内部的字幕轨在三星电视上可以正常显示。旁边的字幕文件既按三星扩展的方式发送，也按通用方式发送，但由电视决定是否显示。
+</Note>
+
+## 怎样让字幕出现在屏幕上
+
+1. **先打开电视自己的字幕菜单**。对于文件内部的字幕轨，通常这样就够了。
+2. **电视两种都支持时，选 DLNA 而不是 Chromecast**。在 Frame Player 中，电视那一行的齿轮可以固定传输方式。
+3. **把字幕放进文件里**。视频原样复制，只需几秒：
+
+   ```bash
+   ffmpeg -i film.mkv -i film.srt -map 0 -map 1 -c copy -c:s:0 srt film-subs.mkv
+   ```
+
+   适用于本身没有字幕轨的电影。然后通过 DLNA 发送新文件。
+4. **PGS 请找文本版本**。为同一版本找一份 SRT，比把图像转成文字快。为其他版本制作的字幕可能会[越来越不同步](/zh/guides/subtitles-out-of-sync)。
+5. **万不得已再烧录**。Jellyfin 之类的程序可以在播放时烧录。总是有效，也总是要重新编码画面。
+6. **或者用线**。通过 HDMI，一切都由电脑绘制，包括带样式的字幕。

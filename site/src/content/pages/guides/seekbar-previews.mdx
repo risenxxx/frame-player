@@ -1,0 +1,119 @@
+---
+title: "Players with seekbar previews, and why VLC has none — Frame Player"
+description: "Which desktop players show a thumbnail when you hover the seekbar, why VLC still does not, and why a preview often shows a different frame from the one you get."
+heading: "Which players preview the video on the seekbar, and why VLC does not"
+lede: "Hover the timeline on any video site and you see the moment you are pointing at. On the desktop it depends on the player. Here is who has previews in late 2026, what stands in VLC’s way, and why the picture over the seekbar is so often not the frame you land on."
+eyebrow: Guide
+short: "Seekbar previews"
+updated: 2026-11-30
+order: 60
+related:
+  - compare/vlc
+  - compare/iina
+  - torrent-streaming
+  - guides/dolby-vision-green-purple
+faq:
+  - q: "Does VLC show thumbnails on the seekbar?"
+    a: "No. VLC 3 has no such feature. The request has been open since 2007, and the issue is now planned for a version after VLC 4."
+  - q: "Which free players have seekbar previews?"
+    a: "On Windows: Frame Player, MPC-HC, MPC-BE and SMPlayer. On a Mac: Frame Player and IINA. In mpv itself, with the thumbfast script."
+  - q: "Why is the preview a different frame from the one I land on?"
+    a: "Because most previews are taken at keyframes or on a grid, while a seek can land anywhere between. On a 24-minute file with a picture every ten seconds, 37 to 60 percent of our hovers showed a different scene, depending on how the position was rounded."
+  - q: "Why are there no previews on online videos?"
+    a: "A preview has to be decoded, so the player would have to download pieces of the video from all over the file. Most players switch previews off for network streams, Frame Player included."
+---
+
+import Mock from '../../../components/prose/Mock.astro'
+import Note from '../../../components/prose/Note.astro'
+
+A preview over the seekbar sounds like a small thing: take a picture of the video,
+show it above the cursor. It means decoding the file a second time while it plays,
+at places nobody asked to watch yet. That is why some players have it, some have it
+through scripts, and one very popular player has been asked for it since 2007.
+
+<Mock kind="preview">
+  Hovering the seekbar in Frame Player: the frame you would land on and the chapter
+  it belongs to.
+</Mock>
+
+## Who has previews
+
+| Player | Previews on hover |
+|---|---|
+| [Frame Player](/) 1.49 (Windows, Mac) | Yes, sharpened to the exact frame when the cursor stops |
+| IINA 1.5.2 (Mac) | Yes, about a hundred pictures per file |
+| MPC-HC 2.8.5 (Windows) | Yes: *Options › Player › User Interface*, "Show video preview" |
+| MPC-BE (Windows) | Yes: "Use the preview in the search" |
+| SMPlayer 26.8 (Windows, Linux) | Yes, an option under *Preferences › Interface* |
+| Elmedia 8.24 (Mac) | Yes, an option |
+| mpv 0.42, mpv.net | With the thumbfast script; mpv 0.42 adds an interface for such scripts |
+| Jellyfin, Plex | Yes, made by the server beforehand, where the app supports it |
+| VLC 3.0.24 | No |
+
+<p class="table-note">From each project's source, notes or product page, November 2026. PotPlayer is said to have them too; we found no official page to cite.</p>
+
+## Why VLC does not have them
+
+The request is issue 1251, opened in 2007 and still open. The obstacle is design
+rather than will. In 2025 a contributor offered an implementation and withdrew it
+after review: the developers did not want thumbnails decoded inside the player's
+own process, and one called that "too great a liability for overall stability and
+performance". A plan for doing it another way is filed under VLC 4.1, the issue
+itself under 5.0, and VLC 4 is not out yet. No setting turns it on.
+
+The concern is fair. A second decoder runs on whatever file you opened, damaged
+ones included, while you watch. Frame Player and thumbfast do it apart from
+playback: a separate decoding session in one, a separate mpv process in the other.
+
+## Why the preview is not the frame you get
+
+Two shortcuts make previews cheap, and both make them wrong.
+
+**Keyframes.** Only some frames can be decoded on their own, and they are often
+several seconds apart. A preview that takes the nearest one shows something from
+before the place you pointed at.
+
+**A grid.** Pictures are prepared at fixed steps and the nearest is shown. For a
+film longer than forty minutes our step is ten seconds. We measured how often that
+is a *different scene* from the frame playback starts on, on a 24-minute file at 30
+positions:
+
+| How the preview is chosen | Shows another scene |
+|---|---|
+| Grid, rounded down | 60 % |
+| Grid, rounded to the nearest picture | 37 % |
+| A picture every 3 seconds | 30 % |
+| A picture every 2 seconds | 20 % |
+| A picture every second | 0 % |
+
+<p class="table-note">"Another scene": PSNR under 18 dB between the preview and the first frame played.</p>
+
+Rounding costs nothing and removes part of the error. What removes the rest is
+decoding the exact frame, so Frame Player shows the grid picture while the cursor
+moves and replaces it with the exact frame when it rests. The price is one group of
+frames decoded in software: up to 120 ms on 1080p H.264, 1.3 s on 4K HEVC and 1.9 s
+on 4K VP9 at 60 fps. If the change of picture bothers you, the setting is **Exact
+frame in the preview**.
+
+## What it costs while you watch
+
+The background pass competes with playback. Our first version used about three
+processor cores for 35 seconds after opening a three-minute 4K file, and seeking
+felt broken. Now it uses fewer threads, rests between pictures, runs at a lower
+priority and goes at a third of the pace on battery. The pictures are kept on disk,
+so a file opened again has them at once.
+
+## Why the colors can be off
+
+A preview is a decoded frame that the player converts itself, past the renderer
+that draws the film. Skip the color handling and an HDR file gives gray or tinted
+previews while the film looks right. Ours were off by up to 32 of 255 in green on
+BT.2020 video, and pink on [Dolby Vision profile 5](/guides/dolby-vision-green-purple),
+until the conversion was done properly. It takes 2.7 ms a picture, next to nothing
+beside the decoding.
+
+<Note>
+  **Torrents and links.** A torrent shows previews for the parts that have arrived
+  ([how](/torrent-streaming)). A video from a website shows the time and no
+  picture, because previews would mean downloading it from end to end.
+</Note>

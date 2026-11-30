@@ -1,0 +1,89 @@
+---
+title: "杜比视界发绿发紫：原因与解决办法 · Frame Player"
+description: "杜比视界视频发绿或发紫，几乎都是 Profile 5。如何查看 Profile，哪些播放器能正确显示，以及该怎么办。"
+heading: "为什么杜比视界视频会发绿或发紫"
+lede: "文件没有问题。画面发绿或发紫，说明播放器把一种内部没有普通画面的杜比视界当成普通视频来读了。下面说明如何判断你的文件是哪一种，我们实测哪些播放器显示正确，以及播放器不支持时该怎么办。"
+eyebrow: 指南
+short: "杜比视界颜色"
+updated: 2026-11-30
+translated: 2026-11-30
+order: 58
+related:
+  - compare/iina
+  - compare/vlc
+  - guides/darker-than-quicktime
+  - upscaling
+faq:
+  - q: "为什么我的杜比视界视频发绿或发紫？"
+    a: "因为它是杜比视界 Profile 5，而播放器没有处理杜比视界的部分。Profile 5 用自己的颜色编码 IPT-PQ-C2 存储画面，内部没有 HDR10 版本，所以当成普通视频读取时颜色是错的。"
+  - q: "文件坏了吗？"
+    a: "没有。在能处理 Profile 5 的播放器里，同一个文件颜色是正确的。不需要重新下载，也不需要修复。"
+  - q: "需要杜比视界屏幕吗？"
+    a: "要得到正确的颜色，不需要。能处理 Profile 5 的播放器可以把画面转换到普通屏幕上。以杜比视界格式输出是另一回事，Frame Player 不做这个：它会把画面转换成屏幕能显示的内容。"
+  - q: "用 dovi_tool 把 Profile 5 转成 8.1 能解决吗？"
+    a: "单靠它不能。这个模式改的是元数据，画面仍然是原来的颜色编码，不会变成真正的 HDR10 画面。换一个能处理 Profile 5 的播放器更简单。"
+---
+
+import Note from '../../../../components/prose/Note.astro'
+
+打开一部标着 *DV* 或 *Dolby Vision* 的电影，画面全是绿色和品红，像隔着一块不对的滤镜。同一个播放器里，另一个杜比视界文件却很正常。区别在于 **Profile**：它决定了一个不懂杜比视界的播放器会看到什么。
+
+## 你的文件是哪个 Profile
+
+| Profile | 底层是什么 | 在不支持杜比视界的播放器里 |
+|---|---|---|
+| **5** | 只有杜比自己的编码 IPT-PQ-C2 | 颜色错误：绿、青、紫 |
+| **7** | Ultra HD Blu-ray 的 HDR，加上第二层 | 按 HDR10 播放 |
+| **8.1** | HDR10 | 按 HDR10 播放 |
+| **8.4** | HLG，手机拍摄用的就是它 | 按 HLG 播放 |
+
+所以画面发绿是 Profile 5 的标志。流媒体服务提供的就是它，因此它出现在网络片源里，而不是光盘的拷贝里。
+
+要查看，用 **MediaInfo** 打开文件，看 HDR 格式一行：`dvhe.05` 是 Profile 5，`dvhe.08` 是 Profile 8。也可以用 ffprobe：
+
+```bash
+ffprobe -v error -show_entries stream_side_data=dv_profile,dv_bl_signal_compatibility_id -of default=nw=1 film.mkv
+```
+
+`dv_profile=5` 就是它。对于 Profile 8，兼容编号 1 表示 HDR10，4 表示 HLG。
+
+## 哪些播放器能正确显示 Profile 5
+
+我们在一台 MacBook Pro（M3 Max，macOS 26.5）上播放了同样两个公开的测试文件，一个是 Profile 5，一个是 Profile 8.1，然后看颜色。画面由蓝色和紫色的图形组成，所以颜色对不对不是口味问题。
+
+| 播放器 | Profile 5 | Profile 8.1 |
+|---|---|---|
+| [Frame Player](/zh) 1.49.1 | 正确 | 正确 |
+| mpv 0.42，默认的 `gpu-next` | 正确 | 正确 |
+| mpv 0.42，使用 `--vo=gpu` | **发绿** | 正确 |
+| IINA 1.5.2 | **发绿发青** | 正确 |
+| VLC 3.0.24 | **发绿发青** | 正确 |
+| QuickTime Player 10.5 | 正确 | 正确 |
+
+<p class="table-note">测试文件来自 Jellyfin 项目，作者 Gnattu，CC BY-SA。1080p HEVC，无声音，2026 年 11 月，Mac 自带的 HDR 屏幕；VLC 和 mpv 为默认配置，IINA 没有自定义 mpv 选项。我们没有在 Windows 上做这项测试。</p>
+
+同一帧的同一个点，红、绿、蓝数值（满值 255）：mpv 用 `gpu-next` 得到 91、131、242，是蓝色；用 `--vo=gpu` 得到 85、145、105，是绿色。播放器和文件都一样，唯一的区别是渲染器。
+
+## 同一个引擎的播放器为什么不一样
+
+IINA、mpv 和 Frame Player 都用 mpv 解码。关键在解码之后的那一步。Profile 5 的画面必须按随附的元数据做重塑，再从 IPT-PQ-C2 转换出来；在 mpv 中，这由较新的渲染器 `gpu-next` 通过 libplacebo 库完成。旧渲染器不做这件事。
+
+基于 mpv 做播放器有两种方式。一种是给 mpv 一个窗口让它自己绘制，这样就能用 `gpu-next`，Frame Player 就是这样。另一种是让 mpv 绘制到播放器自己的画面上，那里至今只有旧渲染器，IINA 就是这样。它的一位开发者在 2026 年 10 月写道，等 mpv 在那里提供新渲染器，IINA 就会采用。mpv 在 2026 年 11 月、0.42 版之后合并了这项改动，所以这张表以后很可能会变。
+
+VLC 的当前版本 3.0.24 是较早的设计。对杜比视界的支持，包括 Profile 5，做在尚未发布的 VLC 4 里。
+
+## 怎么办
+
+- **在 Mac 上**：用 Frame Player 或 mpv 播放。QuickTime Player 的颜色也是对的，前提是文件的封装格式它能打开，而 MKV 不行。
+- **在 mpv 里**：确认 mpv.conf 中没有 `vo=gpu`。用 `vo=gpu-next`，或者在当前版本里根本不写这一行，就没有问题。
+- **在 Windows 上**：Frame Player 和 mpv 用的是同一个渲染器。MPC-HC 自带 MPC Video Renderer，其作者列出支持 Profile 5、8.1 和 8.4。我们没有亲自对比过。
+- **换一个版本**：HDR10 片源，或者标着 *DV HDR*、*DV HDR10* 的片源，在哪里颜色都正确，因为里面有普通画面。
+- **在电视上**：支持杜比视界的电视自己就能播放 Profile 5，所以[把文件投屏到电视](/zh/cast-to-tv)可能是最省事的办法，取决于电视接受什么。
+
+<Note>
+  **打开或关闭 HDR 没有用**。亮度不对是 HDR 设置的问题；色相不对，天空发绿、人脸发紫，是 Profile 的问题。
+</Note>
+
+## 我们的预览也曾经发粉
+
+播放正确，不代表处处都正确。Frame Player 用一个单独的解码器绘制[进度条预览](/zh/guides/seekbar-previews)，它一开始把 Profile 5 当成普通视频来读：电影是对的，进度条上的每张预览都发粉。修复的办法是自己从 IPT 转换颜色。另一个很相近的 ICtCp 公式很容易让人误用，用在人脸上看着没问题，遇到温室就露馅：叶子变成红色，0.53 / 0.27 / 0.20，而正确的公式是 0.40 / 0.44 / 0.15。预览至今仍是近似值，因为它没有用到逐场景的元数据。电影本身和保存的帧则不是近似。

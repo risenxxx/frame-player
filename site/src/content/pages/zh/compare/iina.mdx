@@ -63,7 +63,7 @@ Windows 版 IINA 无处可下载，以后也不会有：IINA 自己的常见问�
 
 ## 相同之处
 
-**画面**。表中每个播放器都把解码交给 mpv，所以文件看起来如何，包括 HDR 和杜比视界的色调映射、硬件解码、缩放，在所有这些播放器里都是 mpv 的功劳。如果 IINA 能把一个文件播好，Frame Player 也会以同样的方式播放它，在 Windows 上也一样。
+**画面**。表中每个播放器都把解码交给 mpv，所以文件看起来如何，包括 HDR 色调映射、硬件解码、缩放，在所有这些播放器里都是 mpv 的功劳。如果 IINA 能把一个文件播好，Frame Player 也会以同样的方式播放它，在 Windows 上也一样。有一个例外方向相反：我们测试时，杜比视界 Profile 5 在 IINA 1.5.2 中发绿，因为 IINA 使用 mpv 较旧的渲染器，而在 Frame Player 中是正确的（[测试](/zh/guides/dolby-vision-green-purple)）。
 
 **你的 mpv 选项**。Frame Player 有一份自己的 mpv.conf，并在启动时应用其中的选项，写法是 `name=value`，大多数 mpv.conf 本来就是这样写的。设置对话框只会修改属于它自己的那几行，所以你手写的选项在下次启动后依然还在。
 

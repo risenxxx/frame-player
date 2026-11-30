@@ -1,0 +1,126 @@
+---
+title: "Dolby Vision looks green or purple: why, and the fix — Frame Player"
+description: "A Dolby Vision video with green or purple colors is almost always profile 5. How to check the profile, which players show it right, and what to use instead."
+heading: "Why a Dolby Vision video turns green or purple"
+lede: "The file is fine. A green or purple picture means the player is reading a kind of Dolby Vision that has no ordinary picture underneath, as if it were ordinary video. Here is how to tell which kind you have, which players we saw getting it right, and what to do when yours does not."
+eyebrow: Guide
+short: "Dolby Vision colors"
+updated: 2026-11-30
+order: 58
+related:
+  - compare/iina
+  - compare/vlc
+  - guides/darker-than-quicktime
+  - upscaling
+faq:
+  - q: "Why is my Dolby Vision video green or purple?"
+    a: "Because it is Dolby Vision profile 5 and the player ignores the Dolby Vision part. Profile 5 stores the picture in its own color encoding, IPT-PQ-C2, with no HDR10 version inside, so reading it as ordinary video gives wrong colors."
+  - q: "Is the file broken?"
+    a: "No. The same file shows the right colors in a player that processes profile 5. Nothing needs to be re-downloaded or repaired."
+  - q: "Do I need a Dolby Vision screen?"
+    a: "Not to get the right colors. A player that processes profile 5 can convert it for an ordinary screen. Output in Dolby Vision itself is a different thing, and Frame Player does not do that: it converts the picture to what the screen shows."
+  - q: "Will converting profile 5 to 8.1 with dovi_tool fix it?"
+    a: "Not by itself. That mode changes the metadata, and the picture stays in the same color encoding, so it does not turn into a real HDR10 picture. A player that processes profile 5 is the simpler answer."
+---
+
+import Note from '../../../components/prose/Note.astro'
+
+You open a film marked *DV* or *Dolby Vision* and everything is green and
+magenta, like a photograph through the wrong filter. Another Dolby Vision file
+plays normally in the same player. The difference is the **profile**, and it
+decides what a player that knows nothing about Dolby Vision will see.
+
+## Which profile do you have?
+
+| Profile | What is underneath | In a player without Dolby Vision |
+|---|---|---|
+| **5** | Only Dolby's own encoding, IPT-PQ-C2 | Wrong colors: green, teal, purple |
+| **7** | Ultra HD Blu-ray HDR, plus a second layer | Plays as HDR10 |
+| **8.1** | HDR10 | Plays as HDR10 |
+| **8.4** | HLG, the kind phones record | Plays as HLG |
+
+So a green picture is the sign of profile 5. It is what streaming services
+deliver, which is why it turns up in web releases and not in copies of a disc.
+
+To check, open the file in **MediaInfo** and read *HDR format*: `dvhe.05` is
+profile 5, `dvhe.08` is profile 8. Or ask ffprobe:
+
+```bash
+ffprobe -v error -show_entries stream_side_data=dv_profile,dv_bl_signal_compatibility_id -of default=nw=1 film.mkv
+```
+
+`dv_profile=5` is the one. With profile 8, a compatibility number of 1 means
+HDR10 and 4 means HLG.
+
+## Which players show profile 5 correctly
+
+We played the same two open test files, one profile 5 and one profile 8.1, on a
+MacBook Pro (M3 Max, macOS 26.5), and looked at the colors. The picture is made
+of blue and violet shapes, so a wrong color is not a matter of taste.
+
+| Player | Profile 5 | Profile 8.1 |
+|---|---|---|
+| [Frame Player](/) 1.49.1 | Right | Right |
+| mpv 0.42, default `gpu-next` | Right | Right |
+| mpv 0.42 with `--vo=gpu` | **Green** | Right |
+| IINA 1.5.2 | **Green and teal** | Right |
+| VLC 3.0.24 | **Green and teal** | Right |
+| QuickTime Player 10.5 | Right | Right |
+
+<p class="table-note">Test files from the Jellyfin project, by Gnattu, CC BY-SA. 1080p HEVC, no sound, November 2026, on a Mac's own HDR display; VLC and mpv with their default configuration, IINA with no mpv options of its own. We have not run this test on Windows.</p>
+
+One spot of the same frame, measured as red, green and blue out of 255: mpv with
+`gpu-next` gave 91, 131, 242, which is blue. With `--vo=gpu` it gave
+85, 145, 105, which is green. Same player, same file, and the only difference is
+the renderer.
+
+## Why two players on the same engine differ
+
+IINA, mpv and Frame Player all decode with mpv. The step that matters comes after
+decoding. A profile 5 frame has to be *reshaped* with the metadata that travels
+beside it and converted out of IPT-PQ-C2, and in mpv that is done by the newer
+renderer, `gpu-next`, through a library called libplacebo. The older renderer does
+not do it.
+
+A player can be built on mpv in two ways. It can give mpv a window to draw into,
+and then it can have `gpu-next`. Frame Player does that. Or it can ask mpv to draw
+into the player's own surface, which until now only had the older renderer. IINA
+does that, and one of its developers wrote in October 2026 that IINA will adopt
+the newer one once mpv offers it there. mpv merged that in November 2026, after
+0.42, so expect this table to change.
+
+VLC's current version, 3.0.24, is an older design. Work on Dolby Vision, profile 5
+included, has gone into VLC 4, which is not released yet.
+
+## What to do
+
+- **On a Mac:** play it in Frame Player or in mpv. QuickTime Player also got the
+  colors right, for a file in a container it opens, which MKV is not.
+- **In mpv itself:** check that your mpv.conf does not set `vo=gpu`. With
+  `vo=gpu-next`, or no line at all in a current version, it works.
+- **On Windows:** Frame Player and mpv use the same renderer there. MPC-HC comes
+  with MPC Video Renderer, whose author lists profiles 5, 8.1 and 8.4 as supported.
+  We have not compared them ourselves.
+- **Get another copy:** an HDR10 release, or one marked *DV HDR* or *DV HDR10*,
+  plays with the right colors everywhere, because it has an ordinary picture
+  inside.
+- **On a television:** a Dolby Vision set plays profile 5 itself, so
+  [sending the file to the TV](/cast-to-tv) can be the easiest way. It depends on
+  what the set takes.
+
+<Note>
+  **Turning HDR on or off does not help.** Wrong brightness is an HDR setting.
+  Wrong hue, with skies green and faces purple, is the profile.
+</Note>
+
+## The preview was pink here too
+
+Being right in playback does not make a player right everywhere. Frame Player draws
+its [seekbar previews](/guides/seekbar-previews) with a separate decoder, and that
+one first read profile 5 as ordinary video: the film was right and every preview
+over the seekbar was pink. Fixing it meant converting from IPT by hand. The
+tempting formula, for the closely related ICtCp, looks plausible on faces and
+fails on a greenhouse: leaves came out red, 0.53 / 0.27 / 0.20, against
+0.40 / 0.44 / 0.15 with the right one. The previews are still an approximation,
+because they do without the per-scene metadata. The film and a saved frame are
+not.

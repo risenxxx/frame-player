@@ -74,9 +74,11 @@ is mpv's in every one of them.
 ## What is the same
 
 **The picture.** Every player in that table hands decoding to mpv, so what a file
-looks like — HDR and Dolby Vision tone mapping, hardware decoding, scaling — is
-mpv's work in all of them. If IINA plays a file well, Frame Player plays it the
-same way, on Windows too.
+looks like — HDR tone mapping, hardware decoding, scaling — is mpv's work in all
+of them. If IINA plays a file well, Frame Player plays it the same way, on Windows
+too. One exception goes the other way: Dolby Vision profile 5 came out green in
+IINA 1.5.2 when we tested it, because IINA uses mpv's older renderer, and right in
+Frame Player ([the test](/guides/dolby-vision-green-purple)).
 
 **Your mpv options.** Frame Player keeps an mpv.conf of its own and applies the
 options in it at start — written as `name=value`, the way most mpv.conf files

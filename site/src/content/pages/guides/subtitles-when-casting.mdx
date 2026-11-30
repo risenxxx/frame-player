@@ -1,0 +1,114 @@
+---
+title: "Subtitles missing when casting to a TV: what works — Frame Player"
+description: "Why subtitles disappear when you cast a video to Chromecast, a DLNA TV or AirPlay: which formats each one can show, and what to do about SRT, ASS and PGS."
+heading: "Why subtitles disappear when you cast to a TV"
+lede: "On the computer the player draws the subtitles. When you cast, the television plays the file itself and draws only what it understands, and each way of casting understands something different. Here is what Chromecast, DLNA and AirPlay can show, and how to get your subtitles across."
+eyebrow: Guide
+short: "Subtitles when casting"
+updated: 2026-11-30
+order: 59
+related:
+  - cast-to-tv
+  - guides/subtitles-out-of-sync
+  - guides/dolby-vision-green-purple
+faq:
+  - q: "Why does the TV show the film but no subtitles?"
+    a: "Because the television, not the computer, is playing the file. A subtitle file beside the film is not part of it, and has to be sent separately in a way that set understands. Subtitles inside the file may be in a format the set does not draw, such as PGS."
+  - q: "Can Chromecast show SRT subtitles?"
+    a: "Not as they are. Google Cast takes TTML, WebVTT and CEA-608/708, so an SRT has to be converted to WebVTT and sent beside the video by the app that casts. Frame Player does not do that yet."
+  - q: "Can a TV show PGS (Blu-ray) subtitles?"
+    a: "Some do, but neither Samsung’s 2025 manual nor LG’s help page lists PGS. Programs that promise it, such as Jellyfin, burn the subtitles into the picture, which means re-encoding the video."
+  - q: "Does the subtitle delay I set apply on the TV?"
+    a: "Not over DLNA: the television times the subtitles itself, from the file it was given. If they are out of sync, fix the file first."
+---
+
+import Mock from '../../../components/prose/Mock.astro'
+import Note from '../../../components/prose/Note.astro'
+
+You found the right subtitles, they show on the computer, you send the film to the
+television, and they are gone. Nothing was lost on the way: the computer was never
+going to draw them. When you [cast](/cast-to-tv), the set fetches the file and plays
+it itself, and the subtitles are up to it.
+
+## What each way of casting can show
+
+| | Chromecast (Google Cast) | DLNA | AirPlay |
+|---|---|---|---|
+| Subtitle tracks inside the file | Not by themselves | The television's own menu, if it knows the format | Only when sent as an HLS stream |
+| An `.srt` beside the film | Only if the app sends it as WebVTT | Only if the app announces it and the television listens | Only if the app turns it into WebVTT |
+| Styled ASS/SSA | Not in the documented formats | Some sets, inside an MKV | As plain text |
+| PGS, VobSub (pictures) | Not in the documented formats | Depends on the set | No: the stream takes text |
+
+**Chromecast** documents TTML, WebVTT and CEA-608/708, handed over as separate
+tracks. Nothing in that list is what a film on a disk usually has, so the app has
+to convert.
+
+**DLNA** has no standard way to add a subtitle to a film that is playing. What
+exists was made by the manufacturers: Samsung has an extension of its own, and the
+description of the video can name a second file that a set may or may not read.
+Tracks inside the file are simpler, because the set sees them as it would from a USB
+stick.
+
+**AirPlay** shows subtitles from an HLS stream, and on an Apple TV or an AirPlay
+television they must be WebVTT. Subtitle tracks packed into an MP4 are another
+matter: on the LG television we tested, none of them appeared, even one marked as
+the default.
+
+## What televisions say they read
+
+| | Inside the file | Beside the file |
+|---|---|---|
+| Samsung, 2025 manual | ASS, SSA, SRT, VobSub in MKV; timed text in MP4 | srt, smi, sub, ssa, ass, ttxt, txt, xml |
+| LG, help page | ASS, SSA, SRT in MKV; timed text in MP4 | srt, smi, sub, ass, ssa, txt, psb, dcs |
+| Sony BRAVIA 3 II, help guide | — | ass, ssa, srt, smi, sub, for USB only |
+
+<p class="table-note">From the manufacturers' own pages, November 2026. These lists are mostly about USB: Sony says so, and LG says SMI is limited over DLNA. None of them lists PGS.</p>
+
+## What Frame Player sends
+
+<Mock kind="cast">
+  Picking a television. Auto chooses the transport; the gear on a row pins it.
+</Mock>
+
+- **Over DLNA** the whole file goes across, so every track inside it is there for
+  the television's own subtitle menu. A subtitle file chosen in the player is sent
+  along: SRT and SMI as they are, ASS, WebVTT and other text formats as plain SRT.
+  Choosing another one while the television plays sends the film again from the
+  same moment.
+- **Over AirPlay**, on a Mac, text subtitles become WebVTT in a stream, and the
+  player's own menu switches them on the television at once, including files you
+  added. We measured it on an LG set: it works up to 1080p in ordinary range. That
+  set refuses 4K and HDR sent this way, and then the film goes in its original
+  quality without subtitles. The choice is under the gear: **Auto**, **Tracks** or
+  **Original**.
+- **To a Chromecast** Frame Player does not send subtitles yet.
+
+<Note>
+  **What we have not measured:** whether a given television draws a separate
+  subtitle file sent over DLNA. Tracks inside the file were seen working on a
+  Samsung. The file beside it is sent the way Samsung's extension describes and
+  the general way as well, but the set decides.
+</Note>
+
+## How to get the subtitles on the screen
+
+1. **Open the television's own subtitle menu first.** For a track inside the file
+   that is usually all there is to it.
+2. **Use DLNA rather than Chromecast** when the set has both. In Frame Player the
+   gear on the television's row pins it.
+3. **Put the subtitles inside the file.** This copies the video without touching it
+   and takes seconds:
+
+   ```bash
+   ffmpeg -i film.mkv -i film.srt -map 0 -map 1 -c copy -c:s:0 srt film-subs.mkv
+   ```
+
+   It suits a film with no subtitle track of its own. Then send the new file over
+   DLNA.
+4. **For PGS, find a text version.** Searching for an SRT of the same release is
+   quicker than converting pictures to text. A subtitle made for another copy can
+   [drift out of sync](/guides/subtitles-out-of-sync).
+5. **Burn them in as a last resort.** Programs such as Jellyfin do it as they play.
+   It always works and always re-encodes the picture.
+6. **Or use a cable.** Over HDMI the computer draws everything, styled subtitles
+   included.
