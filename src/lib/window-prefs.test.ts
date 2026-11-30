@@ -17,6 +17,8 @@ interface FakeWindow {
   x: number;
   y: number;
   min: { w: number; h: number };
+  /// Outer size less inner: the invisible border of a Win32 window with a shadow.
+  frame: { w: number; h: number };
   dpr: number;
   fullscreen: boolean;
   maximized: boolean;
@@ -29,6 +31,7 @@ const win: FakeWindow = {
   x: 100,
   y: 100,
   min: { w: 480, h: 320 },
+  frame: { w: 0, h: 0 },
   dpr: 1,
   fullscreen: false,
   maximized: false,
@@ -105,7 +108,7 @@ vi.mock('@tauri-apps/api/window', () => ({
     isMaximized: async () => win.maximized,
     scaleFactor: async () => win.dpr,
     outerSize: async () => ({ width: win.w, height: win.h }),
-    innerSize: async () => ({ width: win.w, height: win.h }),
+    innerSize: async () => ({ width: win.w - win.frame.w, height: win.h - win.frame.h }),
     outerPosition: async () => ({ x: win.x, y: win.y }),
     setMinSize: async (s: { type: string; width: number; height: number }) => {
       const k = s.type === 'Logical' ? win.dpr : 1;
@@ -116,8 +119,8 @@ vi.mock('@tauri-apps/api/window', () => ({
       calls.push(`min ${s.width}x${s.height}`);
     },
     setSize: async (s: { width: number; height: number }) => {
-      win.w = Math.max(s.width, win.min.w);
-      win.h = Math.max(s.height, win.min.h);
+      win.w = Math.max(s.width + win.frame.w, win.min.w);
+      win.h = Math.max(s.height + win.frame.h, win.min.h);
       calls.push(`size ${win.w}x${win.h}`);
     },
     setPosition: async (p: { x: number; y: number }) => {
@@ -140,6 +143,7 @@ import {
   initWindowShape,
   loadWindowPrefs,
   mini,
+  restoreGeometry,
   scheduleShape,
   shapeState,
   setWindowFit,
@@ -767,5 +771,33 @@ describe('what is read from a saved payload', () => {
     windowPrefs.fitToVideo = true;
     loadWindowPrefs();
     expect(windowPrefs.fitToVideo).toBe(false);
+  });
+});
+
+describe('a size that is put back', () => {
+  beforeEach(() => {
+    win.frame = { w: 22, h: 13 };
+    win.w = 1672;
+    win.h = 1003;
+  });
+  afterEach(() => {
+    win.frame = { w: 0, h: 0 };
+    windowPrefs.remember = false;
+    windowPrefs.geometry = null;
+  });
+
+  it('is the size that was saved, border and all', async () => {
+    windowPrefs.remember = true;
+    windowPrefs.geometry = { x: 40, y: 50, w: 1500, h: 1000 };
+    const done = restoreGeometry();
+    await vi.advanceTimersByTimeAsync(1000);
+    await done;
+    expect(win).toMatchObject({ x: 40, y: 50, w: 1500, h: 1000 });
+  });
+
+  it('is the same window after the mini player', async () => {
+    await toggleMini();
+    await toggleMini();
+    expect(win).toMatchObject({ w: 1672, h: 1003 });
   });
 });

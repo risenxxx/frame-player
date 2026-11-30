@@ -257,7 +257,7 @@ export async function toggleMini() {
       // ordinary window that could be dragged down to 240×160.
       await win.setMinSize(new LogicalSize(MIN_WINDOW_W, MIN_WINDOW_H));
       if (back) {
-        await win.setSize(new PhysicalSize(back.w, back.h));
+        await setOuterSize(win, back);
         await win.setPosition(new PhysicalPosition(back.x, back.y));
         await win.setAlwaysOnTop(back.onTop);
       }
@@ -555,6 +555,21 @@ async function captureGeometry() {
   }
 }
 
+/// Give the window an *outer* size. `setSize` is the inner one, and on Windows
+/// the two differ even without decorations: the shadow's invisible border is
+/// part of the window (22×13 at 150 %). An outer size handed to `setSize` as it
+/// was read grew the window by that border every time it was put back.
+/// Answers the inner size that makes it, the one the page is laid out in.
+async function setOuterSize(win: ReturnType<typeof getCurrentWindow>, size: Size): Promise<Size> {
+  const [outer, inner] = await Promise.all([win.outerSize(), win.innerSize()]);
+  const to = {
+    w: Math.max(1, size.w - (outer.width - inner.width)),
+    h: Math.max(1, size.h - (outer.height - inner.height)),
+  };
+  await win.setSize(new PhysicalSize(to.w, to.h));
+  return to;
+}
+
 /// Restore the geometry before showing the window. Anything off-screen is
 /// caught by window_guard on the Rust side (clamp_to_visible_area).
 export async function restoreGeometry() {
@@ -562,9 +577,9 @@ export async function restoreGeometry() {
   if (!windowPrefs.remember || !g) return;
   try {
     const win = getCurrentWindow();
-    await win.setSize(new PhysicalSize(g.w, g.h));
+    const inner = await setOuterSize(win, g);
     await win.setPosition(new PhysicalPosition(g.x, g.y));
-    await settleLayout(g.w, g.h);
+    await settleLayout(inner.w, inner.h);
   } catch {
     // did not work out — the window stays at its default position
   }
@@ -912,7 +927,7 @@ async function moveFrame(win: ReturnType<typeof getCurrentWindow>, to: Rect, run
     ms: calm() ? 0 : MORPH_MS,
   }).catch(() => false);
   if (landed || run.stale) return;
-  await win.setSize(new PhysicalSize(to.w, to.h));
+  await setOuterSize(win, to);
   await win.setPosition(new PhysicalPosition(to.x, to.y));
 }
 
