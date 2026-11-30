@@ -1,11 +1,11 @@
 ---
-title: Anime4K and ArtCNN upscaling, without config files — Frame Player
-description: "Upscale 480p and 720p video with the Anime4K and ArtCNN neural-network shaders on Windows and Mac: one menu, per file or per playlist, no mpv.conf to edit."
+title: "Anime4K vs ArtCNN upscaling, without config files — Frame Player"
+description: "ArtCNN and Anime4K compared: what C4F16, C4F32, DS and DN mean, what each costs per frame, and how to use them on Windows and Mac without editing mpv.conf."
 heading: Neural-network upscaling, without writing a config file
 lede: An old 480p series or a 720p anime on a large screen looks soft, because ordinary scaling can only spread the pixels it has. Frame Player can enlarge it with a neural network instead — ArtCNN for filmed video, Anime4K for animation — chosen from a menu for one file or a whole season, and only ever run when the picture is actually being enlarged.
 eyebrow: Upscaling
 short: Upscaling
-updated: 2026-10-26
+updated: 2026-11-30
 order: 25
 related:
   - guides/remove-black-bars
@@ -87,6 +87,38 @@ soft sources, where it has the most to give. **On anything larger than 720p** �
 by either its long or its short side — it works as Video, and the panel says
 "Above 720p this works as “Video”". A playlist set to Strong can therefore mix
 720p and 1080p episodes without either losing the upscaler or dropping frames.
+
+## ArtCNN or Anime4K
+
+Both are MIT-licensed shaders that run in mpv, and both enlarge the picture ×2
+with a small neural network. They come from different projects and are aimed at
+different damage:
+
+| | ArtCNN | Anime4K |
+|---|---|---|
+| What its author says it is for | Anime content; asked about other video, the author says it "should be fine on anything" | Native 1080p anime, with modes A, B and C for different kinds of damage |
+| What it enlarges | Brightness only; color is scaled the ordinary way | The whole picture |
+| Shaders in a chain | One | Several in each of its modes: restore, upscale, sometimes upscale again |
+| Where Frame Player uses it | **Video** | **Anime**, **Strong** |
+
+**What the ArtCNN file names mean.** `ArtCNN_C4F16.glsl` and
+`ArtCNN_C4F32.glsl` are the same design in two sizes: four layers of 16 filters,
+about 12 thousand parameters, and four layers of 32, about 48 thousand. The
+bigger one is the slower one — 37 ms a frame against 8.5 ms in the table below.
+A suffix says what the network was taught besides enlarging:
+
+- **no suffix** — a neutral doubler;
+- **DS** — removes noise and sharpens;
+- **DN** — removes noise and keeps the result soft.
+
+The R models, such as R8F64, are larger still and are not meant for real time.
+
+**Use one, not both.** They attempt the same job, and ArtCNN's author says that
+combining them makes no sense. As a start: ArtCNN for film and for anime you want
+left close to the source, Anime4K for drawn animation with blurred lines. Frame
+Player uses ArtCNN C4F16 DS for filmed video, where sharpening and noise removal
+help a soft source, although its author made it with anime in mind. Try both on
+your own file: in the Picture panel it is one click each.
 
 ## Why these three, and not the bigger ones
 

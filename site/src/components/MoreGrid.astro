@@ -2,10 +2,12 @@
 import T from '../i18n/T.astro'
 import { useLocale } from '../i18n/index.ts'
 
-const { s } = useLocale(Astro)
+const { s, href } = useLocale(Astro)
 
 /* Each cell's glyph, by position: the dictionary's cells are in this order. */
 const ICONS = ['i-play', 'i-conf', 'i-pip', 'i-search', 'i-skip', 'i-pip', 'i-keys', 'i-hdr', 'i-loop', 'i-zoom', 'i-frame', 'i-audio', 'i-queue', 'i-shield', 'i-conf']
+/* The cells that have a guide of their own, by the same position. */
+const GUIDES: Record<number, string> = { 5: '/mini-player', 8: '/guides/step-back-one-frame' }
 if (ICONS.length !== s.everything.cells.length) throw new Error('MoreGrid: one icon per cell')
 ---
 
@@ -21,7 +23,7 @@ if (ICONS.length !== s.everything.cells.length) throw new Error('MoreGrid: one i
         {s.everything.cells.map((cell, i) => (
           <div class="cell">
             <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href={`#${ICONS[i]}`}/></svg>
-            <h3><T s={cell.h} /></h3>
+            <h3>{GUIDES[i] ? <a href={href(GUIDES[i]!)}><T s={cell.h} /></a> : <T s={cell.h} />}</h3>
             <p><T s={cell.p} /></p>
           </div>
         ))}

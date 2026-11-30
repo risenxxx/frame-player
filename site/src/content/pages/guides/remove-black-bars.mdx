@@ -5,7 +5,7 @@ heading: How to remove the black bars that are part of a video
 lede: Some videos carry their black bars inside the picture itself, so no player setting for "aspect ratio" makes them go away, and on an ultrawide screen they end up framing the film on all four sides. The fix is a crop of exactly those bars and nothing more. Here is where the bars come from, why cropping by eye goes wrong, and how Frame Player finds them by measuring the file.
 eyebrow: Guide
 short: Remove black bars
-updated: 2026-10-26
+updated: 2026-11-30
 order: 56
 related:
   - upscaling
@@ -73,7 +73,10 @@ Cropping the file's bars turns the first kind of copy into the last.
 
 ## How other players do it
 
-**By eye.** VLC's *Video › Crop* menu offers a list of fixed ratios, and most
+**By eye.** VLC's *Video › Crop* menu offers a list of fixed ratios from 16:10 to
+1:1, with 1.85:1, 2.35:1 and 2.39:1 for films; the **C** key steps through them,
+and *Default* puts the whole frame back. VLC 3 does not find the bars by itself.
+For bars of another size, *Effects and Filters* has a crop in pixels for each edge. Most
 players have something similar. You pick the one that looks right, it cuts a
 centered rectangle of that shape, and you pick it again for the next file.
 

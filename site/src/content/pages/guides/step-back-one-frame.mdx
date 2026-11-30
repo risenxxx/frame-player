@@ -1,11 +1,11 @@
 ---
-title: Step a video back one frame at a time, without the wait — Frame Player
-description: Stepping back one frame is slow in most players and slower with hardware decoding. Why, what it costs on real files, and how Frame Player makes every step quick.
+title: Play video frame by frame, forward and back — Frame Player
+description: "Frame-by-frame keys in VLC, QuickTime, IINA, mpv and MPC-HC, why stepping back one frame is slow in most players, and how Frame Player makes it quick."
 heading: Stepping back one frame at a time, and why it is usually slow
 lede: A step forward is one frame of work for any player. A step back is not — it can mean decoding hundreds of frames to show one, and on a file with long gaps between keyframes that is a second or more per press. Here is where that cost comes from, what we measured, and the two things Frame Player does so a step back takes about as long as a step forward.
 eyebrow: Guide
 short: Step back one frame
-updated: 2026-10-26
+updated: 2026-11-30
 order: 57
 related:
   - compare/iina
@@ -35,6 +35,22 @@ cut, and how anyone gets the one sharp frame worth saving. Forward is easy. Back
 is where most players stall: press the key and wait, press again and wait again.
 That is not a bug in any one player. It follows from how video is compressed —
 and it can be worked around.
+
+## Frame-by-frame keys in each player
+
+| Player | One frame forward | One frame back |
+|---|---|---|
+| [Frame Player](/) (Windows, Mac) | `.` | `,` |
+| mpv (Windows, Mac, Linux) | `.` | `,` |
+| IINA (Mac) | `.` or Option+→ | `,` or Option+← |
+| QuickTime Player (Mac) | → | ← |
+| MPC-HC (Windows) | Ctrl+→ | Ctrl+← |
+| VLC 3 (Windows, Mac, Linux) | E | No key for it |
+
+<p class="table-note">Default keys, from each player's documentation or source: mpv 0.42, IINA 1.5.2, MPC-HC 2.8.5, VLC 3.0.24, checked in November 2026. VLC 4, still in development, adds Shift+E for a step back.</p>
+
+Pause first in a player that does not do it for you. What a key does is the easy
+half; how long it takes to answer is the rest of this page.
 
 ## Why a step back costs more than a step forward
 

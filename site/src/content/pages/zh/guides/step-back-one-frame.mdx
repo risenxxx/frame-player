@@ -1,12 +1,12 @@
 ---
-title: 视频逐帧后退，不再卡顿 · Frame Player
-description: 在大多数播放器里，后退一帧都很慢，开着硬件解码还会更慢。原因何在、在真实文件上要花多少时间，以及 Frame Player 如何让每一步都很快。
+title: 逐帧播放视频：前进与后退 · Frame Player
+description: VLC、QuickTime、IINA、mpv、MPC-HC 的逐帧快捷键，为什么后退一帧在大多数播放器里都很慢，以及 Frame Player 如何让它变快。
 heading: 逐帧后退，以及它通常为什么很慢
 lede: 对任何播放器来说，前进一帧都只是一帧的工作量。后退一帧却不是：为了显示一帧，可能要解码几百帧；在关键帧间隔很长的文件上，每按一次就要一秒甚至更久。下面说明这个开销从何而来、我们测到了什么，以及 Frame Player 为了让后退一帧和前进一帧差不多快所做的两件事。
 eyebrow: 指南
 short: 逐帧后退
-updated: 2026-10-26
-translated: 2026-10-26
+updated: 2026-11-30
+translated: 2026-11-30
 order: 57
 related:
   - compare/iina
@@ -31,6 +31,21 @@ faq:
 import Note from '../../../../components/prose/Note.astro'
 
 一帧一帧地查看视频，动画师用它检查节奏，教练用它找到脚离地的那一瞬间，审片的人用它标记剪辑点，任何人都可以用它找到那一张值得保存的清晰画面。向前很容易。向后则是大多数播放器卡住的地方：按一下键，等；再按一下，再等。这不是哪个播放器的 bug，而是由视频的压缩方式决定的，不过可以绕过去。
+
+## 各播放器的逐帧快捷键
+
+| 播放器 | 前进一帧 | 后退一帧 |
+|---|---|---|
+| [Frame Player](/zh)（Windows、Mac） | `.` | `,` |
+| mpv（Windows、Mac、Linux） | `.` | `,` |
+| IINA（Mac） | `.` 或 Option+→ | `,` 或 Option+← |
+| QuickTime Player（Mac） | → | ← |
+| MPC-HC（Windows） | Ctrl+→ | Ctrl+← |
+| VLC 3（Windows、Mac、Linux） | E | 没有对应按键 |
+
+<p class="table-note">默认按键，依据各播放器的文档或源代码：mpv 0.42、IINA 1.5.2、MPC-HC 2.8.5、VLC 3.0.24，2026 年 11 月核对。仍在开发中的 VLC 4 增加了 Shift+E 用于后退一帧。</p>
+
+如果播放器不会自动暂停，请先暂停。按哪个键只是容易的一半；按下之后要等多久，才是本页其余部分要讲的。
 
 ## 为什么后退一帧比前进一帧开销更大
 

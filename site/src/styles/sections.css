@@ -20,6 +20,8 @@
 
 .cell { padding: 24px 22px 26px; background: var(--bg); }
 .cell h3 { font-size: 15.5px; letter-spacing: -0.01em; }
+.cell h3 a { color: inherit; text-decoration: underline; text-decoration-color: var(--line2); text-underline-offset: 4px; }
+.cell h3 a:hover { text-decoration-color: currentColor; }
 .cell p { margin-top: 7px; font-size: 13.5px; line-height: 1.55; color: var(--fg2); }
 .cell .ic { width: 19px; height: 19px; color: var(--acc); margin-bottom: 13px; display: block; }
 .cell kbd { font: 500 11px/1 var(--mono); padding: 3px 5px; border-radius: 5px; border: 1px solid var(--line2); color: var(--fg2); }

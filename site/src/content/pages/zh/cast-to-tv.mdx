@@ -5,8 +5,8 @@ heading: 把视频投屏到电视，无需重新编码
 lede: Frame Player 把文件本身交给电视，由电视自己的播放器解码：保持原有画质，使用电视自己的 HDR。你刚才看视频的窗口则变成遥控器。
 eyebrow: 投屏
 short: 投屏到电视
-updated: 2026-10-23
-translated: 2026-10-23
+updated: 2026-11-30
+translated: 2026-11-30
 order: 20
 related:
   - torrent-streaming
@@ -24,7 +24,7 @@ faq:
   - q: AirPlay 和 Apple TV 呢？
     a: 在 Mac 上可以：通过系统自带的 AirPlay，投屏到 Apple TV 或支持 AirPlay 的电视。Windows 上没有这方面的计划，因为 Apple 在那里没有提供实现的途径，而自己重新实现这个封闭协议，维护成本很高，受益的人却很少。大多数支持 AirPlay 的电视也支持 DLNA，而 DLNA 在两个系统上都能用。
   - q: 能把字幕发送到电视吗？
-    a: 通过 DLNA 发送的是整个文件，所以电视自己的字幕菜单可以选择文件内的任何字幕轨。Frame Player 目前还不能向 Chromecast 单独发送字幕文件，这已在计划之中。
+    a: 通过 DLNA 和 AirPlay 可以。通过 DLNA 发送的是整个文件，所以电视自己的字幕菜单可以选择文件内的任何字幕轨；在播放器中选择的字幕文件也会随影片一起发送，是否显示取决于电视。通过 AirPlay 时，播放器自己的菜单可以切换电视上的文本字幕，包括你添加的字幕文件，除非电视拒绝以这种方式发送的 4K 或 HDR 画面。Frame Player 目前还不能向 Chromecast 单独发送字幕文件，这已在计划之中。
 ---
 
 import Mock from '../../../components/prose/Mock.astro'

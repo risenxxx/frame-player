@@ -1,11 +1,11 @@
 ---
-title: Watch a torrent while it downloads — Frame Player
+title: Watch a movie while the torrent is still downloading — Frame Player
 description: "Paste a magnet link and start watching in seconds: Frame Player fetches the part of the file you are about to watch first. Free and open source."
 heading: Watch a torrent while it is still downloading
 lede: Paste a magnet link, pick the episode, press play. The player fetches the part of the file you are about to see before anything else, so a film starts in seconds instead of after the whole thing has arrived.
 eyebrow: Torrent streaming
 short: Torrent streaming
-updated: 2026-09-21
+updated: 2026-11-30
 order: 10
 related:
   - cast-to-tv
@@ -33,6 +33,29 @@ send it, which is the right order for finishing a download and the wrong one for
 watching it: the first minute of the film can be the last thing to arrive.
 [Frame Player](/) turns that around. It asks for the pieces in the order you are going
 to watch them, and it plays them as they land.
+
+## Can you watch a movie while the torrent is still downloading?
+
+Yes, if the program asks for the pieces in the order of the film. It does not
+depend on the format as much as people expect:
+
+- **MKV** keeps what a player needs at the start of the file, so it plays from the
+  first pieces on.
+- **MP4** often keeps its index at the very end. A player that only has the first
+  half cannot open such a file at all, which is why one file "works" half
+  downloaded and another does not. Frame Player fetches the end of the file
+  as well when the file needs it, and goes on from the beginning.
+- **A video packed** into RAR or ZIP parts has to be unpacked first, so it has to
+  be complete.
+
+In an ordinary client the same idea is a setting. **qBittorrent** has *Download in
+sequential order* and *Download first and last pieces first*, in the window that
+adds a torrent and in the right-click menu; tick both, wait for a few percent and
+open the unfinished file in a player. **Transmission** has sequential download
+since 4.1, but with no button for it in the window — it is reached from the
+command line. The difference from a player that does it itself comes when you
+jump ahead: sequential order still downloads everything in between, and the player
+sees a hole.
 
 ## Opening a torrent
 

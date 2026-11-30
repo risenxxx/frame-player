@@ -5,7 +5,7 @@ heading: Send a video to the TV, without re-encoding it
 lede: Frame Player hands your television the file itself and lets the set's own player decode it — at its own quality, with its own HDR. The window you were watching in becomes the remote.
 eyebrow: Casting
 short: Cast to the TV
-updated: 2026-10-23
+updated: 2026-11-30
 order: 20
 related:
   - torrent-streaming
@@ -23,7 +23,7 @@ faq:
   - q: What about AirPlay and Apple TV?
     a: On a Mac, yes — to an Apple TV or a television with AirPlay, through the system's own AirPlay. There are no plans for it on Windows, because Apple provides no way to do it there and rebuilding its closed protocol ourselves would be costly to maintain for very few people. Most televisions that speak AirPlay also speak DLNA, which works on both.
   - q: Can I send subtitles to the TV?
-    a: Over DLNA the whole file goes across, so the television's own subtitle menu can pick any track that is inside it. Frame Player does not yet send a separate subtitle file to a Chromecast; that is planned.
+    a: Over DLNA and AirPlay, yes. Over DLNA the whole file goes across, so the television's own subtitle menu can pick any track inside it, and a subtitle file chosen in the player is sent along with the film; whether it is shown is up to the television. Over AirPlay the player's own menu switches text subtitles on the television, files you added included, unless the television refuses a 4K or HDR picture sent that way. Frame Player does not yet send a separate subtitle file to a Chromecast; that is planned.
 ---
 
 import Mock from '../../components/prose/Mock.astro'

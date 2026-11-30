@@ -1,11 +1,11 @@
 ---
-title: IINA for Windows? The same mpv engine, on both systems — Frame Player
+title: "IINA for Windows: alternatives on the same engine — Frame Player"
 description: IINA is macOS only. Frame Player runs the same engine, libmpv, on Windows and macOS, and adds torrent streaming, casting and watch-together. An honest comparison.
 heading: Looking for IINA on Windows?
 lede: IINA runs only on the Mac, and there is no Windows version. Frame Player is built on the same engine, libmpv, and runs on both — so the format support, the hardware decoding and the HDR are mpv's on either system. Here is how the two, and the other mpv front ends, compare.
 eyebrow: Comparison
 short: IINA for Windows
-updated: 2026-09-21
+updated: 2026-11-30
 order: 40
 related:
   - compare/vlc
@@ -40,21 +40,36 @@ so one player can follow you between the two.
   belongs to.
 </Mock>
 
+## Which player to use on Windows instead
+
+There is no IINA to download for Windows, and none is coming: IINA's own FAQ
+answers the question with "No". A file that claims to be one is something else.
+What you can have on Windows is the same engine under a different interface:
+
+- **You want IINA's way of working** — a finished interface, the mouse as much as
+  the keyboard, no config file to write first: [Frame Player](/). It also runs on a
+  Mac with Apple Silicon, so both machines can have the same player.
+- **You want mpv with a window around it**, configured by hand: mpv.net.
+- **You want mpv and nothing else**: mpv itself.
+
+All three are free, open source and play what IINA plays, because the decoding
+is mpv's in every one of them.
+
 ## At a glance
 
 | Compared | [Frame Player](/) | IINA | mpv.net | mpv |
 |---|---|---|---|---|
-| Runs on | Windows 10 and 11, macOS on Apple Silicon | macOS, Intel and Apple Silicon | Windows | Windows, macOS, Linux |
+| Runs on | Windows 10 and 11, including ARM64; macOS on Apple Silicon | macOS, Intel and Apple Silicon | Windows | Windows, macOS, Linux |
 | Engine | libmpv | libmpv | libmpv | mpv |
 | Seekbar previews | Built in | Built in | With the thumbfast script | With a script such as thumbfast |
 | Subtitle search | Built in, OpenSubtitles, matched to the exact release | OpenSubtitles plugin, included | — | Through scripts |
 | Your mpv options | Its own mpv.conf, name=value lines | "Use config directory" in the advanced settings | Its own mpv.conf | mpv.conf |
-| Cast to a TV | Chromecast and DLNA | Not built in | Not built in | — |
+| Cast to a TV | Chromecast, DLNA, and AirPlay on the Mac | Not built in | Not built in | — |
 | Torrents | Built in, watch while downloading | Not built in | Not built in | — |
 | Watch together | Built in | Through Syncplay | Through Syncplay | Through Syncplay |
 | Licence | GPL-3.0 | GPL-3.0 | GPL-2.0 | GPL-2.0 or later |
 
-<p class="table-note">Checked against IINA 1.4.4, mpv.net 7.1.2 and mpv 0.41 in September 2026.</p>
+<p class="table-note">Checked against IINA 1.5.2, mpv.net 7.1.2 and mpv 0.42 in November 2026.</p>
 
 ## What is the same
 
@@ -130,7 +145,9 @@ Frame Player it is part of the player.
 On Windows, **mpv.net** is the other well-known mpv front end, and it stays close
 to mpv's own way of working: keyboard first, configured through mpv.conf,
 extended with mpv scripts. If that is how you like to use mpv, it is an excellent
-choice. **mpv itself** is the engine all of these are built on, with a minimal
+choice, with one thing to know: its maintainer announced in April 2025 that they
+were stepping down, and the latest release is 7.1.2, from January 2026. **mpv
+itself** is the engine all of these are built on, with a minimal
 interface of its own and everything else done through scripts.
 
 Frame Player takes the other road: an interface meant to be used with the mouse
