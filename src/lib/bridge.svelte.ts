@@ -165,7 +165,7 @@ function onPlayerProperty(name: ObservedName) {
         // issuing the stop, and re-running this would rebuild the recents
         // list a second time — visible, because the cards would reshuffle
         // under the cursor as the posters arrive again.
-        if (!startScreen.showEmpty) startScreen.emptyTimer = setTimeout(enterStartScreen, 300);
+        if (!startScreen.showEmpty && !startScreen.awaitingFile) startScreen.emptyTimer = setTimeout(enterStartScreen, 300);
       } else {
         startScreen.showEmpty = false;
         // the pause lets media-title update before the slide

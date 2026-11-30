@@ -25,6 +25,10 @@ class StartScreen {
   // `enterStartScreen` at once, see `backToStart`.
   showEmpty = $state(true);
   emptyTimer: ReturnType<typeof setTimeout> | undefined;
+  /// The command line's file is known and has not been handed to mpv yet: the
+  /// fullscreen transition of `-f` comes first. mpv's blank name in that gap is
+  /// not "nothing to play", however long the transition takes.
+  awaitingFile = false;
 
   /// mpv is up and paints its own area — until then a dark fill sits under the
   /// UI. Separate from showEmpty: launching with a file has to hide the start

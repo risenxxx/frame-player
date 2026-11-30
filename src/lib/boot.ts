@@ -128,6 +128,7 @@ export async function boot() {
   localStorage.removeItem('frameplayer.resume');
   if (initial.length || resumeRaw) {
     startScreen.showEmpty = false;
+    startScreen.awaitingFile = true;
     // The OSC is on screen from here on, so prime it before mpv even starts.
     if (initial.length) primeResumeKnob(initial[0]);
     // safety net: the file may be gone or fail to open — bring the picker back.
@@ -340,6 +341,7 @@ export async function boot() {
   // Here and not at show(): the transition needs the resize handler above to
   // let its veil go, and the mirror and the geometry listeners to know it.
   await enterRequestedFullscreen();
+  startScreen.awaitingFile = false;
   void invoke('open_file_ready').catch(() => {});
   // Restore after an update restart: same file, same position with the
   // offset. An explicit file from the arguments takes priority.
