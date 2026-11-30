@@ -1,5 +1,5 @@
 ---
-title: Play video frame by frame, forward and back — Frame Player
+title: "Frame by frame in VLC and other players, back too — Frame Player"
 description: "Frame-by-frame keys in VLC, QuickTime, IINA, mpv and MPC-HC, why stepping back one frame is slow in most players, and how Frame Player makes it quick."
 heading: Stepping back one frame at a time, and why it is usually slow
 lede: A step forward is one frame of work for any player. A step back is not — it can mean decoding hundreds of frames to show one, and on a file with long gaps between keyframes that is a second or more per press. Here is where that cost comes from, what we measured, and the two things Frame Player does so a step back takes about as long as a step forward.
@@ -8,6 +8,7 @@ short: Step back one frame
 updated: 2026-11-30
 order: 57
 related:
+  - compare/vlc
   - compare/iina
   - compare/potplayer
   - torrent-streaming
@@ -25,6 +26,8 @@ faq:
     a: Subtitles stored inside the video file are not read while the player decodes backward, so they are absent for those steps. They return as soon as you step forward or press play.
   - q: Can I step frame by frame while casting to a TV?
     a: No. While a video is casting, the television decodes it and there is no frame on the computer to step through, so the player says frame stepping is not available until the cast ends.
+  - q: "How do I go back one frame in VLC?"
+    a: "VLC 3 has no key for it. Jump back with Shift+Left and step forward with E, or use a player that steps back: MPC-HC, mpv, IINA, QuickTime Player or Frame Player. VLC 4, not released yet, adds Shift+E."
 ---
 
 import Note from '../../../components/prose/Note.astro'
@@ -51,6 +54,22 @@ and it can be worked around.
 
 Pause first in a player that does not do it for you. What a key does is the easy
 half; how long it takes to answer is the rest of this page.
+
+## Frame by frame in VLC
+
+Press **E**. VLC pauses on the next frame, and every further press moves one more.
+Space plays on. On Windows and Linux there is a button for it too, in the toolbar
+under *View › Advanced Controls*.
+
+**There is no key for the previous frame in VLC 3.** Not a hidden one either: its list
+of hotkeys has an entry for the next frame and none for the one before. What people
+use instead is a short jump back (**Shift+←** on Windows and Linux), three seconds by
+default, and then **E** until they are back where they wanted to be. It works, at up to seventy presses on a
+24 fps film. VLC 4 adds a real one, on **Shift+E**, and is not released yet.
+
+So if you need to go back and forth over the same moment, use a player that steps both
+ways: on Windows MPC-HC, mpv or [Frame Player](/), on a Mac QuickTime, IINA, mpv or
+Frame Player. The table above has the keys.
 
 ## Why a step back costs more than a step forward
 
@@ -93,8 +112,9 @@ software and in the Mac's hardware decoder:
 
 <p class="table-note">Measured with mpv 0.41 on an Apple Silicon Mac (M3 Max), on generated 60-second files, so the absolute numbers are optimistic and the ratios are what carry over. A step forward costs one frame period in every case: 17 ms at 60 fps, 42 ms at 24.</p>
 
-The second column is the surprise. **Hardware decoding makes a step back two to
-ten times slower**, even though it is faster for watching. A hardware decoder is
+The second column is the surprise. **Hardware decoding makes every one of
+these steps slower**, from a tenth on the 4K file to twelve times on the 60 fps H.264
+one, even though it is faster for watching. A hardware decoder is
 built to stream frames out steadily, and it hands them back with a latency that
 a seek of one frame cannot hide. Most players, and most mpv setups, play with
 hardware decoding on — so the slowest case is the usual one.

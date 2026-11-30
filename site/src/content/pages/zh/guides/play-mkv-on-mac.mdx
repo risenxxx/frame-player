@@ -1,0 +1,89 @@
+---
+title: "Mac 怎么播放 MKV，QuickTime 为什么打不开 · Frame Player"
+description: "QuickTime 打不开任何 MKV，不管里面是什么。我们的实测：哪些播放器能打开，转封装成 MP4 会怎样，什么时候会没有声音。"
+heading: "在 Mac 上播放 MKV"
+lede: "macOS 不支持 MKV，所以即使里面是普通的 H.264，QuickTime 也会拒绝。自带解码器的播放器都能打开。转封装成 MP4 也可行，但不是每个文件都行：有些文件的声音会悄悄消失。"
+eyebrow: 指南
+short: "Mac 播放 MKV"
+updated: 2026-11-30
+translated: 2026-11-30
+order: 61
+related:
+  - compare/iina
+  - compare/vlc
+  - cast-to-tv
+  - guides/dolby-vision-green-purple
+faq:
+  - q: "QuickTime 为什么打不开 MKV？"
+    a: "因为 macOS 不支持这种封装格式。我们给它一个 H.264 视频加 AAC 声音的 MKV，这两样放在 MP4 里它都能播，它却回答文件与 QuickTime Player 不兼容。"
+  - q: "在 Mac 上播放 MKV 最简单的办法是什么？"
+    a: "用自带解码器的播放器。Apple Silicon Mac 可用 Frame Player 或 IINA，Intel Mac 可用 IINA 或 VLC。它们都免费，不需要再装别的东西。"
+  - q: "能把 MKV 转成 MP4 而不损失画质吗？"
+    a: "能，用转封装：视频和声音原样复制，不重新编码，几秒钟就好。只有里面的内容是 macOS 能解码的才有用。DTS 和 TrueHD 声音不行。"
+  - q: "为什么转好的 MP4 没有声音？"
+    a: "声音多半是 DTS 或 TrueHD。在我们的测试中，macOS 说这两个文件都可以播放：DTS 轨它根本没看到，TrueHD 轨它无法解码。"
+---
+
+import Mock from '../../../../components/prose/Mock.astro'
+import Note from '../../../../components/prose/Note.astro'
+
+双击一部电影，QuickTime 却说无法打开：文件与 QuickTime Player 不兼容。电影没有问题。MKV 是一个盒子，几乎可以装任何视频、声音和字幕，而 macOS 不打开这个盒子。
+
+## 问题在封装，不在编码
+
+我们做了九个十秒钟的文件，内容各不相同，逐个问 macOS 能不能打开。所有 MKV 都被拒绝，包括最普通的那个；同样的 H.264 和 AAC 放在 MP4 里就能打开。
+
+| MKV 里是什么 | macOS，MKV | macOS，转封装成 MP4 后 |
+|---|---|---|
+| H.264 + AAC | 拒绝 | 能播放 |
+| HEVC 10 位 + AAC | 拒绝 | 标记为 `hvc1` 能播放，标记为 `hev1` 被拒绝 |
+| AV1 + Opus | 拒绝 | 在这台 Mac 上能播放（M3 Max 支持 AV1 解码） |
+| VP9 + Opus | 拒绝 | 拒绝：不支持 MP4 中的 VP9 |
+| H.264 + E-AC-3 5.1 | 拒绝 | 能播放 |
+| H.264 + DTS 5.1 | 拒绝 | **有画面没声音** |
+| H.264 + TrueHD 5.1 | 拒绝 | **有画面没声音** |
+| H.264 + FLAC | 拒绝 | 能播放 |
+
+<p class="table-note">通过 AVFoundation 查询，QuickTime Player 就建立在它之上；macOS 26.5，2026 年 11 月。用 ffmpeg 转封装，没有重新编码。</p>
+
+加粗的两行是陷阱。macOS 报告这些文件可以播放，也能打开，但没有声音。
+
+## 哪些播放器能打开
+
+| 播放器 | 八个 MKV |
+|---|---|
+| [Frame Player](/zh) 1.49（Apple Silicon） | 全部，有画面有声音 |
+| mpv 0.42 | 全部 |
+| VLC 3.0.24 | 全部 |
+| IINA 1.5.2 | 我们打开的两个都能播：HEVC 10 位和 TrueHD；它使用与 mpv 相同的解码器 |
+| QuickTime Player 10.5 | 不能 |
+
+<p class="table-note">Frame Player 通过应用内的库检查，八个全部解码成功；VLC 通过日志检查，其中写明了每条轨道使用的解码器。</p>
+
+所以单论格式，四个里任选一个都行。它们的区别在别处：请看[与 IINA 的对比](/zh/compare/iina)和[与 VLC 的对比](/zh/compare/vlc)；[杜比视界](/zh/guides/dolby-vision-green-purple)则是画面本身就不一样的情况。
+
+<Mock kind="audio">
+  MKV 电影常带有多条音轨。Frame Player 会记住你选的那条，并在下一集找到它。
+</Mock>
+
+## 改为转封装成 MP4
+
+如果文件必须能在 QuickTime、“照片”或 iPhone 上打开，就转封装：
+
+```bash
+ffmpeg -i film.mkv -map 0:v:0 -map 0:a:0 -c copy -tag:v hvc1 film.mp4
+```
+
+视频不是 HEVC 时，去掉 `-tag:v hvc1`；对 HEVC 来说，macOS 能否打开文件就取决于这个标记，而 ffmpeg 默认不会加上它。没有任何内容被重新编码，所以画质不变，几秒钟就好。会丢失两样东西：PGS 之类的图像字幕（MP4 存不下），以及 macOS 无法解码的声音。遇到 DTS 或 TrueHD，只转换声音：
+
+```bash
+ffmpeg -i film.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a eac3 -b:a 640k film.mp4
+```
+
+## 从 Mac 把 MKV 发送到电视
+
+AirPlay 也不接受 MKV。Frame Player [通过 AirPlay 投屏](/zh/cast-to-tv)时会自动转封装；通过 DLNA，很多电视可以直接播放 MKV。
+
+<Note>
+  **不需要解码包**。QuickTime 的老解码包 Perian 多年前就停止维护了，而自带解码器的播放器不使用系统的解码器。
+</Note>

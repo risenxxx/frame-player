@@ -67,7 +67,19 @@ of blue and violet shapes, so a wrong color is not a matter of taste.
 | VLC 3.0.24 | **Green and teal** | Right |
 | QuickTime Player 10.5 | Right | Right |
 
-<p class="table-note">Test files from the Jellyfin project, by Gnattu, CC BY-SA. 1080p HEVC, no sound, November 2026, on a Mac's own HDR display; VLC and mpv with their default configuration, IINA with no mpv options of its own. We have not run this test on Windows.</p>
+<p class="table-note">Test files from the Jellyfin project, by Gnattu, CC BY-SA. 1080p HEVC, no sound, November 2026, on a Mac's own HDR display; VLC and mpv with their default configuration, IINA with no mpv options of its own.</p>
+
+On Windows 11 (26H1, HDR on) the same two files gave the same split:
+
+| Player | Profile 5 | Profile 8.1 |
+|---|---|---|
+| mpv 0.42, default | Right | Right |
+| mpv 0.42 with `--vo=gpu` | **Teal** | Right |
+| MPC-HC 2.8.5, MPC Video Renderer | Right | Right |
+| VLC 3.0.24 | **Teal** | Right |
+| Windows 11 Media Player | **Dark teal** | Right |
+
+<p class="table-note">Frame Player was not run in the Windows test; it uses the same renderer as mpv there.</p>
 
 One spot of the same frame, measured as red, green and blue out of 255: mpv with
 `gpu-next` gave 91, 131, 242, which is blue. With `--vo=gpu` it gave
@@ -98,9 +110,8 @@ included, has gone into VLC 4, which is not released yet.
   colors right, for a file in a container it opens, which MKV is not.
 - **In mpv itself:** check that your mpv.conf does not set `vo=gpu`. With
   `vo=gpu-next`, or no line at all in a current version, it works.
-- **On Windows:** Frame Player and mpv use the same renderer there. MPC-HC comes
-  with MPC Video Renderer, whose author lists profiles 5, 8.1 and 8.4 as supported.
-  We have not compared them ourselves.
+- **On Windows:** Frame Player and mpv use the same renderer there. MPC-HC
+  comes with MPC Video Renderer, which got the colors right too.
 - **Get another copy:** an HDR10 release, or one marked *DV HDR* or *DV HDR10*,
   plays with the right colors everywhere, because it has an ordinary picture
   inside.

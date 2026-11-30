@@ -1,0 +1,79 @@
+---
+title: "0xc00d5212、HEVC 与 Windows 11 没有声音：怎么办 · Frame Player"
+description: "Windows 11 上的 0xc00d5212 错误、缺少 HEVC 编解码器、电影没有声音：缺什么、实测结果，以及为什么自带解码器的播放器什么都不用装。"
+heading: "Windows 11 上的 0xc00d5212、HEVC 和没有声音的电影"
+lede: "Windows 用系统里已有的解码器播放视频，而系统里并不齐全。HEVC 是单独的扩展，新安装的系统里也不再有杜比数字音频。下面说明每种现象的含义，以及我们在一台 Windows 11 电脑上的实测。"
+eyebrow: 指南
+short: "Windows 11 HEVC"
+updated: 2026-11-30
+translated: 2026-11-30
+order: 63
+related:
+  - compare/vlc
+  - guides/play-mkv-on-mac
+  - guides/hdr-washed-out
+faq:
+  - q: "0xc00d5212 是什么错误？"
+    a: "这是 Media Foundation 的“找不到编解码器”：Windows 没有该文件视频或声音的解码器。通常会提示文件的编码格式不受支持。"
+  - q: "一定要买 HEVC 扩展吗？"
+    a: "只有使用 Windows 自带解码器的程序才需要，例如媒体播放器和“照片”。VLC、MPC-HC、mpv 和 Frame Player 自带 HEVC 解码器，不需要从商店装任何东西。"
+  - q: "Windows 11 的媒体播放器为什么没有声音？"
+    a: "多半是因为音轨是杜比数字、DTS 或 TrueHD。从 24H2 起，新安装的 Windows 11 不再带有杜比数字解码器，而我们的测试电脑上这四种一个都没有。媒体播放器只显示画面，什么也没提示。"
+  - q: "安装解码包安全吗？"
+    a: "它会更改整个系统的解码器，看一部电影用不着这样。自带解码器的播放器能做到同样的事，而且不碰 Windows。"
+---
+
+import Note from '../../../../components/prose/Note.astro'
+
+电影打不开，Windows 提示编码格式不受支持，并显示 0xc00d5212。或者能打开，但没有声音。原因是同一个：媒体播放器只能播放 Windows 有解码器的内容。
+
+## 每种现象的含义
+
+| 看到的现象 | 缺什么 |
+|---|---|
+| **0xc00d5212** | 视频的解码器，或者文件里所有内容的解码器。Media Foundation 称之为“找不到编解码器” |
+| 提示获取 *HEVC Video Extensions* | HEVC 解码器。Windows 不自带，它和 AV1、VP9、MPEG-2 一样是商店扩展 |
+| **有画面没声音** | 音轨的解码器：杜比数字、杜比数字 Plus、DTS 或 TrueHD |
+
+最让人困惑的是最后一种，因为没有任何错误提示。
+
+## 实测结果
+
+九个短文件，在一台 Windows 11（26H1）电脑上测试。它装有 HEVC、AV1、VP9、MPEG-2 和 Web Media 扩展，没有任何杜比或 DTS 扩展。声音看的是 Windows 为每个程序记录的音量电平，而不是播放器自己的说法。
+
+| 文件内容 | 媒体播放器 | VLC 3.0.24 | MPC-HC 2.8.5 | mpv 0.42 |
+|---|---|---|---|---|
+| HEVC 8-bit + AAC | 正常 | 正常 | 正常 | 正常 |
+| HEVC 10-bit + AAC | 正常 | 正常 | 正常 | 正常 |
+| H.264 + AC-3 (Dolby Digital) | **有画面没声音** | 正常 | 正常 | 正常 |
+| H.264 + E-AC-3 (Dolby Digital Plus) | **有画面没声音** | 正常 | 正常 | 正常 |
+| H.264 + DTS | **有画面没声音** | 正常 | 正常 | 正常 |
+| H.264 + TrueHD | **有画面没声音** | 正常 | 正常 | 正常 |
+| AV1 + Opus | 正常 | 正常 | 正常 | 正常 |
+| VP9 + Opus | 正常 | 正常 | 正常 | 正常 |
+| H.264 + FLAC | 正常 | 正常 | 正常 | 正常 |
+
+<p class="table-note">2026 年 11 月。媒体播放器 11.2512。AC-3、E-AC-3、DTS、TrueHD 文件各试了两次，程序始终没有打开音频会话。电脑上装有 HEVC 扩展，所以 HEVC 两行是有扩展时的结果；没有扩展的电脑我们没有测试，也没有亲眼看到 0xc00d5212。</p>
+
+也就是说，即使装了 HEVC 扩展，九个文件里仍有四个没有声音。对这些格式，Windows 里只有直通转换器，它们把声音交给功放，不能在扬声器上播放。
+
+**升级上来的电脑不一样**。微软从 24H2 起不再在新安装的系统中附带杜比数字解码器；从旧版本升级的电脑会保留它，一些厂商也会自己加上。所以同一部电影，在这台 Windows 11 上有声音，在那台上没有。
+
+## 怎么办
+
+- **用自带解码器的播放器**。[Frame Player](/zh)、VLC、MPC-HC 和 mpv 内置 HEVC、AC-3、DTS 和 TrueHD 解码器。不会往 Windows 里安装东西，也不用花钱。
+- **安装商店扩展**，如果需要在媒体播放器、“照片”或文件资源管理器缩略图中支持 HEVC。它解决的是画面，不是声音。
+- **转换声音**，如果不能选择播放器：
+
+  ```bash
+  ffmpeg -i film.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 384k film.mp4
+  ```
+
+  画面原样复制。
+- **不要装解码包**。它们会替换电脑上所有程序使用的解码器。
+
+<Note>
+  **如果所有播放器都没有声音**，原因就不是解码器。检查播放器里的输出设备，以及在没有功放的情况下是否开启了直通（*audio-spdif*、*bitstream*）。
+</Note>
+
+在 Mac 上，拦住系统播放器的是封装而不是编码：[Mac 怎么播放 MKV](/zh/guides/play-mkv-on-mac)。

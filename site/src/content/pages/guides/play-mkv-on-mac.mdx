@@ -1,0 +1,105 @@
+---
+title: "How to play MKV on a Mac, and why QuickTime cannot — Frame Player"
+description: "QuickTime refuses every MKV, whatever is inside. What we tested: which players open them, what happens when you remux to MP4, and when the sound disappears."
+heading: "How to play an MKV on a Mac"
+lede: "macOS has no support for MKV, so QuickTime refuses the file even when the video inside is ordinary H.264. Any player with its own decoders opens it. Repacking it to MP4 also works, for some files: on others the sound silently disappears."
+eyebrow: Guide
+short: "Play MKV on a Mac"
+updated: 2026-11-30
+order: 61
+related:
+  - compare/iina
+  - compare/vlc
+  - cast-to-tv
+  - guides/dolby-vision-green-purple
+faq:
+  - q: "Why can’t QuickTime open an MKV?"
+    a: "Because macOS has no support for the container. We gave it an MKV with H.264 video and AAC sound, both of which QuickTime plays in an MP4, and it answered that the file isn’t compatible with QuickTime Player."
+  - q: "What is the simplest way to play MKV on a Mac?"
+    a: "A player that brings its own decoders. Frame Player and IINA on a Mac with Apple Silicon, IINA or VLC on an Intel Mac. All are free and nothing else has to be installed."
+  - q: "Can I convert MKV to MP4 without losing quality?"
+    a: "Yes, by remuxing: the video and sound are copied, not encoded again, and it takes seconds. It helps only when what is inside is something macOS decodes. DTS and TrueHD sound does not survive it."
+  - q: "Why does my converted MP4 have no sound?"
+    a: "The sound is probably DTS or TrueHD. In our test macOS called both files playable: the DTS track was not seen at all, and the TrueHD one could not be decoded."
+---
+
+import Mock from '../../../components/prose/Mock.astro'
+import Note from '../../../components/prose/Note.astro'
+
+You double-click a film and QuickTime says: *The document could not be opened. The
+file isn’t compatible with QuickTime Player.* Nothing is wrong with the film. An MKV
+is a box that can hold almost any video, sound and subtitles, and macOS does not
+open that box.
+
+## It is the container, not the codec
+
+We made nine ten-second files with different contents and asked macOS whether it
+could open each one. Every MKV was refused, the plainest one included; the same
+H.264 and AAC in an MP4 opened.
+
+| Inside the MKV | macOS, as MKV | macOS, after repacking to MP4 |
+|---|---|---|
+| H.264 + AAC | Refused | Plays |
+| HEVC 10-bit + AAC | Refused | Plays with the `hvc1` tag, refused with `hev1` |
+| AV1 + Opus | Refused | Plays on this Mac (M3 Max, which decodes AV1) |
+| VP9 + Opus | Refused | Refused: no VP9 in an MP4 |
+| H.264 + E-AC-3 5.1 | Refused | Plays |
+| H.264 + DTS 5.1 | Refused | **Picture without sound** |
+| H.264 + TrueHD 5.1 | Refused | **Picture without sound** |
+| H.264 + FLAC | Refused | Plays |
+
+<p class="table-note">Asked through Apple’s AVFoundation, which QuickTime Player is built on, on macOS 26.5, November 2026. Repacked with ffmpeg, nothing re-encoded.</p>
+
+The two bold rows are the trap. macOS reports those files as playable, they open,
+and the sound is not there.
+
+## Which players open them
+
+| Player | All eight MKVs |
+|---|---|
+| [Frame Player](/) 1.49 (Apple Silicon) | Yes, picture and sound |
+| mpv 0.42 | Yes |
+| VLC 3.0.24 | Yes |
+| IINA 1.5.2 | Yes for the two we opened, HEVC 10-bit and TrueHD; it uses the same decoders as mpv |
+| QuickTime Player 10.5 | No |
+
+<p class="table-note">Frame Player was checked through the library inside the app, which decoded all eight; VLC through its log, which names the decoder it used for each track.</p>
+
+So on formats alone any of the four will do. They differ elsewhere: the
+[IINA comparison](/compare/iina) and the [VLC comparison](/compare/vlc) go through
+it, and [Dolby Vision](/guides/dolby-vision-green-purple) is one place where the
+picture itself differs.
+
+<Mock kind="audio">
+  Films in MKV often carry several soundtracks. Frame Player remembers the one you
+  chose and finds it again in the next episode.
+</Mock>
+
+## Repacking it to MP4 instead
+
+If the file has to open in QuickTime, in Photos or on an iPhone, repack it:
+
+```bash
+ffmpeg -i film.mkv -map 0:v:0 -map 0:a:0 -c copy -tag:v hvc1 film.mp4
+```
+
+Leave out `-tag:v hvc1` when the video is not HEVC; with HEVC it is what decides
+whether macOS opens the file, and ffmpeg does not set it by itself. Nothing is encoded again, so
+the quality is the same and it takes seconds. Two things are lost: picture
+subtitles such as PGS, which an MP4 cannot hold, and any sound macOS does not
+decode. For DTS or TrueHD convert the sound only:
+
+```bash
+ffmpeg -i film.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a eac3 -b:a 640k film.mp4
+```
+
+## Sending an MKV from a Mac to a TV
+
+AirPlay does not take MKV either. Frame Player repacks the file on the fly when it
+[sends it over AirPlay](/cast-to-tv), and over DLNA many televisions take the MKV as
+it is.
+
+<Note>
+  **You do not need a codec pack.** Perian, the old codec pack for QuickTime, was retired years
+  ago, and a player with its own decoders does not use the system’s.
+</Note>

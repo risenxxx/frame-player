@@ -1,0 +1,83 @@
+---
+title: "How to play RMVB and RM files today — Frame Player"
+description: "RMVB and RM files still play on Windows 11 and Apple Silicon without RealPlayer and without converting. We tested every RealVideo and RealAudio codec we could find."
+heading: "How to play RMVB and RM files today"
+lede: "RealPlayer is not needed and neither is a converter. The decoders for RealVideo and RealAudio have been part of FFmpeg for years, so a player built on it opens these files as they are, on Apple Silicon and on Windows 11 alike."
+eyebrow: Guide
+short: "Play RMVB"
+updated: 2026-11-30
+order: 62
+related:
+  - compare/vlc
+  - guides/play-mkv-on-mac
+  - torrent-streaming
+faq:
+  - q: "What opens an RMVB file on a Mac with Apple Silicon?"
+    a: "Frame Player, VLC, mpv and any other player built on FFmpeg. We tested RealVideo 1 to 4 and seven kinds of RealAudio on an M3 Max, and all of them decoded."
+  - q: "Do I need RealPlayer?"
+    a: "No. Players built on FFmpeg have their own decoders for these formats."
+  - q: "Should I convert RMVB to MP4?"
+    a: "Only for a device that cannot play it, such as a television or a phone. Converting means encoding an already compressed picture again, which loses quality."
+  - q: "Why does my RMVB stop or fail to seek?"
+    a: "Many of these files were cut short when they were downloaded. The index a player uses to jump is at the end of the file, so in an incomplete one it is missing and seeking is slow or inexact."
+---
+
+import Mock from '../../../components/prose/Mock.astro'
+import Note from '../../../components/prose/Note.astro'
+
+In the years around 2005 a lot of what people downloaded came as `.rm` and `.rmvb`.
+The files are still on old drives; the program they were made for is mostly gone.
+Search for a way to open one and you find converters, and pages saying it cannot be
+done on a Mac with Apple Silicon or on Windows 11. It can.
+
+## What we tested
+
+The archive of test files kept for FFmpeg has RealMedia of every age. We took one or
+more of each kind and opened them on an M3 Max.
+
+| Inside the file | [Frame Player](/) 1.49.1 | VLC 3.0.24 | mpv 0.42 |
+|---|---|---|---|
+| RealVideo 1 (RV10) | Yes | Yes | Yes |
+| RealVideo 2 (RV20), Cook sound | Yes | Yes | Yes |
+| RealVideo 3 (RV30), Cook sound | Yes | Yes | Yes |
+| RealVideo 4 (RV40), Cook sound: `.rm` and `.rmvb` | Yes | Yes | Yes |
+| ATRAC3 | Yes | Yes | Yes |
+| SIPR (speech) | Yes | Yes | Yes |
+| AAC in `.rm` | Yes | Yes | Yes |
+| RealAudio Lossless | Yes | Yes | Yes |
+| RealAudio 1 and 2 (14.4, 28.8) | Yes | Yes | Yes |
+
+<p class="table-note">Thirteen files, November 2026, macOS 26.5. “Yes” means the player found a decoder and decoded the first seconds. Frame Player was checked through the library inside the app and VLC through its log. The two are built on the same decoders on Windows, where we have not repeated the test. RealVideo 6 (RMHD, 2015) was not in the archive and is not covered.</p>
+
+## Opening one
+
+1. Drop the file on the window, or open it from Finder or Explorer: since 1.49.1 the
+   player is offered for `.rm` and `.rmvb`.
+2. The rest of the folder becomes the queue, so a season in forty small files plays
+   through.
+3. The picture is small, usually 640 pixels wide or less. Right-click, **Picture**,
+   and try **Upscaling**: [Anime or Strong](/upscaling) were made for exactly this.
+
+<Mock kind="upscale">
+  Upscaling on a small picture. It runs only when the picture is being enlarged,
+  which for a 2005 file is always.
+</Mock>
+
+## When it does not play
+
+- **No sound, or it stops halfway.** The file is probably incomplete. Compare its
+  size with another copy.
+- **It cannot jump.** The index is at the end of the file; a truncated one has none.
+- **It asks for a licence.** Some RealMedia was sold with copy protection. No
+  ordinary player opens that.
+- **On the television.** Sets do not list RealMedia. Send it by cable, or convert
+  it:
+
+  ```bash
+  ffmpeg -i old.rmvb -c:v libx264 -crf 18 -c:a aac -b:a 192k old.mp4
+  ```
+
+<Note>
+  **Keep the original.** A conversion cannot be better than what it was made from,
+  and the decoders are not going away: they are open source.
+</Note>

@@ -1,0 +1,93 @@
+---
+title: "0xc00d5212, HEVC and no sound on Windows 11: what to do — Frame Player"
+description: "Error 0xc00d5212, missing HEVC codec, or a film with no sound on Windows 11: what Windows lacks, what we measured, and why a player with its own decoders needs nothing."
+heading: "0xc00d5212, HEVC and films without sound on Windows 11"
+lede: "Windows plays video with decoders it has to have, and it does not have them all. HEVC comes as a separate extension, and Dolby Digital sound is gone from new installations. Here is what each symptom means and what we measured on one Windows 11 PC."
+eyebrow: Guide
+short: "HEVC on Windows 11"
+updated: 2026-11-30
+order: 63
+related:
+  - compare/vlc
+  - guides/play-mkv-on-mac
+  - guides/hdr-washed-out
+faq:
+  - q: "What does error 0xc00d5212 mean?"
+    a: "It is Media Foundation’s “codec not found”: Windows has no decoder for the video or sound in that file. The message is usually “This item was encoded in a format that’s not supported”."
+  - q: "Do I have to buy the HEVC extension?"
+    a: "Only for programs that use Windows’ own decoders, such as Media Player and Photos. VLC, MPC-HC, mpv and Frame Player bring their own HEVC decoder and need nothing from the Store."
+  - q: "Why is there no sound in Media Player on Windows 11?"
+    a: "Most likely the soundtrack is Dolby Digital, DTS or TrueHD. Since version 24H2 new installations of Windows 11 come without the Dolby Digital decoder, and our test PC had none for any of the four. Media Player showed the picture and said nothing."
+  - q: "Is a codec pack safe to install?"
+    a: "It changes decoders for the whole system, which is more than playing a film needs. A player with its own decoders does the same without touching Windows."
+---
+
+import Note from '../../../components/prose/Note.astro'
+
+A film will not open and Windows says *This item was encoded in a format that’s not
+supported, 0xc00d5212*. Or it opens, and there is no sound. Both have the same cause:
+Media Player can only play what Windows has a decoder for.
+
+## What each symptom means
+
+| What you see | What is missing |
+|---|---|
+| **0xc00d5212** | A decoder for the video, or for everything in the file. Media Foundation calls it *codec not found* |
+| An offer to get *HEVC Video Extensions* | The HEVC decoder. Windows does not include it; it is a Store extension, as are AV1, VP9 and MPEG-2 |
+| **A picture and no sound** | A decoder for the soundtrack: Dolby Digital, Dolby Digital Plus, DTS or TrueHD |
+
+The last one is the confusing one, because nothing is reported as wrong.
+
+## What we measured
+
+Nine short files on a Windows 11 PC (26H1) that has the HEVC, AV1, VP9, MPEG-2 and Web
+Media extensions, and no Dolby or DTS one. For the sound we watched the level meter
+Windows keeps for each program rather than trusting the player.
+
+| In the file | Media Player | VLC 3.0.24 | MPC-HC 2.8.5 | mpv 0.42 |
+|---|---|---|---|---|
+| HEVC 8-bit + AAC | Yes | Yes | Yes | Yes |
+| HEVC 10-bit + AAC | Yes | Yes | Yes | Yes |
+| H.264 + AC-3 (Dolby Digital) | **Picture, no sound** | Yes | Yes | Yes |
+| H.264 + E-AC-3 (Dolby Digital Plus) | **Picture, no sound** | Yes | Yes | Yes |
+| H.264 + DTS | **Picture, no sound** | Yes | Yes | Yes |
+| H.264 + TrueHD | **Picture, no sound** | Yes | Yes | Yes |
+| AV1 + Opus | Yes | Yes | Yes | Yes |
+| VP9 + Opus | Yes | Yes | Yes | Yes |
+| H.264 + FLAC | Yes | Yes | Yes | Yes |
+
+<p class="table-note">November 2026. Media Player 11.2512. AC-3 to TrueHD files were tried twice; the program never opened a sound session. The PC had the HEVC extension, so the HEVC rows show what it does with it; we did not test a PC without it and did not see 0xc00d5212 ourselves.</p>
+
+So with the HEVC extension in place, four of nine files were still silent. Windows
+listed only passthrough converters for those formats, which hand the sound to a
+receiver and cannot play it on speakers.
+
+**Upgraded PCs behave differently.** Microsoft left the Dolby Digital decoder out of new
+installations from version 24H2 on; a PC upgraded from an older version keeps it, and
+some manufacturers add their own. That is why the same film has sound on one Windows 11
+and not on another.
+
+## What to do
+
+- **Use a player with its own decoders.** [Frame Player](/), VLC, MPC-HC and mpv carry
+  HEVC, AC-3, DTS and TrueHD decoders inside. Nothing is installed into Windows, and
+  nothing is bought.
+- **Get the Store extension** if you need HEVC in Media Player, Photos or Explorer’s
+  thumbnails. It adds the picture, not the sound.
+- **Convert the sound** if a file has to play where you cannot choose the player:
+
+  ```bash
+  ffmpeg -i film.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 384k film.mp4
+  ```
+
+  The picture is copied as it is.
+- **Skip codec packs.** They replace decoders for every program on the computer.
+
+<Note>
+  **If there is no sound in any player**, the cause is not a decoder. Check the output
+  device in the player, and whether passthrough to a receiver (*audio-spdif*,
+  *bitstream*) is on with no receiver connected.
+</Note>
+
+On a Mac it is the container rather than the codec that stops the system’s player:
+[how to play MKV on a Mac](/guides/play-mkv-on-mac).

@@ -1,0 +1,101 @@
+---
+title: "HDR video looks washed out or dark: causes and fixes — Frame Player"
+description: "HDR video gray, dark or off-color in VLC or on Windows: how to tell which of four causes you have, what we measured in each player, and what to change."
+heading: "Why HDR video looks washed out or too dark"
+lede: "“HDR looks wrong” is four different problems with four different fixes. The quickest way to tell them apart is to look at what else is wrong: the desktop, the colors, or only this one film. Here is the test, and what five players did with the same gray patches."
+eyebrow: Guide
+short: "HDR looks washed out"
+updated: 2026-11-30
+order: 64
+related:
+  - guides/dolby-vision-green-purple
+  - guides/darker-than-quicktime
+  - compare/vlc
+faq:
+  - q: "Why does HDR video look gray and flat?"
+    a: "Because the player shows HDR values on an ordinary screen without converting them. The conversion is called tone mapping. A player that does it gives a normal-looking picture with the highlights compressed."
+  - q: "Why does everything else look washed out when HDR is on in Windows?"
+    a: "That is ordinary content shown on a screen in HDR mode. Move SDR content brightness under Settings › System › Display › HDR; Microsoft’s advice for external displays is to lower it."
+  - q: "Does VLC support HDR?"
+    a: "Yes. VLC 3 tone-maps HDR to an ordinary screen and, on Windows with HDR on, sends HDR10 through. In our test its tone mapping left pure white at 225 of 255 and tinted the grays green by about five levels."
+  - q: "Why is an HDR film too dark?"
+    a: "HDR brightness is absolute: a dim scene mastered for a dark room stays dim. A player set to the wrong screen brightness, or the film simply being dark, looks the same. Compare with another player before changing the screen."
+---
+
+import Note from '../../../components/prose/Note.astro'
+
+An HDR video carries brightness as absolute numbers, up to a thousand nits and more. An
+ordinary screen shows about 200 to 400. Something has to translate, and when that
+something is missing, done twice or done differently, the picture looks gray, dark or
+tinted.
+
+## Which of the four is it?
+
+| What you see | Cause | Where to fix it |
+|---|---|---|
+| The **film** is gray and flat, everything else is fine | No tone mapping in the player | Another player, or its HDR setting |
+| The **desktop and other video** are washed out, HDR is right | Windows in HDR mode showing ordinary content | SDR content brightness |
+| Colors are **green or purple** | [Dolby Vision profile 5](/guides/dolby-vision-green-purple), not HDR | A player that processes it |
+| Everything is right but **dark** | The film, the room, or the screen’s own HDR mode | Compare players first |
+
+## On an ordinary picture: three players, the same patches
+
+We made an HDR10 file with gray patches of known brightness and captured what each
+player drew on a Mac as a standard-range picture, out of 255.
+
+| Player | 10 nits | 100 nits | 203 nits (white of a page) | 400 nits | 1000 nits |
+|---|---|---|---|---|---|
+| [Frame Player](/) 1.49.1 | 52 | 131 | 170 | 207 | 253 |
+| mpv 0.42 | 52 | 133 | 171 | 207 | 253 |
+| VLC 3.0.24 | 50 / 53 / 50 | 129 / 134 / 130 | 163 / 168 / 164 | 193 / 197 / 194 | 225 / 227 / 225 |
+
+<p class="table-note">macOS 26.5, November 2026, default settings. The file is tagged with a 1000-nit peak. Where one number is given, red, green and blue agree to within one level. QuickTime Player and IINA 1.5.2 hand HDR to the screen itself, so a capture cannot be compared with these.</p>
+
+Two things are visible. VLC’s highlights stop early: the brightest patch is 225, where the
+other two reach 253, so a sun or a lamp looks gray rather than white. And its grays are
+not neutral, with green about five levels above red and blue. Neither is a fault in the
+file.
+
+Frame Player and mpv agree to within two levels, as they should: the renderer is the same.
+
+## On Windows with HDR on
+
+With HDR switched on, the player does not convert at all. It passes the values through
+and the screen does the rest. The same file, as the brightness each player sent to the
+display:
+
+| Player | 10 nits | 100 nits | 203 nits | 400 nits | 1000 nits |
+|---|---|---|---|---|---|
+| mpv 0.42 | 9.97 | 98.7 | 202.8 | 399 | 970 |
+| VLC 3.0.24 | 9.94 | 98.4 | 199.4 | 395 | 982 |
+| MPC-HC 2.8.5 | 10.05 | 99.2 | 202.8 | 401 | 1008 |
+| Windows 11 Media Player | 10.05 | 100.2 | 202.8 | 401 | 1008 |
+
+<p class="table-note">Windows 11 26H1, RTX 5080, November 2026. Read from the captured signal, not measured on the panel. The SDR mode of the same PC was not tested.</p>
+
+All four are right to within about three percent. So on Windows in HDR mode a washed-out
+film is rarely the player: look at the screen’s own HDR preset and at what Windows does
+with everything that is *not* HDR.
+
+## What to change
+
+- **In Windows:** *Settings › System › Display › HDR*, and the **SDR content brightness**
+  slider there. It changes ordinary windows and leaves HDR video alone. If you mostly
+  work in ordinary content, turn HDR off and let the player tone-map.
+- **In Frame Player:** nothing by default. The settings say what it is doing: *“Windows
+  HDR is on — HDR output is active”* or *“Windows HDR is currently off — tone-mapping to
+  SDR”*.
+- **In mpv:** use `vo=gpu-next`, and remove old `tone-mapping` lines from mpv.conf before
+  judging the picture.
+- **In VLC:** update to the current version first. If the picture is still dull, its tone
+  mapping is the difference in the first table.
+- **On a TV or monitor:** an HDR preset meant for games or a bright shop often crushes or
+  lifts the picture for every source.
+
+<Note>
+  **Do not judge by a screenshot.** A capture of an HDR window is converted on the way
+  and often looks blown out when the screen does not.
+</Note>
+
+For ordinary video that looks darker in one player than in another, the cause is
+different: [why mpv looks darker than QuickTime](/guides/darker-than-quicktime).

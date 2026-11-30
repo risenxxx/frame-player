@@ -60,7 +60,19 @@ ffprobe -v error -show_entries stream_side_data=dv_profile,dv_bl_signal_compatib
 | VLC 3.0.24 | **发绿发青** | 正确 |
 | QuickTime Player 10.5 | 正确 | 正确 |
 
-<p class="table-note">测试文件来自 Jellyfin 项目，作者 Gnattu，CC BY-SA。1080p HEVC，无声音，2026 年 11 月，Mac 自带的 HDR 屏幕；VLC 和 mpv 为默认配置，IINA 没有自定义 mpv 选项。我们没有在 Windows 上做这项测试。</p>
+<p class="table-note">测试文件来自 Jellyfin 项目，作者 Gnattu，CC BY-SA。1080p HEVC，无声音，2026 年 11 月，Mac 自带的 HDR 屏幕；VLC 和 mpv 为默认配置，IINA 没有自定义 mpv 选项。</p>
+
+在 Windows 11（26H1，HDR 开启）上，同样两个文件的结果也是如此划分：
+
+| 播放器 | Profile 5 | Profile 8.1 |
+|---|---|---|
+| mpv 0.42，默认 | 正确 | 正确 |
+| mpv 0.42，使用 `--vo=gpu` | **发青** | 正确 |
+| MPC-HC 2.8.5，MPC Video Renderer | 正确 | 正确 |
+| VLC 3.0.24 | **发青** | 正确 |
+| Windows 11 媒体播放器 | **暗青色** | 正确 |
+
+<p class="table-note">Windows 测试中没有运行 Frame Player；它在那里使用与 mpv 相同的渲染器。</p>
 
 同一帧的同一个点，红、绿、蓝数值（满值 255）：mpv 用 `gpu-next` 得到 91、131、242，是蓝色；用 `--vo=gpu` 得到 85、145、105，是绿色。播放器和文件都一样，唯一的区别是渲染器。
 
@@ -76,7 +88,7 @@ VLC 的当前版本 3.0.24 是较早的设计。对杜比视界的支持，包�
 
 - **在 Mac 上**：用 Frame Player 或 mpv 播放。QuickTime Player 的颜色也是对的，前提是文件的封装格式它能打开，而 MKV 不行。
 - **在 mpv 里**：确认 mpv.conf 中没有 `vo=gpu`。用 `vo=gpu-next`，或者在当前版本里根本不写这一行，就没有问题。
-- **在 Windows 上**：Frame Player 和 mpv 用的是同一个渲染器。MPC-HC 自带 MPC Video Renderer，其作者列出支持 Profile 5、8.1 和 8.4。我们没有亲自对比过。
+- **在 Windows 上**：Frame Player 和 mpv 用的是同一个渲染器。MPC-HC 自带 MPC Video Renderer，它的颜色也是正确的。
 - **换一个版本**：HDR10 片源，或者标着 *DV HDR*、*DV HDR10* 的片源，在哪里颜色都正确，因为里面有普通画面。
 - **在电视上**：支持杜比视界的电视自己就能播放 Profile 5，所以[把文件投屏到电视](/zh/cast-to-tv)可能是最省事的办法，取决于电视接受什么。
 

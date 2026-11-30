@@ -1,0 +1,72 @@
+---
+title: "RMVB、RM 文件现在怎么播放 · Frame Player"
+description: "RMVB 和 RM 文件在 Windows 11 和 Apple Silicon 上仍能直接播放，不需要 RealPlayer，也不用转换。我们测试了能找到的每种 RealVideo 和 RealAudio 编码。"
+heading: "RMVB、RM 文件现在怎么播放"
+lede: "不需要 RealPlayer，也不需要转换工具。RealVideo 和 RealAudio 的解码器早就是 FFmpeg 的一部分，基于它的播放器可以直接打开这些文件，Apple Silicon 和 Windows 11 都一样。"
+eyebrow: 指南
+short: "播放 RMVB"
+updated: 2026-11-30
+translated: 2026-11-30
+order: 62
+related:
+  - compare/vlc
+  - guides/play-mkv-on-mac
+  - torrent-streaming
+faq:
+  - q: "Apple Silicon Mac 上用什么打开 RMVB？"
+    a: "Frame Player、VLC、mpv，以及其他任何基于 FFmpeg 的播放器。我们在 M3 Max 上测试了 RealVideo 1 到 4 和七种 RealAudio，全部解码成功。"
+  - q: "需要 RealPlayer 吗？"
+    a: "不需要。基于 FFmpeg 的播放器有自己的解码器。"
+  - q: "要把 RMVB 转成 MP4 吗？"
+    a: "只有在电视或手机等设备无法播放时才需要。转换等于把已经压缩过的画面再编码一次，会损失画质。"
+  - q: "为什么 RMVB 播到一半停住，或者不能跳转？"
+    a: "很多这类文件没有下载完整。播放器跳转用的索引在文件末尾，不完整的文件没有它，跳转就会很慢或不准。"
+---
+
+import Mock from '../../../../components/prose/Mock.astro'
+import Note from '../../../../components/prose/Note.astro'
+
+2005 年前后，人们下载的很多视频都是 `.rm` 和 `.rmvb`。文件还躺在旧硬盘里，当年播放它们的软件却几乎消失了。去搜索怎么打开，看到的都是转换工具，还有说 Apple Silicon Mac 或 Windows 11 上没法播放的页面。其实可以。
+
+## 我们测试了什么
+
+FFmpeg 的测试文件库里有各个年代的 RealMedia。我们每种取一个或几个，在 M3 Max 上打开。
+
+| 文件里是什么 | [Frame Player](/zh) 1.49.1 | VLC 3.0.24 | mpv 0.42 |
+|---|---|---|---|
+| RealVideo 1（RV10） | 能 | 能 | 能 |
+| RealVideo 2（RV20），Cook 声音 | 能 | 能 | 能 |
+| RealVideo 3（RV30），Cook 声音 | 能 | 能 | 能 |
+| RealVideo 4（RV40），Cook 声音：`.rm` 和 `.rmvb` | 能 | 能 | 能 |
+| ATRAC3 | 能 | 能 | 能 |
+| SIPR（语音） | 能 | 能 | 能 |
+| `.rm` 中的 AAC | 能 | 能 | 能 |
+| RealAudio Lossless | 能 | 能 | 能 |
+| RealAudio 1 和 2（14.4、28.8） | 能 | 能 | 能 |
+
+<p class="table-note">十三个文件，2026 年 11 月，macOS 26.5。“能”表示播放器找到了解码器并解码了开头几秒。Frame Player 通过应用内的库检查，VLC 通过日志检查。在 Windows 上两者使用相同的解码器，但我们没有在那里重复测试。RealVideo 6（RMHD，2015 年）不在文件库中，这里不涉及。</p>
+
+## 怎样打开
+
+1. 把文件拖到窗口中，或者从访达、文件资源管理器打开：从 1.49.1 起，播放器支持关联 `.rm` 和 `.rmvb`。
+2. 文件夹中的其余文件会自动加入播放队列，四十个小文件的一季可以连续播放。
+3. 画面很小，通常不超过 640 像素宽。右键，选择**画面**，试试**超分辨率**：[“动画”和“强化”](/zh/upscaling)正是为这种情况准备的。
+
+<Mock kind="upscale">
+  在小画面上使用超分辨率。它只在画面被放大时运行，而 2005 年的文件总是会被放大。
+</Mock>
+
+## 如果播放不了
+
+- **没有声音，或播到一半停止**。文件很可能不完整，和另一份比较一下大小。
+- **不能跳转**。索引在文件末尾，被截断的文件没有索引。
+- **要求许可证**。一部分 RealMedia 当年是带版权保护出售的，普通播放器打不开。
+- **在电视上**。电视不支持 RealMedia。用线连接，或者转换：
+
+  ```bash
+  ffmpeg -i old.rmvb -c:v libx264 -crf 18 -c:a aac -b:a 192k old.mp4
+  ```
+
+<Note>
+  **保留原文件**。转换出来的不会比原来更好，而解码器不会消失：它们是开源的。
+</Note>

@@ -1,5 +1,5 @@
 ---
-title: "Anime4K vs ArtCNN upscaling, without config files — Frame Player"
+title: "Anime4K modes and ArtCNN, without config files — Frame Player"
 description: "ArtCNN and Anime4K compared: what C4F16, C4F32, DS and DN mean, what each costs per frame, and how to use them on Windows and Mac without editing mpv.conf."
 heading: Neural-network upscaling, without writing a config file
 lede: An old 480p series or a 720p anime on a large screen looks soft, because ordinary scaling can only spread the pixels it has. Frame Player can enlarge it with a neural network instead — ArtCNN for filmed video, Anime4K for animation — chosen from a menu for one file or a whole season, and only ever run when the picture is actually being enlarged.
@@ -119,6 +119,29 @@ left close to the source, Anime4K for drawn animation with blurred lines. Frame
 Player uses ArtCNN C4F16 DS for filmed video, where sharpening and noise removal
 help a soft source, although its author made it with anime in mind. Try both on
 your own file: in the Picture panel it is one click each.
+
+## Anime4K modes A, B and C
+
+With Anime4K in mpv you choose a mode, and the letters are easy to read as a quality
+setting. They are not: each is a chain of shaders for a different kind of damage.
+
+| Mode | The chain | For |
+|---|---|---|
+| **A** | Restore, upscale, upscale | Most 1080p anime, and old SD |
+| **B** | Soft restore, upscale, upscale | Most 720p, some 1080p |
+| **C** | Upscale with noise removal, upscale | Clean pictures, or 1080p scaled down to 480p |
+
+In the project's own template **Ctrl+1**, **Ctrl+2** and **Ctrl+3** pick A, B and C and
+**Ctrl+0** turns it off. The files go to `%APPDATA%\mpv` on Windows and to
+`~/.config/mpv` on a Mac: `input.conf`, `mpv.conf` and the `shaders` folder.
+
+Frame Player has no A, B and C. Its **Anime** mode is one Anime4K upscaling network
+without a restoring pass, and **Strong** one that adds texture. If you want the full
+chains, set `glsl-shaders` in the player's mpv.conf and it steps aside.
+
+**How to tell that it is running.** In mpv press **Shift+I**, then **2**: the shaders
+appear by name in the list of render passes. If they are not there, the picture is not
+being enlarged, or a path is wrong. Frame Player says so in the panel.
 
 ## Why these three, and not the bigger ones
 
