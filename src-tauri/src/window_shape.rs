@@ -236,8 +236,8 @@ unsafe extern "system" fn sizing_proc(
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        HTBOTTOMRIGHT, HTLEFT, SWP_NOSIZE, WINDOWPOS, WM_EXITSIZEMOVE, WM_NCDESTROY,
-        WM_NCLBUTTONDOWN, WM_SIZE, WM_SIZING, WM_WINDOWPOSCHANGING,
+        HTBOTTOMRIGHT, HTLEFT, NCCALCSIZE_PARAMS, SWP_NOSIZE, WINDOWPOS, WM_EXITSIZEMOVE,
+        WM_NCCALCSIZE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_SIZE, WM_SIZING, WM_WINDOWPOSCHANGING,
     };
 
     match msg {
@@ -279,6 +279,18 @@ unsafe extern "system" fn sizing_proc(
                 }
             }
         }
+        // Fullscreen from a maximized window: the whole window is client area.
+        // See "Maximized through fullscreen" below.
+        WM_NCCALCSIZE if wparam != 0 && lparam != 0 => {
+            // SAFETY: with a nonzero `wparam`, WM_NCCALCSIZE carries an
+            // NCCALCSIZE_PARAMS the system owns for the length of the message.
+            let proposed = unsafe { (*(lparam as *const NCCALCSIZE_PARAMS)).rgrc[0] };
+            if fills_screen_maximized(hwnd, proposed) {
+                // The proposed window rectangle is left as it is, which is
+                // what makes it the client area.
+                return 0;
+            }
+        }
         // The window is about to take a new size: take the picture there
         // first, where "first" can only mean growing it — see "Keeping the
         // picture under the window" above. This subclass was installed after
@@ -287,11 +299,13 @@ unsafe extern "system" fn sizing_proc(
         // is harmless precisely because this half only ever grows, and the
         // exact size comes from `WM_SIZE` either way.
         WM_WINDOWPOSCHANGING => {
-            let pos = lparam as *const WINDOWPOS;
+            let pos = lparam as *mut WINDOWPOS;
             if !pos.is_null() {
                 // SAFETY: for WM_WINDOWPOSCHANGING the system passes a
-                // WINDOWPOS it owns for the duration of the message.
-                let pos = unsafe { &*pos };
+                // WINDOWPOS it owns for the duration of the message, and reads
+                // it back after.
+                let pos = unsafe { &mut *pos };
+                put_maximized_frame_back(hwnd, pos);
                 if (pos.flags & SWP_NOSIZE) == 0 {
                     let (frame_w, frame_h) = frame_extent(hwnd);
                     cover_video(hwnd, pos.cx - frame_w, pos.cy - frame_h, true);
@@ -363,6 +377,103 @@ fn min_track(hwnd: windows_sys::Win32::Foundation::HWND) -> (i32, i32) {
     // returns only once the window has answered.
     unsafe { SendMessageW(hwnd, WM_GETMINMAXINFO, 0, &mut info as *mut MINMAXINFO as _) };
     (info.ptMinTrackSize.x.max(0), info.ptMinTrackSize.y.max(0))
+}
+
+// ---- Maximized through fullscreen -----------------------------------------
+//
+// tao keeps `WS_MAXIMIZE` on a window that goes fullscreen while maximized, and
+// two things follow from a style that is still there:
+//
+// - On the way in its `WM_NCCALCSIZE` still answers as for a maximized window,
+//   with the monitor's *work* area. The window covers the screen and its client
+//   area stops at the taskbar: the picture is short by the taskbar's height and
+//   the desktop shows through the strip below it (one pixel of it under a
+//   taskbar that hides itself).
+// - On the way out `SetWindowPlacement(SW_MAXIMIZE)` finds a window that is
+//   maximized already and leaves its rectangle alone, so it stays the
+//   monitor's, under the taskbar, with a sizing border drawn inside the screen.
+//
+// Both are answered here, in the messages that decide the two rectangles, so
+// every way in and out is covered and nothing is sized twice: no second step
+// after the transition that the veil would have to wait for.
+//
+// What tells the two apart is the caption style. Fullscreen takes the whole of
+// `WS_OVERLAPPEDWINDOW` off the window, and tao leaves it on in every other
+// state, an undecorated window included.
+
+/// Whether `hwnd` is fullscreen over a kept maximized state, about to take
+/// `proposed`, its monitor's whole rectangle.
+#[cfg(windows)]
+fn fills_screen_maximized(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    proposed: windows_sys::Win32::Foundation::RECT,
+) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{WS_CAPTION, WS_MAXIMIZE};
+
+    let style = win::style(hwnd);
+    style & WS_MAXIMIZE != 0
+        && style & WS_CAPTION == 0
+        && win::screen_of(proposed).is_some_and(|(screen, _)| same_rect(screen, proposed))
+}
+
+/// Give a maximized window that has come back from fullscreen the rectangle of
+/// a maximized window, in the call that puts its frame styles back.
+#[cfg(windows)]
+fn put_maximized_frame_back(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    pos: &mut windows_sys::Win32::UI::WindowsAndMessaging::WINDOWPOS,
+) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, WS_MAXIMIZE, WS_THICKFRAME,
+    };
+
+    // That call changes the frame and nothing else; a move or a resize of
+    // somebody else's is never rewritten.
+    const FRAME_ONLY: u32 = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE;
+    if pos.flags & FRAME_ONLY != FRAME_ONLY {
+        return;
+    }
+    let style = win::style(hwnd);
+    if style & WS_MAXIMIZE == 0 || style & WS_THICKFRAME == 0 {
+        return;
+    }
+    // A window the system maximized reaches past its work area by the sizing
+    // frame, so one that is exactly the screen is the leftover.
+    let Some(now) = win::window_rect(hwnd) else { return };
+    let Some((screen, work)) = win::screen_of(now) else { return };
+    if !same_rect(screen, now) {
+        return;
+    }
+    let frame = win::sizing_frame(hwnd);
+    let to = maximized_frame(
+        Bounds { left: work.left, top: work.top, right: work.right, bottom: work.bottom },
+        frame,
+    );
+    pos.x = to.left;
+    pos.y = to.top;
+    pos.cx = to.right - to.left;
+    pos.cy = to.bottom - to.top;
+    pos.flags &= !(SWP_NOMOVE | SWP_NOSIZE);
+}
+
+/// Where the system puts a maximized window: the work area, with the sizing
+/// frame pushed out past each of its edges.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn maximized_frame(work: Bounds, frame: (i32, i32)) -> Bounds {
+    Bounds {
+        left: work.left - frame.0,
+        top: work.top - frame.1,
+        right: work.right + frame.0,
+        bottom: work.bottom + frame.1,
+    }
+}
+
+#[cfg(windows)]
+fn same_rect(
+    a: windows_sys::Win32::Foundation::RECT,
+    b: windows_sys::Win32::Foundation::RECT,
+) -> bool {
+    (a.left, a.top, a.right, a.bottom) == (b.left, b.top, b.right, b.bottom)
 }
 
 // ---- Keeping the picture under the window --------------------------------
@@ -528,7 +639,14 @@ fn cover_video(parent: windows_sys::Win32::Foundation::HWND, w: i32, h: i32, gro
 #[cfg(windows)]
 mod win {
     use windows_sys::Win32::Foundation::{HWND, RECT};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetWindowRect, SetWindowPos};
+    use windows_sys::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetClientRect, GetWindowLongW, GetWindowRect, SetWindowPos, GWL_STYLE, SM_CXPADDEDBORDER,
+        SM_CXSIZEFRAME, SM_CYSIZEFRAME,
+    };
 
     const EMPTY: RECT = RECT { left: 0, top: 0, right: 0, bottom: 0 };
 
@@ -544,6 +662,41 @@ mod win {
         let mut r = EMPTY;
         // SAFETY: a handle and a local RECT for the call to fill.
         (unsafe { GetClientRect(hwnd, &mut r) } != 0).then_some(r)
+    }
+
+    /// The window's `GWL_STYLE`.
+    pub fn style(hwnd: HWND) -> u32 {
+        // SAFETY: a handle and a constant; zero for a handle that has gone.
+        unsafe { GetWindowLongW(hwnd, GWL_STYLE) as u32 }
+    }
+
+    /// The whole of the monitor `r` is on, and its work area.
+    pub fn screen_of(r: RECT) -> Option<(RECT, RECT)> {
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            rcMonitor: EMPTY,
+            rcWork: EMPTY,
+            dwFlags: 0,
+        };
+        // SAFETY: a local RECT to read and a local MONITORINFO to fill, its
+        // size set as the call requires; "nearest" always names a monitor.
+        let ok = unsafe { GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mut info) };
+        (ok != 0).then_some((info.rcMonitor, info.rcWork))
+    }
+
+    /// The sizing frame per axis, at the window's DPI: how far a maximized
+    /// window reaches past the work area.
+    pub fn sizing_frame(hwnd: HWND) -> (i32, i32) {
+        // SAFETY: a handle and constants; a DPI of zero, for a handle that has
+        // gone, gives zero metrics.
+        unsafe {
+            let dpi = GetDpiForWindow(hwnd);
+            let padding = GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+            (
+                GetSystemMetricsForDpi(SM_CXSIZEFRAME, dpi) + padding,
+                GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + padding,
+            )
+        }
     }
 
     /// Position and size `(x, y, w, h)` in one call, the Z order left alone.
@@ -1247,6 +1400,18 @@ mod tests {
         }
         assert!(fade_curve(0.5, false) > 0.7);
         assert!(fade_curve(0.5, true) < 0.3);
+    }
+
+    #[test]
+    fn a_maximized_window_reaches_past_the_work_area_by_its_frame() {
+        // Measured at 150 %: a taskbar 72 pixels high, and one that hides.
+        let work = Bounds { left: 0, top: 0, right: 3840, bottom: 2088 };
+        let to = maximized_frame(work, (11, 11));
+        assert_eq!((to.left, to.top, to.right, to.bottom), (-11, -11, 3851, 2099));
+        // A monitor to the left, its taskbar at the top.
+        let work = Bounds { left: -1920, top: 40, right: 0, bottom: 1080 };
+        let to = maximized_frame(work, (8, 8));
+        assert_eq!((to.left, to.top, to.right, to.bottom), (-1928, 32, 8, 1088));
     }
 
     #[test]
