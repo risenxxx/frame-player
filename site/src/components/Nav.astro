@@ -55,8 +55,8 @@ const section = (id: string) => (home ? `#${id}` : href(`/#${id}`))
         <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-github"/></svg>GitHub
       </a>
       <a class="btn btn-primary btn-sm nav-dl" href={download}><T s={s.nav.download} /></a>
-      <a class="btn btn-primary btn-sm nav-dl nav-dl-windows" href={windows} data-arm={windowsArm}><T s={s.nav.download} /></a>
-      <a class="btn btn-primary btn-sm nav-dl nav-dl-macos" href={macos}><T s={s.nav.download} /></a>
+      <a class="btn btn-primary btn-sm nav-dl nav-dl-windows" href={windows} data-arm={windowsArm} data-rybbit-event="download" data-rybbit-prop-platform="windows" data-rybbit-prop-place="nav"><T s={s.nav.download} /></a>
+      <a class="btn btn-primary btn-sm nav-dl nav-dl-macos" href={macos} data-rybbit-event="download" data-rybbit-prop-platform="macos" data-rybbit-prop-place="nav"><T s={s.nav.download} /></a>
     </div>
   </div>
 </header>
