@@ -16,13 +16,17 @@
     setSeekStep,
     setSpeedMod,
     setWheelMode,
+    setWheelPref,
     type StepKind,
   } from '$lib/seek-steps.svelte';
   import { setExactThumbs, thumbs } from '$lib/thumbs.svelte';
+  import { WHEEL_SENS_STEPS, wheelSensIndex } from '$lib/wheel';
 
   function seekStepOf(kind: StepKind): number {
     return kind === 'short' ? seekSteps.short : kind === 'long' ? seekSteps.long : seekSteps.wheelStep;
   }
+
+  const SENS_LAST = WHEEL_SENS_STEPS.length - 1;
 </script>
 
 <!-- The pills are the common answers; the field beside them takes any other
@@ -114,6 +118,63 @@
     </div>
     <div class="setting-hint">{t('set.speed_wheel_hint')}</div>
   </div>
+
+  <!-- A slider, not pills: the right rate is "a bit less than that", and a
+       free-spinning thumb wheel wants a value no pill would offer. The stops
+       are uneven (`WHEEL_SENS_STEPS`), dense below 100 where it matters; the
+       slider stands on their index. Double-click is back to 100, as on the
+       picture sliders. -->
+  <div class="setting">
+    <div class="setting-label">{t('set.wheel_sens')}</div>
+    {#each ['sensY', 'sensX'] as const as k (k)}
+      {@const pct = seekSteps.wheelPrefs[k]}
+      {@const idx = wheelSensIndex(pct)}
+      <div class="slider-row wheel-sens-row">
+        <label class="wheel-sens-label" for="set-wheel-{k}">
+          {t(k === 'sensY' ? 'set.wheel_axis_y' : 'set.wheel_axis_x')}
+        </label>
+        <input
+          id="set-wheel-{k}"
+          type="range"
+          min="0"
+          max={SENS_LAST}
+          step="1"
+          value={idx}
+          aria-valuetext="{pct}%"
+          style="--progress: {(idx / SENS_LAST) * 100}%"
+          oninput={(e) => setWheelPref(k, WHEEL_SENS_STEPS[+e.currentTarget.value])}
+          onchange={(e) => e.currentTarget.blur()}
+          ondblclick={() => setWheelPref(k, 100)}
+        />
+        <span class="slider-value">{pct}%</span>
+      </div>
+    {/each}
+    <div class="setting-hint">{t('set.wheel_sens_hint')}</div>
+  </div>
+
+  {#each ['reverseY', 'reverseX'] as const as k (k)}
+    {@const label = t(k === 'reverseY' ? 'set.wheel_reverse_y' : 'set.wheel_reverse_x')}
+    <div class="setting">
+      <div class="row-toggle">
+        <div class="row-text">
+          <div class="setting-label">{label}</div>
+          {#if k === 'reverseX'}
+            <div class="setting-hint">{t(IS_MAC ? 'set.wheel_reverse_hint_mac' : 'set.wheel_reverse_hint_win')}</div>
+          {/if}
+        </div>
+        <button
+          class="switch"
+          class:on={seekSteps.wheelPrefs[k]}
+          role="switch"
+          aria-checked={seekSteps.wheelPrefs[k]}
+          aria-label={label}
+          onclick={() => setWheelPref(k, !seekSteps.wheelPrefs[k])}
+        >
+          <span class="switch-knob"></span>
+        </button>
+      </div>
+    </div>
+  {/each}
 
   <div class="setting">
     <div class="row-toggle">
@@ -230,5 +291,22 @@
 
   .step-custom:focus-within {
     box-shadow: 0 0 0 1px #818cf8;
+  }
+
+  /* The picture sliders' spacing (`.adj-set-row` on the Video tab): two
+     sliders on top of each other read as one control without it. */
+  .wheel-sens-row {
+    padding: 4px 0;
+  }
+
+  .wheel-sens-row input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .wheel-sens-label {
+    flex: 0 0 104px;
+    color: #b9b9c3;
+    font-size: 12.5px;
   }
 </style>

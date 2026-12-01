@@ -20,6 +20,79 @@ export type WheelChannel = 'volume' | 'scrub' | 'notch';
 
 export type WheelResult = { volume: number } | { seek: number } | null;
 
+/**
+ * How an event's deltas relate to the hand that made them, per axis.
+ *
+ * `invertedX`/`invertedY`: the system turned the delta around before the page saw
+ * it — macOS "natural scrolling" — so an upward gesture arrives as `deltaY > 0`.
+ * This used to be one `mac` flag: on macOS, every event was taken as turned
+ * around. That holds for a trackpad with natural scrolling on, and is wrong for
+ * anyone who turned it off, and for a mouse whose wheel a utility (BetterMouse,
+ * Scroll Reverser…) runs the classic way while the trackpad stays natural — the
+ * page cannot tell which device an event came from. So the input side now reads
+ * WebKit's own answer per event and lets the viewer turn either axis around.
+ *
+ * `sensX`/`sensY` scale the deltas: the vertical wheel and the horizontal one
+ * (a tilt or thumb wheel, a sideways swipe) are separate devices and rarely
+ * want the same rate.
+ */
+export interface WheelFeel {
+  invertedX: boolean;
+  invertedY: boolean;
+  sensX: number;
+  sensY: number;
+}
+
+/// What the viewer set per axis: turn it around on top of what the system says,
+/// and how fast it goes, in percent.
+export interface WheelPrefs {
+  reverseX: boolean;
+  reverseY: boolean;
+  sensX: number;
+  sensY: number;
+}
+
+export const DEFAULT_WHEEL_PREFS: WheelPrefs = { reverseX: false, reverseY: false, sensX: 100, sensY: 100 };
+
+/// The sensitivity slider's stops, in percent. Uneven on purpose: the useful
+/// end for a free-spinning thumb wheel is far below 100, where a step of 5 is a
+/// big change, and above 100 nobody can tell 130 from 140.
+export const WHEEL_SENS_STEPS = [5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100, 120, 150, 200, 250, 300, 400] as const;
+
+/// The stop nearest to a percentage, by index — what the slider stands on.
+export function wheelSensIndex(pct: number): number {
+  let best = 0;
+  for (let i = 1; i < WHEEL_SENS_STEPS.length; i++) {
+    if (Math.abs(WHEEL_SENS_STEPS[i] - pct) < Math.abs(WHEEL_SENS_STEPS[best] - pct)) best = i;
+  }
+  return best;
+}
+
+/**
+ * Whether the system turned this event around. WebKit says so per event
+ * (`webkitDirectionInvertedFromDevice`, from `NSEvent.isDirectionInvertedFromDevice`),
+ * which follows the "natural scrolling" setting and the device the event came
+ * from. Chromium has no such field; there, and wherever it is missing, the
+ * platform's usual answer stands — on macOS, turned around.
+ */
+export function systemInverted(e: { webkitDirectionInvertedFromDevice?: unknown }, fallback: boolean): boolean {
+  const flag = e.webkitDirectionInvertedFromDevice;
+  return typeof flag === 'boolean' ? flag : fallback;
+}
+
+/// One event's feel: the system's answer, turned around again where the viewer
+/// asked, and the rates as factors.
+export function wheelFeel(inverted: boolean, p: WheelPrefs): WheelFeel {
+  return {
+    invertedX: inverted !== p.reverseX,
+    invertedY: inverted !== p.reverseY,
+    sensX: p.sensX / 100,
+    sensY: p.sensY / 100,
+  };
+}
+
+const unitScale = (deltaMode: number) => (deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1);
+
 export interface WheelInput {
   deltaX: number;
   deltaY: number;
@@ -91,12 +164,12 @@ export class WheelGesture {
   }
 
   /**
-   * `mac` because macOS has already applied "natural scrolling" to the event.
+   * `feel` says which axes the system turned around and how fast each is.
    * `notchSeconds` is how far one notch seeks. `canSeek` is false with nothing
    * to seek in — the gesture still locks, so it does not turn into volume.
    */
-  feed(e: WheelInput, mode: WheelMode, notchSeconds: number, mac: boolean, canSeek: boolean): WheelResult {
-    const scale = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+  feed(e: WheelInput, mode: WheelMode, notchSeconds: number, feel: WheelFeel, canSeek: boolean): WheelResult {
+    const scale = unitScale(e.deltaMode);
     const shifted = shiftedOf(e);
     // Shift going down — or coming back up — part-way through a gesture is an
     // explicit ask rather than the diagonal noise the lock exists for, so it
@@ -117,17 +190,16 @@ export class WheelGesture {
 
     if (this.channel === 'scrub') {
       if (!canSeek) return null;
-      // A *real* horizontal delta is inverted on macOS for the same reason as
-      // volume: the system already applied "natural scrolling", so a rightward
-      // gesture arrives as deltaX < 0 while it feels like "forward".
-      this.accum += (mac ? -e.deltaX : e.deltaX) * scale;
+      // A *real* horizontal delta turned around by "natural scrolling" arrives
+      // as deltaX < 0 for a rightward gesture, which feels like "forward".
+      this.accum += (feel.invertedX ? -e.deltaX : e.deltaX) * scale * feel.sensX;
       const secs = Math.trunc(this.accum / PX_PER_SEEK_SECOND);
       if (!secs) return null;
       this.accum -= secs * PX_PER_SEEK_SECOND;
       return { seek: secs };
     }
 
-    const py = e.deltaY * scale;
+    const py = e.deltaY * scale * feel.sensY;
     if (this.channel === 'notch') {
       if (!canSeek) return null;
       // Two directions, chosen on purpose. Shift+wheel is a horizontal scroll,
@@ -136,7 +208,7 @@ export class WheelGesture {
       // scrolling" says, so it needs no platform branch. A plain vertical wheel
       // asked to seek goes the way it goes for volume — up is more — which is
       // also mpv's own binding (WHEEL_UP is a seek forward).
-      this.accum += shifted ? py : mac ? py : -py;
+      this.accum += shifted ? py : feel.invertedY ? py : -py;
       const pxPerSecond = NOTCH_PX / notchSeconds;
       const secs = Math.trunc(this.accum / pxPerSecond);
       if (!secs) return null;
@@ -144,9 +216,9 @@ export class WheelGesture {
       return { seek: secs };
     }
 
-    // macOS already applied the "natural scrolling" setting to the event, so an
-    // upward gesture there is deltaY > 0 — the opposite sign to a Windows wheel.
-    this.accum += mac ? py : -py;
+    // Turned around by "natural scrolling", an upward gesture is deltaY > 0 —
+    // the opposite sign to a classic wheel.
+    this.accum += feel.invertedY ? py : -py;
     const steps = Math.trunc(this.accum / PX_PER_VOLUME_UNIT);
     if (!steps) return null;
     this.accum -= steps * PX_PER_VOLUME_UNIT;
@@ -157,8 +229,13 @@ export class WheelGesture {
 /**
  * The wheel as playback speed: over the speed control on the bar, or anywhere
  * with the modifier the viewer chose. One rung of the speed ladder per notch,
- * up is faster — the volume's direction, and the same macOS sign — and a
- * trackpad's small deltas collect towards a notch the way they do for volume.
+ * up (or right) is faster, and a trackpad's small deltas collect towards a
+ * notch the way they do for volume.
+ *
+ * Each axis follows its own rule. It used to take the larger delta and apply
+ * the vertical sign to it, which is right for Shift+wheel — macOS hands a
+ * Shift-held vertical wheel over as `deltaX` — but turned a real horizontal
+ * gesture the opposite way to the seekbar's scrub.
  */
 export class SpeedWheel {
   private accum = 0;
@@ -168,10 +245,17 @@ export class SpeedWheel {
   }
 
   /// Rungs to move: positive is faster.
-  feed(deltaY: number, deltaMode: number, mac: boolean): number {
-    const scale = deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1;
-    const py = deltaY * scale;
-    this.accum += mac ? py : -py;
+  feed(e: WheelInput, feel: WheelFeel): number {
+    const scale = unitScale(e.deltaMode);
+    const ax = Math.abs(e.deltaX);
+    const ay = Math.abs(e.deltaY);
+    let px: number;
+    if (ay >= ax) px = (feel.invertedY ? e.deltaY : -e.deltaY) * feel.sensY;
+    // A vertical wheel the system turned sideways because Shift is held: still
+    // the vertical wheel, with its sign and its rate.
+    else if (e.shiftKey) px = (feel.invertedY ? e.deltaX : -e.deltaX) * feel.sensY;
+    else px = (feel.invertedX ? -e.deltaX : e.deltaX) * feel.sensX;
+    this.accum += px * scale;
     const steps = Math.trunc(this.accum / NOTCH_PX);
     if (!steps) return 0;
     this.accum -= steps * NOTCH_PX;

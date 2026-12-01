@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 
-import { SpeedWheel, WheelGesture, speedModHeld, wheelChannel, type WheelInput, type WheelMode } from './wheel';
+import {
+  DEFAULT_WHEEL_PREFS,
+  SpeedWheel,
+  WHEEL_SENS_STEPS,
+  WheelGesture,
+  speedModHeld,
+  systemInverted,
+  wheelChannel,
+  wheelFeel,
+  wheelSensIndex,
+  type WheelInput,
+  type WheelMode,
+  type WheelPrefs,
+} from './wheel';
 
 const ev = (deltaX: number, deltaY: number, shiftKey = false, deltaMode = 0): WheelInput => ({
   deltaX,
@@ -9,10 +22,16 @@ const ev = (deltaX: number, deltaY: number, shiftKey = false, deltaMode = 0): Wh
   shiftKey,
 });
 
+/// Nothing turned around (a Windows wheel, a classic mouse on macOS), and
+/// everything turned around (a trackpad under natural scrolling), at 100 %.
+const WIN = wheelFeel(false, DEFAULT_WHEEL_PREFS);
+const MAC = wheelFeel(true, DEFAULT_WHEEL_PREFS);
+const prefs = (p: Partial<WheelPrefs>): WheelPrefs => ({ ...DEFAULT_WHEEL_PREFS, ...p });
+
 /// A gesture fed a list of events on Windows with a file open, step 5 s.
 function run(events: WheelInput[], mode: WheelMode = 'volume', step = 5, mac = false) {
   const g = new WheelGesture();
-  return events.map((e) => g.feed(e, mode, step, mac, true));
+  return events.map((e) => g.feed(e, mode, step, mac ? MAC : WIN, true));
 }
 
 describe('wheelChannel', () => {
@@ -98,43 +117,43 @@ describe('WheelGesture', () => {
   it('re-decides at once when Shift goes down mid-gesture, dropping what was collected', () => {
     const g = new WheelGesture();
     // 15 px of volume collected — not yet a unit.
-    expect(g.feed(ev(0, -15), 'volume', 5, false, true)).toBeNull();
+    expect(g.feed(ev(0, -15), 'volume', 5, WIN, true)).toBeNull();
     // Shift: now a seek, and the 15 px do not leak into it.
-    expect(g.feed(ev(0, 20, true), 'volume', 5, false, true)).toEqual({ seek: 1 });
+    expect(g.feed(ev(0, 20, true), 'volume', 5, WIN, true)).toEqual({ seek: 1 });
     expect(g.channel).toBe('notch');
   });
 
   it('re-decides again when Shift comes back up', () => {
     const g = new WheelGesture();
-    g.feed(ev(0, 100, true), 'seek', 5, false, true);
+    g.feed(ev(0, 100, true), 'seek', 5, WIN, true);
     expect(g.channel).toBe('volume');
-    expect(g.feed(ev(0, -100), 'seek', 5, false, true)).toEqual({ seek: 5 });
+    expect(g.feed(ev(0, -100), 'seek', 5, WIN, true)).toEqual({ seek: 5 });
     expect(g.channel).toBe('notch');
   });
 
   it('does not let Shift take over a swipe that brings its own horizontal delta', () => {
     const g = new WheelGesture();
-    g.feed(ev(40, 0), 'volume', 5, false, true);
-    g.feed(ev(40, 2, true), 'volume', 5, false, true);
+    g.feed(ev(40, 0), 'volume', 5, WIN, true);
+    g.feed(ev(40, 2, true), 'volume', 5, WIN, true);
     expect(g.channel).toBe('scrub');
   });
 
   it('locks to a seek with nothing to seek, rather than falling through to volume', () => {
     const g = new WheelGesture();
-    expect(g.feed(ev(0, -100), 'seek', 5, false, false)).toBeNull();
+    expect(g.feed(ev(0, -100), 'seek', 5, WIN, false)).toBeNull();
     expect(g.channel).toBe('notch');
-    expect(g.feed(ev(100, 0, true), 'volume', 5, false, false)).toBeNull();
+    expect(g.feed(ev(100, 0, true), 'volume', 5, WIN, false)).toBeNull();
   });
 
   it('re-decides when the pointer moves onto the seekbar mid-gesture, dropping what was collected', () => {
     // Volume over the video, then the same gesture reaches the seekbar, which
     // asks for a seek: the 15 px collected towards volume do not leak into it.
     const g = new WheelGesture();
-    expect(g.feed(ev(0, -15), 'volume', 5, false, true)).toBeNull();
-    expect(g.feed(ev(0, -100), 'seek', 5, false, true)).toEqual({ seek: 5 });
+    expect(g.feed(ev(0, -15), 'volume', 5, WIN, true)).toBeNull();
+    expect(g.feed(ev(0, -100), 'seek', 5, WIN, true)).toEqual({ seek: 5 });
     expect(g.channel).toBe('notch');
     // And back off it.
-    expect(g.feed(ev(0, -100), 'volume', 5, false, true)).toEqual({ volume: 5 });
+    expect(g.feed(ev(0, -100), 'volume', 5, WIN, true)).toEqual({ volume: 5 });
   });
 
   it('counts lines and pages in pixels', () => {
@@ -144,25 +163,46 @@ describe('WheelGesture', () => {
 
   it('starts afresh after reset', () => {
     const g = new WheelGesture();
-    g.feed(ev(100, 0), 'volume', 5, false, true);
+    g.feed(ev(100, 0), 'volume', 5, WIN, true);
     g.reset();
-    expect(g.feed(ev(0, -100), 'volume', 5, false, true)).toEqual({ volume: 5 });
+    expect(g.feed(ev(0, -100), 'volume', 5, WIN, true)).toEqual({ volume: 5 });
   });
 });
 
 describe('SpeedWheel', () => {
   it('moves a rung per notch, up is faster, with the macOS sign turned', () => {
     const w = new SpeedWheel();
-    expect(w.feed(-100, 0, false)).toBe(1);
-    expect(w.feed(100, 0, false)).toBe(-1);
-    expect(w.feed(100, 0, true)).toBe(1);
+    expect(w.feed(ev(0, -100), WIN)).toBe(1);
+    expect(w.feed(ev(0, 100), WIN)).toBe(-1);
+    expect(w.feed(ev(0, 100), MAC)).toBe(1);
   });
 
   it('collects small trackpad deltas towards a notch', () => {
     const w = new SpeedWheel();
-    expect(w.feed(-40, 0, false)).toBe(0);
-    expect(w.feed(-40, 0, false)).toBe(0);
-    expect(w.feed(-40, 0, false)).toBe(1);
+    expect(w.feed(ev(0, -40), WIN)).toBe(0);
+    expect(w.feed(ev(0, -40), WIN)).toBe(0);
+    expect(w.feed(ev(0, -40), WIN)).toBe(1);
+  });
+
+  it('takes a real horizontal gesture the way the seekbar scrub does: right is faster', () => {
+    // A tilt wheel to the right on Windows, a rightward swipe under natural
+    // scrolling on macOS. Both used to come out slower on a Mac.
+    expect(new SpeedWheel().feed(ev(100, 0), WIN)).toBe(1);
+    expect(new SpeedWheel().feed(ev(-100, 0), MAC)).toBe(1);
+  });
+
+  it('keeps a Shift-held wheel that arrives sideways the vertical wheel', () => {
+    // macOS hands Shift+wheel over as deltaX: still the vertical wheel's sign.
+    expect(new SpeedWheel().feed(ev(100, 0, true), MAC)).toBe(1);
+    expect(new SpeedWheel().feed(ev(-100, 0, true), WIN)).toBe(1);
+  });
+
+  it('scales each axis by its own sensitivity', () => {
+    const feel = wheelFeel(false, prefs({ sensY: 50, sensX: 200 }));
+    const v = new SpeedWheel();
+    expect(v.feed(ev(0, -100), feel)).toBe(0);
+    expect(v.feed(ev(0, -100), feel)).toBe(1);
+    expect(new SpeedWheel().feed(ev(100, 0), feel)).toBe(2);
   });
 
   it('reads only the modifier chosen, and nothing more held with it', () => {
@@ -175,3 +215,50 @@ describe('SpeedWheel', () => {
   });
 });
 
+describe('the feel of a wheel', () => {
+  it('takes the system\'s answer when WebKit gives one, the platform\'s otherwise', () => {
+    expect(systemInverted({ webkitDirectionInvertedFromDevice: false }, true)).toBe(false);
+    expect(systemInverted({ webkitDirectionInvertedFromDevice: true }, false)).toBe(true);
+    expect(systemInverted({}, true)).toBe(true);
+    expect(systemInverted({ webkitDirectionInvertedFromDevice: 1 }, false)).toBe(false);
+  });
+
+  it('turns an axis around again where the viewer asked, and only that axis', () => {
+    expect(wheelFeel(true, prefs({ reverseY: true }))).toEqual({ invertedX: true, invertedY: false, sensX: 1, sensY: 1 });
+    expect(wheelFeel(false, prefs({ reverseX: true }))).toEqual({ invertedX: true, invertedY: false, sensX: 1, sensY: 1 });
+  });
+
+  it('gives a classic mouse on macOS the classic direction: up is louder, right is forward', () => {
+    // A mouse a utility runs the classic way while the trackpad stays natural:
+    // WebKit says the event was not turned around.
+    expect(run([ev(0, -100)], 'volume', 5, false)).toEqual([{ volume: 5 }]);
+    const g = new WheelGesture();
+    expect(g.feed(ev(100, 0), 'volume', 5, wheelFeel(false, DEFAULT_WHEEL_PREFS), true)).toEqual({ seek: 5 });
+  });
+
+  it('reverses on the viewer\'s word', () => {
+    const g = new WheelGesture();
+    expect(g.feed(ev(0, -100), 'volume', 5, wheelFeel(false, prefs({ reverseY: true })), true)).toEqual({ volume: -5 });
+  });
+
+  it('slows a free-spinning thumb wheel without touching the notched one', () => {
+    const feel = wheelFeel(false, prefs({ sensX: 25 }));
+    // 100 px sideways was 5 s; at 25 % it is 1 s, and a 32 px nudge is nothing.
+    expect(new WheelGesture().feed(ev(100, 0), 'volume', 5, feel, true)).toEqual({ seek: 1 });
+    expect(new WheelGesture().feed(ev(32, 0), 'volume', 5, feel, true)).toBeNull();
+    // The vertical wheel keeps its five units a notch.
+    expect(new WheelGesture().feed(ev(0, -100), 'volume', 5, feel, true)).toEqual({ volume: 5 });
+  });
+
+  it('scales the notch seek with the vertical sensitivity too', () => {
+    const feel = wheelFeel(false, prefs({ sensY: 50 }));
+    expect(new WheelGesture().feed(ev(0, -100), 'seek', 10, feel, true)).toEqual({ seek: 5 });
+  });
+
+  it('stands the slider on the nearest stop', () => {
+    expect(WHEEL_SENS_STEPS[wheelSensIndex(100)]).toBe(100);
+    expect(WHEEL_SENS_STEPS[wheelSensIndex(1)]).toBe(5);
+    expect(WHEEL_SENS_STEPS[wheelSensIndex(130)]).toBe(120);
+    expect(WHEEL_SENS_STEPS[wheelSensIndex(10_000)]).toBe(400);
+  });
+});
