@@ -1775,6 +1775,94 @@ pub fn poster_saved(app: tauri::AppHandle, id: String) -> Result<tauri::ipc::Res
     Ok(respond(0.0, jpeg))
 }
 
+/// Where mpv writes the frame `poster_from_frame` turns into a poster. Fixed
+/// and ours rather than passed in: the command below reads and then deletes
+/// it, and neither is something to do to a path the web view chose.
+fn incoming_frame(app: &tauri::AppHandle) -> Option<PathBuf> {
+    Some(crate::portable::cache_dir(app).ok()?.join("poster-frame.jpg"))
+}
+
+#[tauri::command]
+pub fn poster_frame_path(app: tauri::AppHandle) -> Result<String, String> {
+    let path = incoming_frame(&app).ok_or("no cache directory")?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// A poster from a frame mpv has already drawn, for a source that is not a
+/// file on this disk — a link. `poster_frame` decodes from a path, and doing
+/// the same to a URL would pull the stream a second time from the server
+/// while the player is buffering it (the storyboard is kept off links for that
+/// reason). The frame on screen costs nothing more: mpv writes it with
+/// `screenshot-to-file … video` — tone-mapped by the VO, no subtitles — and
+/// this only scales it to the posters' width, refuses a degenerate one and
+/// files it under `id`, with `source` in the header like every saved poster.
+#[tauri::command]
+pub async fn poster_from_frame(
+    app: tauri::AppHandle,
+    id: String,
+    source: String,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let frame = incoming_frame(&app).ok_or("no cache directory")?;
+        let saved = save_frame_poster(&app, &id, &source, &frame);
+        let _ = std::fs::remove_file(&frame);
+        saved
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn save_frame_poster(
+    app: &tauri::AppHandle,
+    id: &str,
+    source: &str,
+    frame: &std::path::Path,
+) -> Result<bool, String> {
+    // History off is private wholesale, which `is_private` answers for a URL too.
+    if is_private(source) {
+        return Ok(false);
+    }
+    let file = poster_file(app, id).ok_or("no cache directory")?;
+    let decoded = image::open(frame).map_err(|e| e.to_string())?.to_rgb8();
+    let (w, h) = decoded.dimensions();
+    if w < 2 || h < 2 {
+        return Ok(false);
+    }
+    // The decoded posters' size, even sides like theirs.
+    let out_w = (THUMB_WIDTH.min(w)).max(2) & !1;
+    let out_h = ((f64::from(h) * f64::from(out_w) / f64::from(w)).round() as u32).max(2) & !1;
+    let small = image::imageops::resize(&decoded, out_w, out_h, image::imageops::FilterType::Triangle);
+    let rgb = small.as_raw();
+    if !poster_usable(rgb) {
+        eprintln!("[poster] {id}: frame from mpv is degenerate");
+        return Ok(false);
+    }
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .encode(rgb, out_w, out_h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| format!("jpeg: {e}"))?;
+    let mut out = Vec::with_capacity(4 + 2 + source.len() + jpeg.len());
+    out.extend_from_slice(POSTER_MAGIC);
+    out.extend_from_slice(&(source.len().min(u16::MAX as usize) as u16).to_le_bytes());
+    out.extend_from_slice(&source.as_bytes()[..source.len().min(u16::MAX as usize)]);
+    out.extend_from_slice(&jpeg);
+    std::fs::write(&file, out).map_err(|e| e.to_string())?;
+    eprintln!("[poster] {id}: saved from the frame on screen");
+    Ok(true)
+}
+
+/// Drops the saved poster of one entry — the poster half of forgetting it from
+/// the start screen. The storyboard is addressed by path (`forget_thumbs`), a
+/// saved poster by source id, so forgetting one did not reach the other and the
+/// picture of a forgotten film stayed in the cache with its source written
+/// into it.
+#[tauri::command]
+pub fn forget_poster(app: tauri::AppHandle, id: String) {
+    if let Some(file) = poster_file(&app, &id) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
 /// `(jpeg, source path)` out of a stored poster.
 fn poster_parse(bytes: &[u8]) -> Option<(&[u8], String)> {
     if bytes.len() < 6 || &bytes[..4] != POSTER_MAGIC {

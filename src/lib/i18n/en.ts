@@ -894,6 +894,8 @@ export const en = {
   'set.excluded_remove': 'Remove from exclusions',
   'set.excluded_empty': 'Nothing excluded yet',
   'set.excluded_add': 'Add folder',
+  'set.link_posters': 'A frame for links',
+  'set.link_posters_hint': 'A video opened from a link (http) gets a frame in “Continue watching” from about where you stopped: the player keeps the picture on screen when you pause and every couple of minutes of playback. Nothing is downloaded again. Off, such cards show the link mark.',
   'set.clear_recent': '“Continue watching” list',
   'set.clear_recent_hint': 'Removes the files from the start screen along with their saved positions. Track choices, delays and picture settings stay.',
   'set.clear_recent_btn': 'Clear the list',

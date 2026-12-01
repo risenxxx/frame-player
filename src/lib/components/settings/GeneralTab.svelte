@@ -17,6 +17,8 @@
     history,
     removeExcludedFolder,
     toggleHistory,
+    linkPostersOn,
+    toggleLinkPosters,
   } from '$lib/history.svelte';
   import { debugLog, setDebugLog } from '$lib/report.svelte';
   import {
@@ -357,6 +359,28 @@
           <path stroke="currentColor" stroke-width="1.5" stroke-linecap="round" d="M8 3.5v9M3.5 8h9" />
         </svg>
         {t('set.excluded_add')}
+      </button>
+    </div>
+  </div>
+
+  <!-- Muted with the history, like the exclusions above: with nothing
+       written there is no card to put a frame on. -->
+  <div class="setting" class:muted={!history.prefs.enabled}>
+    <div class="row-toggle">
+      <div class="row-text">
+        <div class="setting-label">{t('set.link_posters')}</div>
+        <div class="setting-hint">{t('set.link_posters_hint')}</div>
+      </div>
+      <button
+        class="switch"
+        class:on={linkPostersOn()}
+        role="switch"
+        aria-checked={linkPostersOn()}
+        aria-label={t('set.link_posters')}
+        disabled={!history.prefs.enabled}
+        onclick={toggleLinkPosters}
+      >
+        <span class="switch-knob"></span>
       </button>
     </div>
   </div>

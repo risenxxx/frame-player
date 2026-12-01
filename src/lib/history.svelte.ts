@@ -41,7 +41,11 @@ const POSITIONS_KEY = 'frameplayer.positions';
 const RESUME_KEY = 'frameplayer.resume';
 const TRACKS_KEY = 'frameplayer.tracks';
 
-type HistoryPrefs = { enabled: boolean; excluded: string[] };
+/// `linkPosters`: whether a link's card gets a frame taken while it played
+/// (link-poster.ts). Its own switch because it is the one picture the player
+/// keeps that it did not decode from a file on this disk. Absent means on: a
+/// record written before the switch existed is read as it was.
+type HistoryPrefs = { enabled: boolean; excluded: string[]; linkPosters?: boolean };
 
 export type RecentItem = {
   /// The source identity (`sourceId`). Carried beside `path` because the two
@@ -897,7 +901,13 @@ async function loadPosters(run: Attempt) {
     // exists for entries whose file is incomplete, gone or unreadable, and it
     // was chosen for looking like a picture rather than for sitting at a
     // particular second.
-    const saved = await invoke<ArrayBuffer>('poster_saved', { id: item.id }).catch(() => null);
+    // A link's saved frame only while the viewer wants them (`linkPosters`);
+    // a torrent's is its own feature and is not asked.
+    const linkFrameOff =
+      !linkPostersOn() && isNetworkSource(item.path) && !parseTorrentUrl(item.path);
+    const saved = linkFrameOff
+      ? null
+      : await invoke<ArrayBuffer>('poster_saved', { id: item.id }).catch(() => null);
     const source = saved ? null : await posterSource(item);
     if (!saved && !source) continue;
     try {
@@ -951,6 +961,10 @@ export function forgetRecent(path: string) {
   // Thumbnails are addressed in Rust by a hash of the file path, so this half
   // is the one thing that legitimately still speaks in paths.
   void invoke('forget_thumbs', { path }).catch(() => {});
+  // A saved poster — a torrent's, a link's — is filed under the source id, and
+  // carries the source in its header: forgotten with the entry, or the picture
+  // of a forgotten film stays in the cache.
+  void invoke('forget_poster', { id }).catch(() => {});
   const item = history.recent.find((r) => r.id === id);
   if (item?.poster) URL.revokeObjectURL(item.poster);
   history.recent = history.recent.filter((r) => r.id !== id);
@@ -1224,6 +1238,19 @@ export function removeExcludedFolder(dir: string) {
 
 export function toggleHistory() {
   history.prefs.enabled = !history.prefs.enabled;
+  saveHistoryPrefs();
+  void loadRecent();
+}
+
+export function linkPostersOn(): boolean {
+  return history.prefs.linkPosters !== false;
+}
+
+/// Off stops new frames being taken and hides the ones kept, so the cards go
+/// back to the link mark at once; the files stay until the history is cleared,
+/// as the storyboards do.
+export function toggleLinkPosters() {
+  history.prefs.linkPosters = !linkPostersOn();
   saveHistoryPrefs();
   void loadRecent();
 }
