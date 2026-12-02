@@ -84,4 +84,21 @@ describe('PosterClock', () => {
     expect(play(c, 600, REFRESH_S - 1)).toEqual([]);
     expect(c.tick(false, 600 + REFRESH_S)).toBe(true);
   });
+
+  it('waits out a seek that has not landed, and takes the place it lands on', () => {
+    const c = new PosterClock();
+    play(c, 0, 600);
+    // Paused, then sought to a place not yet buffered: mpv reports the new
+    // position while the old frame is still on screen.
+    for (let i = 0; i < 10; i++) expect(c.tick(true, 900, false)).toBe(false);
+    expect(c.tick(true, 900)).toBe(false);
+    expect(c.tick(true, 900)).toBe(true);
+  });
+
+  it('does not count a stalled second as playback', () => {
+    const c = new PosterClock();
+    for (let i = 1; i < FIRST_AFTER_S; i++) c.tick(false, i);
+    for (let i = 0; i < 60; i++) expect(c.tick(false, FIRST_AFTER_S, false)).toBe(false);
+    expect(c.tick(false, FIRST_AFTER_S)).toBe(true);
+  });
 });

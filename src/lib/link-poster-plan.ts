@@ -37,8 +37,17 @@ export class PosterClock {
   private pausedFor = 0;
 
   /// One second of the file, paused or playing at `pos`: whether to take a
-  /// frame now.
-  tick(paused: boolean, pos: number): boolean {
+  /// frame now. `settled` is false while mpv is seeking or waiting for the
+  /// network: the picture on screen is then not the one at `pos` — a pause and
+  /// a seek on a link not yet buffered there would otherwise keep the old place's
+  /// frame for the new one — so the pause's wait starts again once it lands,
+  /// and a stalled second is not a second of playback.
+  tick(paused: boolean, pos: number, settled = true): boolean {
+    if (!settled) {
+      this.pausedAt = null;
+      this.pausedFor = 0;
+      return false;
+    }
     if (paused) {
       // Moving the playhead while paused restarts the wait: the frame wanted
       // is the one the pause finally stands on.

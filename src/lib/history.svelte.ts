@@ -688,25 +688,33 @@ export function isPrivatePath(path: string): boolean {
  */
 export const FINISHED_FRACTION = 0.97;
 
+/// Whether `persistPosition` keeps an entry for this place in this file — the
+/// one test, so a link's poster (link-poster.ts) is not taken for an entry the
+/// history is about to drop.
+export function positionKept(path: string, pos: number, dur: number): boolean {
+  // The "started watching" threshold is 15 seconds, but no more than 5% of
+  // the duration. A flat 15 s on its own made short clips unrecordable in
+  // principle: a 17-second clip had a two-second window between "not started"
+  // (15 s) and "already finished" (97% = 17 s), and anything under 15.5 s
+  // never entered the history at all. Long files are unaffected: 5% of a
+  // two-hour film is 6 minutes, so the threshold stays those same 15 s.
+  const startedAt = dur > 0 ? Math.min(15, dur * 0.05) : 15;
+  const watched = pos >= startedAt;
+  const finished = dur > 0 && pos / dur > FINISHED_FRACTION;
+  // A song starts from the top every time and is not something to "continue
+  // watching": an album played through would otherwise fill the start screen
+  // with half-heard tracks, and the next play of each would open mid-verse.
+  // Records written before this rule are dropped as the song plays.
+  return watched && !finished && !isSong(path, dur);
+}
+
 export function persistPosition(path: string, pos: number, dur: number, title?: string) {
   if (isPrivatePath(path)) return;
   try {
     const map = positionsLoad();
     const id = sourceId(path);
-    // The "started watching" threshold is 15 seconds, but no more than 5% of
-    // the duration. A flat 15 s on its own made short clips unrecordable in
-    // principle: a 17-second clip had a two-second window between "not started"
-    // (15 s) and "already finished" (97% = 17 s), and anything under 15.5 s
-    // never entered the history at all. Long files are unaffected: 5% of a
-    // two-hour film is 6 minutes, so the threshold stays those same 15 s.
-    const startedAt = dur > 0 ? Math.min(15, dur * 0.05) : 15;
-    const watched = pos >= startedAt;
-    const finished = dur > 0 && pos / dur > FINISHED_FRACTION;
-    // A song starts from the top every time and is not something to "continue
-    // watching": an album played through would otherwise fill the start screen
-    // with half-heard tracks, and the next play of each would open mid-verse.
-    // Records written before this rule are dropped as the song plays.
-    if (!watched || finished || isSong(path, dur)) delete map[id];
+    const before = Object.keys(map);
+    if (!positionKept(path, pos, dur)) delete map[id];
     // The title is only overwritten by a real one: mpv reports `media-title` a
     // beat after the file opens, and a null in the meantime must not erase what
     // an earlier viewing recorded.
@@ -717,9 +725,23 @@ export function persistPosition(path: string, pos: number, dur: number, title?: 
       for (const k of keys.slice(0, keys.length - 300)) delete map[k];
     }
     localStorage.setItem(POSITIONS_KEY, JSON.stringify(map));
+    // An entry that leaves — finished, a song, past the cap — takes its saved
+    // poster with it: nothing else would ever ask for that file again.
+    for (const gone of before) {
+      if (!(gone in map)) void invoke('forget_poster', { id: gone }).catch(() => {});
+    }
   } catch {
     // localStorage unavailable — not critical
   }
+}
+
+/// Delete every saved poster whose entry is not in `ids` — the backstop for an
+/// entry removed by a path that did not know about posters (`clearRecent`, a
+/// record from before they existed). The file playing is kept even before it
+/// has an entry: its poster may be being taken right now.
+function prunePosters(ids: string[]) {
+  const keep = player.filePath ? [...ids, sourceId(player.filePath)] : ids;
+  void invoke('prune_posters', { keep }).catch(() => {});
 }
 
 /// Last position seen, so it can still be committed once the file is already
@@ -823,6 +845,7 @@ export async function loadRecent() {
     return;
   }
   const map = positionsLoad();
+  prunePosters(Object.keys(map));
   const pool: RecentItem[] = Object.entries(map)
     .filter(([id, v]) => !isPrivatePath(v.src ?? id))
     .map(([id, v]) => ({
@@ -901,13 +924,9 @@ async function loadPosters(run: Attempt) {
     // exists for entries whose file is incomplete, gone or unreadable, and it
     // was chosen for looking like a picture rather than for sitting at a
     // particular second.
-    // A link's saved frame only while the viewer wants them (`linkPosters`);
-    // a torrent's is its own feature and is not asked.
-    const linkFrameOff =
-      !linkPostersOn() && isNetworkSource(item.path) && !parseTorrentUrl(item.path);
-    const saved = linkFrameOff
-      ? null
-      : await invoke<ArrayBuffer>('poster_saved', { id: item.id }).catch(() => null);
+    // A link's frame is one of these too, and there is none to find while its
+    // switch is off: turning it off deletes them (`toggleLinkPosters`).
+    const saved = await invoke<ArrayBuffer>('poster_saved', { id: item.id }).catch(() => null);
     const source = saved ? null : await posterSource(item);
     if (!saved && !source) continue;
     try {
@@ -994,6 +1013,8 @@ export function clearRecent() {
   } catch (e) {
     console.warn('clearing the positions failed:', e);
   }
+  // The saved posters were pictures of those entries.
+  prunePosters([]);
   for (const r of history.recent) if (r.poster) URL.revokeObjectURL(r.poster);
   history.recent = [];
   showOsd(t('osd.recent_cleared'));
@@ -1246,11 +1267,14 @@ export function linkPostersOn(): boolean {
   return history.prefs.linkPosters !== false;
 }
 
-/// Off stops new frames being taken and hides the ones kept, so the cards go
-/// back to the link mark at once; the files stay until the history is cleared,
-/// as the storyboards do.
-export function toggleLinkPosters() {
+/// Off stops new frames being taken and **deletes** the ones kept, so the cards
+/// go back to the link mark. Hiding them on read is what the folder exclusion
+/// once did and was corrected for: each file holds a frame of the film and its
+/// address, and a switch that leaves them on disk is the wrong half of one. A
+/// torrent's saved poster is its own feature and stays.
+export async function toggleLinkPosters() {
   history.prefs.linkPosters = !linkPostersOn();
   saveHistoryPrefs();
+  if (!linkPostersOn()) await invoke('purge_link_posters').catch(() => {});
   void loadRecent();
 }
