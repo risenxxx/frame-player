@@ -123,14 +123,15 @@
        free-spinning thumb wheel wants a value no pill would offer. The stops
        are uneven (`WHEEL_SENS_STEPS`), dense below 100 where it matters; the
        slider stands on their index. Double-click is back to 100, as on the
-       picture sliders. -->
+       picture sliders, and the label's tip says so, as the context menu's
+       picture sliders do. -->
   <div class="setting">
     <div class="setting-label">{t('set.wheel_sens')}</div>
     {#each ['sensY', 'sensX'] as const as k (k)}
       {@const pct = seekSteps.wheelPrefs[k]}
       {@const idx = wheelSensIndex(pct)}
       <div class="slider-row wheel-sens-row">
-        <label class="wheel-sens-label" for="set-wheel-{k}">
+        <label class="wheel-sens-label" for="set-wheel-{k}" data-tip={t('adj.slider_tip')}>
           {t(k === 'sensY' ? 'set.wheel_axis_y' : 'set.wheel_axis_x')}
         </label>
         <input
@@ -158,7 +159,9 @@
       <div class="row-toggle">
         <div class="row-text">
           <div class="setting-label">{label}</div>
-          {#if k === 'reverseX'}
+          <!-- Under the first of the two: it explains where the direction
+               comes from, which is the same for both wheels. -->
+          {#if k === 'reverseY'}
             <div class="setting-hint">{t(IS_MAC ? 'set.wheel_reverse_hint_mac' : 'set.wheel_reverse_hint_win')}</div>
           {/if}
         </div>

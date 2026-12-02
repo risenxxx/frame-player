@@ -22,7 +22,7 @@
  * give the key table a path to mpv, cast and the thumbnail service.
  */
 
-import { DEFAULT_WHEEL_PREFS, WHEEL_SENS_STEPS, wheelSensIndex, type SpeedWheelMod, type WheelMode, type WheelPrefs } from './wheel';
+import { DEFAULT_WHEEL_PREFS, cleanSens, type SpeedWheelMod, type WheelMode, type WheelPrefs } from './wheel';
 
 const PREFS_KEY = 'frameplayer.seek';
 
@@ -121,13 +121,6 @@ export function setWheelMode(mode: WheelMode) {
 export function setSpeedMod(mod: SpeedWheelMod) {
   seekSteps.speedMod = mod;
   save();
-}
-
-/// A kept sensitivity is one of the slider's stops; anything else — a missing
-/// field, a hand-edited number — lands on the nearest one, and garbage on 100.
-function cleanSens(value: unknown): number {
-  const n = Number(value);
-  return Number.isFinite(n) ? WHEEL_SENS_STEPS[wheelSensIndex(n)] : DEFAULT_WHEEL_PREFS.sensX;
 }
 
 export function setWheelPref<K extends keyof WheelPrefs>(key: K, value: WheelPrefs[K]) {

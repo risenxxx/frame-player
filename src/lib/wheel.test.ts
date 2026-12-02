@@ -5,6 +5,7 @@ import {
   SpeedWheel,
   WHEEL_SENS_STEPS,
   WheelGesture,
+  cleanSens,
   speedModHeld,
   systemInverted,
   wheelChannel,
@@ -224,8 +225,8 @@ describe('the feel of a wheel', () => {
   });
 
   it('turns an axis around again where the viewer asked, and only that axis', () => {
-    expect(wheelFeel(true, prefs({ reverseY: true }))).toEqual({ invertedX: true, invertedY: false, sensX: 1, sensY: 1 });
-    expect(wheelFeel(false, prefs({ reverseX: true }))).toEqual({ invertedX: true, invertedY: false, sensX: 1, sensY: 1 });
+    expect(wheelFeel(true, prefs({ reverseY: true }))).toEqual({ invertedX: true, invertedY: false, reverseY: true, sensX: 1, sensY: 1 });
+    expect(wheelFeel(false, prefs({ reverseX: true }))).toEqual({ invertedX: true, invertedY: false, reverseY: false, sensX: 1, sensY: 1 });
   });
 
   it('gives a classic mouse on macOS the classic direction: up is louder, right is forward', () => {
@@ -250,9 +251,60 @@ describe('the feel of a wheel', () => {
     expect(new WheelGesture().feed(ev(0, -100), 'volume', 5, feel, true)).toEqual({ volume: 5 });
   });
 
-  it('scales the notch seek with the vertical sensitivity too', () => {
+  it('leaves the notch seek to its own setting, whatever the sensitivity', () => {
+    // Seconds per notch is the wheel seek step; the slider does not scale it.
     const feel = wheelFeel(false, prefs({ sensY: 50 }));
-    expect(new WheelGesture().feed(ev(0, -100), 'seek', 10, feel, true)).toEqual({ seek: 5 });
+    expect(new WheelGesture().feed(ev(0, -100), 'seek', 10, feel, true)).toEqual({ seek: 10 });
+    expect(new WheelGesture().feed(ev(0, 100, true), 'volume', 10, feel, true)).toEqual({ seek: 10 });
+    // The volume, which has no per-notch setting of its own, does take it:
+    // half of five units a notch, the rest carried to the next one.
+    const v = new WheelGesture();
+    expect(v.feed(ev(0, -100), 'volume', 10, feel, true)).toEqual({ volume: 2 });
+    expect(v.feed(ev(0, -100), 'volume', 10, feel, true)).toEqual({ volume: 3 });
+  });
+
+  describe('a Shift-held vertical wheel obeys the vertical settings', () => {
+    // Chromium and WebView2 hand it over as deltaY with Shift set.
+    it('as deltaY (Chromium, WebView2)', () => {
+      const rev = wheelFeel(false, prefs({ reverseY: true }));
+      const revX = wheelFeel(false, prefs({ reverseX: true }));
+      // Down is forward, reversed it is back; the horizontal reverse is not it.
+      expect(new WheelGesture().feed(ev(0, 100, true), 'volume', 10, rev, true)).toEqual({ seek: -10 });
+      expect(new WheelGesture().feed(ev(0, 100, true), 'volume', 10, revX, true)).toEqual({ seek: 10 });
+      // In seek mode it is the volume, reversed with the vertical wheel too.
+      expect(new WheelGesture().feed(ev(0, -100, true), 'seek', 5, rev, true)).toEqual({ volume: -5 });
+    });
+
+    // WebKit on macOS hands it over as deltaX with Shift set (and so does
+    // Skathi on Windows), which reaches the scrub.
+    it('as deltaX (WebKit on macOS)', () => {
+      const plain = new WheelGesture().feed(ev(-100, 0, true), 'volume', 5, MAC, true);
+      expect(plain).toEqual({ seek: 5 });
+      const rev = wheelFeel(true, prefs({ reverseY: true }));
+      const revX = wheelFeel(true, prefs({ reverseX: true }));
+      expect(new WheelGesture().feed(ev(-100, 0, true), 'volume', 5, rev, true)).toEqual({ seek: -5 });
+      expect(new WheelGesture().feed(ev(-100, 0, true), 'volume', 5, revX, true)).toEqual({ seek: 5 });
+      // And its rate is the vertical one.
+      const slowY = wheelFeel(true, prefs({ sensY: 20 }));
+      expect(new WheelGesture().feed(ev(-100, 0, true), 'volume', 5, slowY, true)).toEqual({ seek: 1 });
+      // A real sideways delta without Shift keeps the horizontal settings.
+      expect(new WheelGesture().feed(ev(-100, 0), 'volume', 5, rev, true)).toEqual({ seek: 5 });
+      expect(new WheelGesture().feed(ev(-100, 0), 'volume', 5, revX, true)).toEqual({ seek: -5 });
+    });
+
+    it('for the speed, in both shapes', () => {
+      const rev = wheelFeel(false, prefs({ reverseY: true }));
+      expect(new SpeedWheel().feed(ev(0, -100, true), rev)).toBe(-1);
+      expect(new SpeedWheel().feed(ev(-100, 0, true), rev)).toBe(-1);
+      expect(new SpeedWheel().feed(ev(-100, 0, true), wheelFeel(false, prefs({ reverseX: true })))).toBe(1);
+    });
+  });
+
+  it('keeps a saved sensitivity only when it is a number', () => {
+    expect(cleanSens(50)).toBe(50);
+    expect(cleanSens(55)).toBe(50);
+    expect(cleanSens(10_000)).toBe(400);
+    for (const junk of [null, undefined, '', '50', true, false, NaN, Infinity, {}]) expect(cleanSens(junk)).toBe(100);
   });
 
   it('stands the slider on the nearest stop', () => {

@@ -32,13 +32,26 @@ export type WheelResult = { volume: number } | { seek: number } | null;
  * page cannot tell which device an event came from. So the input side now reads
  * WebKit's own answer per event and lets the viewer turn either axis around.
  *
+ * `reverseY` is the viewer's own vertical reverse on its own, for the one
+ * delta no system turns around: Chromium's Shift+wheel `deltaY` (see the notch
+ * branch of `WheelGesture.feed`).
+ *
  * `sensX`/`sensY` scale the deltas: the vertical wheel and the horizontal one
  * (a tilt or thumb wheel, a sideways swipe) are separate devices and rarely
- * want the same rate.
+ * want the same rate. Only where the rate is not already a setting of its own:
+ * the volume, the scrub and the speed take it, the notch seek does not — its
+ * seconds per notch is the "Wheel seek step", and two settings must not drive
+ * one quantity.
+ *
+ * Both follow the wheel the hand turned, not the axis the event arrived on: a
+ * Shift-held vertical wheel is the vertical wheel's reverse and rate, whether
+ * the engine hands it over as `deltaY` (Chromium, WebView2) or as `deltaX`
+ * (WebKit on macOS).
  */
 export interface WheelFeel {
   invertedX: boolean;
   invertedY: boolean;
+  reverseY: boolean;
   sensX: number;
   sensY: number;
 }
@@ -68,6 +81,13 @@ export function wheelSensIndex(pct: number): number {
   return best;
 }
 
+/// A kept sensitivity is one of the slider's stops: a hand-edited number lands
+/// on the nearest one, and anything that is not a number — a missing field,
+/// `null`, `""`, `true`, all of which `Number()` would take for 0 or 1 — on 100.
+export function cleanSens(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? WHEEL_SENS_STEPS[wheelSensIndex(value)] : 100;
+}
+
 /**
  * Whether the system turned this event around. WebKit says so per event
  * (`webkitDirectionInvertedFromDevice`, from `NSEvent.isDirectionInvertedFromDevice`),
@@ -86,6 +106,7 @@ export function wheelFeel(inverted: boolean, p: WheelPrefs): WheelFeel {
   return {
     invertedX: inverted !== p.reverseX,
     invertedY: inverted !== p.reverseY,
+    reverseY: p.reverseY,
     sensX: p.sensX / 100,
     sensY: p.sensY / 100,
   };
@@ -192,23 +213,32 @@ export class WheelGesture {
       if (!canSeek) return null;
       // A *real* horizontal delta turned around by "natural scrolling" arrives
       // as deltaX < 0 for a rightward gesture, which feels like "forward".
-      this.accum += (feel.invertedX ? -e.deltaX : e.deltaX) * scale * feel.sensX;
+      // With Shift held it is the vertical wheel the engine turned sideways
+      // (WebKit on macOS), so the vertical wheel's reverse and rate. A sideways
+      // swipe with Shift held is taken the same way: the event cannot say which
+      // it was, and at equal settings the two give the same result.
+      const vertical = e.shiftKey;
+      const inverted = vertical ? feel.invertedY : feel.invertedX;
+      const sens = vertical ? feel.sensY : feel.sensX;
+      this.accum += (inverted ? -e.deltaX : e.deltaX) * scale * sens;
       const secs = Math.trunc(this.accum / PX_PER_SEEK_SECOND);
       if (!secs) return null;
       this.accum -= secs * PX_PER_SEEK_SECOND;
       return { seek: secs };
     }
 
-    const py = e.deltaY * scale * feel.sensY;
+    const py = e.deltaY * scale;
     if (this.channel === 'notch') {
       if (!canSeek) return null;
       // Two directions, chosen on purpose. Shift+wheel is a horizontal scroll,
       // so it goes the browsers' way — down becomes right, hence forward — and
       // `deltaY > 0` means "down" on both platforms whatever "natural
-      // scrolling" says, so it needs no platform branch. A plain vertical wheel
-      // asked to seek goes the way it goes for volume — up is more — which is
-      // also mpv's own binding (WHEEL_UP is a seek forward).
-      this.accum += shifted ? py : feel.invertedY ? py : -py;
+      // scrolling" says, so it needs no platform branch; the viewer's vertical
+      // reverse still applies, since it is the vertical wheel being turned. A
+      // plain vertical wheel asked to seek goes the way it goes for volume — up
+      // is more — which is also mpv's own binding (WHEEL_UP is a seek forward).
+      // No sensitivity here: the seconds per notch are their own setting.
+      this.accum += shifted ? (feel.reverseY ? -py : py) : feel.invertedY ? py : -py;
       const pxPerSecond = NOTCH_PX / notchSeconds;
       const secs = Math.trunc(this.accum / pxPerSecond);
       if (!secs) return null;
@@ -218,7 +248,7 @@ export class WheelGesture {
 
     // Turned around by "natural scrolling", an upward gesture is deltaY > 0 —
     // the opposite sign to a classic wheel.
-    this.accum += feel.invertedY ? py : -py;
+    this.accum += (feel.invertedY ? py : -py) * feel.sensY;
     const steps = Math.trunc(this.accum / PX_PER_VOLUME_UNIT);
     if (!steps) return null;
     this.accum -= steps * PX_PER_VOLUME_UNIT;
