@@ -773,9 +773,7 @@ pub fn clear_thumb_cache(app: tauri::AppHandle) {
     // "Clear the thumbnail cache" means every frame this player kept, and a
     // saved poster is a frame this player kept — as is a link's frame mpv
     // wrote and nothing filed yet.
-    if let Some(frame) = incoming_frame(&app) {
-        let _ = std::fs::remove_file(frame);
-    }
+    sweep_poster_frames(&app);
     if let Some(posters) = posters_dir(&app) {
         if let Ok(entries) = std::fs::read_dir(posters) {
             for e in entries.flatten() {
@@ -1802,21 +1800,61 @@ pub fn poster_saved(app: tauri::AppHandle, id: String) -> Result<tauri::ipc::Res
     Ok(respond(0.0, jpeg))
 }
 
-/// Where mpv writes the frame `poster_from_frame` turns into a poster. Fixed
-/// and ours rather than passed in: the command below reads and then deletes
-/// it, and neither is something to do to a path the web view chose.
-fn incoming_frame(app: &tauri::AppHandle) -> Option<PathBuf> {
-    Some(crate::portable::cache_dir(app).ok()?.join("poster-frame.jpg"))
+/// The frame mpv is writing for the capture under way, if one is. Ours
+/// rather than passed in: the commands below read and delete it, and neither is
+/// something to do to a path the web view chose.
+///
+/// **A new name for every capture.** `screenshot-to-file` goes with mpv's
+/// `async` prefix, so the command answers before the file exists and mpv may
+/// still write it after anything here has given up waiting (`wait_for_frame`)
+/// and deleted it. Under a fixed name that late write would be taken for the
+/// next capture's frame, or left behind; under its own name it is only ever
+/// swept (`sweep_poster_frames`: at the next capture, at start, on clearing).
+static INCOMING_FRAME: Mutex<Option<PathBuf>> = Mutex::new(None);
+static FRAME_SEQ: AtomicU64 = AtomicU64::new(0);
+const FRAME_PREFIX: &str = "poster-frame";
+
+fn incoming_frame() -> Option<PathBuf> {
+    INCOMING_FRAME.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// The path to hand mpv, emptied first: mpv writes the frame on a worker
-/// thread (link-poster.ts), and `wait_for_frame` must not take a frame left
-/// from an earlier try for the new one.
+/// Delete every frame mpv was asked to write and nothing filed: one a capture
+/// gave up on, one written after it did, one from a run that ended mid-way.
+pub fn sweep_poster_frames(app: &tauri::AppHandle) {
+    let Ok(dir) = crate::portable::cache_dir(app) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(FRAME_PREFIX) && name.ends_with(".jpg") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The path to hand mpv for a new capture, after sweeping what earlier ones
+/// left.
 #[tauri::command]
 pub fn poster_frame_path(app: tauri::AppHandle) -> Result<String, String> {
-    let path = incoming_frame(&app).ok_or("no cache directory")?;
-    let _ = std::fs::remove_file(&path);
+    sweep_poster_frames(&app);
+    let n = FRAME_SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = crate::portable::cache_dir(&app)
+        .map_err(|e| e.to_string())?
+        .join(format!("{FRAME_PREFIX}-{}-{n}.jpg", std::process::id()));
+    *INCOMING_FRAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
     Ok(path.to_string_lossy().into_owned())
+}
+
+/// Whether mpv has finished writing the frame: every way out of a capture
+/// asks this before it decides anything, so nothing is deleted under mpv's
+/// hands and nothing is filed from a grab that happened after the file changed
+/// (the page checks the file again once this answers).
+#[tauri::command]
+pub async fn poster_frame_ready() -> bool {
+    let Some(frame) = incoming_frame() else { return false };
+    tauri::async_runtime::spawn_blocking(move || wait_for_frame(&frame).is_ok())
+        .await
+        .unwrap_or(false)
 }
 
 /// The frame mpv is writing, once it is a whole JPEG. `screenshot-to-file`
@@ -1852,8 +1890,11 @@ pub async fn poster_from_frame(
     source: String,
 ) -> Result<bool, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let frame = incoming_frame(&app).ok_or("no cache directory")?;
-        let saved = save_frame_poster(&app, &id, &source, &frame);
+        let frame = incoming_frame().ok_or("no frame asked for")?;
+        // Waited for before anything else, the privacy refusal included: a
+        // delete before mpv has written the file is undone by mpv.
+        let saved =
+            wait_for_frame(&frame).and_then(|bytes| save_frame_poster(&app, &id, &source, &bytes));
         let _ = std::fs::remove_file(&frame);
         saved
     })
@@ -1865,15 +1906,14 @@ fn save_frame_poster(
     app: &tauri::AppHandle,
     id: &str,
     source: &str,
-    frame: &std::path::Path,
+    frame: &[u8],
 ) -> Result<bool, String> {
     // History off is private wholesale, which `is_private` answers for a URL too.
     if is_private(source) {
         return Ok(false);
     }
     let file = poster_file(app, id).ok_or("no cache directory")?;
-    let bytes = wait_for_frame(frame)?;
-    let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+    let decoded = image::load_from_memory_with_format(frame, image::ImageFormat::Jpeg)
         .map_err(|e| e.to_string())?
         .to_rgb8();
     let (w, h) = decoded.dimensions();
@@ -1910,12 +1950,13 @@ pub fn forget_poster(app: tauri::AppHandle, id: String) {
     }
 }
 
-/// The frame mpv was writing when the file changed under it, or after the
-/// switch went off: nothing to file, and a full-size picture of the last
-/// source is not something to leave in the cache root.
+/// The frame of a capture that files nothing (the file changed, the switch
+/// went off, mpv failed): called after `poster_frame_ready` has answered, so
+/// mpv is done with it — or gave up past the wait, and then the sweep at the
+/// next capture or at start takes what it writes late.
 #[tauri::command]
-pub fn discard_poster_frame(app: tauri::AppHandle) {
-    if let Some(frame) = incoming_frame(&app) {
+pub fn discard_poster_frame() {
+    if let Some(frame) = incoming_frame() {
         let _ = std::fs::remove_file(frame);
     }
 }

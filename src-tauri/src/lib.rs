@@ -1528,6 +1528,7 @@ pub fn run() {
             thumb_service::poster_frame_path,
             thumb_service::poster_from_frame,
             thumb_service::forget_poster,
+            thumb_service::poster_frame_ready,
             thumb_service::discard_poster_frame,
             thumb_service::purge_link_posters,
             thumb_service::prune_posters,
@@ -1612,6 +1613,8 @@ pub fn run() {
         })
         .setup(|app| {
             let _ = ffmpeg_the_third::init();
+            // A link's frame left by a run that ended while mpv wrote it.
+            thumb_service::sweep_poster_frames(app.handle());
             // The default output device, for the per-device audio offset.
             audio_output::watch(app.handle().clone());
             // Recon only, off by default: see dlna/headless.rs. It has to run inside the

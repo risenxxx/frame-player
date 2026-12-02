@@ -728,11 +728,27 @@ export function persistPosition(path: string, pos: number, dur: number, title?: 
     // An entry that leaves — finished, a song, past the cap — takes its saved
     // poster with it: nothing else would ever ask for that file again.
     for (const gone of before) {
-      if (!(gone in map)) void invoke('forget_poster', { id: gone }).catch(() => {});
+      if (!(gone in map)) forgetPoster(gone);
     }
   } catch {
     // localStorage unavailable — not critical
   }
+}
+
+/// Who wants to hear that a saved poster went with its entry: the torrent
+/// capture, which takes one poster per file per run and must be let to take
+/// another (`torrent/poster.ts` registers itself; it imports this module, so
+/// the call cannot go the other way).
+const posterForgottenHooks: ((id: string) => void)[] = [];
+
+export function onPosterForgotten(hook: (id: string) => void) {
+  posterForgottenHooks.push(hook);
+}
+
+/// Delete one entry's saved poster, and say so.
+function forgetPoster(id: string) {
+  void invoke('forget_poster', { id }).catch(() => {});
+  for (const hook of posterForgottenHooks) hook(id);
 }
 
 /// Delete every saved poster whose entry is not in `ids` — the backstop for an
@@ -983,7 +999,7 @@ export function forgetRecent(path: string) {
   // A saved poster — a torrent's, a link's — is filed under the source id, and
   // carries the source in its header: forgotten with the entry, or the picture
   // of a forgotten film stays in the cache.
-  void invoke('forget_poster', { id }).catch(() => {});
+  forgetPoster(id);
   const item = history.recent.find((r) => r.id === id);
   if (item?.poster) URL.revokeObjectURL(item.poster);
   history.recent = history.recent.filter((r) => r.id !== id);
