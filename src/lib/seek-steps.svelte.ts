@@ -58,7 +58,7 @@ class SeekSteps {
   /// video (the speed control on the bar answers to a plain wheel). Alt by
   /// default: nothing else listens to it, on either platform.
   speedMod = $state<SpeedWheelMod>('alt');
-  /// Per axis: turned around on top of what the system says, and the rate in
+  /// Per axis: turned around on top of the platform's direction, and the rate in
   /// percent. The vertical wheel and the horizontal one are separate devices —
   /// a notched wheel and a free-spinning thumb wheel or a swipe — and want
   /// neither the same rate nor, with a mouse utility in the way, the same

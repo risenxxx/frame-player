@@ -795,7 +795,7 @@ export const zh = {
   'set.wheel_sens_hint': '同样的滚动幅度带来多少音量、拖动进度或速度变化。横向指倾斜滚轮、拇指滚轮或横向轻扫。每格的跳转幅度由上方的“滚轮跳转步长”决定。',
   'set.wheel_reverse_y': '反转纵向滚轮',
   'set.wheel_reverse_x': '反转横向滚轮',
-  'set.wheel_reverse_hint_mac': '播放器按系统设置判断滚动方向，包括“自然滚动”。如果滚轮方向仍然相反（例如 BetterMouse 或 Scroll Reverser 等应用更改了鼠标的滚动方向），请开启对应选项。',
+  'set.wheel_reverse_hint_mac': '如果在播放器中滚轮方向相反（例如关闭了“自然滚动”，或 BetterMouse、Scroll Reverser 等应用反转了鼠标的滚动方向），请开启对应选项。',
   'set.wheel_reverse_hint_win': '如果在播放器中滚轮或触控板轻扫的方向相反，请开启对应选项。',
   'set.thumb_exact': '在预览中显示精确帧',
   'set.thumb_exact_hint': '指针在进度条上停住时，预览会切换为点击后将跳转到的那一帧。关闭后，预览保持显示最接近的预生成缩略图：不会切换，但可能相差几秒。',

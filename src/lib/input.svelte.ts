@@ -60,7 +60,7 @@ import { cycleSubs, nudgeDelayHere, nudgeSubScale, toggleSecondSubs, toggleSubs 
 import { mini, toggleMini, windowPrefs } from './window-prefs.svelte';
 import { isZoomed, panBy, resetZoom, zoomAt } from './zoom.svelte';
 import { zoomStep } from './zoom-step';
-import { SpeedWheel, WheelGesture, speedModHeld, systemInverted, wheelFeel, type WheelFeel, type WheelMode } from './wheel';
+import { SpeedWheel, WheelGesture, speedModHeld, wheelFeel, type WheelFeel, type WheelMode } from './wheel';
 import { IS_MAC } from './platform';
 
 /// Set once from the system rather than guessed: the cast click path waits it
@@ -384,11 +384,11 @@ function speedWheelAsked(e: WheelEvent): boolean {
   return speedModHeld(e, seekSteps.speedMod);
 }
 
-/// Read per event, not once: a trackpad and a mouse take turns in one session,
-/// and the system turns one around and not the other when a utility runs the
-/// mouse the classic way.
-function feelOf(e: WheelEvent): WheelFeel {
-  return wheelFeel(systemInverted(e as WheelEvent & { webkitDirectionInvertedFromDevice?: unknown }, IS_MAC), seekSteps.wheelPrefs);
+/// macOS's direction and the viewer's reverse and rates. The platform's, not
+/// the event's: `webkitDirectionInvertedFromDevice` cannot be trusted (see
+/// `WheelFeel` in wheel.ts).
+function feelOf(): WheelFeel {
+  return wheelFeel(IS_MAC, seekSteps.wheelPrefs);
 }
 
 function wheelModeAt(target: EventTarget | null): WheelMode {
@@ -407,7 +407,7 @@ export function onWheel(e: WheelEvent) {
     if (!player.hasFile || !playback.can.speed) return;
     clearTimeout(wheelAxisTimer);
     wheelAxisTimer = setTimeout(() => speedWheel.reset(), WHEEL_AXIS_RESET_MS);
-    const steps = speedWheel.feed(e, feelOf(e));
+    const steps = speedWheel.feed(e, feelOf());
     for (let i = 0; i < Math.abs(steps); i++) stepSpeed(steps > 0 ? 1 : -1);
     return;
   }
@@ -447,7 +447,7 @@ export function onWheel(e: WheelEvent) {
     remote ? { deltaX: 0, deltaY: e.deltaY, deltaMode: e.deltaMode, shiftKey: false } : e,
     remote ? 'volume' : wheelModeAt(e.target),
     seekSteps.wheelStep,
-    feelOf(e),
+    feelOf(),
     player.hasFile && player.duration > 0,
   );
   if (!r) return;
