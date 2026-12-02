@@ -771,7 +771,9 @@ pub fn forget_thumbs(app: tauri::AppHandle, path: String) {
 #[tauri::command]
 pub fn clear_thumb_cache(app: tauri::AppHandle) {
     // "Clear the thumbnail cache" means every frame this player kept, and a
-    // saved poster is a frame this player kept.
+    // saved poster is a frame this player kept — as is a link's frame mpv
+    // wrote and nothing filed yet.
+    sweep_poster_frames(&app);
     if let Some(posters) = posters_dir(&app) {
         if let Ok(entries) = std::fs::read_dir(posters) {
             for e in entries.flatten() {
@@ -1508,6 +1510,34 @@ mod tests {
         }
         println!("step {interval:.3} s, 40 cells — every frame distinct");
     }
+
+    /// A source longer than the header's `u16` is cut on a character
+    /// boundary, so the file still parses: a cut inside a multi-byte
+    /// character made `poster_parse` refuse it and the card lose its picture.
+    #[test]
+    fn poster_header_cuts_long_sources_on_a_char_boundary() {
+        // Two-byte characters only: byte 65535 is the middle of one.
+        let source = "é".repeat(40_000);
+        let bytes = poster_bytes(&source, b"jpeg");
+        let (jpeg, kept) = poster_parse(&bytes).expect("parses");
+        assert_eq!(jpeg, b"jpeg");
+        assert_eq!(kept.len(), 65_534);
+        assert!(source.starts_with(&kept));
+        let short = poster_bytes("https://example.com/v", b"x");
+        assert_eq!(poster_parse(&short).unwrap().1, "https://example.com/v");
+    }
+
+    /// Which saved posters the switch for link frames takes: a link's, never a
+    /// torrent's (filed with the file's path on this disk) or a local file's.
+    #[test]
+    fn link_posters_are_told_from_file_posters_by_their_source() {
+        for url in ["https://example.com/v", "HTTP://x", " rtsp://cam", "magnet:?xt=urn"] {
+            assert!(is_network_source(url), "{url}");
+        }
+        for path in ["/Users/me/Movies/a.mkv", r"C:\Films\a.mkv", "file:///a.mkv", "httpx://a", "edl://a"] {
+            assert!(!is_network_source(path), "{path}");
+        }
+    }
 }
 
 /// Thumbnail for a position: [f64 key LE][JPEG].
@@ -1752,12 +1782,7 @@ pub async fn poster_capture(
             eprintln!("[poster] {id}: nothing usable among the candidates");
             return Ok(false);
         };
-        let mut out = Vec::with_capacity(4 + 2 + path.len() + jpeg.len());
-        out.extend_from_slice(POSTER_MAGIC);
-        out.extend_from_slice(&(path.len() as u16).to_le_bytes());
-        out.extend_from_slice(path.as_bytes());
-        out.extend_from_slice(&jpeg);
-        std::fs::write(&file, out).map_err(|e| e.to_string())?;
+        std::fs::write(&file, poster_bytes(&path, &jpeg)).map_err(|e| e.to_string())?;
         eprintln!("[poster] {id}: saved {}", file.display());
         Ok(true)
     })
@@ -1775,6 +1800,247 @@ pub fn poster_saved(app: tauri::AppHandle, id: String) -> Result<tauri::ipc::Res
     Ok(respond(0.0, jpeg))
 }
 
+/// The frame mpv is writing for the capture under way, if one is. Ours
+/// rather than passed in: the commands below read and delete it, and neither is
+/// something to do to a path the web view chose.
+///
+/// **A new name for every capture.** `screenshot-to-file` goes with mpv's
+/// `async` prefix, so the command answers before the file exists and mpv may
+/// still write it after anything here has given up waiting (`wait_for_frame`)
+/// and deleted it. Under a fixed name that late write would be taken for the
+/// next capture's frame, or left behind; under its own name it is only ever
+/// swept (`sweep_poster_frames`: at the next capture, at start, on clearing).
+static INCOMING_FRAME: Mutex<Option<PathBuf>> = Mutex::new(None);
+static FRAME_SEQ: AtomicU64 = AtomicU64::new(0);
+const FRAME_PREFIX: &str = "poster-frame";
+
+fn incoming_frame() -> Option<PathBuf> {
+    INCOMING_FRAME.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Delete every frame mpv was asked to write and nothing filed: one a capture
+/// gave up on, one written after it did, one from a run that ended mid-way.
+pub fn sweep_poster_frames(app: &tauri::AppHandle) {
+    let Ok(dir) = crate::portable::cache_dir(app) else { return };
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(FRAME_PREFIX) && name.ends_with(".jpg") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// The path to hand mpv for a new capture, after sweeping what earlier ones
+/// left.
+#[tauri::command]
+pub fn poster_frame_path(app: tauri::AppHandle) -> Result<String, String> {
+    sweep_poster_frames(&app);
+    let n = FRAME_SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = crate::portable::cache_dir(&app)
+        .map_err(|e| e.to_string())?
+        .join(format!("{FRAME_PREFIX}-{}-{n}.jpg", std::process::id()));
+    *INCOMING_FRAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Whether mpv has finished writing the frame: every way out of a capture
+/// asks this before it decides anything, so nothing is deleted under mpv's
+/// hands and nothing is filed from a grab that happened after the file changed
+/// (the page checks the file again once this answers).
+#[tauri::command]
+pub async fn poster_frame_ready() -> bool {
+    let Some(frame) = incoming_frame() else { return false };
+    tauri::async_runtime::spawn_blocking(move || wait_for_frame(&frame).is_ok())
+        .await
+        .unwrap_or(false)
+}
+
+/// The frame mpv is writing, once it is a whole JPEG. `screenshot-to-file`
+/// runs with mpv's `async` prefix, so the command answers before the file is
+/// written; a JPEG is whole when it ends with the end-of-image marker.
+fn wait_for_frame(frame: &std::path::Path) -> Result<Vec<u8>, String> {
+    let started = std::time::Instant::now();
+    loop {
+        if let Ok(bytes) = std::fs::read(frame) {
+            if bytes.len() > 4 && bytes.ends_with(&[0xFF, 0xD9]) {
+                return Ok(bytes);
+            }
+        }
+        if started.elapsed() > std::time::Duration::from_secs(5) {
+            return Err("mpv wrote no frame".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// A poster from a frame mpv has already drawn, for a source that is not a
+/// file on this disk — a link. `poster_frame` decodes from a path, and doing
+/// the same to a URL would pull the stream a second time from the server
+/// while the player is buffering it (the storyboard is kept off links for that
+/// reason). The frame on screen costs nothing more: mpv writes it with
+/// `screenshot-to-file … video` — tone-mapped by the VO, no subtitles — and
+/// this only scales it to the posters' width, refuses a degenerate one and
+/// files it under `id`, with `source` in the header like every saved poster.
+#[tauri::command]
+pub async fn poster_from_frame(
+    app: tauri::AppHandle,
+    id: String,
+    source: String,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let frame = incoming_frame().ok_or("no frame asked for")?;
+        // Waited for before anything else, the privacy refusal included: a
+        // delete before mpv has written the file is undone by mpv.
+        let saved =
+            wait_for_frame(&frame).and_then(|bytes| save_frame_poster(&app, &id, &source, &bytes));
+        let _ = std::fs::remove_file(&frame);
+        saved
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn save_frame_poster(
+    app: &tauri::AppHandle,
+    id: &str,
+    source: &str,
+    frame: &[u8],
+) -> Result<bool, String> {
+    // History off is private wholesale, which `is_private` answers for a URL too.
+    if is_private(source) {
+        return Ok(false);
+    }
+    let file = poster_file(app, id).ok_or("no cache directory")?;
+    let decoded = image::load_from_memory_with_format(frame, image::ImageFormat::Jpeg)
+        .map_err(|e| e.to_string())?
+        .to_rgb8();
+    let (w, h) = decoded.dimensions();
+    if w < 2 || h < 2 {
+        return Ok(false);
+    }
+    // The decoded posters' size, even sides like theirs.
+    let out_w = (THUMB_WIDTH.min(w)).max(2) & !1;
+    let out_h = ((f64::from(h) * f64::from(out_w) / f64::from(w)).round() as u32).max(2) & !1;
+    let small = image::imageops::resize(&decoded, out_w, out_h, image::imageops::FilterType::Triangle);
+    let rgb = small.as_raw();
+    if !poster_usable(rgb) {
+        eprintln!("[poster] {id}: frame from mpv is degenerate");
+        return Ok(false);
+    }
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .encode(rgb, out_w, out_h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| format!("jpeg: {e}"))?;
+    std::fs::write(&file, poster_bytes(source, &jpeg)).map_err(|e| e.to_string())?;
+    eprintln!("[poster] {id}: saved from the frame on screen");
+    Ok(true)
+}
+
+/// Drops the saved poster of one entry — the poster half of forgetting it from
+/// the start screen. The storyboard is addressed by path (`forget_thumbs`), a
+/// saved poster by source id, so forgetting one did not reach the other and the
+/// picture of a forgotten film stayed in the cache with its source written
+/// into it.
+#[tauri::command]
+pub fn forget_poster(app: tauri::AppHandle, id: String) {
+    if let Some(file) = poster_file(&app, &id) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// The frame of a capture that files nothing (the file changed, the switch
+/// went off, mpv failed): called after `poster_frame_ready` has answered, so
+/// mpv is done with it — or gave up past the wait, and then the sweep at the
+/// next capture or at start takes what it writes late.
+#[tauri::command]
+pub fn discard_poster_frame() {
+    if let Some(frame) = incoming_frame() {
+        let _ = std::fs::remove_file(frame);
+    }
+}
+
+/// Drops every saved poster taken from a link's picture — the switch for them
+/// going off. Hiding them on read left each file on disk with a frame of the
+/// film and its address in it, which is the anti-pattern the folder exclusion
+/// was corrected for. A torrent's saved poster names the file on this disk, not
+/// a URL, so it is not touched; an unreadable one cannot be attributed and goes,
+/// as in `purge_posters`.
+#[tauri::command]
+pub fn purge_link_posters(app: tauri::AppHandle) -> usize {
+    remove_posters_where(&app, |source| source.is_none_or(is_network_source))
+}
+
+/// Drops every saved poster whose entry is no longer in the history: the
+/// history deletes an entry past the finished fraction, for a song, and past
+/// its 300-entry cap, and none of those knew a poster might be filed beside
+/// it — so `posters/` grew without a bound. Called with every id the positions
+/// store still holds (and the one playing), so nothing the start screen could
+/// show is lost.
+#[tauri::command]
+pub fn prune_posters(app: tauri::AppHandle, keep: Vec<String>) -> usize {
+    let Some(dir) = posters_dir(&app) else { return 0 };
+    let kept: std::collections::HashSet<PathBuf> =
+        keep.iter().filter_map(|id| poster_file(&app, id)).collect();
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|s| s.to_str()) == Some("fpp")
+            && !kept.contains(&p)
+            && std::fs::remove_file(&p).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Delete the saved posters whose stored source (`None`: unreadable) matches.
+fn remove_posters_where(app: &tauri::AppHandle, doomed: impl Fn(Option<&str>) -> bool) -> usize {
+    let Some(dir) = posters_dir(app) else { return 0 };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return 0 };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let bytes = std::fs::read(&p).ok();
+        let source = bytes.as_deref().and_then(poster_parse).map(|(_, src)| src);
+        if doomed(source.as_deref()) && std::fs::remove_file(&p).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// A source mpv reaches over the network — the Rust half of `isNetworkSource`
+/// (player/files.ts), same schemes.
+fn is_network_source(source: &str) -> bool {
+    const SCHEMES: [&str; 10] = [
+        "http", "https", "rtmp", "rtmps", "rtsp", "srt", "udp", "mms", "mmsh", "magnet",
+    ];
+    let s = source.trim_start();
+    s.split_once(':')
+        .is_some_and(|(scheme, _)| SCHEMES.iter().any(|k| scheme.eq_ignore_ascii_case(k)))
+}
+
+/// A stored poster: magic, the source's length and bytes, the JPEG. The
+/// length is a `u16`, so a longer source (a URL with a long query) is cut — on
+/// a character boundary, or `poster_parse` refuses the whole file as invalid
+/// UTF-8 and the card loses its picture.
+fn poster_bytes(source: &str, jpeg: &[u8]) -> Vec<u8> {
+    let mut n = source.len().min(u16::MAX as usize);
+    while !source.is_char_boundary(n) {
+        n -= 1;
+    }
+    let mut out = Vec::with_capacity(4 + 2 + n + jpeg.len());
+    out.extend_from_slice(POSTER_MAGIC);
+    out.extend_from_slice(&(n as u16).to_le_bytes());
+    out.extend_from_slice(&source.as_bytes()[..n]);
+    out.extend_from_slice(jpeg);
+    out
+}
+
 /// `(jpeg, source path)` out of a stored poster.
 fn poster_parse(bytes: &[u8]) -> Option<(&[u8], String)> {
     if bytes.len() < 6 || &bytes[..4] != POSTER_MAGIC {
@@ -1788,20 +2054,7 @@ fn poster_parse(bytes: &[u8]) -> Option<(&[u8], String)> {
 /// Drop saved posters whose source is inside `root` — the poster half of
 /// `purge_thumbs`, and the reason the source path is stored in the file.
 pub fn purge_posters(app: &tauri::AppHandle, root: &str) {
-    let Some(dir) = posters_dir(app) else { return };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let keep = std::fs::read(&p)
-            .ok()
-            .and_then(|b| poster_parse(&b).map(|(_, src)| !path_under(&src, root)))
-            // Unreadable or from an older format: cannot be attributed, so it
-            // goes — the same call the thumbnail cache makes.
-            .unwrap_or(false);
-        if !keep {
-            let _ = std::fs::remove_file(&p);
-        }
-    }
+    // Unreadable or from an older format: cannot be attributed, so it goes —
+    // the same call the thumbnail cache makes.
+    remove_posters_where(app, |source| source.is_none_or(|src| path_under(src, root)));
 }

@@ -22,6 +22,7 @@ import { chrome, enterFullscreen, pokeUi, scheduleVeilRelease } from './chrome.s
 import { flushPosition, loadHistoryPrefs, loadRecent, maybeRecordPosition } from './history.svelte';
 import { locale } from './i18n.svelte';
 import { refreshLeveling } from './leveling.svelte';
+import { tickLinkPoster } from './link-poster';
 import {
   armClickSuppression,
   clearClickSuppression,
@@ -226,7 +227,10 @@ export async function boot() {
   // Position bookkeeping rides the same timer as the resync: it needs fresh
   // mirrors, and one interval is easier to reason about than two.
   const resyncTimer = setInterval(() => {
-    void resyncState().then(() => maybeRecordPosition());
+    void resyncState().then(() => {
+      maybeRecordPosition();
+      tickLinkPoster();
+    });
   }, 1000);
   unlisteners.push(() => clearInterval(resyncTimer));
 

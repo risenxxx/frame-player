@@ -810,6 +810,8 @@ export const zh = {
   'set.excluded_remove': '从排除列表中移除',
   'set.excluded_empty': '尚未排除任何文件夹',
   'set.excluded_add': '添加文件夹',
+  'set.link_posters': '为链接保存帧',
+  'set.link_posters_hint': '通过网页链接打开的视频会在“继续观看”中显示大致停止位置的一帧：暂停时以及每播放几分钟，播放器会保存屏幕上的当前帧，不会重新下载视频流。关闭后会删除已保存的帧，这类卡片显示链接图标。',
   'set.clear_recent': '“继续观看”列表',
   'set.clear_recent_hint': '从开始界面移除文件及其保存的播放位置。音轨选择、延迟和画面设置会保留。',
   'set.clear_recent_btn': '清空列表',

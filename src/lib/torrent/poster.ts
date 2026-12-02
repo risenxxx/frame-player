@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 
+import { onPosterForgotten } from '../history.svelte';
+
 import { positionBuffered, torrent } from './state.svelte';
 
 // ---- Poster capture ---------------------------------------------------------
@@ -7,6 +9,12 @@ import { positionBuffered, torrent } from './state.svelte';
 /// Ids captured this run, so the once-per-file rule survives a pause, a seek
 /// and the one-second status poll.
 const posterTried = new Set<string>();
+
+/// The saved poster of `id` was deleted with its entry — the history dropped
+/// it (a seek back before its start floor, a finish, the cap) or it was
+/// forgotten. Its "tried" mark goes too, or the episode, played on in this run,
+/// would stay without a picture until the next one.
+onPosterForgotten((id) => posterTried.delete(id));
 
 /// Wait this long into a file before spending anything on a poster: the viewer
 /// has committed to it, several seconds are buffered, and an episode abandoned
