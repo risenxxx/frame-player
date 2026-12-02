@@ -7,6 +7,7 @@ import {
   WheelGesture,
   cleanSens,
   speedModHeld,
+  systemInverted,
   wheelChannel,
   wheelFeel,
   wheelSensIndex,
@@ -216,17 +217,24 @@ describe('SpeedWheel', () => {
 });
 
 describe('the feel of a wheel', () => {
+  it('takes the system\'s answer when WebKit gives one, the platform\'s otherwise', () => {
+    expect(systemInverted({ webkitDirectionInvertedFromDevice: false }, true)).toBe(false);
+    expect(systemInverted({ webkitDirectionInvertedFromDevice: true }, false)).toBe(true);
+    expect(systemInverted({}, true)).toBe(true);
+    expect(systemInverted({ webkitDirectionInvertedFromDevice: 1 }, false)).toBe(false);
+  });
+
   it('turns an axis around again where the viewer asked, and only that axis', () => {
     expect(wheelFeel(true, prefs({ reverseY: true }))).toEqual({ invertedX: true, invertedY: false, reverseY: true, sensX: 1, sensY: 1 });
     expect(wheelFeel(false, prefs({ reverseX: true }))).toEqual({ invertedX: true, invertedY: false, reverseY: false, sensX: 1, sensY: 1 });
   });
 
-  it('gives a classic mouse on macOS the classic direction with both reverses on: up is louder, right is forward', () => {
-    // A mouse a utility runs the classic way, or natural scrolling turned off:
-    // macOS is taken as turned around, and the switches turn it back.
-    const classic = wheelFeel(true, prefs({ reverseX: true, reverseY: true }));
-    expect(new WheelGesture().feed(ev(0, -100), 'volume', 5, classic, true)).toEqual({ volume: 5 });
-    expect(new WheelGesture().feed(ev(100, 0), 'volume', 5, classic, true)).toEqual({ seek: 5 });
+  it('gives a classic mouse on macOS the classic direction: up is louder, right is forward', () => {
+    // A mouse a utility runs the classic way while the trackpad stays natural:
+    // WebKit says the event was not turned around.
+    expect(run([ev(0, -100)], 'volume', 5, false)).toEqual([{ volume: 5 }]);
+    const g = new WheelGesture();
+    expect(g.feed(ev(100, 0), 'volume', 5, wheelFeel(false, DEFAULT_WHEEL_PREFS), true)).toEqual({ seek: 5 });
   });
 
   it('reverses on the viewer\'s word', () => {

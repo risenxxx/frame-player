@@ -883,7 +883,7 @@ export const en = {
   'set.wheel_sens_hint': 'How much volume, scrubbing or speed the same motion gives. Horizontal is a tilted wheel, a thumb wheel or a sideways swipe. The seek per notch is the wheel seek step above.',
   'set.wheel_reverse_y': 'Reverse the vertical wheel',
   'set.wheel_reverse_x': 'Reverse the horizontal wheel',
-  'set.wheel_reverse_hint_mac': 'Turn one on if a wheel goes the wrong way in the player — with natural scrolling turned off, or when an app such as BetterMouse or Scroll Reverser runs the mouse the other way.',
+  'set.wheel_reverse_hint_mac': 'The player takes the direction from the system, natural scrolling included. Turn one on if a wheel still goes the wrong way — for example when an app such as Scroll Reverser changes the scrolling direction.',
   'set.wheel_reverse_hint_win': 'Turn one on if a wheel or a touchpad swipe goes the wrong way in the player.',
   'set.thumb_exact': 'Exact frame in the preview',
   'set.thumb_exact_hint':

@@ -23,14 +23,17 @@ export type WheelResult = { volume: number } | { seek: number } | null;
 /**
  * How an event's deltas relate to the hand that made them, per axis.
  *
- * `invertedX`/`invertedY`: the delta arrives turned around — on macOS, as
- * "natural scrolling" has it, an upward gesture is `deltaY > 0` — and then the
- * viewer's own reverse on top. Which platform turns events around is the
- * platform's answer (`IS_MAC`), not the event's: WebKit's per-event
- * `webkitDirectionInvertedFromDevice` follows the setting while a trackpad's
- * deltas do not (measured; frontend.md has it), so a mouse that a utility runs
- * the classic way, or a Mac with natural scrolling off, is the reverse
- * switches' case.
+ * `invertedX`/`invertedY`: the system turned the delta around before the page saw
+ * it — macOS "natural scrolling" — so an upward gesture arrives as `deltaY > 0`.
+ * This used to be one `mac` flag: on macOS, every event was taken as turned
+ * around. That holds for a trackpad with natural scrolling on, and is wrong for
+ * anyone who turned it off, and for a mouse whose wheel a utility (BetterMouse,
+ * Scroll Reverser…) runs the classic way while the trackpad stays natural — the
+ * page cannot tell which device an event came from. So the input side now reads
+ * WebKit's own answer per event and lets the viewer turn either axis around —
+ * needed under a utility that reverses the deltas but leaves the flag as the
+ * system set it (Scroll Reverser does; BetterMouse posts its own events with
+ * the flag false and needs nothing).
  *
  * `reverseY` is the viewer's own vertical reverse on its own, for the one
  * delta no system turns around: Chromium's Shift+wheel `deltaY` (see the notch
@@ -56,7 +59,7 @@ export interface WheelFeel {
   sensY: number;
 }
 
-/// What the viewer set per axis: turn it around on top of the platform's direction,
+/// What the viewer set per axis: turn it around on top of what the system says,
 /// and how fast it goes, in percent.
 export interface WheelPrefs {
   reverseX: boolean;
@@ -88,8 +91,20 @@ export function cleanSens(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? WHEEL_SENS_STEPS[wheelSensIndex(value)] : 100;
 }
 
-/// The wheel's feel: the platform's direction (`inverted`: macOS), turned
-/// around again where the viewer asked, and the rates as factors.
+/**
+ * Whether the system turned this event around. WebKit says so per event
+ * (`webkitDirectionInvertedFromDevice`, from `NSEvent.isDirectionInvertedFromDevice`),
+ * which follows the "natural scrolling" setting and the device the event came
+ * from. Chromium has no such field; there, and wherever it is missing, the
+ * platform's usual answer stands — on macOS, turned around.
+ */
+export function systemInverted(e: { webkitDirectionInvertedFromDevice?: unknown }, fallback: boolean): boolean {
+  const flag = e.webkitDirectionInvertedFromDevice;
+  return typeof flag === 'boolean' ? flag : fallback;
+}
+
+/// One event's feel: the system's answer, turned around again where the viewer
+/// asked, and the rates as factors.
 export function wheelFeel(inverted: boolean, p: WheelPrefs): WheelFeel {
   return {
     invertedX: inverted !== p.reverseX,
