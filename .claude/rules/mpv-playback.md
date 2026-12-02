@@ -39,6 +39,36 @@ paths:
   - "src-tauri/src/screenshot.rs"
   - "src-tauri/lua/**"
   - "src-tauri/shaders/**"
+  - "src-skathi/app/src/routes/+page.svelte"
+  - "src-skathi/app/src/lib/bridge.svelte.ts"
+  - "src-skathi/app/src/lib/seekbar.svelte.ts"
+  - "src-skathi/app/src/lib/player.svelte.ts"
+  - "src-skathi/app/src/lib/player/**"
+  - "src-skathi/app/src/lib/playback.svelte.ts"
+  - "src-skathi/app/src/lib/seek.svelte.ts"
+  - "src-skathi/app/src/lib/seek-steps.svelte.ts"
+  - "src-skathi/app/src/lib/playlist.svelte.ts"
+  - "src-skathi/app/src/lib/frame-step*.ts"
+  - "src-skathi/app/src/lib/step-engine.svelte.ts"
+  - "src-skathi/app/src/lib/endscreen.svelte.ts"
+  - "src-skathi/app/src/lib/crop*.ts"
+  - "src-skathi/app/src/lib/picture-adjust.svelte.ts"
+  - "src-skathi/app/src/lib/upscale*.ts"
+  - "src-skathi/app/src/lib/now-playing.svelte.ts"
+  - "src-skathi/app/src/lib/audio-screen.svelte.ts"
+  - "src-skathi/app/src/lib/music.ts"
+  - "src-skathi/app/src/lib/components/AudioScreen.svelte"
+  - "src-skathi/app/src/lib/audio-output.svelte.ts"
+  - "src-skathi/app/src/lib/mediainfo.ts"
+  - "src-skathi/app/src/lib/screenshot.ts"
+  - "src-skathi/app/src/lib/zoom*.ts"
+  - "src-skathi/app/src/lib/components/MediaInfoDialog.svelte"
+  - "src-skathi/app/src/lib/components/SkipButton.svelte"
+  - "src-skathi/app/src/lib/components/ChapterMenu.svelte"
+  - "src-skathi/app/src/lib/components/QueueMenu.svelte"
+  - "src-skathi/app/src/lib/components/EndScreen.svelte"
+  - "src-skathi/app/src/lib/components/SeekBar.svelte"
+  - "src-skathi/app/src/lib/components/Osc.svelte"
 ---
 
 # mpv-playback — the short form
@@ -49,6 +79,8 @@ by itself when a file it covers is opened with Read/Edit/Write — not when one 
 Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
+
+**Two generations.** Everything said about mpv's properties, events and seeking holds for both pages: version 2's page calls `src-skathi/app/src/host/mpv.ts` (the same verbs, four formats and no `node`), which goes to the host's `native:mpv`. What is said about the wrapper's own crashes, the `wid` embedding and `src-tauri/` Rust is version 1's; version 2 draws through mpv's render API (`v2-host.md`). **Version 2's host runs every call into mpv on the page's thread** (`mpv_command`), and mpv's core takes it only between two steps of its work, so a call made while mpv is busy holds the page: a gesture's preview seek is in flight until its frame is there (`playback-restart`, or `DRAG_LAND_MS`), not until the command returned, and the 1 s resync waits while a seek gesture runs (`src-skathi/KNOWN-ISSUES.md` 66; `kdrag` of `FPUI_GLASS_SEQ` measures a drag). The flags are version 1's: keyframe previews on a slow file, the release exact. **Precise seeking** (version 2): the held seekbar's drag is relative from the press, and a pointer taken above the bar moves the playhead by `preciseFactor` of its own movement (1 at the bar, falling by a constant ratio per pixel to 0.1 at 200px; `precise-seek.ts`, tested), in the bar and the mini player alike; the release is the drag's place, a plain click the pointer's. Held, the popup shows the time and the hint (`seek.precise_hint`) and no frame, and no thumbnail is asked for: the picture is the frame. `src-tauri/lua/` and `src-tauri/shaders/` are shipped by both. The paths in the tables below are version 1's; version 2's file has the same name under `src-skathi/app/src/`. A change made in one page is not made in the other by itself (`CLAUDE.md`, "Two generations").
 
 ## Modules
 

@@ -53,7 +53,7 @@ static NSString *const kSource =
 @property(strong) id<MTLComputePipelineState> pipeline;
 @property(strong) id<MTLComputePipelineState> band;
 @property(strong) id<MTLComputePipelineState> scan;
-// The rows the last completed scan found drawn, top in the high half, bottom in the
+// Section 21: the rows the last completed scan found drawn, top in the high half, bottom in the
 // low half; UINT64_MAX when none was found or none has completed.
 @property(atomic) uint64_t lastBox;
 @property(atomic) uint64_t scans;
@@ -62,7 +62,7 @@ static NSString *const kSource =
 @end
 
 // Returns a retained context, or NULL (the message goes to stderr).
-// `metallib`/`len`, when given, is kSource precompiled at build time (build.rs).
+// Section 21: `metallib`/`len`, when given, is kSource precompiled at build time (build.rs).
 void *fpui_unpremul_new(const void *metallib, size_t len) {
     @autoreleasepool {
         FpuiUnpremul *u = [FpuiUnpremul new];
@@ -107,7 +107,7 @@ void fpui_unpremul_free(void *ctx) {
 }
 
 // A read-write view of one ring slot's IOSurface (RGBA16F). Retained; free with fpui_release.
-// `eight`: a 'BGRA' surface, else 'RGhA'.
+// `eight`: a 'BGRA' surface (section 17), else 'RGhA'.
 void *fpui_unpremul_texture(void *ctx, IOSurfaceRef surface, int w, int h, int eight) {
     FpuiUnpremul *u = (__bridge FpuiUnpremul *)ctx;
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(eight ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatRGBA16Float)
@@ -125,7 +125,7 @@ void fpui_release(void *obj) {
 // GPU: wait `event` >= wait, un-premultiply (mode bit 0: also sRGB-encode, for an 8-bit target
 // that holds linear values) `texture` in place, or, with `dest`, rows offset_y.. of `texture`
 // into `dest` (the band); signal `event` = signal. Returns 0 on commit.
-// With `scan`, the same command buffer also finds the first and last row of `texture`
+// Section 21: with `scan`, the same command buffer also finds the first and last row of `texture`
 // with any alpha (read back with fpui_unpremul_box once it completes).
 int fpui_unpremul_run(void *ctx, void *texture, void *dest, void *event, uint64_t wait, uint64_t signal,
                       uint32_t offset_y, uint32_t mode, int scan) {
@@ -178,7 +178,7 @@ int fpui_unpremul_run(void *ctx, void *texture, void *dest, void *event, uint64_
     }
 }
 
-// The last completed scan (see fpui_unpremul_run) and how many have completed.
+// Section 21: the last completed scan (see fpui_unpremul_run) and how many have completed.
 uint64_t fpui_unpremul_box(void *ctx, uint64_t *scans) {
     FpuiUnpremul *u = (__bridge FpuiUnpremul *)ctx;
     if (scans) *scans = u.scans;

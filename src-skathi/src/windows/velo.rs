@@ -1,4 +1,4 @@
-//! Windows: Velopack, the beta's installer and updater.
+//! Windows: Velopack, the installer and updater.
 //!
 //! - [`startup`] is the first thing `main` does: Velopack's install / update / uninstall hooks run in
 //!   it, and the process exits there when it was started for one. Every hook writes a line to
@@ -11,7 +11,7 @@
 //!   when the feed has one and the base package is on disk), handed to Velopack's updater to apply
 //!   after this process exits (silent, with a restart), and the window is closed the ordinary way so
 //!   that mpv shuts down before the files are swapped. Without the variable nothing is checked.
-//! - [`set_window`]: in an installed copy the window's first title is "Frame Player beta <version>".
+//! - [`set_window`]: in an installed copy the window's first title is "Frame Player 2 <version>".
 //!   The interface sets its own title afterwards.
 
 use std::io::Write;
@@ -166,7 +166,7 @@ pub fn set_window(hwnd: isize) {
     if !commands::installed() {
         return;
     }
-    let title = format!("Frame Player beta {}", version());
+    let title = format!("Frame Player 2 {}", version());
     log(&format!("title {title:?}"));
     let wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
     use windows::Win32::Foundation::HWND as H;

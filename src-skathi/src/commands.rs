@@ -13,15 +13,26 @@ use crate::sys;
 
 const MPV_CONF_TEMPLATE: &str = include_str!("mpv.conf.template");
 
-/// The beta's identifier, which names its data folder: version 1's is `app.frameplayer`, and the
-/// two must never share one (`docs/v2-beta-release.md`, "Identity", on the
-/// `docs/native-frames` branch of the repository).
-pub const APP_ID: &str = "app.frameplayer.beta";
+/// An argument that asks for fullscreen: `-f`, `--fullscreen`, or mpv's own `--fs`. It is never a file,
+/// even where one of that name lies in the working directory.
+pub fn is_fullscreen_flag(arg: &str) -> bool {
+    matches!(arg, "-f" | "--fullscreen" | "--fs")
+}
+
+/// Whether the command line (the executable's own name first) asks for fullscreen.
+pub fn wants_fullscreen(args: &[String]) -> bool {
+    args.iter().skip(1).any(|a| is_fullscreen_flag(a))
+}
+
+/// Frame Player 2's identifier, which names its data folder: version 1's is `app.frameplayer`, and the
+/// two must never share one. It is permanent: "beta" is a state of a version (`2.0.0-beta.N`), never part
+/// of a name, an identifier, a folder or a feed.
+pub const APP_ID: &str = "app.frameplayer2";
 
 /// Where version 2 keeps its state: Skathi's storage, settings files, caches, fonts, screenshots.
 /// `FPUI_DATA_DIR` overrides it (tests, isolated runs); otherwise the per-user application data
 /// folder under [`APP_ID`]. On Windows that is the roaming one (`%APPDATA%`), where version 1 keeps
-/// its own and where the first Velopack betas kept theirs, so an update finds its settings.
+/// its own.
 pub fn data_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("FPUI_DATA_DIR") {
         return PathBuf::from(dir);
@@ -127,6 +138,44 @@ pub fn folder_entries(path: &str) -> Result<Vec<String>, String> {
 /// lib.rs `paths_exist`: which of these paths still exist, in order.
 pub fn paths_exist(paths: &[String]) -> Vec<bool> {
     paths.iter().map(|p| Path::new(p).exists()).collect()
+}
+
+// ---- opensubtitles.rs `release_hash`: what a room compares two copies of a local file by.
+
+const HASH_CHUNK: u64 = 64 * 1024;
+
+/// The OpenSubtitles hash: the file's size plus every little-endian 64-bit word of its first and last
+/// 64 KiB, wrapping. Version 1's, word for word: the two versions meet in one room.
+fn movie_hash(path: &Path) -> std::io::Result<(u64, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    if size < HASH_CHUNK * 2 {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "file shorter than 128 KiB"));
+    }
+    let mut hash = size;
+    let mut buf = vec![0u8; HASH_CHUNK as usize];
+    for from in [0, size - HASH_CHUNK] {
+        file.seek(SeekFrom::Start(from))?;
+        file.read_exact(&mut buf)?;
+        for word in buf.as_chunks::<8>().0 {
+            hash = hash.wrapping_add(u64::from_le_bytes(*word));
+        }
+    }
+    Ok((hash, size))
+}
+
+/// `{ hash, size }` of a local file (lower-case hex, 16 characters). A private file refuses here too:
+/// the page's `contentOf` has refused it already, and the answer goes to other people.
+pub fn release_hash(path: &str) -> Result<serde_json::Value, String> {
+    if path.contains("://") {
+        return Err("not a local file".into());
+    }
+    if crate::thumbs::is_private(path) {
+        return Err("private".into());
+    }
+    let (hash, size) = movie_hash(Path::new(path)).map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "hash": format!("{hash:016x}"), "size": size }))
 }
 
 // ---- external_dirs.rs `external_track_dirs`: folders below the file's own that hold subtitles or
@@ -339,4 +388,44 @@ pub fn mpv_shader_cache_dir() -> Result<String, String> {
 /// The verbose switch, for what logs more when it is on (`logs::verbose`, the cast discovery).
 pub fn verbose() -> bool {
     VERBOSE.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_fullscreen_flag_is_read_anywhere_after_the_executable() {
+        let argv = |rest: &[&str]| std::iter::once("frameplayer").chain(rest.iter().copied()).map(String::from).collect::<Vec<_>>();
+        for flag in ["-f", "--fullscreen", "--fs"] {
+            assert!(wants_fullscreen(&argv(&[flag])), "{flag}");
+            assert!(wants_fullscreen(&argv(&["film.mkv", flag])), "{flag}");
+        }
+        for other in ["f", "-F", "-fs", "/f", "film.mkv"] {
+            assert!(!wants_fullscreen(&argv(&[other])), "{other}");
+        }
+        // The executable's own name is not an argument.
+        assert!(!wants_fullscreen(&["-f".to_string()]));
+    }
+
+    /// Version 1's test, with its sample: the two versions compare hashes in one room.
+    #[test]
+    fn the_release_hash_is_version_1s() {
+        let path = std::env::temp_dir().join(format!("fp2-hash-{}.bin", std::process::id()));
+        let bytes: Vec<u8> = (0..200 * 1024).map(|i| (i * 31 % 251) as u8).collect();
+        std::fs::write(&path, &bytes).unwrap();
+        let mut want = bytes.len() as u64;
+        for chunk in [&bytes[..HASH_CHUNK as usize], &bytes[bytes.len() - HASH_CHUNK as usize..]] {
+            for word in chunk.as_chunks::<8>().0 {
+                want = want.wrapping_add(u64::from_le_bytes(*word));
+            }
+        }
+        let got = release_hash(&path.to_string_lossy()).unwrap();
+        assert_eq!(got["hash"], format!("{want:016x}"));
+        assert_eq!(got["size"], bytes.len() as u64);
+        std::fs::write(&path, [0u8; 16]).unwrap();
+        assert!(release_hash(&path.to_string_lossy()).is_err());
+        let _ = std::fs::remove_file(&path);
+        assert!(release_hash("https://a.example/v").is_err());
+    }
 }

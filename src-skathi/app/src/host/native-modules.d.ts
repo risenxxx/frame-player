@@ -1,0 +1,202 @@
+declare module 'native:mpv' {
+  export type Value = null | boolean | number | string | Value[] | { [key: string]: Value };
+  export function init(options: [string, Value][], observed: [string, string][]): void;
+  export function command(name: string, args: Value[]): void;
+  export function setProperty(name: string, value: Value): void;
+  export function getProperty(name: string, format: string): Value;
+  export function destroy(): void;
+  export function takePendingFiles(): string[];
+  export function takeFullscreenRequest(): boolean;
+  export function openDialog(multiple: boolean, directory: boolean): Promise<string[]>;
+  /** The player's small commands (src/commands.rs), under version 1's names in camelCase. */
+  export function folderEntries(path: string): string[];
+  export function releaseHash(path: string): Promise<{ hash: string; size: number }>;
+  export function pathsExist(paths: string[]): Promise<boolean[]>;
+  export function externalTrackDirs(path: string): Promise<{ subs: string[]; audio: string[] }>;
+  export function userMpvConf(): { path: string; options: [string, string][] };
+  export function mpvConfSet(key: string, value: string | null): void;
+  export function thirdPartyNotices(): string;
+  export function screenshotDir(): string;
+  export function screenshotClipPath(): string;
+  export function screenshotToClipboard(path: string): Promise<void>;
+  export function trashFile(path: string): void;
+  export function primaryButtonDown(): boolean;
+  /** macOS, FPUI_PTR_TEST=1: a pointer event fed in process (0 move, 1 press, 2 release, 3 drag, 4 leave); the cursor the window takes goes to stderr. */
+  export function testPointer(kind: number, x: number, y: number, tag: string): void;
+  export function doubleClickTime(): number;
+  /** The system's accent colour, `#rrggbb`; null when the system does not say. From the first call on, `accent` reports its changes. */
+  export function systemAccent(): string | null;
+  export function debugLogState(): { verbose: boolean; since: number | null; from_env: boolean };
+  export function debugLogSet(on: boolean): { verbose: boolean; since: number | null; from_env: boolean };
+  export function zoomPan(z: number, x: number, y: number): void;
+  export function mpvShaderCacheDir(): string;
+  /** Now Playing (now_playing.rs): handlers once, then the listing; commands arrive on `remote`. */
+  export function nowPlayingStart(): void;
+  export function nowPlayingSet(info: unknown): void;
+  export function subtitleFontsDir(): string;
+  export function subtitleFontsList(): Promise<unknown[]>;
+  export function subtitleFontAdd(path: string): Promise<unknown>;
+  export function subtitleFontRemove(name: string): void;
+  export function hidden(): boolean;
+  export function resourceDir(): string;
+  /** The host's data directory: settings files, caches, screenshots. */
+  export function dataDir(): string;
+  /** Whether mpv draws into a native layer under the page (the page then asks for a transparent backdrop). */
+  export function layerRoute(): boolean;
+  /** FPUI_GLASS (prototype): `slang` when unset, `css`, `native`, `mpv`; `off` for none. */
+  export function glass(): string;
+  export function glassCycle(): string;
+  export function glassDrive(): string;
+  export function glassEnv(name: string): string;
+  export function glassMs(): number;
+  /** `FPUI_GLASS_LOG=1` or `FPUI_OSC_LOG=1`: log the control bar's hide and show (osc-log.svelte.ts). */
+  export function oscLog(): boolean;
+  /** A diagnostic line on the host's stderr, stamped with the host's clock. */
+  export function oscLogLine(line: string): void;
+  /** Windows: Skathi logs each draw of the page for the next `ms` (`[sk-present]`); macOS: nothing. */
+  export function oscLogPresents(ms: number): void;
+  /** Windows, FPUI_FS_ANIM (on by default since 2.0.0-beta.7; `0` turns it off): the fullscreen animation's length in ms, 0 when off (macOS has none). */
+  export function fsAnimMs(): number;
+  /** macOS only: the fullscreen state the page wants; the host applies it now or after the transition under way. */
+  export function fsWant(on: boolean): void;
+  export function fsAnimEnter(ms: number): boolean;
+  export function fsAnimExit(ms: number): boolean;
+  /** thumb_service.rs (src/thumbs.rs). The bytes are [f64 key LE][JPEG], as the player's raw Response. */
+  export function thumbStart(path: string, duration: number): Promise<void>;
+  export function thumbGet(path: string, pos: number, exact: boolean): Promise<Uint8Array>;
+  export function setPrivatePaths(paths: string[], all: boolean): void;
+  export function forgetThumbs(path: string): void;
+  export function forgetThumbsUnder(folder: string): Promise<number>;
+  export function clearThumbCache(): Promise<void>;
+  export function posterFrame(path: string, pos: number): Promise<Uint8Array>;
+  export function posterFrameWide(path: string, pos: number): Promise<Uint8Array>;
+  export function posterSaved(id: string): Uint8Array;
+  export function posterCapture(id: string, path: string, positions: number[]): Promise<boolean>;
+  export function cropDetect(path: string, positions: number[] | null): Promise<{ x: number; y: number; w: number; h: number } | null>;
+  export function containerTitles(paths: string[]): Promise<(string | null)[]>;
+  export function on(event: 'event', handler: (event: { event: string } & Record<string, Value>) => void): () => void;
+  /** A Now Playing command (pause, play, toggle, next, previous, seek with `position`). */
+  export function on(event: 'remote', handler: (command: { command: string; position?: number }) => void): () => void;
+  /** Windows: subtitles or the OSD reach above the overlay band, so the overlay takes the whole video. */
+  export function on(event: 'overlay', handler: (payload: { full?: boolean }) => void): () => void;
+  /** macOS: the green button or AppKit's menu asked for fullscreen in or out. */
+  export function on(event: 'fullscreen', handler: (payload: unknown) => void): () => void;
+  /** macOS: an item of the app's menu the host added (`settings`). */
+  export function on(event: 'menu', handler: (payload: { id?: string }) => void): () => void;
+  /** macOS, fullscreen without a Space: the title bar came to the top edge (`on`) or went. */
+  export function on(event: 'topbar', handler: (payload: { on?: boolean }) => void): () => void;
+  /** macOS: a live resize by the pointer began (`on`) or ended. */
+  export function on(event: 'resizing', handler: (payload: { on?: boolean }) => void): () => void;
+  /** The system's accent colour changed. */
+  export function on(event: 'accent', handler: (payload: { color?: string }) => void): () => void;
+  /** macOS, FPUI_OVL_BAND=auto: the fraction of the height the overlay band should take. */
+  export function on(event: 'band', handler: (band: { f?: number }) => void): () => void;
+}
+
+/**
+ * Casting (src/cast_module.rs): Google Cast and DLNA. A function whose first argument is `job`
+ * starts work and returns at once; its answer is the `done` event with that number.
+ */
+declare module 'native:cast' {
+  interface Status {
+    state: string;
+    error: string | null;
+    time: number;
+    duration: number;
+    volume: number;
+    muted: boolean;
+    volume_known: boolean;
+    volume_fixed: boolean;
+    fetches: number;
+    device: string | null;
+  }
+  interface Track {
+    file: string | null;
+    index: number;
+    lang: string | null;
+    title: string | null;
+    transcode?: boolean;
+    channels?: number;
+  }
+  export function castDiscoverStart(hints: string[]): void;
+  export function castDiscoverStop(): void;
+  export function castDevices(): unknown[];
+  export function dlnaDiscoverStart(hints: string[]): void;
+  export function dlnaDiscoverStop(): void;
+  export function dlnaDevices(): unknown[];
+  /** The televisions' names an issue report must not carry. */
+  export function castSecrets(): { kind: 'device'; value: string }[];
+
+  export function castConnect(device: { id: string; name: string; model: string; ip: string; port: number; video?: boolean | null }): void;
+  export function castLoad(job: number, path: string, position: number, title: string | null, hidden: boolean, hls: string | null): void;
+  export function castLoadUrl(url: string, name: string, position: number, title: string | null): void;
+  export function castControl(action: string, value: number | null): void;
+  export function castStatus(): Status;
+  /** Ends the session and the LAN server: where the television was. */
+  export function castDisconnect(): number;
+
+  export function dlnaConnect(device: { id: string; name: string; model: string; ip: string; control_url: string; rendering_url: string | null; mimes: string[] }): void;
+  export function dlnaLoad(job: number, path: string, position: number, title: string | null, hidden: boolean, subtitle: string | null): void;
+  export function dlnaLoadUrl(
+    job: number,
+    args: { url: string; mime: string; size: number | null; duration: number; position: number; title: string | null; subtitle: string | null },
+  ): void;
+  export function dlnaControl(job: number, action: string, value: number | null): void;
+  export function dlnaStatus(): Status;
+  /** Answers the position. */
+  export function dlnaDisconnect(job: number): void;
+
+  /** Answers the lines of the check: `{id, state, detail}[]`. */
+  export function castDiagnose(job: number, ip: string, castPort: number | null, dlnaLocation: string | null): void;
+
+  export function castPrepareCached(path: string, audioIndex: number, transcodeAudio: boolean): Promise<string | null>;
+  /** Answers the prepared copy's path. */
+  export function castPrepare(
+    job: number,
+    args: { path: string; audio_index: number; transcode_audio: boolean; channels: number; hevc_tag: boolean; duration: number; cap_bytes: number },
+  ): void;
+  /** Answers the copy's path, or null for a probe that found none. */
+  export function castPrepareTracks(
+    job: number,
+    args: { path: string; audio: Track[]; subs: Track[]; hevc_tag: boolean; duration: number; cap_bytes: number; probe: boolean },
+  ): void;
+  /** Answers the playlist's path. */
+  export function castHlsPrepare(
+    job: number,
+    args: { path: string; audio_index: number; transcode_audio: boolean; channels: number; fmp4: boolean; duration: number },
+  ): void;
+  export function castPrepareCancel(): Promise<void>;
+  export function castForgetPrepared(path: string): Promise<void>;
+  export function castCacheSize(): Promise<number>;
+  export function castClearCache(): Promise<number>;
+
+  // AirPlay (macOS; on Windows each answers as version 1's command does there).
+  export function airplayDetect(job: number, on: boolean): void;
+  /** Answers a boolean. */
+  export function airplayRoutes(job: number): void;
+  export function airplayOpen(job: number, path: string, position: number, hidden: boolean, anchor: { x: number; y: number; w: number; h: number } | null): void;
+  export function airplayReplace(job: number, path: string, position: number, hidden: boolean, fresh: boolean): void;
+  /** Answers `Status` with `peer` and `model`. */
+  export function airplayStatus(job: number): void;
+  export function airplayControl(job: number, action: string, value: number | null): void;
+  export function airplaySelect(job: number, audio: number, sub: number): void;
+  /** Answers the position. */
+  export function airplayDisconnect(job: number): void;
+  /** `plan`: `HlsPlan` of airplay_hls.rs, in the page's spelling. Answers the session directory. */
+  export function airplayHlsPrepare(
+    job: number,
+    path: string,
+    plan: { audio: Track[]; subs: Track[]; hevcTag: boolean; width: number; height: number; frameRate: number; range: string | null; hidden: boolean },
+    duration: number,
+  ): void;
+  /** The picker placed at the anchor without a player or a press: what it is there. */
+  export function airplayProbe(job: number, anchor: { x: number; y: number; w: number; h: number }): void;
+
+  /** The answer of a call that took a `job` number. */
+  export function on(event: 'done', handler: (answer: { id: number; ok: boolean; value?: unknown; error?: string }) => void): () => void;
+  /** How far the running prepare has got, 0..1. */
+  export function on(event: 'prepare', handler: (fraction: number) => void): () => void;
+}
+
+/** Build-time switch (vite.config.ts `define`): `always` opens onboarding at every start without a file. */
+declare const __FP_ONBOARDING__: string;

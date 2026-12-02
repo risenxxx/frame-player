@@ -71,12 +71,18 @@ function matches(file, name) {
  * arrived with a license attached.
  */
 function verifyClosure(projects) {
-  const libDir = join(root, 'src-tauri', 'lib');
-  if (!existsSync(libDir)) return null;
+  // Version 1's set, and version 2's (`build-macos-libs.sh --v2`), whichever
+  // are on disk: both ship under these notices.
+  const libDirs = [join(root, 'src-tauri', 'lib'), join(root, 'src-skathi', 'lib')].filter((d) =>
+    existsSync(d),
+  );
+  if (!libDirs.length) return null;
 
   const names = projects.flatMap((p) => p.libs);
 
-  const files = readdirSync(libDir).filter((f) => /\.(dylib|dll)$/i.test(f));
+  const files = [
+    ...new Set(libDirs.flatMap((d) => readdirSync(d).filter((f) => /\.(dylib|dll)$/i.test(f)))),
+  ];
   const missing = files.filter((f) => !names.some((n) => matches(f, n)));
   if (missing.length) {
     console.error(`\nlicenses/manifest.json does not cover ${missing.length} shipped librar${
@@ -541,7 +547,7 @@ function refreshV2() {
 
   console.log('==> npm (src-skathi/app)');
   // What the payload bundles: the app's runtime dependencies (Skathi's runtime,
-  // Svelte, the Tauri API the stub answers). The CLI is a build tool.
+  // Svelte). The CLI is a build tool.
   const app = join(root, 'src-skathi', 'app');
   const pkg = readJson(join(app, 'package.json'));
   const js = Object.keys(pkg.dependencies ?? {})
@@ -663,12 +669,25 @@ function renderV2() {
     w(`**Modifications to ${e.project}.** \`${e.file}\`, by \`${e.build}\`: ${e.summary}`);
     w();
   }
+  w('**Which version of the LGPL.** Version 2.1 or later, with one exception: on');
+  w('Windows the FFmpeg DLLs and `ffmpeg.exe` beside the executable are a build');
+  w('configured with `--enable-version3`, which makes that build LGPL **version 3 or');
+  w('later**. The FFmpeg linked into `libmpv-2.dll` and the FFmpeg of the macOS');
+  w('package are version 2.1 or later. Both texts are under "License texts".');
+  w();
   w('**GPL.** FFmpeg and mpv are built with their GPL parts off (`--disable-gpl`,');
   w('`-Dgpl=false`), and no component is licensed under the GNU General Public');
   w('License alone. One file of glslang (macOS) is: the parser Bison generated, under');
   w('`GPL-3.0-or-later WITH Bison-exception-2.2`. The exception lets that file be');
   w('distributed under any terms as part of a larger work that is not a parser');
   w('generator, so it places no GPL obligation on what links it.');
+  w();
+  w('**Frame Player\'s own assets.** The backdrop and the music of the first-run setup');
+  w('(`shaders/onboarding-sun.glsl`, `shaders/onboarding-ambience.ogg`) are original');
+  w('works of the Frame Player project, made for it and carrying nobody else\'s');
+  w('material: the picture is drawn by the shader, the music was synthesised by a');
+  w('program written for the purpose, from no recording and no sample. Both are');
+  w('under the application\'s own license.');
   w();
   w('---');
   w();

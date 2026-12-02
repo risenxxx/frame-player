@@ -9,3 +9,6 @@
 /runs/
 /lib/
 /ffmpeg-macos/
+# The Windows FFmpeg SDK and libclang, when they are kept here.
+/ffmpeg/
+/tools/

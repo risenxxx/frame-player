@@ -39,6 +39,8 @@ use ffmpeg::util::frame::video::Video;
 use ffmpeg_the_third as ffmpeg;
 
 const THUMB_WIDTH: u32 = 320;
+/// The large cards of the home screen: 320 CSS px and more, at a display scale of 2.
+const POSTER_WIDE: u32 = 960;
 const JPEG_QUALITY: u8 = 78;
 const MAX_BUCKETS: usize = 1000;
 /// How many grid cells we would like per file (the step is clamped to
@@ -137,6 +139,11 @@ unsafe impl Send for ThumbSession {}
 
 impl ThumbSession {
     fn open(path: &str) -> Result<Self, String> {
+        Self::open_width(path, THUMB_WIDTH)
+    }
+
+    /// A session whose frames are at most this wide: the previews' own width, or a poster's.
+    fn open_width(path: &str, width: u32) -> Result<Self, String> {
         let ictx = ffmpeg::format::input(path).map_err(|e| format!("open: {e}"))?;
         let stream = ictx
             .streams()
@@ -175,7 +182,7 @@ impl ThumbSession {
         } else {
             vw as f64
         };
-        let out_w = (THUMB_WIDTH.min(disp_w.round().max(2.0) as u32)).max(2) & !1;
+        let out_w = (width.min(disp_w.round().max(2.0) as u32)).max(2) & !1;
         let out_h = (((out_w as f64 * vh as f64 / disp_w).round().max(2.0)) as u32).max(2) & !1;
         let hdr = Self::detect_hdr(&stream, &decoder);
         Ok(ThumbSession {
@@ -796,6 +803,18 @@ pub fn poster_frame(path: String, pos: f64) -> Result<Vec<u8>, String> {
     }
 }
 
+/// The frame of one of the home screen's large cards: `poster_frame` decoded wider. The storyboard is not
+/// asked, its frames are the size of a hover preview; nothing is written to disk.
+pub fn poster_frame_wide(path: String, pos: f64) -> Result<Vec<u8>, String> {
+    init();
+    if !std::path::Path::new(&path).exists() {
+        return Err("file is gone".to_string());
+    }
+    let mut session = ThumbSession::open_width(&path, POSTER_WIDE)?;
+    let (pts, jpeg) = session.frame_at(pos.max(0.0), MAX_INTERVAL)?;
+    Ok(respond(pts, &jpeg))
+}
+
 /// How many frames `crop_detect` looks at, spread over 10–90 % of the file.
 /// Eight keyframe decodes is about a second on a 4K HEVC file in software, and
 /// enough that one scene cannot decide the answer (see crop.rs).
@@ -1193,7 +1212,7 @@ pub fn thumb_start(path: String, duration: f64) {
 #[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
-    /// `FP_TEST_VIDEO=<abs path> cargo test crop_smoke -- --nocapture`.
+    /// `FP_TEST_VIDEO=<abs path> cargo test --lib crop_smoke -- --nocapture`.
     /// Prints what the detector found; asserts only that it ran.
     #[test]
     fn crop_smoke() {
@@ -1739,8 +1758,6 @@ pub fn purge_posters(root: &str) {
 /// `fpui --thumb-selftest OUT_DIR FILE…`: the commands the interface calls, on real files and with
 /// no window, timed. Each file's cache entry is removed first, so the storyboard is built from
 /// scratch; then it is read back from disk the way a reopen would. JPEGs land in OUT_DIR.
-/// Only with the `selftest` feature: `cargo build --release --features selftest`.
-#[cfg(feature = "selftest")]
 pub fn selftest(args: &[String]) -> i32 {
     use std::time::{Duration, Instant};
     let Some((out, files)) = args.split_first() else {

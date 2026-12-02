@@ -1,0 +1,50 @@
+/**
+ * Onboarding's steps, pure: which of them a run has, and how a run is walked.
+ *
+ * The look and the accent in one panel (with the language as a small control of
+ * its own), the import of version 1's data where there is something to import,
+ * the habits people differ on (a click, the wheel, the home screen, the next file, the time left and
+ * the history), and what to know before the first film.
+ *
+ * The list is decided once, as onboarding opens. A step whose subject the
+ * host does not have is not in it at all: a run never stops at a step with
+ * nothing to do.
+ */
+
+export const ALL_STEPS = ['look', 'import', 'habits', 'done'] as const;
+export type OnboardingStep = (typeof ALL_STEPS)[number];
+
+export interface StepCaps {
+  /// The host found version 1's data and can copy it (`$host/import-v1`).
+  canImport: boolean;
+  /// The host draws more than one look.
+  looks: boolean;
+}
+
+export function stepsFor(caps: StepCaps): OnboardingStep[] {
+  return ALL_STEPS.filter((step) => {
+    if (step === 'import') return caps.canImport;
+    if (step === 'look') return caps.looks;
+    return true;
+  });
+}
+
+/** Where a move by `by` lands: inside the list, whatever was asked. */
+export function moveStep(steps: readonly OnboardingStep[], index: number, by: number): number {
+  return Math.max(0, Math.min(steps.length - 1, index + by));
+}
+
+/// What a key asks of the panel. Null is nobody's: the focused control's own,
+/// or not a key of the panel.
+export type PanelKey = 'primary' | 'skip' | null;
+
+/**
+ * Enter is the panel's primary button, unless it is the focused control's:
+ * one reached with the keyboard (`onControl`) is pressed by it as anywhere. A
+ * control a mouse click left the focus on is not, or Enter would pick the
+ * same card again. Escape leaves.
+ */
+export function panelKey(code: string, onControl: boolean): PanelKey {
+  if (code === 'Enter' || code === 'NumpadEnter') return onControl ? null : 'primary';
+  return code === 'Escape' ? 'skip' : null;
+}

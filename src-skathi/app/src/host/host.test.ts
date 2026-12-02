@@ -1,0 +1,128 @@
+import { describe, expect, it, vi } from 'vitest';
+
+import { getVersion, openUrl, revealItemInDir } from './app';
+import { call, calls } from './calls';
+import { signal } from './events';
+import { appShell } from './native';
+import { join } from './paths';
+import { FEATURES, notYet, refuse } from './unavailable';
+
+describe('signal', () => {
+  it('runs the handlers in the order they subscribed, inside emit', () => {
+    const s = signal<number>();
+    const seen: string[] = [];
+    s.on((n) => seen.push(`a${n}`));
+    s.on((n) => seen.push(`b${n}`));
+    s.emit(1);
+    expect(seen).toEqual(['a1', 'b1']);
+  });
+
+  it('ends a subscription, and one ended during an emit still hears that emit', () => {
+    const s = signal<void>();
+    const seen: string[] = [];
+    const offB = s.on(() => seen.push('b'));
+    s.on(() => {
+      seen.push('c');
+    });
+    const offA = s.on(() => offB());
+    s.emit();
+    offA();
+    s.emit();
+    expect(seen).toEqual(['b', 'c', 'c']);
+  });
+
+  it('does not throw into whoever emits when a handler throws', async () => {
+    const s = signal<void>();
+    // The failure surfaces as an unhandled rejection; caught here so the run stays clean.
+    const node = globalThis as unknown as { process: { once(event: string, f: (e: unknown) => void): void } };
+    const rejected = new Promise((resolve) => node.process.once('unhandledRejection', resolve));
+    s.on(() => {
+      throw new Error('handler');
+    });
+    expect(() => s.emit()).not.toThrow();
+    expect(await rejected).toBeInstanceOf(Error);
+  });
+});
+
+describe('a call into the host', () => {
+  it('is counted under its name and runs before it returns', async () => {
+    const before = calls['test.sync'] ?? 0;
+    let ran = false;
+    const pending = call('test.sync', () => {
+      ran = true;
+      return 7;
+    });
+    expect(ran).toBe(true);
+    expect(await pending).toBe(7);
+    expect(calls['test.sync']).toBe(before + 1);
+  });
+
+  it('hands a failure over as its message, thrown or rejected', async () => {
+    await expect(call('test.throw', () => { throw new Error('no such file'); })).rejects.toBe('no such file');
+    await expect(call('test.reject', () => Promise.reject(new Error('busy')))).rejects.toBe('busy');
+    await expect(call('test.text', () => Promise.reject('already text'))).rejects.toBe('already text');
+  });
+});
+
+describe('an unported feature', () => {
+  it('answers the neutral value it is given, null without one, and is counted', async () => {
+    const before = calls['test.notYet'] ?? 0;
+    expect(await notYet('torrents', 'test.notYet')).toBeNull();
+    expect(await notYet('torrents', 'test.notYet', [])).toEqual([]);
+    expect(calls['test.notYet']).toBe(before + 2);
+  });
+
+  it('refuses with the message as it is', async () => {
+    await expect(notYet('casting', 'test.refused', refuse('not in this beta'))).rejects.toBe('not in this beta');
+  });
+
+  it('has a status and a description for every row of the table', () => {
+    for (const [name, row] of Object.entries(FEATURES)) {
+      expect(['missing', 'partial', 'never'], name).toContain(row.status);
+      expect(row.what.length, name).toBeGreaterThan(10);
+    }
+  });
+});
+
+describe('the version', () => {
+  it("is the host's answer for the payload, counted as a call", async () => {
+    const before = calls['app.version'] ?? 0;
+    // The stand-in's answer (`native-absent.ts`); in the player it is `sk.config.json`'s.
+    expect(await getVersion()).toBe('0.0.0');
+    expect(calls['app.version']).toBe(before + 1);
+  });
+});
+
+describe('the system shell', () => {
+  it('is handed a link as it is, and the call is counted', async () => {
+    const open = vi.spyOn(appShell, 'openExternal').mockResolvedValue();
+    const before = calls['app.openUrl'] ?? 0;
+    await openUrl('ms-settings:defaultapps');
+    expect(open).toHaveBeenCalledWith('ms-settings:defaultapps');
+    expect(calls['app.openUrl']).toBe(before + 1);
+    open.mockRestore();
+  });
+
+  it('is asked to show a file by its path, and the call is counted', async () => {
+    const show = vi.spyOn(appShell, 'showItemInFolder').mockResolvedValue();
+    const before = calls['app.revealItemInDir'] ?? 0;
+    await revealItemInDir('/films/a film.mkv');
+    expect(show).toHaveBeenCalledWith('/films/a film.mkv');
+    expect(calls['app.revealItemInDir']).toBe(before + 1);
+    show.mockRestore();
+  });
+
+  it("gives the page the shell's refusal as its message", async () => {
+    const open = vi.spyOn(appShell, 'openExternal').mockRejectedValue(new TypeError('openExternal: not a valid URL'));
+    await expect(openUrl('')).rejects.toBe('openExternal: not a valid URL');
+    open.mockRestore();
+  });
+});
+
+describe('join', () => {
+  it('joins with one separator, drops empty parts and keeps what begins the path', async () => {
+    expect(await join('/res', 'lua', 'zoompan.lua')).toBe('/res/lua/zoompan.lua');
+    expect(await join('/res/', '', 'shaders')).toBe('/res/shaders');
+    expect(await join('//server/share', 'a')).toBe('//server/share/a');
+  });
+});

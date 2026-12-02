@@ -2,5 +2,11 @@
 [target.x86_64-pc-windows-msvc]
 rustflags = ["-C", "target-feature=+crt-static"]
 
-# FFMPEG_DIR and LIBCLANG_PATH (ffmpeg-the-third's bindings) are per platform and per machine, so the
-# build scripts set them (scripts/build-macos.sh; README for Windows) rather than this file.
+# FFMPEG_DIR and LIBCLANG_PATH (ffmpeg-the-third's bindings). The values here are the Windows layout,
+# this folder's own `ffmpeg/` and `tools/`, and they stand in front of the repository root's
+# .cargo/config.toml, which names version 1's folders and would otherwise reach a cargo command run
+# here. A variable set in the environment wins over both: scripts/build-macos.sh sets them for macOS
+# (`ffmpeg-macos/`), and a machine whose SDK is elsewhere sets them itself (README).
+[env]
+FFMPEG_DIR = { value = "ffmpeg", relative = true }
+LIBCLANG_PATH = { value = "tools", relative = true }

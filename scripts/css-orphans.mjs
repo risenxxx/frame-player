@@ -35,6 +35,15 @@
 //
 //   node scripts/css-orphans.mjs
 //
+// Global: every class a rule names inside `:global(…)` must be written
+// somewhere else in the tree — a component's markup or script, or `app.css`.
+// `:global()` is how one file styles another's elements on purpose, and the two
+// passes above leave it alone for that reason; what they cannot see is the
+// other file renaming its class. Version 2's `shell/Overrides.svelte` is a
+// whole sheet of such rules over the page's components, with no markup of its
+// own: the outward pass has nothing to hold it to, and an override whose class
+// is gone would stay there matching nothing.
+//
 // False positives are possible and deliberate — a class assembled at runtime
 // (`class={`row-${kind}`}`) cannot be seen here. Read each hit; the fix is
 // usually to move the rule to where its markup went, or to `app.css` when two
@@ -44,7 +53,10 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const SRC = join(ROOT, 'src');
+// The tree to check: `src` (version 1's page) unless a path is given, which is
+// how version 2's own page is checked from its project — `node
+// ../../scripts/css-orphans.mjs src` in `src-skathi/app`. Relative to where it is run.
+const SRC = process.argv[2] ? resolve(process.argv[2]) : join(ROOT, 'src');
 
 function walk(dir) {
   return readdirSync(dir).flatMap((name) => {
@@ -107,6 +119,52 @@ function dynamicNeighbours(markup) {
 }
 
 /**
+ * `:global(…)` taken out of a selector, or replaced by what it holds.
+ *
+ * By depth, not by "up to the next `)`": `:global(.player:not(.mini) .osc)`
+ * ends at its second closing parenthesis, and a pattern that stopped at the
+ * first left ` .osc)` behind as if it were scoped — six false reports from the
+ * first file that wrote a `:not()` inside one.
+ */
+function globals(sel, keep) {
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const at = sel.indexOf(':global(', i);
+    if (at === -1) return out + sel.slice(i);
+    out += sel.slice(i, at);
+    let depth = 1;
+    let j = at + 8;
+    while (j < sel.length && depth) {
+      if (sel[j] === '(') depth++;
+      else if (sel[j] === ')') depth--;
+      j++;
+    }
+    if (keep) out += sel.slice(at + 8, depth ? j : j - 1);
+    i = j;
+  }
+}
+
+/** Only what the `:global(…)`s of a selector hold, joined by spaces. */
+function globalsOnly(sel) {
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const at = sel.indexOf(':global(', i);
+    if (at === -1) return out;
+    let depth = 1;
+    let j = at + 8;
+    while (j < sel.length && depth) {
+      if (sel[j] === '(') depth++;
+      else if (sel[j] === ')') depth--;
+      j++;
+    }
+    out += ` ${sel.slice(at + 8, depth ? j : j - 1)}`;
+    i = j;
+  }
+}
+
+/**
  * Keyframe names a stylesheet may reference.
  *
  * Svelte scopes `@keyframes` and rewrites the `animation` shorthand that uses
@@ -151,7 +209,7 @@ function baseClasses(css) {
       // about what it looks like at rest, and treating it as ownership was the
       // second reason this check stayed silent — `.speedopt:hover` had stayed
       // behind in app.css and stood in for the rule that had not.
-      const core = part.replace(/:global\(([^)]*)\)/g, '$1').trim();
+      const core = globals(part, true).trim();
       if (/^\.[a-zA-Z][\w-]*$/.test(core)) out.add(core.slice(1));
     }
   }
@@ -203,7 +261,7 @@ for (const file of walk(SRC)) {
     if (/^\d/.test(sel)) continue; // keyframe percentages
     for (const part of sel.split(',')) {
       // `:global(...)` deliberately escapes scoping; its contents are not ours.
-      const scoped = part.replace(/:global\([^)]*\)/g, '');
+      const scoped = globals(part, false);
       const classes = [...scoped.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]);
       const missing = classes.filter((c) => !own.has(c));
       // A classless selector is judged by the tags it names instead.
@@ -243,6 +301,49 @@ for (const { file, used, base } of seen) {
       `${relative(ROOT, file)}: .${c} used here, base rule scoped to ` +
         `${elsewhere.map((f) => relative(ROOT, f)).join(', ')}   [move it to app.css]`,
     );
+    problems++;
+  }
+}
+
+// ---- Global: a class named inside `:global()` that nothing else in the tree writes.
+// "Writes" is the name as a whole word anywhere outside the file's own `<style>`:
+// a class attribute, a `classList` call, a string a component builds a class
+// from, a rule in app.css. Loose on purpose — the question is only whether the
+// name still exists.
+function sources(dir) {
+  return readdirSync(dir).flatMap((name) => {
+    const full = join(dir, name);
+    if (statSync(full).isDirectory()) return sources(full);
+    return /\.(svelte|ts)$/.test(name) && !name.endsWith('.test.ts') ? [full] : [];
+  });
+}
+const outside = new Map(
+  sources(SRC).map((file) => {
+    const src = readFileSync(file, 'utf8');
+    const styleAt = file.endsWith('.svelte') ? src.lastIndexOf('<style') : -1;
+    return [file, styleAt === -1 ? src : src.slice(0, styleAt)];
+  }),
+);
+for (const file of walk(SRC)) {
+  const src = readFileSync(file, 'utf8');
+  const styleAt = src.lastIndexOf('<style');
+  if (styleAt === -1) continue;
+  const clean = src
+    .slice(src.indexOf('>', styleAt) + 1, src.lastIndexOf('</style>'))
+    .replace(/\/\*[\s\S]*?\*\//g, '');
+  const named = new Set();
+  for (const [, rawSel] of clean.matchAll(/([^{}]+)\{/g)) {
+    if (rawSel.trim().startsWith('@')) continue;
+    for (const part of rawSel.split(',')) {
+      const inside = globalsOnly(part);
+      for (const [, c] of inside.matchAll(/\.([a-zA-Z][\w-]*)/g)) named.add(c);
+    }
+  }
+  for (const c of named) {
+    const word = new RegExp(`(?<![\\w-])${c}(?![\\w-])`);
+    if (word.test(APP_CSS)) continue;
+    if ([...outside.values()].some((text) => word.test(text))) continue;
+    console.log(`${relative(ROOT, file)}: :global(.${c})   [no file writes this class any more]`);
     problems++;
   }
 }

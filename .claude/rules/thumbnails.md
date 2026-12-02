@@ -5,6 +5,10 @@ paths:
   - "src-tauri/src/color.rs"
   - "src-tauri/src/step_engine.rs"
   - "src-tauri/src/crop.rs"
+  - "src-skathi/app/src/lib/thumbs.svelte.ts"
+  - "src-skathi/src/thumbs.rs"
+  - "src-skathi/src/color.rs"
+  - "src-skathi/src/crop.rs"
 ---
 
 # thumbnails — the short form
@@ -15,6 +19,8 @@ by itself when a file it covers is opened with Read/Edit/Write — not when one 
 Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
+
+**Two generations.** The page side (`thumbs.svelte.ts`) holds for both. Version 1 decodes in a sidecar process (`thumb_service.rs`, `step_engine.rs`); version 2's service is `src-skathi/src/thumbs.rs`, the same code with Tauri taken out, beside its own copies of `color.rs` and `crop.rs` (`src-skathi/src/`). The rules for the decode, the colour path and the crop hold for both; a fix to one of those files is made in both generations, each in its own copy. The paths in the tables below are version 1's; version 2's file has the same name under `src-skathi/app/src/`. A change made in one page is not made in the other by itself (`CLAUDE.md`, "Two generations").
 
 ## Modules
 
@@ -30,6 +36,12 @@ Each line is the rule; the chapter it links to is the whole of it.
 - **A preview is a decoded frame, and a decoded frame has a colour space — which the thumbnail service used to ignore entirely.** `scaling::Context::get` was given the two pixel formats and nothing else, so swscale fell back to its … → [thumbnails](../../docs/rules/thumbnails.md)
 - **The preview must show the frame you land on, and both halves of that were wrong.** The hover thumbnail comes from a grid whose step is `clamp(duration/240, 0.25, 10)` — 10 s for anything longer than 40 minutes. → [thumbnails](../../docs/rules/thumbnails.md)
 - **No storyboard means no space for one.** With thumbnails gated for streams the hover popup was still reserving its 180px frame and filling it gray, which reads as a preview that broke rather than one that was never coming. → [thumbnails](../../docs/rules/thumbnails.md)
+
+## Version 2 only
+
+A rule of version 2's page (`src-skathi/app/src/lib/thumbs.svelte.ts`) and of Skathi's image handling; version 1's popup is one element.
+
+- **Every frame of the preview is an element of its own, and the picture behind the popup must never show through one.** An `<img>` paints nothing until its source decodes, `load` comes before that, and Skathi hands a source back the moment no element shows it — so the last painted frame stays under the newest (`thumbs.base`), shown frames stay as hidden elements until the popup closes (`thumbs.kept`), and the popup stays in the document between hovers. → [thumbnails](../../docs/rules/thumbnails.md)
 
 ## Commands
 

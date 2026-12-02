@@ -11,3 +11,10 @@
 LICENSE                 text eol=lf
 THIRD-PARTY-NOTICES.md  text eol=lf
 licenses/**             text eol=lf
+
+# Every shell script of version 2: `sh` reads a CRLF line's end as part of its last word (`set -e\r`,
+# a path ending in `\r`), so a Windows checkout with `core.autocrlf` could not run them.
+src-skathi/**/*.sh      text eol=lf
+
+# mpv's patches: `git apply` and `patch` take a CRLF context line for a different line.
+src-skathi/patches/*.diff text eol=lf

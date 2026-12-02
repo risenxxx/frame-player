@@ -1,8 +1,24 @@
 # CLAUDE.md — Frame Player
 
-Windows and macOS video player: **Tauri 2 + Svelte 5 (SvelteKit static) + in-process libmpv** via `tauri-plugin-libmpv` (wid embedding: mpv renders into a child HWND / NSView *behind* the transparent webview; the entire UI is HTML on top). On macOS that needs a patched libmpv — stock mpv does not implement `--wid` there at all; see `patches/` and `scripts/build-macos-libs.sh`.
+Windows and macOS video player, in two generations kept side by side ("Two generations" below). What follows, and every chapter of the rule book unless it says otherwise, describes **version 1**: **Tauri 2 + Svelte 5 (SvelteKit static) + in-process libmpv** via `tauri-plugin-libmpv` (wid embedding: mpv renders into a child HWND / NSView *behind* the transparent webview; the entire UI is HTML on top). On macOS that needs a patched libmpv — stock mpv does not implement `--wid` there at all; see `patches/` and `scripts/build-macos-libs.sh`.
 
 The UI is **localised (ru/en/zh)** — every user-facing string goes through `t()`, see "Localisation" below. Code comments and docs are **English**.
+
+## Two generations
+
+| | Version 1 | Version 2 |
+|---|---|---|
+| Where | `src/` (the page), `src-tauri/` (Rust, Tauri) | `src-skathi/`: the host in `src-skathi/src`, the page in `src-skathi/app/src/{lib,routes}`, and between them `app/src/host/` — the typed layer the page reaches the host through |
+| Drawn by | the system web view, mpv in a native window behind it | [Skathi](https://github.com/argon-chat/skathi), mpv through its render API into the page |
+| Released | from `main`, by `release.yml` | betas, by its own scripts (`src-skathi/README.md`); no workflow yet |
+| Gates | `bun run gates` at the root | `bun run gates` in `src-skathi/app`, and the host's clippy and tests |
+| Short form | every chapter of `.claude/rules/` | `.claude/rules/v2-host.md`, and a chapter's page rules where it says "Two generations" |
+
+- **They share no page source.** Version 2's page began as a copy of version 1's and is its own: nothing under `src-skathi/` imports from `src/`, and `$lib` means a different folder in each project.
+- **A change in one is not automatically wanted in the other.** A fix that applies to both is made twice, deliberately, each time against the code as it is there; a feature lands where it was asked for. Before changing a file, know which generation it belongs to — the same file name exists in both trees.
+- **Neither generation's folder is read by the other's build.** No Rust file, script, icon or resource crosses between `src/`, `src-tauri/` and `src-skathi/`: what version 2 took from version 1 (its Rust modules for colour, crop, power and casting, the mpv scripts, the upscaler shaders, the icons, the disk-image background) it now has as its own copies, each maintained where it is. `bun run check-separation` in `src-skathi/app` (one of its gates) fails on a line of version 2's code, scripts or configuration that names version 1's folders.
+- **What is common is at the repository root, and this is the whole list**: `static/` (`tmdb.svg`, which both pages serve; the Rubik subsets and `favicon.png` are version 1's alone), `shared/path-under.txt` and `shared/sync-protocol.txt` (contracts, held by tests on every side that implements them), `LICENSE`, `licenses/` (the texts, and the manifests of both: `v2.json` takes entries from `manifest.json`), `.prototools`, and the tooling under `scripts/` that serves both — `gen-notices.mjs`, `check-runes.mjs`, `check-imports.mjs`, `css-orphans.mjs`, `build-macos-libs.sh` with `build-macos-libs-v2.sh`, `check-macos-licenses.sh`, `dmg-settings.py`. Changing one of those changes both players. The root `.cargo/config.toml` is version 1's; `src-skathi/.cargo/config.toml` stands in front of it.
+- **Version 2's page reaches its host through `app/src/host/` and nothing else.** No Tauri package, no command name in a string: a typed function per call, and one table (`host/unavailable.ts`) of what the host does not do yet, which is the only place a missing feature is answered. The rules are in `v2-host.md`; `bun run check-host` holds the imports to them.
 
 ## Where the documentation is
 
@@ -45,7 +61,8 @@ docs/agent-context.md has the numbers. -->
 | `build-and-release.md` | What ships inside the app, the LGPL/GPL obligations, signing on both platforms, the release workflow |
 
 Each chapter's short form has the same name under `.claude/rules/`; `site.md`
-there is the one without a chapter.
+and `v2-host.md` there are the two without a chapter — the second is version 2's
+host, whose whole is `src-skathi/README.md` and `src-skathi/KNOWN-ISSUES.md`.
 
 | `docs/…` | What it holds |
 |---|---|
@@ -82,6 +99,7 @@ bun run fetch-libs        # one-time: downloads libmpv, FFmpeg SDK, libclang int
 bun run tauri dev         # dev run (vite on :1420 + cargo)
 bun run check             # svelte-check — run after ANY frontend change (expect 0 errors; a few known a11y warnings are OK)
 bun run gates             # check + check-runes + check-imports + css-orphans + notices + changelog + readme + test, in one go
+(cd src-skathi/app && bun run gates)   # version 2's page: check + check-runes + check-imports + check-host + check-separation + css-orphans + test; needs its own `bun install` there
 bun run test              # vitest, the pure end of the codebase (what is worth a test: `.claude/rules/frontend.md`)
 bun run check-runes       # a `$effect` at a .svelte.ts top level (throws on import), a `$state` its own file never writes, a declaration whose code left
 bun run check-imports     # import cycles: no error, no warning, a module-evaluation order nobody chose
@@ -104,6 +122,12 @@ cd src-tauri && FFMPEG_DIR=$PWD/ffmpeg-macos LIBCLANG_PATH=/Library/Developer/Co
 ```
 
 `-q` drops the few hundred `Checking` lines and keeps every warning and error.
+
+Version 2 (`src-skathi/`) is its own bun project and its own crate, and the root's
+gates do not reach it — its build, run and check commands are under "Commands" in
+`.claude/rules/v2-host.md`. The three page checks are one script each for both
+pages: `node scripts/check-runes.mjs [dir]` (and `check-imports`, `css-orphans`)
+takes the tree to check, `src` by default.
 
 The Go services (`services/`) are their own tree and their own test run — Node's
 gates do not touch them. The workspace at the repository root is what lets one
@@ -144,6 +168,8 @@ are under "Commands" in its `.claude/rules/` file.
 | `src/app.css` + `src/routes/+layout.svelte` | Document-level styles | css |
 | `scripts/`, `.github/workflows/`, `licenses/`, `patches/`, `.changeset/`, `changelog/`, `src-tauri/src/{update,portable,webview2,libmpv_load}.rs` | Build, signing, release, the notices, the Windows update, portable copies | build-and-release |
 | `site/` | The landing page, its own bun project | site |
+| `src-skathi/app/src/{lib,routes}/`, `src-skathi/app/src/app.css` | **Version 2's page**: the same file names as `src/`, a separate copy | the chapter of the same file in `src/`, where it says "Two generations"; v2-host |
+| `src-skathi/src/`, `src-skathi/app/src/{host,shell,dev}/`, `src-skathi/{scripts,patches,lua,shaders,icons,dmg}/` | **Version 2's host**, the layer the page reaches it through, what stands around the page, the developer drivers, its build | v2-host |
 
 ## Critical gotchas (violating these causes crashes or subtle breakage)
 
@@ -181,7 +207,7 @@ Each line is the rule; the chapter it links to is the whole of it.
 - **Localisation**: user-facing strings live only in the dictionaries under `src/lib/i18n/` (`ru.ts`, `en.ts`, `zh.ts` — TypeScript, not JSON: `ru` defines the key set and the other two are held to it by `satisfies`, so a missing translation is a type error) and reach the UI through `t('key')` / `t('key', { param })` from `src/lib/i18n.svelte.ts`; a new key needs all three languages, the Chinese written against [docs/zh-glossary.md](docs/zh-glossary.md); the macOS menu is built in Rust and carries its own EN/RU/ZH tables, platform wording gets separate keys rather than a branch inside one string, and nothing a viewer reads is glued together in code — a list goes through `joinList`, a label and a value through one key with a placeholder. The landing page's mocks are held to these strings in all three languages (`site/src/i18n/app.ts`), so renaming a label the site draws fails the site's build until its mock follows. → [frontend](docs/rules/frontend.md)
 - **CI runs the gates on every push** (`.github/workflows/checks.yml`), which nothing did before: `release.yml` is gated on a version bump, so an ordinary commit was checked by nobody. The Rust half is its own workflow (`.github/workflows/rust.yml`), started only by a change under `src-tauri/` (or to the scripts that fetch its SDKs): `cargo clippy --all-targets -- -D warnings` and `cargo test` on Windows **and** macOS, with libmpv and FFmpeg fetched the way the release fetches them. A lint is fixed or turned off on purpose in `[lints.clippy]` of `Cargo.toml`, never left as a warning — a workflow that is always yellow is one nobody reads. The Windows half of the crate cannot be compiled from a Mac, so that job is the only place it is checked before a release. There is deliberately no build-output style diff in CI: it existed as a one-off while the page was being split into components and answered a question — "did this refactor change a rendered style" — that stops being asked once the split is done.
 - **The README is three files, and they are one document.** `README.md`, `README.ru.md` and `README.zh-CN.md`, linked to one another from the centred header; a change to one is a change to all three, in the same commit. GitHub builds an anchor from the heading text, so an in-page link copied across from the English leads nowhere in the translation — `bun run readme:check` (a gate) holds the three to the same heading levels in the same order and checks every `#anchor` and relative link. The Chinese follows [docs/zh-glossary.md](docs/zh-glossary.md); the Russian follows the `ru` dictionary's own words for the interface.
-- **Validation before finishing any task**: `bun run gates` (0 errors) and, if Rust/config changed, `cargo +<RUST_TOOLCHAIN> clippy --all-targets -- -D warnings`, with the version `rust.yml` pins (isolated target dir if dev is running) — CI fails on any warning, and an older clippy does not know the lints CI runs, so a clean `cargo check` is not enough. If anything under `services/` or `shared/sync-protocol.txt` changed, `go vet frameplayer/... && go test -race frameplayer/...` from the repository root — the Node gates do not reach the Go services, and the protocol contract is checked from both sides. Run sidecar smoke tests when touching step_engine/thumb_service.
+- **Validation before finishing any task**: `bun run gates` (0 errors) and, if Rust/config changed, `cargo +<RUST_TOOLCHAIN> clippy --all-targets -- -D warnings`, with the version `rust.yml` pins (isolated target dir if dev is running) — CI fails on any warning, and an older clippy does not know the lints CI runs, so a clean `cargo check` is not enough. If anything under `services/` or `shared/sync-protocol.txt` changed, `go vet frameplayer/... && go test -race frameplayer/...` from the repository root — the Node gates do not reach the Go services, and the protocol contract is checked from both sides. Run sidecar smoke tests when touching step_engine/thumb_service. A change under `src-skathi/` is validated there instead: `bun run gates` in `src-skathi/app` for the page, the host's clippy and tests for Rust (`.claude/rules/v2-host.md`) — and both sets when one of the files the two generations share was touched.
 - **Every change a viewer will notice gets a changeset, written in the same piece of work as the change.** A file in `.changeset/` (format in `.changeset/README.md`): `"frameplayer": minor` for something new, `patch` for an improvement or a fix; a headline line, then one paragraph. Written for people who use the player — English, what changed for them, no names from the code, no hosts/accounts/machines/people. **Before adding one, read the pending ones**: refining or fixing something that has not been released yet means editing *its* changeset, never adding a "Fixed" line for a bug no user ever had; and keep the empty-frontmatter summary changeset (one sentence for the home page's card) true to the whole pending set. Refactors, docs, tests, CI and the site get none. `bun run changelog:preview` shows the result. → [build-and-release](docs/rules/build-and-release.md)
 - **Releases**: `bun run set-version release` (or a version / `patch`/`minor`/`major`), then push to main; it turns the pending changesets into `changelog/<version>.md`. → [build-and-release](docs/rules/build-and-release.md)
 - Do not commit `src-tauri/{lib,ffmpeg,tools}` binaries. **The repository is public**, `docs/` included: nothing committed may name a host, an account, a machine, a person or an address on somebody's network. Device behavior goes in by model and by what it did. The one file kept out is `HANDOFF.md` — the notes carrying exactly those details while work moves between machines.

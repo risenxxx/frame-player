@@ -20,6 +20,22 @@ paths:
   - "src-tauri/src/external_dirs.rs"
   - "src-tauri/src/subtitle_fonts.rs"
   - "src/lib/components/settings/SubsTab.svelte"
+  - "src-skathi/app/src/lib/tracks.svelte.ts"
+  - "src-skathi/app/src/lib/resume.svelte.ts"
+  - "src-skathi/app/src/lib/subs.svelte.ts"
+  - "src-skathi/app/src/lib/sub-*.ts"
+  - "src-skathi/app/src/lib/main-line.ts"
+  - "src-skathi/app/src/lib/second-line.ts"
+  - "src-skathi/app/src/lib/components/SecondSubLine.svelte"
+  - "src-skathi/app/src/lib/components/MainSubLine.svelte"
+  - "src-skathi/app/src/lib/components/SubHandle.svelte"
+  - "src-skathi/app/src/lib/track-badge.ts"
+  - "src-skathi/app/src/lib/languages.ts"
+  - "src-skathi/app/src/lib/external-title.ts"
+  - "src-skathi/app/src/lib/components/SubsDialog.svelte"
+  - "src-skathi/app/src/lib/components/TrackMenu.svelte"
+  - "src-skathi/app/src/lib/components/TrackTag.svelte"
+  - "src-skathi/app/src/lib/components/settings/SubsTab.svelte"
 ---
 
 # tracks-and-subtitles — the short form
@@ -30,6 +46,8 @@ by itself when a file it covers is opened with Read/Edit/Write — not when one 
 Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
+
+**Two generations.** Track choice, the remembered choice and subtitle placement hold for both pages. Subtitle search (`opensubtitles.rs`) is version 1's: in version 2 its commands are not answered yet. Imported fonts are in both (`src-skathi/src/subtitle_fonts.rs`, version 1's code with Tauri taken out). The paths in the tables below are version 1's; version 2's file has the same name under `src-skathi/app/src/`. A change made in one page is not made in the other by itself (`CLAUDE.md`, "Two generations").
 
 ## Modules
 

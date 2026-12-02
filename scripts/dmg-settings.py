@@ -22,9 +22,11 @@ size = None
 
 files = [app]
 symlinks = {"Applications": "/Applications"}
-icon = "src-tauri/icons/icon.icns"
+# Version 1's files unless the caller names others (version 2's disk image does:
+# src-skathi/scripts/dmg-macos.sh).
+icon = defines.get("icon", "src-tauri/icons/icon.icns")
 
-background = "src-tauri/dmg/background.tiff"
+background = defines.get("background", "src-tauri/dmg/background.tiff")
 # Finder's WindowBounds is the window *frame*, not its content: measured on
 # macOS 26, the title bar takes 32 pt off the top and a path bar another 28 at
 # the bottom. 400 here left 340 pt of content and cut the background off. 432 is

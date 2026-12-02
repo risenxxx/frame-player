@@ -22,6 +22,8 @@ Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
 
+**Version 1 only.** Version 2 (`src-skathi/`) does not have this yet: its page carries a copy of these modules, and each of their calls into the host answers a neutral value through `notYet` (`src-skathi/app/src/host/unavailable.ts`, the table of what is not ported). Nothing here is a rule for `src-skathi/` until the host has the feature.
+
 ## Modules
 
 | Path | What lives there |

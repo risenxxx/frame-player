@@ -1168,7 +1168,8 @@ input[type='range'].bipolar {
   min-width: 0;
 }
 
-/* A column of timestamps, so the digits have to line up. */
+/* A column of timestamps, so the digits have to line up. (`float: right` from
+   .menu-item .hint does nothing here — the row is a flex container.) */
 .chapter-item .hint {
   font-variant-numeric: tabular-nums;
 }

@@ -748,7 +748,7 @@ new file mode 100644
 index 000000000..f30095a3e
 --- /dev/null
 +++ b/video/out/vulkan/libmpv_vk.c
-@@ -0,0 +1,491 @@
+@@ -0,0 +1,516 @@
 +/*
 + * This file is part of mpv.
 + *
@@ -808,6 +808,13 @@ index 000000000..f30095a3e
 +    struct target targets[MAX_TARGETS];
 +    uint64_t frame_count;
 +
++    // Prototype test hook, not meant for upstream: MPV_VK_TEST_FAIL="N" makes
++    // the N-th acquired target (1-based) fail after the acquire, as a render
++    // error would; "N:nohold" also skips handing the image back, so its
++    // release signal never comes.
++    uint64_t test_fail_at;
++    bool test_nohold;
++
 +    // State of the frame between wrap_fbo() and finish_frame().
 +    struct target *cur;
 +    struct ra_tex cur_ratex;
@@ -840,6 +847,15 @@ index 000000000..f30095a3e
 +    {
 +        MP_ERR(ctx, "Missing or incomplete MPV_RENDER_PARAM_VULKAN_INIT_PARAMS.\n");
 +        return MPV_ERROR_INVALID_PARAMETER;
++    }
++
++    const char *fail = getenv("MPV_VK_TEST_FAIL");
++    if (fail) {
++        p->test_fail_at = strtoull(fail, NULL, 10);
++        p->test_nohold = strstr(fail, ":nohold") != NULL;
++        MP_WARN(ctx, "Test hook: target %llu will fail%s.\n",
++                (unsigned long long)p->test_fail_at,
++                p->test_nohold ? " without a release signal" : "");
 +    }
 +
 +    p->pllog = mppl_log_create(p, ctx->log);
@@ -1085,6 +1101,15 @@ index 000000000..f30095a3e
 +                       const mpv_vulkan_fbo *fbo, bool ok)
 +{
 +    struct priv *p = ctx->priv;
++    bool inject = p->test_fail_at && t->last_used == p->test_fail_at;
++    if (inject) {
++        MP_WARN(ctx, "Test hook: failing target %llu.\n",
++                (unsigned long long)t->last_used);
++        ok = false;
++        if (p->test_nohold)
++            return MPV_ERROR_GENERIC;
++    }
++
 +    bool held = pl_vulkan_hold_ex(p->vk->gpu, pl_vulkan_hold_params(
 +        .tex = t->tex,
 +        .layout = fbo->final_layout,

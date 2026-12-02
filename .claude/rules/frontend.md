@@ -16,6 +16,21 @@ paths:
   - "vitest.config.ts"
   - "scripts/check-*.mjs"
   - "scripts/css-orphans.mjs"
+  - "src-skathi/app/src/routes/**"
+  - "src-skathi/app/src/lib/keys.svelte.ts"
+  - "src-skathi/app/src/lib/i18n.svelte.ts"
+  - "src-skathi/app/src/lib/i18n/**"
+  - "src-skathi/app/src/lib/input.svelte.ts"
+  - "src-skathi/app/src/lib/wheel.ts"
+  - "src-skathi/app/src/lib/latest.ts"
+  - "src-skathi/app/src/lib/dom.ts"
+  - "src-skathi/app/src/lib/format.ts"
+  - "src-skathi/app/src/lib/platform.ts"
+  - "src-skathi/app/src/lib/units.ts"
+  - "src-skathi/app/src/**/*.test.ts"
+  - "src-skathi/app/src/lib/test-setup.ts"
+  - "src-skathi/app/vitest.config.ts"
+  - "src-skathi/app/tsconfig.json"
 ---
 
 # frontend — the short form
@@ -26,6 +41,10 @@ by itself when a file it covers is opened with Read/Edit/Write — not when one 
 Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
+
+**Two generations.** State, the dependency direction, hotkeys and localisation hold for both pages. Each page has its own dictionaries and its own tests: a key added to version 2 goes into `src-skathi/app/src/lib/i18n/`, and the landing page's mocks are held to version 1's. The gates are two runs — `bun run gates` at the root (version 1) and in `src-skathi/app` (version 2). Version 2's tests mock the host layer where version 1's mock Tauri: `vi.mock('$host/mpv', async (orig) => ({ ...(await orig()), command: … }))`, one module of `src-skathi/app/src/host` at a time, and its `vitest.config.ts` resolves the host's native modules to `host/native-absent.ts`, so an unmocked call answers what a host with nothing on disk would. The paths in the tables below are version 1's; version 2's file has the same name under `src-skathi/app/src/`. A change made in one page is not made in the other by itself (`CLAUDE.md`, "Two generations").
+
+**Version 2, localisation: a short text breaks where a reader would.** In the short texts of the interface (titles, subtitles and hints of onboarding, the home screen in its empty, first-run and history-off states, the drop hint, the badge, the room's entry, the end screen, notes, and settings hints of one or two lines) a second sentence that would leave one or two of its words on the line above starts a line of its own, and no line ends a paragraph with one or two lone words of a sentence. Skathi has no `text-wrap: balance` (the sk-css catalog does not have it), so it is said in the dictionary, with two tools only: a line break (`\n`) between two sentences, drawn by an element with `white-space: pre-line` and by no other (a break inside a sentence is not used), and a no-break space (`\u00a0`) between the words that must not part where an orphan would form at the widths that occur — the last two or three words of a sentence, and a path like «{settings}» → «{tab}», which is one unit. Chinese is broken by characters, so there a shorter wording is the tool. Each language is looked at in captures at the sizes the text is drawn at. `lib/line-breaks.test.ts` holds the keys it was applied to: no word alone after a break, a break only after a sentence, a break only in a string listed with its `pre-line` element.
 
 ## Modules
 

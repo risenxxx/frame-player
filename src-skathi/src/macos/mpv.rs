@@ -5,8 +5,8 @@
 //!
 //! The picture, by route (`FPUI_ROUTE`; `child` unless it says otherwise):
 //! - `gl`: mpv's OpenGL render API on a CGL context of our own, into a ring of 3 IOSurfaces the
-//!   size of `<sk-surface name="video">` (`video-sync=audio`).
-//! - `split`: our libmpv's Vulkan render API (the ring in `vk.rs`), a ring of
+//!   size of `<sk-surface name="video">` (mac-proto's route A, `video-sync=audio`).
+//! - `split`: our libmpv's Vulkan render API (mac-proto-vk's ring, see `vk.rs`), a ring of
 //!   2. The picture pass draws the element's whole layout scaled down to about the video's own
 //!   pixel count (never above the element's), shown stretched over the element; subtitles and
 //!   mpv's OSD go to an element-sized overlay ring of 2, un-premultiplied on the GPU and shown in
@@ -44,7 +44,7 @@ pub enum Route {
     Split,
     Element,
     Video,
-    /// A CAMetalLayer of our own under Skathi's view (child.rs).
+    /// Section 26: a CAMetalLayer of our own under Skathi's view (child.rs).
     Child,
 }
 
@@ -64,13 +64,21 @@ impl Route {
 static PAGE_TRC: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 static HDR_NOW: AtomicBool = AtomicBool::new(false);
 
+/// An HDR file's way to the screen. `pq` (default): mpv writes PQ in BT.2020 untouched and the layer
+/// is tagged BT.2100 PQ, so macOS maps it to the headroom, as QuickTime and bare mpv's
+/// `target-colorspace-hint` do. `FPUI_HDR=linear`: beta.8's, mpv tone-maps to linear light 1.0 =
+/// 203 nits itself; it lifted the black (libplacebo's 1000:1 target contrast against a 3248-nit
+/// peak) and was brighter than QuickTime elsewhere (measured, ui-port REPORT s39).
+pub fn hdr_pq() -> bool {
+    std::env::var("FPUI_HDR").map_or(true, |v| v != "linear")
+}
 
 /// The video's display size after rotation (control thread → render thread), 0 when unknown.
 #[derive(Default)]
 struct VideoGeo {
     w: std::sync::atomic::AtomicU32,
     h: std::sync::atomic::AtomicU32,
-    /// The file is HDR (PQ or HLG), so the picture stays half float.
+    /// Section 21 (`FPUI_SDR8=auto`): the file is HDR (PQ or HLG), so the picture stays half float.
     hdr: AtomicBool,
 }
 
@@ -191,6 +199,9 @@ struct Api {
     render_render: unsafe extern "C" fn(Handle, *mut RenderParam) -> c_int,
     render_free: unsafe extern "C" fn(Handle),
     render_set_parameter: unsafe extern "C" fn(Handle, RenderParam) -> c_int,
+    // glass3 (FPUI_BENCH): the next frame's target time, mpv's clock.
+    render_get_info: unsafe extern "C" fn(Handle, RenderParam) -> c_int,
+    get_time_ns: unsafe extern "C" fn(Handle) -> i64,
 }
 
 unsafe impl Send for Api {}
@@ -224,6 +235,8 @@ impl Api {
                 render_render: sym!("mpv_render_context_render"),
                 render_free: sym!("mpv_render_context_free"),
                 render_set_parameter: sym!("mpv_render_context_set_parameter"),
+                render_get_info: sym!("mpv_render_context_get_info"),
+                get_time_ns: sym!("mpv_get_time_ns"),
                 _lib: lib,
             })
         }
@@ -624,10 +637,19 @@ fn render_thread(api: Arc<Api>, mpv: Raw, surface: SurfaceHandle, stop: Arc<Atom
 
 // ---- the Vulkan routes ---------------------------------------------------------------------------
 
-/// The surface-format and overlay switches (defaults: half-float picture and overlay).
+/// Section 17's switches (defaults = section 16's behaviour).
 mod exp {
     fn on(name: &str, value: &str) -> bool {
         std::env::var(name).is_ok_and(|v| v == value)
+    }
+    /// FPUI_PIC_FMT=bgra8: the picture in 8-bit sRGB (SDR), so no half-float surface is visible.
+    pub fn pic8() -> bool {
+        on("FPUI_PIC_FMT", "bgra8")
+    }
+    /// FPUI_OVL_FMT=bgra8: mpv's overlay target in 8-bit (linear values), sRGB-encoded by the
+    /// Metal pass; the overlay surface is Bgra8.
+    pub fn ovl8() -> bool {
+        on("FPUI_OVL_FMT", "bgra8")
     }
     /// FPUI_OVL_RING=n: the overlay ring's own size.
     pub fn ovl_ring() -> Option<usize> {
@@ -649,19 +671,30 @@ mod exp {
     pub fn out8() -> bool {
         on("FPUI_OVL_OUT", "bgra8")
     }
-    /// FPUI_OVL_BAND=auto: the overlay element is a bottom band whose height follows
+    /// Section 21. The picture and the overlay follow the file. SDR: 8-bit surfaces on an sRGB
+    /// layer, `target-trc` the page's own (version 1's "As in mpv" / "As in macOS"), `target-peak`
+    /// 203. HDR (PQ/HLG): mpv writes PQ into a 10-bit BT.2100 PQ layer and macOS maps it (`hdr_pq`;
+    /// `FPUI_HDR=linear`: half float, linear, EDR, `target-peak` on the headroom, as section 16).
+    /// The default since REPORT s39: it was only on with `FPUI_SDR8=auto` (the `lean` set, never
+    /// packaged), and without it every file, HDR too, went linear into 8-bit sRGB drawables —
+    /// mid-grey at 0.29 where QuickTime shows 0.55, shadows crushed, HDR without EDR at all.
+    /// FPUI_SDR8=0 for the old way.
+    pub fn sdr_auto() -> bool {
+        std::env::var("FPUI_SDR8").map_or(true, |v| v != "0")
+    }
+    /// Section 21. FPUI_OVL_BAND=auto: the overlay element is a bottom band whose height follows
     /// what mpv drew (a GPU scan of each drawn overlay); the page sets it from the `band` event.
     pub fn band_auto() -> bool {
         on("FPUI_OVL_BAND", "auto")
     }
-    /// FPUI_STATS=1: present counts, render times and Skathi's frame feedback for the
+    /// Section 21. FPUI_STATS=1: present counts, render times and Skathi's frame feedback for the
     /// picture, logged every 5 s.
     pub fn stats() -> bool {
         on("FPUI_STATS", "1")
     }
 }
 
-/// The picture's frame feedback (FPUI_STATS).
+/// Section 21: the picture's frame feedback (FPUI_STATS).
 #[derive(Default)]
 struct Cadence {
     shown: u64,
@@ -709,16 +742,17 @@ fn render_thread_vk(
     };
     let ring_n: usize = std::env::var("FPUI_RING").ok().and_then(|v| v.parse().ok()).unwrap_or(VK_RING).max(1);
     let split = route == Route::Split && overlay_surface.is_some();
-    let (band_on, out8) = (exp::band() || exp::band_auto(), exp::out8());
-    let (band_auto, stats_on) = (exp::band_auto(), exp::stats());
-    // The picture and the overlay follow the file (see `Core::start`'s control thread): 8-bit for
-    // SDR, half float for HDR. A file starts as SDR until the control thread has read its gamma.
-    let mut pic8 = !geo.hdr.load(Ordering::Relaxed);
-    let mut ovl8 = pic8;
+    let (mut pic8, mut ovl8, band_on, out8) = (exp::pic8(), exp::ovl8(), exp::band() || exp::band_auto(), exp::out8());
+    let (sdr_auto, band_auto, stats_on) = (exp::sdr_auto(), exp::band_auto(), exp::stats());
+    if sdr_auto {
+        // A file starts as SDR until the control thread has read its gamma.
+        pic8 = !geo.hdr.load(Ordering::Relaxed);
+        ovl8 = pic8;
+    }
     let ovl_n = exp::ovl_ring().unwrap_or(ring_n);
     let drop_after = exp::ovl_drop();
-    eprintln!("[fpui mpv] pic8 {pic8} ovl8 {ovl8} out8 {out8} ovl ring {ovl_n} drop {drop_after:?} band {band_on} band-auto {band_auto} stats {stats_on}");
-    // The band: the fraction of the element's height the page is asked to give the
+    eprintln!("[fpui mpv] section 17/21: pic8 {pic8} ovl8 {ovl8} out8 {out8} ovl ring {ovl_n} drop {drop_after:?} band {band_on} sdr-auto {sdr_auto} band-auto {band_auto} stats {stats_on}");
+    // Section 21's band: the fraction of the element's height the page is asked to give the
     // overlay element (bottom-aligned), and the frames since a smaller band would have done.
     let emit_band = |f: f64| {
         if let Some(ui) = &ui {
@@ -736,12 +770,15 @@ fn render_thread_vk(
     }
     // FPUI_STATS
     let cadence = Arc::new(Mutex::new(Cadence::default()));
-    let _watch = stats_on.then(|| {
+    let _watch = (stats_on || bench::on()).then(|| {
         let c = cadence.clone();
         surface.on_frame(move |e| {
             let mut c = c.lock().unwrap();
             match e {
-                skathi::FrameEvent::Presented { shown_at, refresh_interval, .. } => {
+                skathi::FrameEvent::Presented { frame, shown_at, refresh_interval, .. } => {
+                    if bench::on() {
+                        bench::split_shown(frame, shown_at, refresh_interval);
+                    }
                     if c.last_at != 0 && !refresh_interval.is_zero() {
                         let n = ((shown_at.saturating_sub(c.last_at)) as f64 / refresh_interval.as_nanos() as f64).round() as usize;
                         c.gaps[n.clamp(1, 8) - 1] += 1;
@@ -795,7 +832,7 @@ fn render_thread_vk(
         }
         let wake = Box::leak(Box::new(Wake { pending: Mutex::new(false), cond: Condvar::new() }));
         (api.render_set_update_callback)(ctx, Some(on_update), (wake as *const Wake) as *mut c_void);
-        // mpv asks for a render only when it has a new frame, so a paused picture
+        // Section 30 (a): mpv asks for a render only when it has a new frame, so a paused picture
         // was never drawn again when the element changed size (a fullscreen entered while paused
         // kept the old picture, stretched, and mpv's OSD size). A size change now wakes this
         // thread and forces one render of the current frame at the new size (mpv's render API
@@ -863,7 +900,7 @@ fn render_thread_vk(
                 continue;
             }
             if forced && flags & UPDATE_FRAME == 0 {
-                eprintln!("[fpui mpv] element resized, redrawing the current frame ({} ms)", t_start.elapsed().as_millis());
+                eprintln!("[fpui mpv] section 30: element resized, redrawing the current frame ({} ms)", t_start.elapsed().as_millis());
             }
             let info = surface.info();
             if !info.visible || info.width == 0 || info.height == 0 {
@@ -875,17 +912,19 @@ fn render_thread_vk(
                 (api.render_render)(ctx, params.as_mut_ptr());
                 continue;
             }
-            // The surfaces' format follows the file (the control thread has already
+            // Section 21: the surfaces' format follows the file (the control thread has already
             // moved mpv's target-trc and target-peak).
-            let want8 = !geo.hdr.load(Ordering::Relaxed);
-            if want8 != pic8 {
-                pic8 = want8;
-                ovl8 = want8;
-                rebuild = true;
-                if let Some(u) = unpremul.as_mut() {
-                    u.set_linear(!pic8);
+            if sdr_auto {
+                let want8 = !geo.hdr.load(Ordering::Relaxed);
+                if want8 != pic8 {
+                    pic8 = want8;
+                    ovl8 = want8;
+                    rebuild = true;
+                    if let Some(u) = unpremul.as_mut() {
+                        u.set_linear(!pic8);
+                    }
+                    eprintln!("[fpui mpv] section 21: picture and overlay now {}", if pic8 { "8-bit (SDR)" } else { "half float (HDR)" });
                 }
-                eprintln!("[fpui mpv] picture and overlay now {}", if pic8 { "8-bit (SDR)" } else { "half float (HDR)" });
             }
             if stats_on && st_last.elapsed() >= Duration::from_secs(5) {
                 let c = cadence.lock().unwrap();
@@ -907,7 +946,7 @@ fn render_thread_vk(
                 }
                 _ => (0, 0),
             };
-            // A new band height alone remakes the bands, not the rings. The old bands go
+            // Section 21: a new band height alone remakes the bands, not the rings. The old bands go
             // once Skathi's copies of them are done (each slot's value is Skathi's release).
             if band_auto && !rebuild && !pic.is_empty() && want_pic == pic_size && want_ovl == ovl_size && want_band != band_size && !ovl.is_empty() {
                 for slot in &ovl {
@@ -963,7 +1002,7 @@ fn render_thread_vk(
                 match made {
                     Ok((p, o)) => {
                         if band_on && split {
-                            // A band of the element's full height is the element itself.
+                            // Section 21: a band of the element's full height is the element itself.
                             for slot in o.iter().filter(|_| !band_auto || want_band.1 < want_ovl.1) {
                                 match vk::Band::new(slot, want_band.0, want_band.1, ovl8 || out8) {
                                     Ok(b) => bands.push(b),
@@ -1016,6 +1055,7 @@ fn render_thread_vk(
                 params.push(RenderParam { kind: vk::PARAM_VULKAN_OVERLAY_FBO, data: (ov as *mut vk::OverlayFbo).cast() });
             }
             params.push(RenderParam { kind: PARAM_END, data: std::ptr::null_mut() });
+            let bench_target = if bench::on() { bench::target(&api, mpv, ctx) } else { 0 };
             let t0 = Instant::now();
             let e = (api.render_render)(ctx, params.as_mut_ptr());
             if stats_on {
@@ -1039,7 +1079,10 @@ fn render_thread_vk(
                 slot.used = true;
                 let (wait, release) = (fbo.release_value, fbo.release_value + 1);
                 match surface.present_shared_fenced(slot.shared.as_ref().unwrap(), wait, release) {
-                    Ok(_) => {
+                    Ok(frame_id) => {
+                        if bench::on() {
+                            bench::split_presented(frame_id, bench_target);
+                        }
                         slot.value = release;
                         pi = (pi + 1) % pic.len();
                         st_ok += 1;
@@ -1076,7 +1119,7 @@ fn render_thread_vk(
                         un.run(slot, ready, ready + 1, band_auto)
                     };
                     st_ovl += 1;
-                    // The band follows the drawn rows of the last completed scan. It
+                    // Section 21: the band follows the drawn rows of the last completed scan. It
                     // grows at once and shrinks after BAND_SHRINK_FRAMES frames that fit a smaller one.
                     if band_auto {
                         let (bx, scans) = un.last_box();
@@ -1136,7 +1179,7 @@ fn render_thread_vk(
                         overlay_shown = false;
                     }
                     idle_frames = idle_frames.saturating_add(1);
-                    // A fresh overlay ring once nothing was drawn for a while.
+                    // Section 17: a fresh overlay ring once nothing was drawn for a while.
                     if let Some(n) = drop_after {
                         if ovl_dirty && idle_frames >= n {
                             bands.clear();
@@ -1169,7 +1212,7 @@ fn render_thread_vk(
 }
 
 
-/// mpv renders straight into the child layer's drawables (or, `FPUI_CHILD_COPY=1`,
+/// Section 26: mpv renders straight into the child layer's drawables (or, `FPUI_CHILD_COPY=1`,
 /// into one slot of our own that a Metal blit copies into the drawable). No Skathi surface, no
 /// ring beyond the layer's own drawables.
 fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Arc<RenderState>, geo: Arc<VideoGeo>) {
@@ -1182,7 +1225,7 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
     let mut copy = std::env::var("FPUI_CHILD_COPY").is_ok_and(|v| v == "1");
     // A safety net, not a route: direct import failed for every drawable while the layer's drawables
     // were framebuffer-only (MoltenVK refuses their compressed IOSurfaces; child.rs now turns that
-    // off), and fails briefly after a format change. After this many failures in a row
+    // off), and fails briefly after a format change (section 27). After this many failures in a row
     // the route copies into the drawables, which costs a full-size slot of its own. Every failure is
     // logged with the surface's format, the switch says how many failed, and the stats line counts
     // them, so the net can never hide a regression of the direct route.
@@ -1190,6 +1233,8 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
     let mut import_fails: u32 = 0;
     let mut st_import_fails: u64 = 0;
     let stats_on = exp::stats();
+    let slow_log = std::env::var("FPUI_SLOW_LOG").is_ok();
+    let vlog = child::vlog();
     unsafe {
         // Copy mode blits into the drawable; FPUI_CHILD_FBO=0 also asks for uncompressed drawables
         // CoreAnimation lets MoltenVK import (framebufferOnly drawables are '&BGA', lossless-compressed).
@@ -1197,7 +1242,7 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
             Ok(env) => env,
             Err(e) => return fail(format!("Vulkan: {e}")),
         };
-        eprintln!("[fpui mpv] child layer, {} ({})", env.description, if copy { "copy" } else { "direct" });
+        eprintln!("[fpui mpv] section 26: child layer, {} ({})", env.description, if copy { "copy" } else { "direct" });
         let api_type = CString::new("vulkan").unwrap();
         let mut advanced: c_int = 1;
         let mut params = [
@@ -1214,7 +1259,7 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
         let wake = Box::leak(Box::new(Wake { pending: Mutex::new(false), cond: Condvar::new() }));
         (api.render_set_update_callback)(ctx, Some(on_update), (wake as *const Wake) as *mut c_void);
         state.phase.store(1, Ordering::Release);
-        // The layer is made by the first attach of <sk-layer name="video">.
+        // Section 27: the layer is made by the first attach of <sk-layer name="video">.
         let waited = Instant::now();
         let c = loop {
             if let Some(c) = child::get() {
@@ -1225,7 +1270,11 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
             }
             std::thread::sleep(Duration::from_millis(5));
         };
-        eprintln!("[fpui mpv] layer there after {:.0} ms", waited.elapsed().as_secs_f64() * 1000.0);
+        eprintln!("[fpui mpv] section 27: layer there after {:.0} ms", waited.elapsed().as_secs_f64() * 1000.0);
+        if vlog {
+            // The native clock against the host's (a capture's timestamps), once.
+            eprintln!("[v] clock ms={:.3} host={:.6}", child::ms(), bench::now_ns() as f64 / 1e9);
+        }
         static KICKED: AtomicBool = AtomicBool::new(false);
         let wake_addr = wake as *const Wake as usize;
         let _ = child::KICK.set(Box::new(move || {
@@ -1235,8 +1284,8 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
             w.cond.notify_one();
         }));
         let mut hdr = geo.hdr.load(Ordering::Relaxed);
-        // The layer's format for what is known now, on the main thread (layer changes made on this
-        // thread do not land).
+        // The layer's format for what is known now, on the main thread (section 26: layer changes
+        // made on this thread do not land).
         {
             let h = hdr;
             let _ = crate::sys::on_main(Duration::from_millis(500), move || {
@@ -1246,10 +1295,10 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
             });
         }
         // direct: one slot per drawable IOSurface; copy: one slot and its Metal texture.
-        // Each entry is (IOSurface, its imported slot, the frame it was last drawn
+        // Section 30 (b): each entry is (IOSurface, its imported slot, the frame it was last drawn
         // into). slot_ext CFRetains the IOSurface and MoltenVK's image holds it too, so a surface
         // Core Animation stops handing out would stay resident as long as its slot lived, i.e. until
-        // the next resize. A slot not
+        // the next resize (section 28 saw 4 slots once, above the layer's maximum of 3). A slot not
         // handed out by nextDrawable for FPUI_CHILD_EVICT frames (default 48, 0 = never) is retired
         // in mpv and released. Both halves are needed (measured): the layer's maximumDrawableCount
         // (child.rs) sets the pool, since a surface still in Core Animation's pool stays resident
@@ -1320,11 +1369,11 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
                             child::configure(&c.layer, h);
                         }
                     });
-                    eprintln!("[fpui mpv] layer now {}", if !hdr { "BGRA8, sRGB" } else { "BT.2100 PQ, EDR" });
+                    eprintln!("[fpui mpv] section 26: layer now {}", if !hdr { "BGRA8, sRGB" } else if hdr_pq() { "BT.2100 PQ, EDR" } else { "RGBA16Float, extended linear sRGB, EDR" });
                 }
                 child::set_drawable_size(&c.layer, want);
                 size = want;
-                eprintln!("[fpui mpv] drawables {}x{}", size.0, size.1);
+                eprintln!("[fpui mpv] section 26: drawables {}x{}", size.0, size.1);
             }
             if stats_on && st_last.elapsed() >= Duration::from_secs(5) {
                 let n = st_rendered.max(1);
@@ -1334,9 +1383,14 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
                 );
                 st_last = Instant::now();
             }
+            let t_next = Instant::now();
             let drawable = objc2::rc::autoreleasepool(|_| c.layer.nextDrawable());
+            let d_next = t_next.elapsed();
             let Some(drawable) = drawable else {
                 st_nodrawable += 1;
+                if vlog {
+                    eprintln!("[v] nodrawable t={:.2} next {:.1}", child::ms(), d_next.as_secs_f64() * 1e3);
+                }
                 skip();
                 continue;
             };
@@ -1374,9 +1428,9 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
                         Ok(s) => {
                             import_fails = 0;
                             slots.push((ios as usize, s, frame_no));
-                            eprintln!("[fpui mpv] new drawable surface {:#x}, slots {} (frame {frame_no})", ios as usize, slots.len());
+                            eprintln!("[fpui mpv] section 30: new drawable surface {:#x}, slots {} (frame {frame_no})", ios as usize, slots.len());
                             if slots.len() > 8 {
-                                eprintln!("[fpui mpv] {} drawable surfaces seen", slots.len());
+                                eprintln!("[fpui mpv] section 26: {} drawable surfaces seen", slots.len());
                             }
                             slots.len() - 1
                         }
@@ -1400,6 +1454,12 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
                 slots[i].2 = frame_no;
                 &mut slots[i].1
             };
+            let d_slot = t_next.elapsed() - d_next;
+            let mut v_target = 0i64;
+            if bench::on() || vlog {
+                v_target = bench::target(&api, mpv, ctx);
+                bench::NEXT.store(v_target, Ordering::Relaxed);
+            }
             let mut fbo = slot.fbo();
             let mut block: c_int = 0;
             let mut params = [
@@ -1439,7 +1499,24 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
             } else {
                 st_err += 1;
             }
-            // Release surfaces Core Animation no longer hands out.
+            // FPUI_VIDEO_LOG: this frame's wait for a drawable, mpv's render and mpv's target for it
+            // (ms from now; `-` for a redraw), on the native clock.
+            if vlog {
+                let target = if v_target > 0 { format!("{:+.1}", (v_target - bench::now_ns()) as f64 / 1e6) } else { "-".into() };
+                eprintln!(
+                    "[v] frame t={:.2} n={frame_no} {}x{} next {:.1} render {:.1} target {target}",
+                    child::ms(), size.0, size.1, d_next.as_secs_f64() * 1e3, dt.as_secs_f64() * 1e3
+                );
+            }
+            // FPUI_SLOW_LOG: a frame whose drawable wait, slot, render and present took over 20 ms.
+            if slow_log && t_next.elapsed() > Duration::from_millis(20) {
+                eprintln!(
+                    "[fpui slow] t={:.1} frame {frame_no} {}x{}: next drawable {:.1} ms, slot {:.1} ms, render {:.1} ms, present {:.1} ms",
+                    child::ms(), size.0, size.1, d_next.as_secs_f64() * 1e3, d_slot.as_secs_f64() * 1e3, dt.as_secs_f64() * 1e3,
+                    (t_next.elapsed() - d_next - d_slot - dt).as_secs_f64() * 1e3
+                );
+            }
+            // Section 30 (b): release surfaces Core Animation no longer hands out.
             if evict_after > 0 && !copy {
                 while let Some(k) = slots.iter().position(|(_, _, last)| frame_no.saturating_sub(*last) > evict_after) {
                     let (ios, slot, last) = slots.swap_remove(k);
@@ -1449,7 +1526,7 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
                     env.destroy(slot);
                     st_evicted += 1;
                     eprintln!(
-                        "[fpui mpv] released drawable surface {ios:#x}, unused for {} frames; slots {}",
+                        "[fpui mpv] section 30: released drawable surface {ios:#x}, unused for {} frames; slots {}",
                         frame_no - last, slots.len()
                     );
                 }
@@ -1508,7 +1585,7 @@ impl Core {
 
         // The interface's options, then what this host needs whatever they say: mpv draws through
         // the render API (no window of its own), into a linear-light extended sRGB surface whose
-        // 1.0 is SDR white at 203 nits.
+        // 1.0 is SDR white at 203 nits (mac-proto, native-frames).
         let mut all: Vec<(String, String)> = options
             .iter()
             .filter(|(k, _)| !matches!(k.as_str(), "wid" | "vo" | "gpu-api" | "gpu-context"))
@@ -1517,6 +1594,11 @@ impl Core {
         // The page's own `target-trc` (version 1's SDR colour setting), given back after an HDR file.
         if let Some((_, v)) = all.iter().rev().find(|(k, _)| k == "target-trc") {
             *PAGE_TRC.lock().unwrap() = v.clone();
+        }
+        // Linear only where the surfaces are half float: HDR files (the control thread sets it), or
+        // every file with FPUI_SDR8=0.
+        if !exp::sdr_auto() {
+            all.push(("target-trc".into(), "linear".into()));
         }
         for (k, v) in [
             ("vo", "libmpv"),
@@ -1527,12 +1609,29 @@ impl Core {
         ] {
             all.push((k.into(), v.into()));
         }
+        // mpv's own stats script is never shown here (the interface has no binding for it, and mpv takes no
+        // keys), but loaded it observes `current-window-scale`, which mpv's core works out, at every change
+        // of the size it draws at, by a call into its VO thread; and that thread, with a frame queued,
+        // sleeps until the frame's time (vo.c `wait_until`, which only a window's live-resize event ends:
+        // the render API has none). So through a resize with a file playing the core stood still for most
+        // of every frame interval (71 % of its samples in that call), and each of the interface's property
+        // reads, made on the main thread, waited for it: a median 23 ms, 31 % of a resize's time, the
+        // window at 65 frames a second with 57 intervals over 33 ms where a paused one took 94 and 3
+        // (measured, KNOWN-ISSUES 38). Not when the options name it already: a viewer's own
+        // mpv.conf comes with the interface's.
+        if !all.iter().any(|(k, _)| k == "load-stats-overlay") {
+            all.push(("load-stats-overlay".into(), "no".into()));
+        }
         if self.mute {
             for (k, v) in [("ao", "null"), ("mute", "yes")] {
                 all.push((k.into(), v.into()));
             }
         }
-        // FPUI_MPV_EXTRA ("k=v;k=v") goes last.
+        // Section 17's experiments: an 8-bit picture is sRGB-encoded (SDR only); FPUI_MPV_EXTRA
+        // ("k=v;k=v") goes last.
+        if exp::pic8() && !exp::sdr_auto() {
+            all.push(("target-trc".into(), "srgb".into()));
+        }
         if let Ok(extra) = std::env::var("FPUI_MPV_EXTRA") {
             for kv in extra.split(';').filter(|kv| !kv.is_empty()) {
                 if let Some((k, v)) = kv.split_once('=') {
@@ -1564,6 +1663,9 @@ impl Core {
         let stop = Arc::new(AtomicBool::new(false));
         let state = Arc::new(RenderState { phase: AtomicU64::new(0), error: Mutex::new(String::new()) });
         let geo = Arc::new(VideoGeo::default());
+        if bench::on() {
+            bench::start(api.clone(), handle);
+        }
         let render = {
             let (api, surface, stop, state) = (api.clone(), surface.clone(), stop.clone(), state.clone());
             let (route, overlay, geo, ui) = (self.route, self.overlay.get().cloned(), geo.clone(), self.ui.get().cloned());
@@ -1613,6 +1715,9 @@ impl Core {
                         continue;
                     }
                     if let (Some(ui), Some(json)) = (&ui, unsafe { event_json(&api, event) }) {
+                        if std::env::var_os("FPUI_PROP_LOG").is_some() && json["event"] == "property-change" {
+                            eprintln!("[prop] event {} = {} t={:.2}", json["name"], json["data"], crate::child::ms());
+                        }
                         let _ = ui.emit_to("mpv", "event", &json);
                     }
                 })
@@ -1627,6 +1732,7 @@ impl Core {
                 .spawn(move || {
                     let handle = handle;
                     let mut set = 203.0f64;
+                    let sdr_auto = exp::sdr_auto();
                     let mut hdr = false;
                     let string = |name: &str| -> String {
                         let n = cstr(name).unwrap();
@@ -1647,6 +1753,14 @@ impl Core {
                     };
                     while !stop.load(Ordering::Relaxed) {
                         std::thread::sleep(Duration::from_millis(50));
+                        // backdrop.rs: frames are held for the page only while paused. Read here, not on
+                        // the render thread: a core call from there deadlocked against a seek (measured:
+                        // the player froze after a few seeks).
+                        {
+                            let mut flag: c_int = 0;
+                            let e = unsafe { (api.get_property)(handle.0, c"pause".as_ptr(), FORMAT_FLAG, (&mut flag as *mut c_int).cast()) };
+                            crate::backdrop::set_paused(e >= 0 && flag != 0);
+                        }
                         if route != Route::Gl {
                             let (mut w, mut h) = (int("video-out-params/dw").max(0) as u32, int("video-out-params/dh").max(0) as u32);
                             if (int("video-out-params/rotate") + int("video-rotate")).rem_euclid(180) == 90 {
@@ -1655,45 +1769,38 @@ impl Core {
                             geo.w.store(w, Ordering::Relaxed);
                             geo.h.store(h, Ordering::Relaxed);
                         }
-                        // The file decides (PQ/HLG = HDR). mpv's target moves first,
+                        // Section 21: the file decides (PQ/HLG = HDR). mpv's target moves first,
                         // then the render thread changes the surfaces' format.
-                        //
-                        // SDR: 8-bit surfaces on an sRGB layer, `target-trc` the page's own (version
-                        // 1's "As in mpv" / "As in macOS"), `target-peak` 203. HDR (PQ/HLG): mpv writes
-                        // PQ in BT.2020 untouched into a 10-bit BT.2100 PQ layer, and macOS maps it to
-                        // the headroom, as QuickTime and bare mpv's `target-colorspace-hint` do. Two
-                        // alternatives were measured and dropped: every file linear into 8-bit sRGB
-                        // drawables (mid-grey at 0.29 where QuickTime shows 0.55, shadows crushed, HDR
-                        // without EDR), and HDR tone-mapped by mpv to linear light, 1.0 = 203 nits
-                        // (black lifted by libplacebo's 1000:1 target contrast, brighter than
-                        // QuickTime elsewhere).
-                        let g = string("video-params/gamma");
-                        if !g.is_empty() {
-                            let now = g == "pq" || g == "hlg";
-                            if now != hdr {
-                                hdr = now;
-                                HDR_NOW.store(hdr, Ordering::Relaxed);
-                                let back = { let t = PAGE_TRC.lock().unwrap(); if t.is_empty() { "auto".to_string() } else { t.clone() } };
-                                let trc = if !hdr { back.as_str() } else { "pq" };
-                                let prim = if hdr { "bt.2020" } else { "bt.709" };
-                                for (n, v) in [("target-prim", prim), ("target-trc", trc)] {
-                                    let (n, v) = (cstr(n).unwrap(), cstr(v).unwrap());
-                                    unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) };
+                        if sdr_auto {
+                            let g = string("video-params/gamma");
+                            if !g.is_empty() {
+                                let now = g == "pq" || g == "hlg";
+                                if now != hdr {
+                                    hdr = now;
+                                    HDR_NOW.store(hdr, Ordering::Relaxed);
+                                    let back = { let t = PAGE_TRC.lock().unwrap(); if t.is_empty() { "auto".to_string() } else { t.clone() } };
+                                    let pq = hdr_pq();
+                                    let trc = if !hdr { back.as_str() } else if pq { "pq" } else { "linear" };
+                                    let prim = if hdr && pq { "bt.2020" } else { "bt.709" };
+                                    for (n, v) in [("target-prim", prim), ("target-trc", trc)] {
+                                        let (n, v) = (cstr(n).unwrap(), cstr(v).unwrap());
+                                        unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) };
+                                    }
+                                    geo.hdr.store(hdr, Ordering::Relaxed);
+                                    eprintln!("[fpui mpv] section 21: gamma {g}: {}", if hdr { "HDR" } else { "SDR" });
                                 }
-                                geo.hdr.store(hdr, Ordering::Relaxed);
-                                eprintln!("[fpui mpv] gamma {g}: {}", if hdr { "HDR" } else { "SDR" });
                             }
                         }
-                        // An 8-bit sRGB picture is SDR; its peak is SDR white.
-                        let sdr8 = !hdr;
+                        // Section 17: an 8-bit sRGB picture is SDR; its peak is SDR white.
+                        let sdr8 = if sdr_auto { !hdr } else { exp::pic8() };
                         let room = if route == Route::Child {
-                            // The headroom from Builder::on_display_change.
+                            // Section 27: the headroom from Builder::on_display_change.
                             crate::child::headroom()
                         } else {
                             surface.info().content_headroom() as f64
                         };
                         // PQ: no tone mapping of ours; macOS maps to the headroom.
-                        let peak = if sdr8 { 203.0 } else { 10000.0 };
+                        let peak = if sdr8 { 203.0 } else if sdr_auto && hdr_pq() { 10000.0 } else { (203.0 * room).max(203.0) };
                         if (peak - set).abs() > 0.005 * set {
                             // An integer option: "203.0" is refused.
                             let (n, v) = (cstr("target-peak").unwrap(), cstr(&format!("{peak:.0}")).unwrap());
@@ -1730,7 +1837,7 @@ impl Core {
         let (api, handle) = self.handle()?;
         let v = text(value).unwrap_or_default();
         // The page's SDR curve: kept for SDR files, held back while an HDR file plays (PQ or linear).
-        if name == "target-trc" {
+        if name == "target-trc" && exp::sdr_auto() {
             *PAGE_TRC.lock().unwrap() = v.clone();
             if HDR_NOW.load(Ordering::Relaxed) {
                 return Ok(());
@@ -1745,13 +1852,22 @@ impl Core {
     }
 
     pub fn get_property(&self, name: &str, format: &str) -> Result<Value, String> {
+        fn prop_log() -> bool {
+            static ON: OnceLock<bool> = OnceLock::new();
+            *ON.get_or_init(|| std::env::var_os("FPUI_PROP_LOG").is_some())
+        }
         let (api, handle) = self.handle()?;
         let n = cstr(name)?;
         let code = format_code(format);
         unsafe {
             let mut buf = [0u64; 1];
             let data = buf.as_mut_ptr().cast::<c_void>();
+            let t0 = Instant::now();
             let e = (api.get_property)(handle.0, n.as_ptr(), code, data);
+            // FPUI_PROP_LOG=1: every read of the page's and how long mpv's core kept it waiting.
+            if prop_log() {
+                eprintln!("[prop] get {name} t={:.2} took {:.2} ms", crate::child::ms(), t0.elapsed().as_secs_f64() * 1e3);
+            }
             if e < 0 {
                 return Err(format!("Failed to get property '{name}': {}", api.err(e)));
             }
@@ -1775,10 +1891,12 @@ impl Core {
         if halting.is_some() {
             return;
         }
+        quit_log("halt");
         *halting = Some(std::thread::spawn(move || {
             let handle = handle; // the whole `Raw` (Send), not its pointer field
             let (n, v) = (c"pause", c"yes");
             unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) };
+            quit_log("paused");
         }));
     }
 
@@ -1796,6 +1914,185 @@ impl Core {
         for t in live.threads.drain(..) {
             let _ = t.join();
         }
+        quit_log("destroy");
         unsafe { (live.api.terminate_destroy)(live.handle.0) };
+        quit_log("destroyed");
+    }
+}
+
+/// `FPUI_QUIT_LOG`: the quit's steps on the system's uptime clock, for lining up with a capture.
+pub fn quit_log(what: &str) {
+    if std::env::var_os("FPUI_QUIT_LOG").is_none() {
+        return;
+    }
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_UPTIME_RAW, &mut ts) };
+    eprintln!("[fpui quit] {what} at uptime {:.3}", ts.tv_sec as f64 + ts.tv_nsec as f64 / 1e9);
+}
+
+/// glass3 (measurement, `FPUI_BENCH=1`): video latency against mpv's intended time, the gaps between
+/// shown video frames, mpv's own drop counters and its GPU pass timings (`vo-passes`), every 5 s.
+pub mod bench {
+    use super::{Api, Raw, RenderParam, FORMAT_STRING, Handle};
+    use std::collections::VecDeque;
+    use std::ffi::{c_char, c_int, c_void, CStr, CString};
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use std::sync::{Arc, Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    extern "C" {
+        fn fp_bench_now_ns() -> u64;
+        fn fp_bench_shown(shown_ns: i64, target_ns: i64);
+        fn fp_bench_track_drawable(d: *mut c_void, target_ns: i64);
+        fn fp_bench_take(out: *mut f64, hist: *mut i64);
+        fn fp_bench_set_hz(hz: f64);
+        fn fp_bench_take_pages(out: *mut i64);
+    }
+
+    const PARAM_NEXT_FRAME_INFO: c_int = 11;
+    const INFO_PRESENT: u64 = 1;
+    const INFO_REDRAW: u64 = 2;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct FrameInfo {
+        flags: u64,
+        target_time: i64,
+    }
+
+    /// The child route's next drawable's target (host ns), set before mpv renders it.
+    pub static NEXT: AtomicI64 = AtomicI64::new(0);
+
+    pub fn on() -> bool {
+        static S: OnceLock<bool> = OnceLock::new();
+        *S.get_or_init(|| std::env::var("FPUI_BENCH").is_ok_and(|v| v == "1"))
+    }
+
+    /// The host clock `target` answers on, ns.
+    pub(super) fn now_ns() -> i64 {
+        unsafe { fp_bench_now_ns() as i64 }
+    }
+
+    fn t0() -> Instant {
+        static T: OnceLock<Instant> = OnceLock::new();
+        *T.get_or_init(Instant::now)
+    }
+
+    /// The next frame's target, host ns (0: none, a redraw, or not known).
+    pub(super) fn target(api: &Api, mpv: Raw, ctx: Handle) -> i64 {
+        let mut info = FrameInfo::default();
+        let e = unsafe { (api.render_get_info)(ctx, RenderParam { kind: PARAM_NEXT_FRAME_INFO, data: (&mut info as *mut FrameInfo).cast() }) };
+        if e < 0 || info.flags & INFO_PRESENT == 0 || info.flags & INFO_REDRAW != 0 || info.target_time <= 0 {
+            return 0;
+        }
+        let host = unsafe { fp_bench_now_ns() } as i64;
+        let mpv_ns = unsafe { (api.get_time_ns)(mpv.0) };
+        static UNITS: OnceLock<&'static str> = OnceLock::new();
+        // render.h says microseconds; mpv's vo_frame.pts is nanoseconds now. Take whichever is near.
+        let (t, units) = if (info.target_time - mpv_ns).abs() < 5_000_000_000 {
+            (info.target_time, "ns")
+        } else if (info.target_time * 1000 - mpv_ns).abs() < 5_000_000_000 {
+            (info.target_time * 1000, "us")
+        } else {
+            return 0;
+        };
+        UNITS.get_or_init(|| {
+            eprintln!("[bench] target_time is in {units} (target - now {} ms)", (t - mpv_ns) as f64 / 1e6);
+            units
+        });
+        t + (host - mpv_ns)
+    }
+
+    /// glass.rs `on_present` (child route): the drawable about to be presented.
+    pub fn on_drawable(drawable: *mut c_void) {
+        let t = NEXT.swap(0, Ordering::Relaxed);
+        unsafe { fp_bench_track_drawable(drawable, t) };
+    }
+
+    fn split_map() -> &'static Mutex<VecDeque<(u64, i64)>> {
+        static M: OnceLock<Mutex<VecDeque<(u64, i64)>>> = OnceLock::new();
+        M.get_or_init(|| Mutex::new(VecDeque::new()))
+    }
+
+    pub fn split_presented(frame: u64, target: i64) {
+        let mut m = split_map().lock().unwrap();
+        m.push_back((frame, target));
+        while m.len() > 64 {
+            m.pop_front();
+        }
+    }
+
+    pub fn split_shown(frame: u64, shown_at: u64, refresh: Duration) {
+        if !refresh.is_zero() {
+            unsafe { fp_bench_set_hz(1.0 / refresh.as_secs_f64()) };
+        }
+        let target = {
+            let mut m = split_map().lock().unwrap();
+            let mut t = 0;
+            while let Some(&(f, tt)) = m.front() {
+                if f > frame {
+                    break;
+                }
+                m.pop_front();
+                if f == frame {
+                    t = tt;
+                }
+            }
+            t
+        };
+        unsafe { fp_bench_shown(shown_at as i64, target) };
+    }
+
+    fn prop(api: &Api, mpv: Raw, name: &str) -> Option<String> {
+        let n = CString::new(name).ok()?;
+        unsafe {
+            let mut p: *mut c_char = std::ptr::null_mut();
+            let e = (api.get_property)(mpv.0, n.as_ptr(), FORMAT_STRING, (&mut p as *mut *mut c_char).cast());
+            if e < 0 || p.is_null() {
+                return None;
+            }
+            let s = CStr::from_ptr(p).to_string_lossy().into_owned();
+            (api.free)(p.cast());
+            Some(s)
+        }
+    }
+
+    pub(super) fn start(api: Arc<Api>, mpv: Raw) {
+        t0();
+        // Held drawables are timed by the page frames that took their pictures (backdrop.rs).
+        crate::backdrop::bench_pages();
+        std::thread::Builder::new()
+            .name("fpui-bench".into())
+            .spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(5));
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(|| eprintln!("[bench] vo-passes: {:?}", prop(&api, mpv, "vo-passes")));
+                let mut o = [0f64; 17];
+                let mut h = [0i64; 400];
+                unsafe { fp_bench_take(o.as_mut_ptr(), h.as_mut_ptr()) };
+                let mut pg = [0i64; 2];
+                unsafe { fp_bench_take_pages(pg.as_mut_ptr()) };
+                let bins: Vec<String> = h.iter().enumerate().filter(|(_, c)| **c > 0).map(|(i, c)| format!("{i}:{c}")).collect();
+                let p = |k: &str| prop(&api, mpv, k).unwrap_or_else(|| "-".into());
+                // mpv's GPU time per fresh frame: the sum of its passes' averages and of their last values (ns).
+                let (mut gpu_avg, mut gpu_peak, mut passes) = (0f64, 0f64, 0);
+                if let Some(v) = prop(&api, mpv, "vo-passes").and_then(|j| serde_json::from_str::<serde_json::Value>(&j).ok()) {
+                    if let Some(f) = v.get("fresh").and_then(|f| f.as_array()) {
+                        passes = f.len();
+                        for p in f {
+                            gpu_avg += p.get("avg").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                            gpu_peak += p.get("peak").and_then(|x| x.as_f64()).unwrap_or(0.0);
+                        }
+                    }
+                }
+                eprintln!(
+                    "[bench] t={:.1} by-page {} (no time {}) lat n {} avg {:.2} p50 {:.2} p95 {:.2} min {:.2} max {:.2} notime {} gaps(0..9+) {:?} | mpv drop {} dec-drop {} delayed {} | mpv gpu passes {} avg {:.3} ms peak-sum {:.3} ms | bins {}",
+                    t0().elapsed().as_secs_f64(), pg[0], pg[1], o[0], o[1], o[2], o[3], o[4], o[5], o[6],
+                    o[7..17].iter().map(|v| *v as i64).collect::<Vec<_>>(),
+                    p("frame-drop-count"), p("decoder-frame-drop-count"), p("vo-delayed-frame-count"),
+                    passes, gpu_avg / 1e6, gpu_peak / 1e6, bins.join(",")
+                );
+            })
+            .unwrap();
     }
 }

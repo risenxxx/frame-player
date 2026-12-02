@@ -23,4 +23,4 @@ The macOS build links libplacebo (7.398) and MoltenVK. `scripts/build-macos-libs
 (`scripts/build-macos-libs-v2.sh`) builds this libmpv and its whole closure from pinned
 sources into `src-skathi/lib`, applying `mpv-vulkan-render-api.diff` to the PR head
 above; a development build points `MPV_LIB_DIR` at that directory. Measurements and the
-decisions behind both routes: `docs/native-frames.md` on the [`docs/native-frames` branch](https://github.com/risenxxx/frame-player/tree/docs/native-frames).
+decisions behind both routes: `docs/native-frames.md` on the `docs/native-frames` branch.

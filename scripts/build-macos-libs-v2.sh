@@ -23,10 +23,8 @@
 #
 # The licences are version 1's: FFmpeg without its GPL opt-ins, mpv with
 # -Dgpl=false; what this adds (Vulkan headers, loader and MoltenVK, glslang)
-# is Apache-2.0 / BSD / MIT, except glslang's Bison-generated parser, which is
-# GPL-3.0-or-later WITH Bison-exception-2.2 (no obligation on what links it;
-# src-skathi/THIRD-PARTY-NOTICES.md says why). The checks at the end refuse a
-# set that is not.
+# is Apache-2.0 / BSD / MIT. The checks at
+# the end refuse a set that is not.
 #
 # Output (both ignored by git):
 #   src-skathi/lib/            libmpv.dylib and its closure, libvulkan.1.dylib,

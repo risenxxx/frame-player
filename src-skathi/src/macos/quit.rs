@@ -13,6 +13,7 @@ use crate::sys::on_main;
 
 extern "C" {
     fn fpui_quit_install(halt: extern "C" fn()) -> c_int;
+    fn fpui_quit_test(way: c_int);
 }
 
 static HALT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -30,10 +31,27 @@ pub fn install(stop: Box<dyn Fn() + Send + Sync>) {
     std::thread::spawn(|| {
         for _ in 0..50 {
             if on_main(Duration::from_secs(2), || unsafe { fpui_quit_install(halt) }) == Some(1) {
+                test();
                 return;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
         eprintln!("[fpui quit] no application delegate to install on");
     });
+}
+
+/// `FPUI_QUIT_TEST=<way>@<seconds>`: quits that way after so long, in process (quit.m
+/// `fpui_quit_test`: `key` Cmd+Q's `terminate:`, `menu`, `close`, `dock`). For timing a quit.
+fn test() {
+    let Ok(spec) = std::env::var("FPUI_QUIT_TEST") else { return };
+    let (way, secs) = spec.split_once('@').unwrap_or((&spec, "8"));
+    let way: c_int = match way {
+        "menu" => 1,
+        "close" => 2,
+        "dock" => 3,
+        _ => 0,
+    };
+    let secs: f64 = secs.parse().unwrap_or(8.0);
+    std::thread::sleep(Duration::from_secs_f64(secs));
+    crate::sys::on_main(Duration::ZERO, move || unsafe { fpui_quit_test(way) });
 }

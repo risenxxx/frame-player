@@ -1,0 +1,1660 @@
+/*
+ * Document-level styles, loaded from +layout.svelte.
+ *
+ * Everything here is deliberately outside a component's <style> block, because
+ * Svelte scopes those: a rule written in the page would stop applying the
+ * moment the markup it targets moves into a child component. These five groups
+ * are the ones that have to survive that move — the box-sizing reset, font
+ * faces, focus rings, the form-control font reset and the scrollbar skin.
+ *
+ * html/body deliberately stay in the page component: `background: transparent`
+ * is what lets mpv show through, and the veil window needs the opposite. Two
+ * routes, two answers, so it does not belong in a shared sheet.
+ */
+
+/* Every box is its border box. This project went without the reset for a long
+   time and paid for it in a way that never looked like a box-sizing problem:
+   the symptom is always "something is a pixel or two off", and the cause is
+   always a border or a padding sitting outside the number that was written
+   down. Four found in a single session — the mini player's exit button, whose
+   1px border broke the concentric-corner arithmetic; the preview's crossfade
+   layer, 4px too big over a `height: 100%` because of its own 2px outline; the
+   context menu, rendering 14px taller than the `max-height` the placement gave
+   it and walking off the window edge; and the carousel arrow, a 34px circle in
+   a 32px button with the chevron a pixel off center. Each cost a measurement
+   in a headless browser to find, and each was then fixed with a local
+   `box-sizing: border-box` — nine of those had accumulated, which is the reset
+   written out one element at a time and only where somebody had already been
+   bitten.
+   `*::before, *::after` are included: a decorative box is exactly the kind
+   that gets a border and is never measured.
+   What this does NOT touch is `<button>` and `<select>`, which both engines
+   already make border-box in their own stylesheets — measured in headless
+   Chrome and in a WKWebView harness, and it is why all nine of those local
+   declarations sat on a div, a span, an img or an input. Buttons are most of
+   the small controls here, so most of the app was already border-box and the
+   reset is what makes the rest agree with it.
+   Sizes elsewhere were adjusted to keep what is on screen unchanged — the
+   figures in this project are outer sizes (a hover preview is 184px because
+   the seekbar's clamp says 92), so what moved was the declaration, not the
+   pixel. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/* The accent and what stands on it. Every component takes it from here, so that the colour is one
+   decision: `--accent` fills what is primary (a primary button rests at `--accent-rest`, a step darker
+   so that its press keeps 4.5:1, and lightens to `--accent-hover` and `--accent-press`),
+   `--accent-hi` a line or a glyph (focus, the chosen card, progress; never the app's mark, which is the icon's own, `AppMark`),
+   `--accent-text` accent-coloured text, `--accent-bar` a glyph that is on, on the control bar, and `--on-accent` text and glyphs ON an accent fill. The
+   `-rgb` pair is for a translucent one.
+   **The viewer chooses the accent** (lib/accent.ts has the set and the rule, lib/accent.svelte.ts
+   writes the choice over these on the root element, before the first paint). What stands here is the
+   default, the violet, which a test holds to the set's.
+   The accent is used little: a switch, a slider and the chosen value of a segmented control are
+   neutral (`--control-on`, `--selected`). */
+:root {
+  /* Under the pointer everything lightens: a white veil over what the control rests on, 10 % on hover
+     and 16 % while pressed (the owner's choice of «Детали 2», 15), written as the colour the two make
+     together, per rest: nothing (`--hover`, `--press`), `--fill`, `--card` (the theme's own card,
+     below). Not a gradient layer over the background: Skathi drew one from a `:hover` rule at rest,
+     on every row (measured, KNOWN-ISSUES 67). */
+  --hover: rgba(255, 255, 255, 0.1);
+  --press: rgba(255, 255, 255, 0.16);
+  --fill-hover: rgba(255, 255, 255, 0.181);
+  --fill-press: rgba(255, 255, 255, 0.236);
+  --card-hover: rgba(255, 255, 255, 0.145);
+  --card-press: rgba(255, 255, 255, 0.202);
+  --accent: #6063f1;
+  --accent-rest: #4d4ad7;
+  --accent-hover: #5f5cdb;
+  --accent-press: #6967dd;
+  --accent-hi: #818cf8;
+  --accent-text: #a5b4fc;
+  --accent-bar: #b9c6ff;
+  --on-accent: #ffffff;
+  --accent-rgb: 96, 99, 241;
+  --accent-hi-rgb: 129, 140, 248;
+  --selected: rgba(255, 255, 255, 0.2);
+  --on-selected: #ffffff;
+  --control-on: #d9d9e0;
+  --control-on-hi: #ececf1;
+  --on-control: #17171c;
+  /* The states. A word or a glyph stands beside each, never the colour alone; one that is too near
+     the accent gives way to a spare colour (`statesFor`). */
+  --ok: #7fd8a4;
+  --warn: #f1de7c;
+  --error: #ff9a9a;
+  --error-rgb: 255, 154, 154;
+  /* Who is in a room: the circle behind a letter (white on each is 4.7:1 or more). */
+  --who-1: #6554c4;
+  --who-2: #1f756a;
+  --who-3: #a34468;
+  --who-4: #5f6b7a;
+  --who-5: #8a5a1e;
+  --who-6: #2c6aa8;
+
+  /* Direction A of the interface: text in three levels, the hairlines, what a card and a control are
+     filled with, and the corners. A component takes these and writes no grey of its own. */
+  --fg: #eeeef2;
+  --fg2: #bcbcc7;
+  --fg3: #9797a4;
+  --line: rgba(255, 255, 255, 0.09);
+  --line-hi: rgba(255, 255, 255, 0.17);
+  --card: rgba(255, 255, 255, 0.05);
+  --card-hi: rgba(255, 255, 255, 0.09);
+  --fill: rgba(255, 255, 255, 0.09);
+  --fill-hi: rgba(255, 255, 255, 0.15);
+  /* A control, a group of them, a sheet. */
+  --r1: 9px;
+  --r2: 13px;
+  --r3: 18px;
+  /* The tracking of large headings. Chinese has none: its characters are set on a full em. */
+  --tight1: -0.01em;
+  --tight2: -0.02em;
+
+  /* The materials. `--plate` is what floats over the picture (menus, the OSD, a tooltip), `--sheet`
+     a dialog, `--sheet-rgb` the sheet's own colour without its transparency, for what must cover
+     text on it (ScrollFade). A theme changes these and the corners, never a layout.
+     90 % is the least a plate may be filled: with it the third level of text keeps 4.5:1 over a white
+     picture; a blur alone does not. The text levels on a plate are lighter for the same reason
+     (below, `.settings` and the rest). */
+  --plate: rgba(20, 20, 26, 0.9);
+  --plate-blur: blur(18px);
+  --plate-line: rgba(255, 255, 255, 0.16);
+  --sheet: rgba(19, 19, 25, 0.9);
+  --sheet-rgb: 19, 19, 25;
+  --shade: 0 18px 60px rgba(0, 0, 0, 0.5);
+  /* What the start screen stands on. */
+  --base-rgb: 14, 14, 19;
+  --base: #0e0e13;
+}
+
+html[data-lang='zh'] {
+  --tight1: 0;
+  --tight2: 0;
+}
+
+html[data-theme='matte'] {
+  --card: rgba(255, 255, 255, 0.055);
+  --card-hover: rgba(255, 255, 255, 0.15);
+  --card-press: rgba(255, 255, 255, 0.206);
+  --plate: rgba(27, 27, 33, 0.97);
+  --plate-blur: none;
+  --plate-line: rgba(255, 255, 255, 0.1);
+  --sheet: #1d1d23;
+  --sheet-rgb: 29, 29, 35;
+  --base-rgb: 23, 23, 28;
+  --base: #17171c;
+}
+
+html[data-theme='minimal'] {
+  --card: rgba(255, 255, 255, 0.04);
+  --card-hover: rgba(255, 255, 255, 0.136);
+  --card-press: rgba(255, 255, 255, 0.194);
+  --card-hi: rgba(255, 255, 255, 0.075);
+  --r1: 6px;
+  --r2: 8px;
+  --r3: 10px;
+  --plate: #111114;
+  --plate-blur: none;
+  --plate-line: rgba(255, 255, 255, 0.08);
+  --sheet: #111114;
+  --sheet-rgb: 17, 17, 20;
+  --base-rgb: 11, 11, 13;
+  --base: #0b0b0d;
+  --shade: 0 8px 28px rgba(0, 0, 0, 0.45);
+}
+
+/* The text on a plate: the two quieter levels a step lighter, since a plate may be standing over a
+   white picture. The opaque sheets of matte and minimal need less. */
+.settings,
+.roompanel,
+.menu,
+.ctxmenu,
+.popmenu,
+.osd,
+.skipbtn,
+.loading-box,
+.onb-panel,
+.tip {
+  --fg2: #c6c6d0;
+  --fg3: #b4b4bf;
+}
+
+html[data-theme='matte'] .settings,
+html[data-theme='minimal'] .settings,
+html[data-theme='matte'] .roompanel,
+html[data-theme='minimal'] .roompanel,
+html[data-theme='matte'] .onb-panel,
+html[data-theme='minimal'] .onb-panel {
+  --fg2: #bcbcc7;
+  --fg3: #a3a3ae;
+}
+
+/* What stands over the page declares its own cursor. Skathi asks every painted box under the pointer
+   for one, and a box without it let a card's `pointer` under a modal show through (beta.67, a recents
+   card under the settings); `pointer-events: none` on what is under does not remove it. A control
+   inside still says `pointer`. */
+.settings-backdrop,
+.settings,
+.menu,
+.ctxmenu,
+.popmenu,
+.cardmenu,
+.onb-later,
+.onb-panel,
+.roompanel,
+.tip {
+  cursor: default;
+}
+
+/* …and a field in one still says where text goes. */
+input[type='text'],
+input[type='search'],
+textarea {
+  cursor: text;
+}
+
+/* One file for every script, and no `unicode-range`: scripts/make-font.sh says why. */
+@font-face {
+  font-family: 'Onest';
+  src: url('/fonts/onest.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* The digits of another face in Onest's text, the viewer's choice (Settings, Appearance, "Digits";
+   `lib/digit-face.svelte.ts`): the ten digits alone, each face its own family first in the stack, and
+   `unicode-range` so every other character is Onest's. Loaded explicitly when chosen, as Onest is
+   (`loadDeclaredFonts`). OFL faces, subset by scripts/make-digits.sh. Default: none, Onest's own. */
+@font-face {
+  font-family: 'FP Digits Inter';
+  src: url('/fonts/digits-inter.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
+
+@font-face {
+  font-family: 'FP Digits Golos';
+  src: url('/fonts/digits-golos.woff2') format('woff2');
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
+
+@font-face {
+  font-family: 'FP Digits Rubik';
+  src: url('/fonts/digits-rubik.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
+
+/* Every place that names the page's stack names it again with the chosen digits in front: the root
+   and `body` (the page is mounted under the root, not under `body`: a rule on `body` alone reached
+   nothing, measured), the settings' own window (`.set-win`), the menu in windows of its own
+   (`.popmenu`); in
+   Chinese with "Han Punctuation" before them, as the stacks there have it. */
+html[data-digits='inter'],
+html[data-digits='inter'] body,
+html[data-digits='inter'] .set-win,
+html[data-digits='inter'] .popmenu {
+  font-family:
+    'FP Digits Inter', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+html[data-lang='zh'][data-digits='inter'],
+html[data-lang='zh'][data-digits='inter'] body,
+html[data-lang='zh'][data-digits='inter'] .set-win,
+html[data-lang='zh'][data-digits='inter'] .popmenu {
+  font-family:
+    'Han Punctuation', 'FP Digits Inter', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+html[data-digits='golos'],
+html[data-digits='golos'] body,
+html[data-digits='golos'] .set-win,
+html[data-digits='golos'] .popmenu {
+  font-family:
+    'FP Digits Golos', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+html[data-lang='zh'][data-digits='golos'],
+html[data-lang='zh'][data-digits='golos'] body,
+html[data-lang='zh'][data-digits='golos'] .set-win,
+html[data-lang='zh'][data-digits='golos'] .popmenu {
+  font-family:
+    'Han Punctuation', 'FP Digits Golos', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+html[data-digits='rubik'],
+html[data-digits='rubik'] body,
+html[data-digits='rubik'] .set-win,
+html[data-digits='rubik'] .popmenu {
+  font-family:
+    'FP Digits Rubik', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+html[data-lang='zh'][data-digits='rubik'],
+html[data-lang='zh'][data-digits='rubik'] body,
+html[data-lang='zh'][data-digits='rubik'] .set-win,
+html[data-lang='zh'][data-digits='rubik'] .popmenu {
+  font-family:
+    'Han Punctuation', 'FP Digits Rubik', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+/* Chinese quotation marks and the ellipsis, from the system's Chinese face.
+   Onest has “ ” and …, so without this they come from it — Latin-width quotes
+   crowding the Han characters they enclose, and an ellipsis sitting on the
+   baseline where Chinese centres it. Only the interface in Chinese puts this
+   family first (the `:lang(zh)` stack below, which Skathi drops; said with
+   `data-lang` instead it changed no pixel of a quotation mark on macOS: `local()` is not drawn); nothing is downloaded,
+   `local()` names the face already on the machine — PingFang SC on macOS,
+   Microsoft YaHei UI on Windows. */
+@font-face {
+  font-family: 'Han Punctuation';
+  src: local('PingFang SC Regular'), local('PingFangSC-Regular'), local('Microsoft YaHei UI'),
+    local('MicrosoftYaHeiUI');
+  font-weight: 300 549;
+  unicode-range: U+2018-2019, U+201C-201D, U+2026;
+}
+
+@font-face {
+  font-family: 'Han Punctuation';
+  src: local('PingFang SC Semibold'), local('PingFangSC-Semibold'), local('Microsoft YaHei UI Bold'),
+    local('MicrosoftYaHeiUI-Bold');
+  font-weight: 550 900;
+  unicode-range: U+2018-2019, U+201C-201D, U+2026;
+}
+
+/* The page's stack (+page.svelte) with that family in front. Here rather than
+   beside it because css-orphans cannot tie a compound `:global()` to markup;
+   the selector outweighs the page's plain `body`, so load order does not matter. */
+html:lang(zh) body {
+  font-family:
+    'Han Punctuation', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
+    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+/* Focus ring: hidden on mouse clicks, shown (in the theme color) only for
+   keyboard navigation (:focus-visible is set by the browser itself). */
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent-hi);
+  outline-offset: 1px;
+}
+
+/* Programmatically focusable containers (tabindex=-1, e.g. the OSC) must not
+   show the ring: Chromium "upgrades" their click focus to focus-visible on a
+   subsequent key press */
+[tabindex='-1']:focus-visible {
+  outline: none;
+}
+
+/* Form controls do not inherit the font by default (UA styles), which is why
+   buttons were drawn in the system font instead of Onest */
+button,
+input {
+  font-family: inherit;
+}
+
+/* Scrollbar skin, applied to EVERYTHING rather than to an opt-in class.
+   Without these rules Windows draws its native gray-and-white bar: wide, light
+   and alien in a dark UI. A transparent border on the thumb leaves 4px of the
+   10px width visible — thin, but still easy to hit, because the whole track is
+   clickable.
+   A side effect, welcome here: on macOS, declaring ::-webkit-scrollbar switches
+   the bar from overlay (semi-transparent, disappearing) to permanent — so the
+   two platforms stop diverging.
+   This was a `.scrollable` class first, itself a replacement for a list of
+   surface selectors, and both had the same failure: a surface that starts
+   scrolling without being told to. The context-menu submenus inherited
+   `overflow-y: auto` from the menu they share a class with and drew native
+   bars on Windows, and nothing in the code said so — the mistake is invisible
+   on macOS, where the overlay bar is dark and nearly transparent anyway.
+   There is no page content here that should keep the platform's own bars, so
+   the safe default is all of them. `.scrollable` is still on the markup as a
+   note that a surface is meant to scroll; it no longer carries the styling. */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 5px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* ─────────────────────────────────────────────────────────────────────────
+   Shared control vocabulary.
+
+   These are the classes more than one component draws with — buttons, form
+   controls, dialog body chrome, menu rows. They live here for the reason the
+   rest of this file exists: Svelte scopes a component's `<style>`, so a rule
+   written in the page stops applying the moment its markup moves into a child.
+   Everything below was in +page.svelte until that page was split up, and every
+   one of these rules is used from at least two components now.
+
+   Two things to know before adding to this list. A region-specific override
+   belongs with its region, not here — it is written as `.base.regional`, which
+   is two classes against one and therefore wins on specificity no matter which
+   file it ends up in. And a *lone* modifier class of equal weight does not win
+   on anything but source order, which is how the queue rows lost `display:
+   flex` and the torrent list's delete button flew to the corner of the window;
+   `bun run css-diff` reports such a flip, but writing the two-class selector is
+   what prevents it.
+   ───────────────────────────────────────────────────────────────────────── */
+
+button.primary {
+  min-height: 36px;
+  background: var(--accent-rest);
+  color: var(--on-accent);
+  border: none;
+  border-radius: var(--r1);
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* The secondary action next to .primary. A real button rather than a link:
+   a link promises navigation, and these open a dialog or download a binary —
+   the same reasoning that makes the destructive actions real buttons. */
+button.btn-outline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 36px;
+  background: transparent;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--r1);
+  padding: 7px 16px;
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+button.btn-outline:hover:not(:disabled) {
+  background: var(--hover);
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+/* The same button as a control of a row rather than the action of a dialog. */
+button.btn-outline.btn-sm,
+button.btn-fill.btn-sm {
+  min-height: 30px;
+  padding: 4px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+/* A button that starts with an icon needs less padding in front of it than
+   one that starts with a word. Measured: the glyph itself is symmetric in its
+   box (1.25px of clearance each side), so the gap is not arithmetic — a
+   sparse two-stroke mark simply reads as beginning further right than dense
+   text does, and the leading space then looks larger than the trailing one.
+   Scoped by `:has`, because the same class is used without an icon in the
+   link dialog, where trimming would introduce the very asymmetry it fixes. */
+button.btn-outline:has(svg) {
+  padding-left: 13px;
+}
+
+button.btn-outline svg {
+  width: 14px;
+  height: 14px;
+  /* Slightly below the label's own weight: the glyph is decoration, the
+     words are the button. */
+  opacity: 0.8;
+}
+
+button.btn-outline:hover:not(:disabled) svg {
+  opacity: 1;
+}
+
+/* Fills left to right as the bytes arrive. In the accent, because this reports
+   progress of something the viewer asked for and is waiting on — the same
+   reason .card-progress is in the accent over a video frame. */
+button.btn-outline.progressing {
+  background-image: linear-gradient(rgba(var(--accent-rgb), 0.35), rgba(var(--accent-rgb), 0.35));
+  background-repeat: no-repeat;
+  background-size: var(--pct, 0%) 100%;
+  transition: background-size 0.25s linear;
+}
+
+button.btn-outline:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+button.primary:active:not(:disabled) {
+  background: var(--accent-press);
+}
+
+/* Pressed: the heavier veil, on every kind that takes the light one under the pointer, by what the kind
+   rests on. A list rather than `:is()`; `html` and `:not(:disabled)` so that it outweighs a component's
+   own `:hover` (three classes with Svelte's), which also holds while the button is pressed. */
+html button.btn-outline:active:not(:disabled),
+html button.btn-quiet:active:not(:disabled),
+html .iconbtn:active:not(:disabled),
+html .menu-item:active:not(:disabled),
+html .segopt:active:not(:disabled),
+html .speedopt:active:not(:disabled),
+html .btn-danger:active:not(:disabled),
+html .queue-remove:active:not(:disabled),
+html .set-tab:active:not(:disabled),
+html .set-close:active:not(:disabled),
+html .set-search-x:active:not(:disabled),
+html .settings-close:active:not(:disabled),
+html .hit:active:not(:disabled),
+html .link-recent-row:active:not(:disabled),
+html .lic-row:active:not(:disabled),
+html .cat-toggle:active:not(:disabled),
+html .onb-tool:active:not(:disabled),
+html .torrent-file:active:not(:disabled),
+html .font-remove:active:not(:disabled),
+html .lang-option:active:not(:disabled),
+html .about-link:active:not(:disabled),
+html .folder-remove:active:not(:disabled),
+html .torrent-dir-reset:active:not(:disabled),
+html .ep:active:not(:disabled),
+html .way:not(.first):active:not(:disabled),
+html .tcard-open:active:not(:disabled) {
+  background: var(--press);
+}
+
+html button.btn-fill:active:not(:disabled),
+html .onb-btn:not(.primary):active:not(:disabled),
+html .endpill:active:not(:disabled),
+html .torrent-dir-pick:active:not(:disabled) {
+  background: var(--fill-press);
+}
+
+html .feed-item:active:not(:disabled),
+html .look-card:active:not(:disabled),
+html .hb-card:active:not(:disabled),
+html .rel:active:not(:disabled),
+html .cat-back:active:not(:disabled) {
+  background: var(--card-press);
+}
+
+/* Off: the fill goes with the colour, so that it is not read as a paler
+   "press me". */
+button.primary:disabled {
+  background: var(--fill);
+  color: var(--fg3);
+  opacity: 0.7;
+  cursor: default;
+}
+
+/* A remark inside a dialog or a panel: a glyph and a sentence (or a column of
+   `.note-text`). */
+.note {
+  display: flex;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--r2);
+  background: var(--card-hi);
+  color: var(--fg2);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.note .glyph {
+  margin-top: 1px;
+}
+
+.note.ok .glyph {
+  color: var(--ok);
+}
+
+.note.wait .glyph {
+  color: var(--warn);
+}
+
+.note.bad .glyph {
+  color: var(--error);
+}
+
+.note.bad {
+  background: rgba(var(--error-rgb), 0.1);
+}
+
+/* One word about a row. */
+.tag {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--fg2);
+  font-size: 12px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.tag.wait {
+  color: var(--warn);
+}
+
+.tag.ok {
+  color: var(--ok);
+}
+
+.tag.accent {
+  color: var(--accent-text);
+}
+
+.tag.bad {
+  color: var(--error);
+  background: rgba(var(--error-rgb), 0.12);
+}
+
+/* The secondary action beside a .primary on the start screen: filled, where
+   .btn-outline is a dialog's. */
+button.btn-fill {
+  min-height: 36px;
+  padding: 8px 16px;
+  border-radius: var(--r1);
+  background: var(--fill);
+  color: var(--fg);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+button.btn-fill:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.btn-fill:hover:not(:disabled) {
+  background: var(--fill-hover);
+}
+
+/* A word that acts, at the end of a section's line. */
+button.btn-quiet {
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: var(--r1);
+  color: var(--fg2);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+button.btn-quiet:hover {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+/* A glyph that acts. */
+.iconbtn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r1);
+  color: var(--fg2);
+  cursor: pointer;
+}
+
+.iconbtn.sm {
+  width: 28px;
+  height: 28px;
+}
+
+.iconbtn:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--fg);
+}
+
+.iconbtn.on {
+  color: var(--accent-text);
+}
+
+.iconbtn.open {
+  background: var(--fill);
+  color: var(--fg);
+}
+
+.iconbtn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 5px 8px;
+  background: var(--line);
+}
+
+.menu-item:disabled {
+  color: var(--fg3);
+  opacity: 0.6;
+  cursor: default;
+}
+
+.menu-item:disabled:hover {
+  background: transparent;
+}
+
+.link-input {
+  width: 100%;
+  margin: 4px 0 8px;
+  min-height: 36px;
+  padding: 8px 12px;
+  border: 1px solid var(--line-hi);
+  border-radius: var(--r1);
+  background: var(--card);
+  color: var(--fg);
+  font-size: 14px;
+}
+
+.link-input:focus {
+  outline: none;
+  border-color: var(--accent-hi);
+}
+
+.link-error {
+  margin-top: 2px;
+  color: var(--error);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.setting {
+  margin-bottom: 12px;
+}
+
+.switch {
+  flex: none;
+  position: relative;
+  width: 38px;
+  height: 22px;
+  margin-top: 1px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.switch.on {
+  background: var(--control-on);
+}
+
+.switch:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.switch.on:hover {
+  background: var(--control-on-hi);
+}
+
+.switch-knob {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  transition: transform 0.15s ease;
+}
+
+.switch.on .switch-knob {
+  background: var(--on-control);
+  transform: translateX(16px);
+}
+
+/* A destructive action: an ordinary button, but red — it must not be styled
+   as a link, since a link promises navigation, not deletion. */
+.btn-danger {
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 1px solid rgba(var(--error-rgb), 0.45);
+  border-radius: var(--r1);
+  background: transparent;
+  color: var(--error);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.btn-danger:hover {
+  background: var(--hover);
+  border-color: rgba(var(--error-rgb), 0.6);
+}
+
+.btn-danger:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.btn-danger:disabled:hover {
+  background: transparent;
+  border-color: rgba(var(--error-rgb), 0.45);
+}
+
+.setting-label {
+  color: var(--fg);
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+
+.segmented {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  background: var(--fill);
+  border-radius: var(--r1);
+}
+
+.segopt {
+  flex: 1;
+  min-height: 28px;
+  background: transparent;
+  border: none;
+  border-radius: calc(var(--r1) - 3px);
+  color: var(--fg2);
+  font-size: 13px;
+  padding: 4px 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.segopt:hover {
+  background: var(--hover);
+}
+
+.segopt.sel {
+  background: var(--selected);
+  color: var(--on-selected);
+  font-weight: 500;
+}
+
+.segopt:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.segopt:disabled:hover {
+  background: transparent;
+}
+
+/* A slider and its readout. The readout has a width of its own, so the
+   digits do not shuffle the slider sideways while it is being dragged. */
+.slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.slider-value {
+  flex: 0 0 52px;
+  text-align: right;
+  color: var(--fg2);
+  font-size: 13px;
+}
+
+/* A settings row whose control sits to the right of its own label and hint.
+   Here rather than in a component because two of them draw it — the settings
+   sheet and the room panel — and a class one component declares is a class the
+   other renders unstyled. That is the `.speedopt` failure written down in
+   .claude/rules/ui-surfaces.md, and `css-orphans` is what caught this one before it shipped:
+   the room's three switches would have come out as bare stacked boxes. */
+.row-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+
+.row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.row-text .setting-label {
+  margin-bottom: 3px;
+}
+
+.row-text .setting-hint {
+  margin-top: 0;
+}
+
+.setting-hint {
+  color: var(--fg3);
+  font-size: 12.5px;
+  line-height: 1.4;
+  margin-top: 5px;
+}
+
+/* A hint explains what is above it; a control below it needs air, or the two
+   read as one block — which is how "from the file name…" ended up glued to
+   the language pills. Written as a sibling rule rather than a modifier class,
+   so it holds wherever the pair occurs. */
+.setting-hint + .segmented {
+  margin-top: 12px;
+}
+
+.settings-foot {
+  color: var(--fg3);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.settings-link {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+  color: var(--accent-text);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.settings-link:hover {
+  color: var(--fg);
+}
+
+.settings-link:disabled {
+  color: var(--fg3);
+  cursor: default;
+  text-decoration: none;
+}
+
+/* ---- The settings sheet's sections ----
+   Drawn by every tab of the settings dialog, and each tab is its own component
+   (src/lib/components/settings/), so these are shared vocabulary like the rest
+   of this list. The empty-list line and the stacked pill row are drawn by more
+   than one tab as well. */
+
+.folders-empty {
+  padding: 7px 10px;
+  color: var(--fg3);
+  font-size: 12.5px;
+}
+
+/* A section's heading inside a page of the settings, and the card under it
+   that holds the section's rows (`SettingRow`). The heading binds to its card:
+   6 under it against 18 over it. */
+.set-group {
+  margin: 18px 2px 6px;
+  color: var(--fg2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.set-group:first-child {
+  margin-top: 0;
+}
+
+/* The rows reach 10px past their text on either side, inside the card's
+   corner, so a row that is marked or kept alone has room for a ground of its
+   own. */
+.set-panel {
+  padding: 2px 6px;
+  border-radius: var(--r2);
+  background: var(--card);
+}
+
+/* Rows in a card, outside the settings: the same ground. */
+.card-list {
+  padding: 2px 14px;
+  border-radius: var(--r2);
+  background: var(--card);
+}
+
+html[data-theme='minimal'] .card-list {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+html[data-theme='minimal'] .set-panel {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+/* A field, or a list of named choices, at the right of its row. */
+.set-field {
+  width: 250px;
+  max-width: 100%;
+}
+
+.link-input.set-field {
+  margin: 0;
+}
+
+.set-slider {
+  width: 200px;
+}
+
+/* A sentence inside a card, after its rows. */
+.settings-foot.set-note {
+  padding: 2px 10px 10px;
+}
+
+/* A note whose second sentence starts a line of its own, by a line break in the dictionary
+   (line-breaks.test.ts). */
+.settings-foot.lines {
+  white-space: pre-line;
+}
+
+/* The row the search led to (mark.svelte.ts takes the class off when this has
+   run out). */
+.set-marked {
+  animation: set-marked 2.4s ease;
+}
+
+@keyframes set-marked {
+  0%,
+  60% {
+    background-color: rgba(var(--accent-rgb), 0.2);
+  }
+  100% {
+    background-color: rgba(var(--accent-rgb), 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .set-marked {
+    animation: none;
+    background-color: rgba(var(--accent-rgb), 0.2);
+  }
+}
+
+/* Under a card: the notes of the page. */
+.set-panel + .settings-foot {
+  margin: 10px 2px 0;
+}
+
+/* Same control, stacked: device names are phrases, and a row of pills would
+   either overflow the dialog or truncate them to uselessness. */
+.segmented.vertical {
+  flex-direction: column;
+  gap: 1px;
+}
+
+.segmented.vertical .segopt {
+  min-height: 30px;
+  text-align: left;
+  white-space: normal;
+}
+
+.menu {
+  position: absolute;
+  /* Anchored to the top of the control bar, not to a measured number. The
+     containing block is `.osc`, which has no top padding, so `100%` lands on
+     the top edge of the seekbar row — i.e. on the top of the elapsed/duration
+     line — and the offset is the gap the panel keeps above it.
+     That gap is the one already between the timestamps and the seekbar:
+     `.seekwrap` sets `margin-top: 6px` and `padding: 6px 0`, so the track
+     starts 12px under the time row and the panel now stops 12px over it.
+     It used to be a flat `bottom: 100px`, which was the height of the bar
+     worked out by hand (12 + 42 + 8 + 16 + 6 + the 12px line) — correct to
+     within 2px, and those 2px were the entire gap: the panel sat on the
+     timestamps. The percentage also follows the bar wherever its height is
+     not that sum, which the mini player is.
+     `right` is the window's edge line — see `.controls` in Controls.svelte. */
+  bottom: calc(100% + 12px);
+  right: 20px;
+  min-width: 256px;
+  /* The panel sizes itself to its longest row, and without a ceiling that is
+     unbounded in the one direction nobody watches: it is positioned by its
+     RIGHT edge with `left: auto`, so it grows leftwards and simply walks off
+     the window. Measured with a long release name in a 700px player — the
+     box came out 972px wide at `offsetLeft: -297`, clipped by `.player`, with
+     the name intact but unreachable and the × sitting over it. The text was
+     not overflowing anything, which is why the ellipsis (correct all along)
+     never fired: the panel kept growing instead.
+     So: grow with the content, stop before the window edge. The viewport term
+     is what makes the mini player work, where 520px does not exist. */
+  max-width: min(520px, calc(100vw - 48px));
+  /* 300px was written for a full-sized window; in the mini player the whole
+     player is shorter than that, and the panel would run off the top edge.
+     The subtrahend is the bar's top edge (`--bar-reach`, bars.svelte.ts) plus
+     the gap above it and 32px of clearance from the top of the window, so it
+     moves with `bottom`. The bar's part was a number, 98, and a bar standing
+     16px off the window's edge left 9px of the 32.
+     The cap has a name because `MenuBody` asks which of the two terms won: the
+     fades at the ends of the list are drawn only while the panel stands at its
+     full height, and not once the window is what cuts it short. */
+  --menu-cap: 300px;
+  max-height: min(var(--menu-cap), calc(100vh - var(--bar-reach, 98px) - 44px));
+  /* The panel is the surface and nothing else: what scrolls is the list inside
+     it (`MenuBody`), and the 6px around the rows went in there with them. Two
+     boxes rather than one because the list's edges fade under a mask, and a
+     mask takes the masked element's own background with it — on one box the
+     panel itself would dissolve at both ends. A column, so the cap above is
+     handed down to the list as the height it may shrink to. */
+  display: flex;
+  flex-direction: column;
+  /* The list's corners are square and the panel's are not. */
+  overflow: hidden;
+  background: var(--plate);
+  backdrop-filter: var(--plate-blur);
+  border: 1px solid var(--plate-line);
+  border-radius: var(--r2);
+  box-shadow: var(--shade);
+}
+
+.menu-title {
+  color: var(--fg3);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 7px 11px 4px;
+}
+
+/* `width: 100%` is the row filling the menu, not overhanging it by its own
+   20px of padding — and it always was: a <button> is border-box in both
+   engines' own stylesheets, which is why every one of the nine local
+   `box-sizing` declarations this project accumulated sat on something that
+   was NOT a button. Measured before and after the reset, this row and the
+   `.hint` at its right edge do not move by a pixel. */
+/* A menu's rows are concentric with its corner: a row's radius is the menu's outer one less what
+   stands between the row and the outer edge (the border and the padding). The one place it is
+   counted, per kind of menu (the owner, beta.67, note 30):
+   - `.menu`, over the control bar: the plate's 1px border and the list's 6px (`MenuBody`);
+   - `.ctxmenu` (inside the window) and `.cardmenu` (the home's "…"): 1px and 5px;
+   - `.popmenu`, the context menu in windows of its own: no border and 5px, and the corner is the window
+     server's, not ours: its curve takes 34 device px against the 22 of our 13px plate (measured beside
+     the menu inside the window), so it is taken as 20px;
+   - `.speedplate`, the speed's menu: 10px, 1px and 5px.
+   A theme with small corners does not go under 3px. */
+.menu {
+  --menu-r: var(--r2);
+  --menu-inset: 7px;
+}
+
+.ctxmenu,
+.cardmenu {
+  --menu-r: var(--r2);
+  --menu-inset: 6px;
+}
+
+.popmenu {
+  --menu-r: 20px;
+  --menu-inset: 5px;
+}
+
+.speedplate {
+  --menu-r: 10px;
+  --menu-inset: 6px;
+}
+
+.menu,
+.ctxmenu,
+.cardmenu,
+.popmenu,
+.speedplate {
+  --row-r: max(3px, calc(var(--menu-r) - var(--menu-inset)));
+}
+
+.menu-item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  border-radius: var(--row-r, calc(var(--r2) - 5px));
+  color: var(--fg);
+  font-size: 13.5px;
+  padding: 8px 11px;
+  cursor: pointer;
+}
+
+.menu-item:hover {
+  background: var(--hover);
+}
+
+.menu-item.sel {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+/* The glyph at the head of a row, and the mark of the chosen one at its end:
+   the state is not the colour's alone. */
+.menu-item > .glyph {
+  color: var(--fg2);
+}
+
+.menu-item.sel > .glyph,
+.menu-item.active > .glyph {
+  color: inherit;
+}
+
+.menu-item.choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.menu-item.choice > .choice-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* How many, beside a list's heading. */
+.menu-count {
+  margin-left: 7px;
+  color: var(--fg2);
+}
+
+/* One cell of a compact action row inside a menu — the speed presets in the
+   context menu and the −/+ delay stepper in the track menus. It lives here
+   rather than beside either of them because both use it: the base rule sat in
+   ContextMenu.svelte while the delay stepper is a sibling component, so after
+   the split those two buttons matched nothing but their own override and
+   rendered as native push buttons. Scoping makes that invisible to
+   `css-orphans` — the class is still used where it is declared; what moved out
+   is the *other* user of it.
+
+   Vertically it is the glyph, not the line box, that has to be centered: with a
+   +/− alone in the button, text metrics put the mark high (the box reserves
+   descender space the glyph does not use). `place-items: center` on a grid
+   centers the line box, which is why the stepper carries a measured correction
+   of its own — see `.delayrow .speedopt`. */
+.speedopt {
+  flex: 1;
+  background: transparent;
+  border: none;
+  border-radius: calc(var(--r1) - 3px);
+  color: var(--fg2);
+  font-size: 13px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.speedopt:hover {
+  background: var(--hover);
+}
+
+.speedopt.sel {
+  color: var(--on-selected);
+  background: var(--selected);
+  font-weight: 500;
+}
+
+/* The crop row's "auto" while a detection runs, and for a stream, where it
+   cannot run at all. Same treatment as a disabled `.segopt`. */
+.speedopt:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.speedopt:disabled:hover {
+  background: transparent;
+}
+
+/* A line of explanation inside a menu — why a control is missing or inert.
+   Shared by the cast picker and the track menu, which says the same kind of
+   thing about a DLNA session. */
+.cast-hint {
+  padding: 8px 14px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg3);
+  max-width: 300px;
+}
+
+/* A row of actions inside a dialog's body: secondary ones left, the primary at
+   the right edge. A dialog's own footer is `Dialog`'s `footer`. */
+.link-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.spinner {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+}
+
+.spinner.on {
+  opacity: 1;
+  transition: opacity 0.12s ease 0.18s;
+}
+
+/* 27, which is the 22 this was written as plus its 2.5px ring on each side:
+   the same circle over the preview as before, now as an outer size. */
+.spinner::after {
+  content: '';
+  width: 27px;
+  height: 27px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: spin 0.8s linear infinite;
+}
+
+
+/* Travels with `.spinner` above. Svelte rewrites a keyframe name to a scoped
+   one and rewrites the `animation` shorthand that uses it — but only inside the
+   same component, so leaving this behind in a page whose spinner had moved out
+   left the rule pointing at a name that no longer existed and the spinner
+   simply stopped turning. Caught by `bun run css-diff`, which saw the compiled
+   `animation: svelte-<hash>-spin` become a bare `animation: spin`. */
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The two captions of a catalog card, here with the other shared vocabulary. */
+.card-name {
+  display: block;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: #e0e0e6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-left {
+  display: block;
+  font-size: 11.5px;
+  color: #8f8f9c;
+}
+
+/* The "…" of a card: two kinds of card carry it. */
+.card-more {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--fg3);
+  cursor: pointer;
+}
+
+.card-more:hover,
+.card-more.open {
+  background: var(--fill);
+  color: var(--fg);
+}
+
+/* Whatever is drawn over the picture leaves while the window's frame is
+   changing, and comes back when it has stopped: the web content is a frame or
+   two behind the window and pinned to its top-left corner, so for the length
+   of a resize everything floating is drawn somewhere it is not (see
+   `chrome.unsteady`, which is what puts `.unsteady` on the player).
+
+   A class of its own, and here rather than in a component, because it is one
+   rule about surfaces that have nothing else in common — the end screen, the
+   loading plate, the OSD, the skip button, a tooltip, the context menu and the
+   two chips of the top bar — and because the first attempt was the other way
+   round. The two bars were hidden through the state they already read
+   (`chrome.idle`, which the mini player's exit button reads too), and that
+   left every surface which does not read it standing in the middle of the
+   resize: the end screen with its three cards was the one that was seen. A
+   surface added later needs the class and nothing else.
+
+   `!important` three times, each for a reason: the skip button sets its
+   opacity inline and, like the OSD, animates it in; a chip has a transition
+   of its own that is five times too slow; and a surface that is not there
+   must not take the click meant for the picture. What does NOT carry the
+   class is what fills the window — the start screen, the casting screen, a
+   dialog with its backdrop: there is nothing under those to show instead. */
+.player.unsteady .afloat {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 50ms ease !important;
+}
+
+/* …and back at the pace of the bars, which have a transition for it. Most of
+   these surfaces have none, and were whole again in the frame the edge was let
+   go — a quarter of a second ahead of the bars they left with. */
+.player.settling .afloat {
+  transition: opacity 0.25s ease !important;
+}
+
+/* A full-window layer and the centered box inside it.
+
+   Drawn by four different things — the mpv-failed message, the start screen,
+   the loading indicator and the casting screen — two of which now live in
+   components of their own, so the vocabulary is written once here. `.panel h1`
+   went with the start screen instead: the error overlay uses an `h2`, so that
+   rule was never shared, and Svelte duly reported it dead the moment its markup
+   left. What stays scoped to the page is `.panel .error`, which only the error
+   overlay has. */
+.overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #e8e8ec;
+}
+
+/* 484 = the 420 this was written as plus its own 64px of padding. An outer
+   figure now that boxes are border boxes, and the same width on screen. */
+.panel {
+  text-align: center;
+  max-width: 484px;
+  padding: 32px;
+}
+
+.panel p {
+  color: #9a9aa5;
+  margin: 8px 0 20px;
+}
+
+/* The little spinner beside a status line. Two places raise one — the link
+   dialog while a magnet resolves, and the loading overlay while a network
+   source opens — so it is written once here rather than in whichever of
+   them happened to be extracted first. */
+/* 20 including the 2.5px ring — a spinner written as its content is a circle
+   5px bigger than the number beside it, which is what threw the old two-line
+   alignment off. The border-box reset is what holds this now. */
+.loading-spin {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2.5px solid rgba(255, 255, 255, 0.3);
+  border-top-color: #fff;
+  animation: spin 0.8s linear infinite;
+  /* A flex item shrinks to fit by default, and a squashed circle is an
+     ellipse. */
+  flex: none;
+}
+
+
+/* The range input's skin.
+
+   The sliders of the settings and of the context menu; the bar's volume is one
+   too and keeps its own white (`.volumebar` in Controls.svelte). It is written here for the reason the
+   rest of this file exists — but this one is worth naming separately, because
+   it is the case the class-based orphan check could not see. There is no class
+   in the selector at all, so when the settings dialog moved out of the page and
+   took its sliders with it, nothing flagged that the rule had been left behind;
+   the sliders simply reverted to the platform's own and looked stock. The
+   detector in scripts/css-orphans.mjs now reads element and attribute selectors
+   too. */
+input[type='range'] {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--control-on) var(--progress, 0%),
+    var(--fill-hi) var(--progress, 0%)
+  );
+  outline: none;
+  cursor: pointer;
+}
+
+/* Drawn like the rest of the controls' rings; the skin above takes the browser's off. */
+input[type='range']:focus-visible {
+  outline: 2px solid var(--accent-hi);
+  outline-offset: 6px;
+}
+
+input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: none;
+  transition: transform 0.12s ease;
+}
+
+/* :not(:disabled) is the whole point — the thumb grew under the pointer on a
+   slider that takes no input, which is the control claiming to be live. */
+input[type='range']:hover:not(:disabled)::-webkit-slider-thumb {
+  transform: scale(1.25);
+}
+
+input[type='range']:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* A slider whose zero is in the middle — the picture adjustments — filled from
+   there to the value, whichever side that is on (`bipolarFill`). Two
+   components draw it: the context menu's picture panel and the settings
+   sheet. */
+input[type='range'].bipolar {
+  background: linear-gradient(
+    to right,
+    var(--fill-hi) var(--lo, 50%),
+    var(--control-on) var(--lo, 50%),
+    var(--control-on) var(--hi, 50%),
+    var(--fill-hi) var(--hi, 50%)
+  );
+}
+
+/* The scrolling list panel: the chapter list and the play queue.
+
+   Two components draw one and they deliberately share their markup — the queue
+   is the chapter list with a remove button — so the shape is written once here.
+   `.menu-item.chapter-item` keeps its two-class selector for the reason
+   recorded at the rule: it has to beat `.menu-item`'s `display: block`, and a
+   lone modifier of equal weight is decided by source order, which is how the
+   queue rows lost `display: flex` once already. */
+/* Wider than the track menus: chapter titles are sentences, not track names. */
+.menu.chapters {
+  min-width: 260px;
+  max-width: 380px;
+}
+
+/* `.menu-item.chapter-item`, not `.chapter-item`: the element carries both
+   classes, `.menu-item` sets `display: block`, and the two rules weigh the
+   same — so the winner was decided by which came later in the file, and
+   `.menu-item` does. Measured in the compiled bundle: `display:flex` at byte
+   27352, `display:block` at 27753. The row was therefore never a flex
+   container, which made `flex: 1` and `min-width: 0` below inert and left the
+   name an INLINE span — and `overflow: hidden` does not apply to those, so it
+   ran past the button and under the × instead of ellipsising. A rule that has
+   to win is written to win rather than left to source order. */
+.menu-item.chapter-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  /* Same reason as .chapter-name, one level up: the row is itself a flex item
+     of .queue-row and has to be allowed to shrink. */
+  min-width: 0;
+}
+
+/* With frames: taller rows, so a taller panel, and the middle rather than the
+   text's line. The row playing has a ground of its own. */
+.menu.chapters.pictured {
+  --menu-cap: 420px;
+  min-width: 300px;
+}
+
+.pictured .menu-item.chapter-item {
+  align-items: center;
+  gap: 10px;
+  padding: 5px 10px 5px 6px;
+}
+
+.menu-item.chapter-item.sel {
+  background: rgba(var(--accent-rgb), 0.14);
+}
+
+/* A column of timestamps. */
+.chapter-item .hint {
+  color: var(--fg3);
+  font-size: 12.5px;
+}
+
+
+/* The row label, in both panels above. */
+.chapter-name {
+  flex: 1;
+  /* Without this the label never ellipsizes: a flex item's `min-width` is
+     `auto`, i.e. its content, so a long file name pushed the row wider than
+     the panel and the panel grew a horizontal scrollbar instead. */
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A removable row in a menu: the entry fills it, the × sits at the end and
+   appears on hover — a permanent one in every row would read as a list of
+   delete buttons. Two menus draw this, the play queue and the external
+   subtitles in the track menu, so it cannot live in either of them. `min-width:
+   0` on both the row and the entry is what lets the name ellipsize instead of
+   pushing the panel wider (see the note in .claude/rules/css.md). */
+.queue-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  /* Rows step aside while one is dragged over them. Not transitioned on the
+     dragged row itself — that one has to keep up with the finger. Harmless
+     where nothing drags. */
+  transition: transform 0.12s ease;
+  touch-action: none;
+}
+
+.queue-row .menu-item {
+  flex: 1;
+  min-width: 0;
+}
+
+.queue-remove {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-left: 2px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--fg3);
+  opacity: 0;
+  cursor: pointer;
+}
+
+.queue-remove svg {
+  width: 8px;
+  height: 8px;
+}
+
+.queue-row:hover .queue-remove,
+.queue-remove:focus-visible {
+  opacity: 1;
+}
+
+.queue-remove:hover {
+  background: var(--hover);
+  color: var(--fg);
+}

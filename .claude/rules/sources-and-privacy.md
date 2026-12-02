@@ -16,6 +16,16 @@ paths:
   - "src-tauri/src/lib.rs"
   - "src-tauri/tauri.conf.json"
   - "site/installs/**"
+  - "src-skathi/app/src/lib/history.svelte.ts"
+  - "src-skathi/app/src/lib/recents.ts"
+  - "src-skathi/app/src/lib/source.ts"
+  - "src-skathi/app/src/lib/report*.ts"
+  - "src-skathi/app/src/lib/redact.ts"
+  - "src-skathi/app/src/lib/console-log.ts"
+  - "src-skathi/app/src/lib/trash.ts"
+  - "src-skathi/app/src/lib/components/ReportDialog.svelte"
+  - "src-skathi/app/src/lib/components/StartScreen.svelte"
+  - "src-skathi/app/src/lib/components/start/**"
 ---
 
 # sources-and-privacy — the short form
@@ -26,6 +36,8 @@ by itself when a file it covers is opened with Read/Edit/Write — not when one 
 Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
+
+**Two generations.** What a source is, the watch history and the privacy enforcement points in the page hold for both. The Rust side (`logs.rs`, `install_count.rs`, `shell_handler.rs`, the file associations' registration) is version 1's; the list of video and audio extensions is `src-tauri/tauri.conf.json`'s `fileAssociations` in version 1 and the page's own in version 2 (`src-skathi/app/src/lib/player/files.ts`, a copy: an extension added to one is added to the other by hand). The paths in the tables below are version 1's; version 2's file has the same name under `src-skathi/app/src/`. A change made in one page is not made in the other by itself (`CLAUDE.md`, "Two generations").
 
 ## Modules
 
@@ -50,3 +62,8 @@ Each line is the rule; the chapter it links to is the whole of it.
 - **Watch history & privacy**: a file enters the history only once playback passes `min(15 s, 5 % of duration)` and leaves it again past 97 % — the relative half of that floor is not optional, a flat 15 s made anything shorter than … → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
 - **The installation count is one request in the life of an installation, carrying the platform and nothing else.** `install_count.rs` runs before the main window, because an installation older than the counter is in the site's starting number and knows itself by the `mpv.conf` the frontend writes on every first start. → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
 - **Sending the playing file to the trash acts only on a local file, only to the trash, and only after mpv has let go of it.** Unbound by default; refused for streams, torrents, casting and rooms out loud; `playlist-remove current` → wait for `path` to move → `trash_file` → `forgetRecent`; nothing falls back to a permanent delete (Windows refuses non-fixed drives, where the shell would). → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
+
+## Version 2 only
+
+- **The pins are a store like the others, in a key of their own.** `frameplayer.pins` (`src-skathi/app/src/lib/history.svelte.ts`) names what was watched as plainly as a position does: it is in `IDENTIFIED_STORES`, nothing private is written to it, `loadRecent` drops what has become private by its id and by how it is opened, and clearing the "continue watching" list clears it too. The positions' format is version 1's and stays: version 1's data is imported into it, so anything new goes into a new key (`frameplayer.home` is the screen's own preference and is about no video).
+- **A removal is done at once and can be taken back from memory.** Each store's `purge` returns what puts its entries back; nothing is kept on disk for it, it never overwrites what was written since, and excluding a folder, switching the history off or clearing it forgets it (`forgetUndo`). "Locate" (`relocateRecent`) files a moved file's records under its new path, and its missing neighbours' when they are there too, and changes nothing when the new place is one nothing may be recorded about.

@@ -7,6 +7,8 @@ paths:
 
 Loaded with the files under `site/`; the whole of it is `site/README.md`.
 
+**Neither generation's code.** The landing page is its own project; its mocks are held to version 1's strings.
+
 ## Modules
 
 | Path | What lives there |

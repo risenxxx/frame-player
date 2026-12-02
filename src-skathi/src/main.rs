@@ -7,36 +7,54 @@
 //! "Open with" would hand them over. The environment switches are listed in `../README.md`.
 //!
 //! Modules shared by both platforms sit at the top; each platform has its own renderer and its own
-//! `app.rs` (the `native:mpv` module and the start). `color`, `crop` and `power` are version 1's own
-//! files, included as they are, so a fix to them reaches both versions.
+//! `app.rs` (the `native:mpv` module and the start). `color`, `crop`, `power`, `lan_sweep` and what is
+//! under `cast/` and `dlna/` began as version 1's files and are this crate's own copies: a fix both
+//! versions need is made in both.
 
 // No console window for a Windows release build (an installed copy flashed one, and its errors went
 // nowhere). A redirected stderr still works; without one an installed copy logs to a file (velo.rs).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod airplay;
+mod airplay_hls;
 mod cast;
 mod cast_module;
 mod commands;
 mod dlna;
-#[path = "../../src-tauri/src/lan_sweep.rs"]
 mod lan_sweep;
 mod logs;
+mod net_runtime;
 mod subtitle_fonts;
 mod thumbs;
 
-#[path = "../../src-tauri/src/color.rs"]
 mod color;
-#[path = "../../src-tauri/src/crop.rs"]
 mod crop;
-#[path = "../../src-tauri/src/power.rs"]
 mod power;
 
+#[cfg(target_os = "macos")]
+#[path = "macos/airplay.rs"]
+mod macos_airplay;
+#[cfg(target_os = "macos")]
+#[path = "macos/net_route.rs"]
+mod net_route;
+#[cfg(target_os = "macos")]
+#[path = "macos/accent.rs"]
+mod accent;
 #[cfg(target_os = "macos")]
 #[path = "macos/app.rs"]
 mod app;
 #[cfg(target_os = "macos")]
 #[path = "macos/child.rs"]
 mod child;
+#[cfg(target_os = "macos")]
+#[path = "macos/glass.rs"]
+mod glass;
+#[cfg(target_os = "macos")]
+#[path = "macos/backdrop.rs"]
+mod backdrop;
+#[cfg(target_os = "macos")]
+#[path = "macos/app_menu.rs"]
+mod app_menu;
 #[cfg(target_os = "macos")]
 #[path = "macos/fullscreen.rs"]
 mod fullscreen;
@@ -46,6 +64,9 @@ mod live_resize;
 #[cfg(target_os = "macos")]
 #[path = "macos/mpv.rs"]
 mod mpv;
+#[cfg(target_os = "macos")]
+#[path = "macos/pinch.rs"]
+mod pinch;
 #[cfg(target_os = "macos")]
 #[path = "macos/now_playing.rs"]
 mod now_playing;
@@ -63,14 +84,26 @@ mod velo;
 mod vk;
 
 #[cfg(windows)]
+#[path = "windows/accent.rs"]
+mod accent;
+#[cfg(windows)]
 #[path = "windows/app.rs"]
 mod app;
+#[cfg(windows)]
+#[path = "windows/backdrop.rs"]
+mod backdrop;
+#[cfg(windows)]
+#[path = "windows/glass.rs"]
+mod glass;
 #[cfg(windows)]
 #[path = "windows/mpv.rs"]
 mod mpv;
 #[cfg(windows)]
 #[path = "windows/sys.rs"]
 mod sys;
+#[cfg(windows)]
+#[path = "windows/rz.rs"]
+mod rz;
 #[cfg(windows)]
 #[path = "windows/velo.rs"]
 mod velo;

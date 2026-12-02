@@ -1,32 +1,27 @@
-// The Skathi build of the interface. The Skathi CLI builds through Vite when the app root has this
-// file, which is what lets the app root sit outside `src/`: the interface stays v1's own `src/`,
-// reached through the aliases below, and nothing in `src/` knows about Skathi.
+// The Skathi build of version 2's page. The Skathi CLI builds through Vite when the app root has
+// this file. The page is this project's own `src/` (`lib/`, `routes/`, `app.css`): a copy of
+// version 1's taken once, with no file shared since. `$lib` is spelled out here because the
+// components were written for SvelteKit, which this build is not; `$host` is the layer the page
+// reaches the host through (`src/host`).
 //
-// `dedupe`: files in the repository's `src/` would otherwise resolve these packages from the
-// repository root's node_modules (v1's own, with an older Svelte), and the bundle would carry two
-// copies of Svelte — the runtime's and the components' — which fails at mount.
+// No `dedupe`: every module of the page is under this folder and resolves its packages from this
+// folder's node_modules, so nothing can arrive twice.
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
-const repo = (path: string) => fileURLToPath(new URL(`../../${path}`, import.meta.url));
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 export default defineConfig({
+  // FP_ONBOARDING=always at build time: a payload that opens onboarding at every start without a
+  // file (src/shell/look.ts), for a beta that should show it to whoever installs it. Unset: off.
+  define: {
+    __FP_ONBOARDING__: JSON.stringify(process.env.FP_ONBOARDING ?? ''),
+  },
   resolve: {
     alias: [
-      { find: /^\$lib$/, replacement: repo('src/lib') },
-      { find: /^\$lib\/(.*)$/, replacement: `${repo('src/lib')}/$1` },
-      { find: '$app/paths', replacement: here('src/sk-port/app-paths.ts') },
-    ],
-    dedupe: [
-      'svelte',
-      '@tauri-apps/api',
-      '@tauri-apps/plugin-deep-link',
-      '@tauri-apps/plugin-dialog',
-      '@tauri-apps/plugin-opener',
-      '@tauri-apps/plugin-process',
-      '@tauri-apps/plugin-updater',
-      'tauri-plugin-libmpv-api',
+      { find: /^\$lib$/, replacement: here('src/lib') },
+      { find: /^\$lib\/(.*)$/, replacement: `${here('src/lib')}/$1` },
+      { find: /^\$host\/(.*)$/, replacement: `${here('src/host')}/$1` },
     ],
   },
 });

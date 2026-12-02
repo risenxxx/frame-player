@@ -32,7 +32,7 @@ extern "C" {
 
 /// `'RGhA'`: 64-bit RGBA, IEEE half floats (kCVPixelFormatType_64RGBAHalf).
 const RGHA: u32 = 0x5247_6841;
-/// `'BGRA'`: 32-bit BGRA, 8 bits per channel (the 8-bit picture and overlay of an SDR file).
+/// `'BGRA'`: 32-bit BGRA, 8 bits per channel (the 8-bit picture and overlay, FPUI_SDR8).
 const BGRA: u32 = 0x4247_5241;
 
 unsafe fn number(value: i64) -> Id {
@@ -143,26 +143,6 @@ pub fn on_main<T: Send + 'static>(timeout: Duration, work: impl FnOnce() -> T + 
     rx.recv_timeout(timeout).ok()
 }
 
-#[link(name = "AppKit", kind = "framework")]
-extern "C" {
-    static NSAppearanceNameDarkAqua: Id;
-}
-
-/// The dark appearance for the whole app, as version 1 gives its window (macos_chrome.rs): AppKit
-/// draws what it draws itself (the traffic lights, the frame's edge, the open panel) to the
-/// appearance, not to our fill. Under the light one an inactive window's lights are a light grey
-/// composited `plusD` (plus-darker) and come out black on the dark title bar, nearly invisible;
-/// under the dark one they are a dark grey composited `plusL`, as in version 1 (measured).
-/// Skathi's `appWindow.theme` sets Windows' dark mode only. Nothing in the page
-/// reads `prefers-color-scheme`. Asynchronous: from the main thread it lands on the next turn.
-pub fn dark_appearance() {
-    on_main(Duration::ZERO, || unsafe {
-        let dark: Id = msg_send![class!(NSAppearance), appearanceNamed: NSAppearanceNameDarkAqua];
-        let app: Id = msg_send![class!(NSApplication), sharedApplication];
-        let _: () = msg_send![app, setAppearance: dark];
-    });
-}
-
 unsafe fn ns_string(string: Id) -> String {
     if string.is_null() {
         return String::new();
@@ -244,4 +224,25 @@ pub fn primary_button_down() -> bool {
 pub fn double_click_ms() -> u32 {
     let secs: f64 = unsafe { msg_send![class!(NSEvent), doubleClickInterval] };
     if secs.is_finite() && secs > 0.0 { (secs * 1000.0).round() as u32 } else { 500 }
+}
+
+extern "C" {
+    fn fpui_clicks_install();
+}
+
+/// A mouse-up after a drag keeps a click count of 1, so Skathi does not take it for a cancelled press and
+/// put a dragged slider back (clicks.m). Main thread, once.
+pub fn keep_drag_releases() {
+    on_main(Duration::ZERO, || unsafe { fpui_clicks_install() });
+}
+
+extern "C" {
+    fn fpui_ptr_feed(kind: std::ffi::c_int, x: f64, y: f64, tag: *const std::ffi::c_char);
+}
+
+/// FPUI_PTR_TEST=1: a pointer event fed to the window's view in process (ptrtest.m); nothing without
+/// the switch.
+pub fn test_pointer(kind: i32, x: f64, y: f64, tag: &str) {
+    let tag = std::ffi::CString::new(tag).unwrap_or_default();
+    unsafe { fpui_ptr_feed(kind, x, y, tag.as_ptr()) };
 }

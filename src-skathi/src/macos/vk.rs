@@ -67,20 +67,20 @@ impl Drop for Unpremul {
 }
 impl Unpremul {
     /// `linear`: mpv's overlay holds linear values (target-trc=linear), so an 8-bit output is
-    /// sRGB-encoded here; with an sRGB target it is not.
+    /// sRGB-encoded here; with an sRGB target (section 17's 8-bit picture) it is not.
     pub fn new(linear: bool) -> Result<Self, String> {
-        // FPUI_METALLIB=1 loads the kernels precompiled at build time.
+        // Section 21: FPUI_METALLIB=1 loads the kernels precompiled at build time.
         static LIB: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/unpremul.metallib"));
         let pre = std::env::var("FPUI_METALLIB").is_ok_and(|v| v == "1") && !LIB.is_empty();
         let p = unsafe { if pre { fpui_unpremul_new(LIB.as_ptr().cast(), LIB.len()) } else { fpui_unpremul_new(std::ptr::null(), 0) } };
         if p.is_null() { Err("the Metal un-premultiply pass did not build".into()) } else { Ok(Self(p, linear)) }
     }
-    /// Whether an 8-bit output holds linear values, set again when the picture's
+    /// Section 21: whether an 8-bit output holds linear values, set again when the picture's
     /// format follows the file.
     pub fn set_linear(&mut self, linear: bool) {
         self.1 = linear;
     }
-    /// The drawn rows (top, bottom) the last completed scan found, None if nothing was
+    /// Section 21: the drawn rows (top, bottom) the last completed scan found, None if nothing was
     /// drawn or no scan has completed; and the count of completed scans.
     pub fn last_box(&self) -> (Option<(u32, u32)>, u64) {
         let mut n = 0u64;
@@ -101,7 +101,7 @@ impl Unpremul {
         }
         unsafe { fpui_unpremul_run(self.0, slot.mtl_texture, std::ptr::null_mut(), slot.event, wait, signal, 0, (slot.eight && self.1) as u32, scan as c_int) == 0 }
     }
-    /// The band: rows `offset_y..` of `slot` into `band`, un-premultiplied, on the
+    /// The band (section 17): rows `offset_y..` of `slot` into `band`, un-premultiplied, on the
     /// slot's timeline.
     pub fn run_band(&self, slot: &mut Slot, band: &mut Band, offset_y: u32, wait: u64, signal: u64, scan: bool) -> bool {
         if !self.texture(slot) {
@@ -118,7 +118,7 @@ impl Unpremul {
     }
 }
 
-/// A cropped copy of an overlay slot: its own IOSurface, opened in Skathi on
+/// A cropped copy of an overlay slot (section 17's band): its own IOSurface, opened in Skathi on
 /// the source slot's timeline. Output 8-bit when `eight`.
 pub struct Band {
     pub surface: IoSurface,
@@ -311,8 +311,8 @@ impl VkEnv {
             if has(ash::khr::portability_subset::NAME) {
                 extensions.push(ash::khr::portability_subset::NAME.as_ptr());
             }
-            // Without synchronization2, libplacebo's legacy barriers carry srcStageMask = 0, which
-            // the validation layers reject.
+            // Without synchronization2, libplacebo's legacy barriers carry srcStageMask = 0
+            // (night report, section 1).
             if !has(ash::khr::synchronization2::NAME) {
                 return Err("VK_KHR_synchronization2 is missing".into());
             }
@@ -376,13 +376,13 @@ impl VkEnv {
         (&mut *self.init as *mut InitParams).cast()
     }
 
-    /// `eight`: a `'BGRA'` / `B8G8R8A8_UNORM` slot, else `'RGhA'` / half float.
+    /// `eight`: a `'BGRA'` / `B8G8R8A8_UNORM` slot (section 17), else `'RGhA'` / half float.
     pub fn slot_fmt(&self, width: u32, height: u32, skathi: bool, eight: bool) -> Result<Slot, String> {
         let surface = if eight { IoSurface::bgra(width, height) } else { IoSurface::rgba_half(width, height) };
         self.slot_on(surface, width, height, skathi, eight)
     }
 
-    /// A slot on an IOSurface somebody else made (a CAMetalLayer drawable's). The
+    /// Section 26: a slot on an IOSurface somebody else made (a CAMetalLayer drawable's). The
     /// surface is retained here and released with the slot.
     pub fn slot_ext(&self, iosurface: *mut c_void, width: u32, height: u32, eight: bool) -> Result<Slot, String> {
         extern "C" {
@@ -560,7 +560,7 @@ pub struct Slot {
 }
 
 impl Slot {
-    /// The timeline's MTLSharedEvent.
+    /// Section 26: the timeline's MTLSharedEvent.
     pub fn event(&self) -> *mut c_void {
         self.event
     }
@@ -584,3 +584,4 @@ impl Slot {
         }
     }
 }
+

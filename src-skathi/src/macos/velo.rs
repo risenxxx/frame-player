@@ -1,4 +1,4 @@
-//! macOS: Velopack, the beta's installer and updater. The Windows side is `windows/velo.rs`; this
+//! macOS: Velopack, the installer and updater. The Windows side is `windows/velo.rs`; this
 //! one does the same where macOS allows it.
 //!
 //! - [`startup`] is the first thing `main` does. On macOS the crate calls only `on_first_run` and
@@ -147,7 +147,7 @@ fn check(feed: &str) -> Result<(), String> {
     // administrator's password (`osascript … with administrator privileges`, from its strings). Run from
     // the disk image (read-only) or translocated by Gatekeeper (a read-only mount under
     // /private/var/folders/…/AppTranslocation), there is nothing to update: the download stays, and the
-    // copy the user moves to Applications updates from it.
+    // copy the user moves to Applications updates from it (REPORT s41).
     if let Some(why) = not_updatable() {
         log(&format!("update not applied: {why}"));
         return Ok(());

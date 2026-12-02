@@ -63,7 +63,10 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const SRC = join(ROOT, 'src');
+// The tree to check: `src` (version 1's page) unless a path is given, which is
+// how version 2's own page is checked from its project — `node
+// ../../scripts/check-runes.mjs src` in `src-skathi/app`. Relative to where it is run.
+const SRC = process.argv[2] ? resolve(process.argv[2]) : join(ROOT, 'src');
 
 function walk(dir, ext) {
   const out = [];

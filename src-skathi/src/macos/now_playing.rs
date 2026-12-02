@@ -1,6 +1,6 @@
 //! Copied from the player's src-tauri/src/now_playing.rs (main d6ea334) with Tauri taken out: commands
 //! reach the page as `native:mpv`'s `remote` event, which the stub re-emits as `frameplayer://remote`.
-//! No cover art: the player reads it with FFmpeg (`audio_meta::cover_bytes`), which version 2 does not read yet.
+//! No cover art: the player reads it with FFmpeg (`audio_meta::cover_bytes`), which this prototype lacks.
 #![allow(dead_code)]
 
 //! The player as the system's current media application on macOS: what Control

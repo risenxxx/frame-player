@@ -9,11 +9,12 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{child, commands, fullscreen, live_resize, mpv, now_playing, quit, subtitle_fonts, sys, thumbs, velo, vk};
+use crate::{accent, child, commands, fullscreen, live_resize, mpv, now_playing, pinch, quit, subtitle_fonts, sys, thumbs, velo, vk};
 
 /// The memory levers measured as the final combination (`FPUI_LEAN=1`, the default with the
 /// `lean` feature). Each one stays overridable by its own variable.
 const LEAN: &[(&str, &str)] = &[
+    ("FPUI_SDR8", "auto"),
     ("FPUI_OVL_RING", "1"),
     ("FPUI_OVL_DROP", "24"),
     // Not FPUI_OVL_BAND=auto: a line that appears above the band is missing for ~2 frames until the
@@ -26,11 +27,12 @@ const LEAN: &[(&str, &str)] = &[
 struct MpvModule {
     core: Arc<mpv::Core>,
     pending: Mutex<Vec<String>>,
+    fullscreen: std::sync::atomic::AtomicBool,
 }
 
 /// The events are the same on both platforms, so the page can listen to all of them: `overlay` is
-/// Windows' (never sent here), `band`, `resizing` and `fullscreen` are macOS'.
-#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value))]
+/// Windows' (never sent here), `band`, `resizing`, `fullscreen` and `topbar` are macOS'.
+#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value))]
 impl MpvModule {
     /// The plugin's `init`: options in order, then `[name, format]` pairs to observe.
     pub fn init(&self, options: Vec<(String, Value)>, observed: Vec<(String, String)>) -> Result<(), String> {
@@ -58,14 +60,25 @@ impl MpvModule {
         std::mem::take(&mut *self.pending.lock().unwrap())
     }
 
+    /// The command line's `-f`, once: a later ask must not put a viewer back into the fullscreen they left.
+    pub fn take_fullscreen_request(&self) -> bool {
+        self.fullscreen.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
     // ---- The player's small commands (commands.rs), under their Tauri names in camelCase.
 
     pub fn folder_entries(&self, path: String) -> Result<Vec<String>, String> {
         commands::folder_entries(&path)
     }
 
+    #[task]
     pub fn paths_exist(&self, paths: Vec<String>) -> Vec<bool> {
         commands::paths_exist(&paths)
+    }
+
+    #[task]
+    pub fn release_hash(&self, path: String) -> Result<Value, String> {
+        commands::release_hash(&path)
     }
 
     #[task]
@@ -114,12 +127,25 @@ impl MpvModule {
         sys::primary_button_down()
     }
 
-    /// Windows' resize strips; the page shows none on macOS (AppKit resizes from the frame).
-    pub fn start_resize(&self, _direction: String) -> bool {
-        false
+    /// The system's accent colour, `#rrggbb` (accent.rs), null where it does not say; a change is the
+    /// `accent` event.
+    pub fn system_accent(&self) -> Option<String> {
+        let core = self.core.clone();
+        accent::watch(move |color| {
+            if let Some(ui) = core.ui.get() {
+                let _ = ui.emit_to("mpv", "accent", &serde_json::json!({ "color": color }));
+            }
+        })
     }
 
-    /// FPUI_FS_ANIM=1: non-zero, so the stub hides the
+    /// FPUI_PTR_TEST=1 (ptrtest.m): a pointer event at that point of the window (CSS px), handed to
+    /// the view's own handler in process, and the cursor the window takes after it on stderr.
+    /// `kind`: 0 move, 1 press, 2 release, 3 a move while pressed, 4 the pointer leaves.
+    pub fn test_pointer(&self, kind: i32, x: f64, y: f64, tag: String) {
+        sys::test_pointer(kind, x, y, &tag);
+    }
+
+    /// FPUI_FS_ANIM=1 (a prototype, ui-port REPORT section 33): non-zero, so the stub hides the
     /// interface and the veil for the transition and asks Skathi for AppKit's own (`system`) one;
     /// mpv's drawable keeps its size until the transition is over (live_resize.rs, child.rs
     /// `freeze`). The length is AppKit's (~550 ms, measured); this is how long the interface stays
@@ -129,7 +155,7 @@ impl MpvModule {
     }
 
     /// macOS: the page's fullscreen request as the state it wants; the host queues it while a transition
-    /// runs (fullscreen.m `fpui_fs_want`).
+    /// runs (fullscreen.m `fpui_fs_want`, REPORT s46).
     pub fn fs_want(&self, on: bool) {
         crate::fullscreen::want(on);
     }
@@ -144,6 +170,63 @@ impl MpvModule {
     /// (`is_fullscreen`, fullscreen.m `fpui_fs_target`).
     pub fn fs_target(&self) -> Value {
         crate::fullscreen::target().map_or(Value::Null, Value::Bool)
+    }
+
+    /// A fullscreen transition runs or a request for one waits (fullscreen.m `fpui_fs_busy`): what the
+    /// stub's `settled` waits out. `fs_target` is not null at rest in fullscreen without a Space.
+    pub fn fs_busy(&self) -> bool {
+        crate::fullscreen::busy()
+    }
+
+    /// Fullscreen has the window's size: asked for, on its way in or out, or there (fullscreen.m
+    /// `fpui_fs_owns_size`). The page's size limits wait meanwhile (the stub's `setLimit`).
+    pub fn fs_owns_size(&self) -> bool {
+        crate::fullscreen::owns_size()
+    }
+
+    /// The picture is laid out in the window from its middle, in a unit of `min(h, unit * w)` (the
+    /// demo's backdrop), or is a film again (0): what a fullscreen transition does with the frame it
+    /// holds (live_resize.rs `similar_hold`).
+    pub fn fs_laid_out(&self, unit: f64) {
+        crate::live_resize::set_laid_out(unit);
+    }
+
+    /// The "fullscreen in its own Space" setting (fullscreen.rs `set_space`), for the next way in.
+    pub fn fs_space(&self, on: bool) {
+        crate::fullscreen::set_space(on);
+    }
+
+    /// Whether the setting has a say: a transition of ours, and no `FPUI_FULLSCREEN` over it.
+    pub fn fs_space_setting(&self) -> bool {
+        self.fs_queued() && crate::fullscreen::kind_env().is_none()
+    }
+
+    /// "Settings…" with Cmd+comma in the app's menu, titled in the page's language (`ru`, `en`, `zh`;
+    /// app_menu.rs). The page's thread. False while the menu bar is not built yet.
+    pub fn app_menu(&self, lang: String) -> bool {
+        crate::app_menu::set_language(&lang)
+    }
+
+    /// The settings' own window (`host/settings-window.ts`): `front`, `rehang` (fullscreen.rs
+    /// `own_window`). False for a word it does not know.
+    pub fn own_window(&self, what: String) -> bool {
+        crate::fullscreen::own_window(&what)
+    }
+
+    /// A menu in windows of its own goes see-through while a picture slider is dragged: the system
+    /// material behind each of the engine's popups, shown or hidden (quit.m). Main thread.
+    pub fn popup_material(&self, shown: bool) {
+        extern "C" {
+            fn fpui_popup_material(shown: std::ffi::c_int);
+        }
+        // SAFETY: AppKit views of this process's own windows, on the main thread (the page's thread).
+        unsafe { fpui_popup_material(shown as std::ffi::c_int) }
+    }
+
+    /// The page's `window_pinch_mode`: whether a pinch is the window's size now. `true`: the host
+    /// takes the gesture (pinch.rs); `false` (`FPUI_PINCH=page`): the page sees to it.
+    pub fn pinch_mode(&self, resize: bool) -> bool {
+        pinch::set_mode(resize)
     }
 
     /// Windows animates the picture itself; here AppKit does, so there is nothing to start.
@@ -237,6 +320,34 @@ impl MpvModule {
         false
     }
 
+    /// FPUI_GLASS (prototype, glass.rs): `slang`, `css`, `native`, `mpv`, `off`, or empty.
+    pub fn glass(&self) -> String {
+        crate::glass::mode().to_string()
+    }
+
+    pub fn glass_drive(&self) -> String {
+        std::env::var("FPUI_GLASS_DRIVE").unwrap_or_default()
+    }
+
+    pub fn glass_cycle(&self) -> String {
+        std::env::var("FPUI_GLASS_CYCLE").unwrap_or_default()
+    }
+
+    /// Any `FPUI_GLASS_*` switch the page's drivers read (glass2 measurements), and onboarding's:
+    /// `FPUI_ONBOARDING` (`always`: onboarding at every start without a file, for testing it) and
+    /// `FPUI_ONBOARDING_AUDIO` (a candidate's name: the demo's ambient sound, off unless set).
+    pub fn glass_env(&self, name: String) -> String {
+        if !name.starts_with("FPUI_GLASS_") && !name.starts_with("FPUI_ONBOARDING") {
+            return String::new();
+        }
+        std::env::var(name).unwrap_or_default()
+    }
+
+    /// The native side's millisecond clock (child.rs `ms`), so page logs and layer logs share one.
+    pub fn glass_ms(&self) -> f64 {
+        crate::child::ms()
+    }
+
     // ---- thumb_service.rs (src/thumbs.rs): the storyboard, the hover frame, posters, crop, titles.
     // Bytes go to JS as a `Uint8Array` ([f64 key LE][JPEG], as the player's raw Response). What
     // touches the disk or decodes is a #[task], off the JS thread (thumb_start reads the cache file).
@@ -276,6 +387,11 @@ impl MpvModule {
     #[task]
     pub fn poster_frame(&self, path: String, pos: f64) -> Result<Vec<u8>, String> {
         thumbs::poster_frame(path, pos)
+    }
+
+    #[task]
+    pub fn poster_frame_wide(&self, path: String, pos: f64) -> Result<Vec<u8>, String> {
+        thumbs::poster_frame_wide(path, pos)
     }
 
     pub fn poster_saved(&self, id: String) -> Result<Vec<u8>, String> {
@@ -336,14 +452,10 @@ pub fn main() {
             sys::log_metal_allocated(std::time::Duration::from_millis(ms));
         }
     }
-    // `frameplayer --thumb-selftest OUT_DIR FILE…` (the `selftest` feature, never in a package): the
-    // thumbnail commands on real files, no window.
-    #[cfg(feature = "selftest")]
-    {
-        let args: Vec<String> = std::env::args().collect();
-        if args.get(1).map(String::as_str) == Some("--thumb-selftest") {
-            std::process::exit(thumbs::selftest(&args[2..]));
-        }
+    // `frameplayer --thumb-selftest OUT_DIR FILE…`: the thumbnail commands on real files, no window.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("--thumb-selftest") {
+        std::process::exit(thumbs::selftest(&args[2..]));
     }
     // The default route draws through our Vulkan render API (mpv.rs `Route`), which a stock
     // libmpv does not have; FPUI_ROUTE=gl works with version 1's libmpv.
@@ -360,11 +472,12 @@ pub fn main() {
     let mute = std::env::var("FPUI_MUTE").is_ok_and(|v| v == "1");
     let files: Vec<String> = std::env::args()
         .skip(1)
+        .filter(|a| !commands::is_fullscreen_flag(a))
         .filter_map(|a| std::fs::canonicalize(&a).ok().or_else(|| a.contains("://").then(|| PathBuf::from(&a))))
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     let core = Arc::new(mpv::Core::new(lib_dir, mute, route));
-    let module = MpvModule { core: core.clone(), pending: Mutex::new(files) };
+    let module = MpvModule { core: core.clone(), pending: Mutex::new(files), fullscreen: commands::wants_fullscreen(&args).into() };
     let hidden = std::env::var("FPUI_HIDDEN").is_ok_and(|v| v == "1");
     let builder = skathi::Builder::new()
         .visible(!hidden)
@@ -373,36 +486,55 @@ pub fn main() {
         .data_dir(commands::data_dir())
         .module("mpv", module)
         .module("cast", crate::cast_module::CastModule);
-    // The child route: the main window's backdrop pinned by the embedder, the display heard from
-    // Skathi, mpv's layer under <sk-layer name="video">.
+    // The child route: the main window's backdrop pinned by the embedder (FPUI_PIN=0: the
+    // payload's), the display heard from Skathi, mpv's layer under <sk-layer name="video">.
     let child_route = route == mpv::Route::Child;
-    let builder = if child_route {
+    let builder = if child_route && std::env::var("FPUI_PIN").map_or(true, |v| v != "0") {
         builder.backdrop(std::env::var("FPUI_BACKDROP").unwrap_or_else(|_| "transparent".into()))
     } else {
         builder
     };
     let builder = if child_route { builder.on_display_change(child::display_changed) } else { builder };
-    // The window's frame source (skathi#49). FPUI_FRAME_SOURCE=auto|link|next; unset = Skathi's
-    // default (Auto).
+    // The window's frame source (skathi#49). FPUI_FRAME_SOURCE=auto|link|next; unset = `next`
+    // since 2.0.0-beta.36 (before: Skathi's default, Auto). NextDrawable is what lets the glass
+    // hold the video for the page while playing (backdrop.rs `sync_mode`, skathi#140); its stall on
+    // entering fullscreen is fixed in Skathi's gpui since 0.10 (argon-chat/skathi-gpui#4, a patch of
+    // this crate's until then). `auto` is beta.35's behaviour
+    // (the glass then holds only while paused, unless FPUI_GLASS_SYNC says otherwise).
     let builder = match std::env::var("FPUI_FRAME_SOURCE").ok().as_deref() {
         Some("auto") => builder.metal_frame_source(skathi::MetalFrameSource::Auto),
         Some("link") => builder.metal_frame_source(skathi::MetalFrameSource::DisplayLink),
-        Some("next") => builder.metal_frame_source(skathi::MetalFrameSource::NextDrawable),
-        _ => builder,
+        _ => builder.metal_frame_source(skathi::MetalFrameSource::NextDrawable),
     };
     let builder = builder.setup({
         let core = core.clone();
         move |host| {
-            sys::dark_appearance();
             if child_route {
                 host.layer("video", || Box::new(child::VideoLayer));
+                host.layer("glass", || Box::new(crate::glass::GlassLayer::new()));
+                crate::glass::start_stats();
             }
             let _ = core.ui.set(host.handle());
+            crate::cast_module::attach(host.handle());
             // The green button and AppKit's menu item take the page's way in (fullscreen.rs).
             let ui2 = core.clone();
             fullscreen::install(Box::new(move || {
                 if let Some(ui) = ui2.ui.get() {
                     let _ = ui.emit_to("mpv", "fullscreen", &serde_json::json!({}));
+                }
+            }));
+            // The app menu's "Settings…" and its Cmd+comma (app_menu.rs), handed to the page's one way in.
+            let ui = core.clone();
+            crate::app_menu::on_settings(Box::new(move || {
+                if let Some(ui) = ui.ui.get() {
+                    let _ = ui.emit_to("mpv", "menu", &serde_json::json!({ "id": "settings" }));
+                }
+            }));
+            // The title bar of fullscreen without a Space, shown at the top edge (fullscreen.rs `on_bar`).
+            let ui = core.clone();
+            fullscreen::on_bar(Box::new(move |on| {
+                if let Some(ui) = ui.ui.get() {
+                    let _ = ui.emit_to("mpv", "topbar", &serde_json::json!({ "on": on }));
                 }
             }));
             // A live resize by the pointer, as version 1's `frameplayer://window-resizing`.
@@ -412,9 +544,23 @@ pub fn main() {
                     let _ = ui.emit_to("mpv", "resizing", &serde_json::json!({ "on": on }));
                 }
             }));
+            // A slider dragged with the button held keeps its value at the release (clicks.m).
+            sys::keep_drag_releases();
+            // And one by a trackpad pinch, which the host takes itself (pinch.rs).
+            let ui = core.clone();
+            pinch::watch(Arc::new(move |on| {
+                if let Some(ui) = ui.ui.get() {
+                    let _ = ui.emit_to("mpv", "resizing", &serde_json::json!({ "on": on }));
+                }
+            }));
             // Quitting stops the picture and the sound before Skathi's quit runs (quit.rs).
             let stop = core.clone();
             quit::install(Box::new(move || {
+                // FPUI_QUIT_HALT=0: as before, for measuring against.
+                if std::env::var("FPUI_QUIT_HALT").is_ok_and(|v| v == "0") {
+                    mpv::quit_log("quit (no halt)");
+                    return;
+                }
                 child::hide();
                 stop.halt();
             }));
@@ -425,6 +571,8 @@ pub fn main() {
     });
     let done = core.clone();
     if let Err(e) = builder.run_on_main_thread(move |exit| {
+        // A television that is playing is told to stop, and the LAN server goes (cast_module.rs).
+        crate::cast_module::shutdown();
         done.destroy();
         i32::from(!exit.clean)
     }) {

@@ -177,6 +177,8 @@ Frame Player, mpv, mpv.conf, FFmpeg, yt-dlp, OpenSubtitles, BitTorrent, DHT, MSE
 | Dolby Vision / HDR10 | 杜比视界 / HDR10 | |
 | peak brightness / brightness headroom / nits | 峰值亮度 / 亮度余量 / 尼特 | |
 | start screen | 开始界面 | not 启动页 (reads as a splash screen); 返回开始界面 |
+| pin / unpin (a card of the start screen) | 固定 / 取消固定 | |
+| locate (a file that was moved) | 重新定位 | |
 | folder | 文件夹 | never 目录 (taken by nothing, but it collides with 片库's reasoning) |
 | genre | 类型 | TMDB zh-CN |
 | quality (of a stream) / traffic | 画质 / 流量 | |

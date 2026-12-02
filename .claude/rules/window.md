@@ -19,6 +19,21 @@ paths:
   - "src-tauri/src/window_*.rs"
   - "src-tauri/src/macos_*.rs"
   - "src-tauri/src/power.rs"
+  - "src-skathi/src/power.rs"
+  - "src-skathi/app/src/routes/+page.svelte"
+  - "src-skathi/app/src/lib/chrome.svelte.ts"
+  - "src-skathi/app/src/lib/window-*.ts"
+  - "src-skathi/app/src/lib/window-prefs.svelte.ts"
+  - "src-skathi/app/src/lib/curtain.svelte.ts"
+  - "src-skathi/app/src/lib/start-screen.svelte.ts"
+  - "src-skathi/app/src/lib/title.svelte.ts"
+  - "src-skathi/app/src/lib/boot.ts"
+  - "src-skathi/app/src/lib/app-menu.ts"
+  - "src-skathi/app/src/lib/activation.ts"
+  - "src-skathi/app/src/lib/components/TopBar.svelte"
+  - "src-skathi/app/src/lib/components/Curtain.svelte"
+  - "src-skathi/app/src/lib/components/ResizeEdges.svelte"
+  - "src-skathi/app/src/lib/components/MiniButton.svelte"
 ---
 
 # window — the short form
@@ -29,6 +44,8 @@ by itself when a file it covers is opened with Read/Edit/Write — not when one 
 Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
+
+**Two generations.** The page side — the chrome, the idle and cursor rules, the mini player, the start screen and the title — holds for both. The transparent window, the veil window, the macOS title bar and everything in `src-tauri/src/` are version 1's; version 2's window is Skathi's and its host's (`v2-host.md`, `src-skathi/KNOWN-ISSUES.md`). The one Rust file of this chapter that both have is `power.rs` (on battery or not): version 2's is its own copy, `src-skathi/src/power.rs`, and a fix to it is made in both. The paths in the tables below are version 1's; version 2's file has the same name under `src-skathi/app/src/`. A change made in one page is not made in the other by itself (`CLAUDE.md`, "Two generations").
 
 ## Modules
 

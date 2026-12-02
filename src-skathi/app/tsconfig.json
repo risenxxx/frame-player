@@ -1,4 +1,6 @@
 {
+  // Version 2's page project: what `bun run check` (svelte-check) reads, and what Vite compiles the
+  // page's TypeScript under. `$lib` is this project's own src/lib.
   "compilerOptions": {
     "target": "ESNext",
     "module": "ESNext",
@@ -9,12 +11,30 @@
     "resolveJsonModule": true,
     "esModuleInterop": true,
     "verbatimModuleSyntax": true,
-    "types": [],
+    // `*.css` and `?raw` imports. Not "node": its timers return an object, and Skathi's runtime,
+    // which ships as TypeScript and is checked with the page, takes them for numbers.
+    "types": ["vite/client"],
     "paths": {
-      "$lib": ["../../src/lib"],
-      "$lib/*": ["../../src/lib/*"],
-      "$app/paths": ["./src/sk-port/app-paths.ts"]
+      "$lib": ["./src/lib"],
+      "$lib/*": ["./src/lib/*"],
+      "$host/*": ["./src/host/*"],
+      // As the runtime's own tsconfig.svelte.json has it: the DOM surface, not the Vue renderer
+      // (which wants Vue's types, and Vue is not installed here).
+      "@skathi-native/runtime": ["./node_modules/@skathi-native/runtime/src/dom.ts"]
     }
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "vite.config.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/*.svelte",
+    // The globals the runtime's sources are written against (its tsconfig.app.json lists the same
+    // files). Its env.d.ts stays out: it stands in for lib.dom, and the page is written against lib.dom.
+    "node_modules/@skathi-native/runtime/src/engine.d.ts",
+    "node_modules/@skathi-native/runtime/src/protocol.d.ts",
+    "node_modules/@skathi-native/runtime/src/indexeddb.d.ts",
+    "node_modules/@skathi-native/runtime/src/modules.d.ts",
+    "node_modules/@skathi-native/runtime/src/std.d.ts"
+  ],
+  // The tests that read files through node:fs; vitest runs them, the type check leaves them alone
+  // (see "types" above).
+  "exclude": ["src/shell/sun-shaders.test.ts", "src/lib/notices.test.ts", "src/lib/accent-css.test.ts", "src/lib/digit-face.test.ts"]
 }

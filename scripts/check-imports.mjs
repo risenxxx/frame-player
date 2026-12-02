@@ -22,7 +22,10 @@ import { readdirSync, readFileSync, existsSync } from 'node:fs';
 import { dirname, join, normalize, relative, resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
-const SRC = join(ROOT, 'src');
+// The tree to check: `src` (version 1's page) unless a path is given, which is
+// how version 2's own page is checked from its project — `node
+// ../../scripts/check-imports.mjs src` in `src-skathi/app`. Relative to where it is run.
+const SRC = process.argv[2] ? resolve(process.argv[2]) : join(ROOT, 'src');
 
 function walk(dir) {
   const out = [];
@@ -36,8 +39,11 @@ function walk(dir) {
 
 /** Resolve an import specifier the way the bundler does, or null for a package. */
 function resolveTo(fromFile, spec) {
-  const base = spec.startsWith('$lib/')
-    ? join(SRC, 'lib', spec.slice(5))
+  // `$lib/…`, and any other alias of the same shape that names a folder of the
+  // tree (version 2's `$host/…`).
+  const alias = /^\$([a-z]+)\/(.*)$/.exec(spec);
+  const base = alias
+    ? join(SRC, alias[1], alias[2])
     : spec.startsWith('.')
       ? normalize(join(dirname(fromFile), spec))
       : null;

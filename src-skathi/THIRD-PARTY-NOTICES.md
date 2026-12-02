@@ -27,6 +27,12 @@ repository:
 
 **Modifications to libplacebo.** `src/glsl/meson.build`, by `scripts/build-macos-libs-v2.sh`: One line of the build file: the lookup of the glslang library is given the same search directories (`dirs: vulkan_lib_dirs`) as its other glslang libraries, so that it finds the glslang built beside it. No source code is changed.
 
+**Which version of the LGPL.** Version 2.1 or later, with one exception: on
+Windows the FFmpeg DLLs and `ffmpeg.exe` beside the executable are a build
+configured with `--enable-version3`, which makes that build LGPL **version 3 or
+later**. The FFmpeg linked into `libmpv-2.dll` and the FFmpeg of the macOS
+package are version 2.1 or later. Both texts are under "License texts".
+
 **GPL.** FFmpeg and mpv are built with their GPL parts off (`--disable-gpl`,
 `-Dgpl=false`), and no component is licensed under the GNU General Public
 License alone. One file of glslang (macOS) is: the parser Bison generated, under
@@ -34,14 +40,21 @@ License alone. One file of glslang (macOS) is: the parser Bison generated, under
 distributed under any terms as part of a larger work that is not a parser
 generator, so it places no GPL obligation on what links it.
 
+**Frame Player's own assets.** The backdrop and the music of the first-run setup
+(`shaders/onboarding-sun.glsl`, `shaders/onboarding-ambience.ogg`) are original
+works of the Frame Player project, made for it and carrying nobody else's
+material: the picture is drawn by the shader, the music was synthesised by a
+program written for the purpose, from no recording and no sample. Both are
+under the application's own license.
+
 ---
 
 ## Contents
 
-- [Native components](#native-components) (43)
+- [Native components](#native-components) (47)
 - [Windows](#windows)
-- [Rust crates](#rust-crates) (545)
-- [JavaScript packages](#javascript-packages) (9)
+- [Rust crates](#rust-crates) (562)
+- [JavaScript packages](#javascript-packages) (2)
 - [Source of the MPL-2.0 components](#source-of-the-mpl-20-components)
 - [License texts](#license-texts)
 - [Frame Player's own license](#frame-players-own-license)
@@ -54,6 +67,7 @@ generator, so it places no GPL obligation on what links it.
 |---|---|---|
 | mpv | LGPL-2.1-or-later | [github.com/mpv-player/mpv](https://github.com/mpv-player/mpv) |
 | FFmpeg | LGPL-2.1-or-later | [github.com/FFmpeg/FFmpeg](https://github.com/FFmpeg/FFmpeg) |
+| FFmpeg, the DLLs and ffmpeg.exe beside the executable (Windows only) | LGPL-3.0-or-later | [github.com/BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds) |
 | libass | ISC | [github.com/libass/libass](https://github.com/libass/libass) |
 | FreeType | FTL | [gitlab.freedesktop.org/freetype/freetype](https://gitlab.freedesktop.org/freetype/freetype) |
 | HarfBuzz | MIT | [github.com/harfbuzz/harfbuzz](https://github.com/harfbuzz/harfbuzz) |
@@ -92,6 +106,9 @@ generator, so it places no GPL obligation on what links it.
 | dlfcn-win32 (Windows only) | MIT | [github.com/dlfcn-win32/dlfcn-win32](https://github.com/dlfcn-win32/dlfcn-win32) |
 | xxHash (Windows only) | BSD-2-Clause | [github.com/Cyan4973/xxHash](https://github.com/Cyan4973/xxHash) |
 | nv-codec-headers (Windows only) | MIT | [github.com/FFmpeg/nv-codec-headers](https://github.com/FFmpeg/nv-codec-headers) |
+| Onest | OFL-1.1 | [github.com/simpals/onest](https://github.com/simpals/onest) |
+| Inter | OFL-1.1 | [github.com/rsms/inter](https://github.com/rsms/inter) |
+| Golos Text | OFL-1.1 | [github.com/googlefonts/golos-text](https://github.com/googlefonts/golos-text) |
 | Rubik | OFL-1.1 | [github.com/googlefonts/rubik](https://github.com/googlefonts/rubik) |
 | ArtCNN | MIT | [github.com/Artoriuz/ArtCNN](https://github.com/Artoriuz/ArtCNN) |
 | Anime4K | MIT | [github.com/bloc97/Anime4K](https://github.com/bloc97/Anime4K) |
@@ -99,7 +116,8 @@ generator, so it places no GPL obligation on what links it.
 Notes on individual components:
 
 - **mpv** — Built with -Dgpl=false, which is what makes it LGPL rather than GPL-2.0-or-later, from the head of mpv pull request #18845 with one patch of ours per platform (listed above). macOS: scripts/build-macos-libs.sh --v2, a dynamic library beside its dependencies. Windows: see "Windows" above.
-- **FFmpeg** — Built without --enable-gpl, --enable-nonfree or --enable-version3. macOS: by scripts/build-macos-libs.sh --v2, the same version and configuration as version 1's. Windows: version 1's FFmpeg DLLs for the thumbnail decoder, and a second copy linked statically into libmpv-2.dll (see "Windows" above).
+- **FFmpeg** — Two builds, under two versions of the license. macOS: built by scripts/build-macos-libs.sh --v2 without --enable-gpl, --enable-nonfree or --enable-version3, the same version and configuration as version 1's, LGPL-2.1-or-later; its command-line tool, ffmpeg, ships too (Contents/Helpers), a small program over the same libraries that casting prepares a file with. Windows, inside libmpv-2.dll: a copy linked statically, built by the recipe under "Windows" above with the FFmpeg port's version 3 option left off and its GPL parts disabled, LGPL-2.1-or-later as well. Windows, beside the executable: the separate entry below, which is LGPL-3.0-or-later.
+- **FFmpeg, the DLLs and ffmpeg.exe beside the executable** — avcodec, avformat, avutil, swscale, swresample, avfilter and avdevice, which the thumbnail decoder loads, and ffmpeg.exe, the command-line tool over them that casting prepares a file with: FFmpeg n8.1 as BtbN/FFmpeg-Builds publishes it (the win64 lgpl-shared variant), unmodified. That variant is configured with --enable-version3 --enable-shared --disable-static, with libx264, libx265, libxvid and libfdk-aac disabled and neither --enable-gpl nor --enable-nonfree (read off the shipped ffmpeg.exe), so FFmpeg's own license line for it is "LGPL version 3 or later", and the license file the builder ships with it is the LGPL version 3. The builder turns version 3 on to link libraries FFmpeg admits only under it: by its build scripts, GMP (LGPL-3.0-or-later or GPL-2.0-or-later), aribb24 (LGPL-3.0) and OpenCORE AMR (Apache-2.0), statically, with the other libraries of that variant. The source of FFmpeg is at the link in the table; the builder's link is the recipe: the scripts that fetch each library's source and configure it.
 - **FreeType** — Dual-licensed FTL or GPL-2.0-or-later; the FreeType License is the option taken.
 - **GNU FriBidi** — The project is distributed as GPL-2.0-or-later AND LGPL-2.1-or-later; the GPL half covers the command-line tool, which is not shipped. The library is LGPL.
 - **libplacebo** — macOS: built from commit f2e04cb1840ef1f1586b71050bff40b04cbd8d91, newer than any release, with the one change to its build file listed above. Windows: commit 89b04663135b7ee309ef58d1f8997550e98fd9bf, unmodified, linked statically into libmpv-2.dll.
@@ -131,9 +149,12 @@ Notes on individual components:
 - **dlfcn-win32** — Linked statically into libmpv-2.dll on Windows.
 - **xxHash** — Linked statically into libmpv-2.dll on Windows, as part of libplacebo.
 - **nv-codec-headers** — Linked statically into libmpv-2.dll on Windows: the loader FFmpeg and mpv use to reach NVIDIA's driver at run time (no NVIDIA code ships).
-- **Rubik** — The interface typeface, shipped as woff2 subsets in static/fonts/ so the player carries its own copy and renders identically offline. Not a library, hence no `libs`: the coverage check is about the dylib closure, and a font ships as an asset — which is exactly why it had no entry here until somebody looked. The OFL requires the copyright notice and licence to travel with the font, which is what this entry is for. The relay page does not redistribute it; it links to Google Fonts.
-- **ArtCNN** — The "video" upscaler (src/lib/upscale.svelte.ts): GLSL/ArtCNN_C4F16_DS.glsl, shipped verbatim as src-tauri/shaders/ArtCNN_C4F16_DS.glsl from commit 0837e5326e710f49e2ab0a8d995da0708047442e. A shader mpv compiles at run time rather than a library, hence no `libs`; its own copy of the MIT notice is at the top of the file.
-- **Anime4K** — The "anime" and "strong" upscalers (src/lib/upscale.svelte.ts): glsl/Upscale/Anime4K_Upscale_CNN_x2_M.glsl and glsl/Upscale/Anime4K_Upscale_GAN_x2_M.glsl, shipped verbatim under the same names in src-tauri/shaders/ from commit 7684e9586f8dcc738af08a1cdceb024cc184f426. Shaders rather than libraries, hence no `libs`; each carries its own copy of the MIT notice at the top.
+- **Onest** — The interface typeface, shipped as one woff2 in src-skathi/fonts/ (subset of the upstream variable font by src-skathi/scripts/make-font.sh) so the player carries its own copy and renders identically offline. Not a library, hence no `libs`. The OFL requires the copyright notice and licence to travel with the font, which is what this entry is for.
+- **Inter** — Its ten digits only, which the viewer may put in Onest's place (Settings, Appearance, "Digits"): src-skathi/fonts/digits-inter.woff2, a subset of the upstream variable font by src-skathi/scripts/make-digits.sh. Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font.
+- **Golos Text** — Its ten digits only, which the viewer may put in Onest's place (Settings, Appearance, "Digits"): src-skathi/fonts/digits-golos.woff2, a subset of the upstream variable font by src-skathi/scripts/make-digits.sh. Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font.
+- **Rubik** — Its ten digits only, which the viewer may put in Onest's place (Settings, Appearance, "Digits"): src-skathi/fonts/digits-rubik.woff2, a subset of the upstream variable font by src-skathi/scripts/make-digits.sh. Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font.
+- **ArtCNN** — The "video" upscaler (src-skathi/app/src/lib/upscale.svelte.ts): GLSL/ArtCNN_C4F16_DS.glsl, shipped verbatim as src-skathi/shaders/ArtCNN_C4F16_DS.glsl from commit 0837e5326e710f49e2ab0a8d995da0708047442e. A shader mpv compiles at run time rather than a library, hence no `libs`; its own copy of the MIT notice is at the top of the file.
+- **Anime4K** — The "anime" and "strong" upscalers (src-skathi/app/src/lib/upscale.svelte.ts): glsl/Upscale/Anime4K_Upscale_CNN_x2_M.glsl and glsl/Upscale/Anime4K_Upscale_GAN_x2_M.glsl, shipped verbatim under the same names in src-skathi/shaders/ from commit 7684e9586f8dcc738af08a1cdceb024cc184f426. Shaders rather than libraries, hence no `libs`; each carries its own copy of the MIT notice at the top.
 
 ---
 
@@ -143,7 +164,7 @@ On Windows, mpv and the libraries it uses are one file, `libmpv-2.dll`, beside t
 
 The libraries inside `libmpv-2.dll` are linked statically into it, and the DLL as a whole is an LGPL-2.1-or-later library (mpv built with `-Dgpl=false`). To use a modified version of any of them, rebuild `libmpv-2.dll` from the sources above with your change and put it in place of the shipped one, beside the executable; the application loads whatever `libmpv-2.dll` is there, or the file the `MPV_DLL` environment variable names. The application talks to it only through mpv's public C API (`client.h`, `render.h`, `render_d3d11.h` with the patch above), so a rebuilt DLL needs no change to the application.
 
-The FFmpeg DLLs beside it (`avcodec`, `avformat`, `avutil`, `swscale`, `swresample`, `avfilter`, `avdevice`) are version 1's, loaded by the thumbnail decoder, and may be replaced the same way.
+The FFmpeg DLLs beside it (`avcodec`, `avformat`, `avutil`, `swscale`, `swresample`, `avfilter`, `avdevice`) and `ffmpeg.exe` are a separate build of FFmpeg, published by BtbN/FFmpeg-Builds and shipped unmodified: the thumbnail decoder loads the DLLs, and casting runs the tool, which is a small program over the same DLLs. This build is covered by the GNU Lesser General Public License **version 3 or later** (see its entry under "Native components"), not version 2.1 as the FFmpeg inside `libmpv-2.dll` is. The application links none of it statically: it loads the DLLs at run time through FFmpeg's public API and starts the tool as a separate process, so you may replace any of these files with your own build of the same FFmpeg version, in the same folder, and the application will use it.
 
 ---
 
@@ -165,7 +186,8 @@ user's machine.
 | aho-corasick | 1.1.5 | Unlicense OR MIT |
 | aligned | 0.4.3 | MIT OR Apache-2.0 |
 | aligned-vec | 0.6.4 | MIT |
-| alloc-no-stdlib (macOS only) | 3.0.0 | BSD-3-Clause |
+| alloc-no-stdlib | 3.0.0 | BSD-3-Clause |
+| alloc-stdlib | 0.3.0 | BSD-3-Clause |
 | allocator-api2 | 0.2.21 | MIT OR Apache-2.0 |
 | anyhow | 1.0.105 | MIT OR Apache-2.0 |
 | ar_archive_writer | 0.5.5 | Apache-2.0 WITH LLVM-exception |
@@ -195,7 +217,7 @@ user's machine.
 | block-buffer | 0.12.1 | MIT OR Apache-2.0 |
 | block2 (macOS only) | 0.5.1 | MIT |
 | block2 (macOS only) | 0.6.2 | MIT |
-| brotli-decompressor (macOS only) | 6.3.2 | BSD-3-Clause/MIT |
+| brotli-decompressor | 6.3.2 | BSD-3-Clause/MIT |
 | built | 0.8.1 | MIT |
 | bumpalo | 3.20.4 | MIT OR Apache-2.0 |
 | bytemuck | 1.25.2 | Zlib OR Apache-2.0 OR MIT |
@@ -216,8 +238,6 @@ user's machine.
 | color_quant | 1.1.0 | MIT |
 | concurrent-queue | 2.5.0 | Apache-2.0 OR MIT |
 | const-oid | 0.10.3 | Apache-2.0 OR MIT |
-| const-random | 0.1.18 | MIT OR Apache-2.0 |
-| const-random-macro | 0.1.16 | MIT OR Apache-2.0 |
 | const-str | 1.1.0 | MIT |
 | constant_time_eq | 0.6.1 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | convert_case | 0.6.0 | MIT |
@@ -234,10 +254,10 @@ user's machine.
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 |
 | crossbeam-utils | 0.8.23 | MIT OR Apache-2.0 |
-| crunchy | 0.2.4 | MIT |
 | crypto-common | 0.1.7 | MIT OR Apache-2.0 |
 | crypto-common | 0.2.2 | MIT OR Apache-2.0 |
 | cssparser | 0.37.0 | MPL-2.0 |
+| cssparser | 0.38.0 | MPL-2.0 |
 | cssparser-color | 0.5.0 | MPL-2.0 |
 | cssparser-macros | 0.7.1 | MPL-2.0 |
 | ctor (macOS only) | 1.0.14 | Apache-2.0 OR MIT |
@@ -255,7 +275,7 @@ user's machine.
 | dtoa-short | 0.3.5 | MPL-2.0 |
 | dunce (Windows only) | 1.0.5 | CC0-1.0 OR MIT-0 OR Apache-2.0 |
 | either | 1.19.0 | MIT OR Apache-2.0 |
-| embed-resource | 3.0.11 | MIT |
+| embed-resource | 3.0.12 | MIT |
 | encoding_rs | 0.8.44 | (Apache-2.0 OR MIT) AND BSD-3-Clause |
 | enumn | 0.1.14 | MIT OR Apache-2.0 |
 | equator | 0.4.2 | MIT |
@@ -313,10 +333,12 @@ user's machine.
 | heapless | 0.9.4 | MIT OR Apache-2.0 |
 | heck (macOS only) | 0.4.1 | MIT OR Apache-2.0 |
 | heck | 0.5.0 | MIT OR Apache-2.0 |
+| hex | 0.4.3 | MIT OR Apache-2.0 |
 | http | 1.5.0 | MIT OR Apache-2.0 |
 | http-body | 1.1.0 | MIT |
 | http-body-util | 0.1.5 | MIT |
 | httparse | 1.10.1 | MIT OR Apache-2.0 |
+| httpdate | 1.0.3 | MIT OR Apache-2.0 |
 | hybrid-array | 0.4.15 | MIT OR Apache-2.0 |
 | hyper | 1.12.0 | MIT |
 | hyper-util | 0.1.21 | MIT |
@@ -368,6 +390,7 @@ user's machine.
 | lyon_geom | 1.0.20 | MIT OR Apache-2.0 |
 | lyon_path | 1.0.19 | MIT OR Apache-2.0 |
 | mach2 (macOS only) | 0.6.0 | BSD-2-Clause OR MIT OR Apache-2.0 |
+| mach2 (macOS only) | 0.7.0 | BSD-2-Clause OR MIT OR Apache-2.0 |
 | maybe-rayon | 0.1.1 | MIT |
 | mdns-sd | 0.20.3 | Apache-2.0 OR MIT |
 | memchr | 2.8.3 | Unlicense OR MIT |
@@ -404,6 +427,7 @@ user's machine.
 | objc2-core-foundation (macOS only) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | objc2-core-graphics (macOS only) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | objc2-core-image (macOS only) | 0.2.2 | MIT |
+| objc2-core-services (macOS only) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | objc2-core-text (macOS only) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | objc2-core-video (macOS only) | 0.3.2 | Zlib OR Apache-2.0 OR MIT |
 | objc2-encode (macOS only) | 4.1.0 | MIT |
@@ -436,12 +460,16 @@ user's machine.
 | percent-encoding | 2.3.2 | MIT OR Apache-2.0 |
 | phf | 0.11.3 | MIT |
 | phf | 0.13.1 | MIT |
+| phf | 0.14.0 | MIT |
 | phf_codegen | 0.11.3 | MIT |
 | phf_generator | 0.11.3 | MIT |
 | phf_generator | 0.13.1 | MIT |
+| phf_generator | 0.14.0 | MIT |
 | phf_macros | 0.13.1 | MIT |
+| phf_macros | 0.14.0 | MIT |
 | phf_shared | 0.11.3 | MIT |
 | phf_shared | 0.13.1 | MIT |
+| phf_shared | 0.14.0 | MIT |
 | pico-args | 0.5.0 | MIT |
 | pin-project-lite | 0.2.18 | Apache-2.0 OR MIT |
 | pkg-config | 0.3.34 | MIT OR Apache-2.0 |
@@ -463,7 +491,6 @@ user's machine.
 | rand | 0.10.4 | MIT OR Apache-2.0 |
 | rand | 0.8.8 | MIT OR Apache-2.0 |
 | rand | 0.9.5 | MIT OR Apache-2.0 |
-| rand_chacha | 0.3.1 | MIT OR Apache-2.0 |
 | rand_chacha | 0.9.0 | MIT OR Apache-2.0 |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 |
 | rand_core | 0.6.4 | MIT OR Apache-2.0 |
@@ -474,8 +501,8 @@ user's machine.
 | rayon | 1.12.0 | MIT OR Apache-2.0 |
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 |
 | read-fonts | 0.41.0 | MIT OR Apache-2.0 |
-| redjs | 0.7.0 | MIT OR Apache-2.0 |
-| redjs-macros | 0.7.0 | MIT OR Apache-2.0 |
+| redjs | 0.10.0 | MIT OR Apache-2.0 |
+| redjs-macros | 0.10.0 | MIT OR Apache-2.0 |
 | regex | 1.13.2 | MIT OR Apache-2.0 |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
@@ -513,7 +540,7 @@ user's machine.
 | sha1 | 0.11.0 | MIT OR Apache-2.0 |
 | sha1_smol | 1.0.1 | BSD-3-Clause |
 | sha2 | 0.10.9 | MIT OR Apache-2.0 |
-| sha2 | 0.11.1 | MIT OR Apache-2.0 |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 |
 | shlex | 1.3.0 | MIT OR Apache-2.0 |
 | shlex | 2.0.1 | MIT OR Apache-2.0 |
 | simd_helpers | 0.1.0 | MIT |
@@ -521,40 +548,41 @@ user's machine.
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 |
 | simplecss | 0.2.2 | Apache-2.0 OR MIT |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 |
-| sk-app | 0.8.5 | MIT OR Apache-2.0 |
-| sk-clipboard | 0.8.5 | MIT OR Apache-2.0 |
-| sk-css | 0.8.5 | MIT OR Apache-2.0 |
-| sk-desktop | 0.8.5 | MIT OR Apache-2.0 |
-| sk-editor | 0.8.5 | MIT OR Apache-2.0 |
-| sk-effects | 0.8.5 | MIT OR Apache-2.0 |
-| sk-elements | 0.8.5 | MIT OR Apache-2.0 |
-| sk-ffi | 0.8.5 | MIT OR Apache-2.0 |
-| sk-locale | 0.8.5 | MIT OR Apache-2.0 |
-| sk-payload | 0.8.5 | MIT OR Apache-2.0 |
-| sk-permissions | 0.8.5 | MIT OR Apache-2.0 |
-| sk-resample | 0.8.5 | MIT OR Apache-2.0 |
-| sk-runtime | 0.8.5 | MIT OR Apache-2.0 |
-| sk-storage | 0.8.5 | MIT OR Apache-2.0 |
-| sk-tree | 0.8.5 | MIT OR Apache-2.0 |
-| skathi | 0.8.5 | MIT OR Apache-2.0 |
-| skathi-gpui | 0.8.5 | Apache-2.0 |
-| skathi-gpui-apple (macOS only) | 0.8.5 | Apache-2.0 |
-| skathi-gpui-collections | 0.8.5 | Apache-2.0 |
-| skathi-gpui-derive-refineable | 0.8.5 | Apache-2.0 |
-| skathi-gpui-http-client | 0.8.5 | Apache-2.0 |
-| skathi-gpui-macos (macOS only) | 0.8.5 | Apache-2.0 |
-| skathi-gpui-macros | 0.8.5 | Apache-2.0 |
-| skathi-gpui-platform | 0.8.5 | Apache-2.0 |
-| skathi-gpui-refineable | 0.8.5 | Apache-2.0 |
-| skathi-gpui-scheduler | 0.8.5 | Apache-2.0 |
-| skathi-gpui-shared-string | 0.8.5 | Apache-2.0 |
-| skathi-gpui-sum-tree | 0.8.5 | Apache-2.0 |
-| skathi-gpui-util | 0.8.5 | Apache-2.0 |
-| skathi-gpui-windows (Windows only) | 0.8.5 | Apache-2.0 |
-| skathi-gpui-ztracing | 0.8.5 | Apache-2.0 |
-| skathi-gpui-ztracing-macro | 0.8.5 | Apache-2.0 |
-| skathi-macros | 0.8.5 | MIT OR Apache-2.0 |
-| skathi-taffy | 0.16.0 | MIT |
+| sk-app | 0.10.0 | MIT OR Apache-2.0 |
+| sk-clipboard | 0.10.0 | MIT OR Apache-2.0 |
+| sk-css | 0.10.0 | MIT OR Apache-2.0 |
+| sk-desktop | 0.10.0 | MIT OR Apache-2.0 |
+| sk-editor | 0.10.0 | MIT OR Apache-2.0 |
+| sk-effects | 0.10.0 | MIT OR Apache-2.0 |
+| sk-elements | 0.10.0 | MIT OR Apache-2.0 |
+| sk-ffi | 0.10.0 | MIT OR Apache-2.0 |
+| sk-locale | 0.10.0 | MIT OR Apache-2.0 |
+| sk-payload | 0.10.0 | MIT OR Apache-2.0 |
+| sk-permissions | 0.10.0 | MIT OR Apache-2.0 |
+| sk-resample | 0.10.0 | MIT OR Apache-2.0 |
+| sk-runtime | 0.10.0 | MIT OR Apache-2.0 |
+| sk-storage | 0.10.0 | MIT OR Apache-2.0 |
+| sk-tree | 0.10.0 | MIT OR Apache-2.0 |
+| sk-windows (Windows only) | 0.10.0 | MIT OR Apache-2.0 |
+| skathi | 0.10.0 | MIT OR Apache-2.0 |
+| skathi-gpui | 0.10.0 | Apache-2.0 |
+| skathi-gpui-apple (macOS only) | 0.10.0 | Apache-2.0 |
+| skathi-gpui-collections | 0.10.0 | Apache-2.0 |
+| skathi-gpui-derive-refineable | 0.10.0 | Apache-2.0 |
+| skathi-gpui-http-client | 0.10.0 | Apache-2.0 |
+| skathi-gpui-macos (macOS only) | 0.10.0 | Apache-2.0 |
+| skathi-gpui-macros | 0.10.0 | Apache-2.0 |
+| skathi-gpui-platform | 0.10.0 | Apache-2.0 |
+| skathi-gpui-refineable | 0.10.0 | Apache-2.0 |
+| skathi-gpui-scheduler | 0.10.0 | Apache-2.0 |
+| skathi-gpui-shared-string | 0.10.0 | Apache-2.0 |
+| skathi-gpui-sum-tree | 0.10.0 | Apache-2.0 |
+| skathi-gpui-util | 0.10.0 | Apache-2.0 |
+| skathi-gpui-windows (Windows only) | 0.10.0 | Apache-2.0 |
+| skathi-gpui-ztracing | 0.10.0 | Apache-2.0 |
+| skathi-gpui-ztracing-macro | 0.10.0 | Apache-2.0 |
+| skathi-macros | 0.10.0 | MIT OR Apache-2.0 |
+| skathi-taffy | 0.16.1 | MIT |
 | skrifa | 0.44.0 | MIT OR Apache-2.0 |
 | slab | 0.4.12 | MIT |
 | slotmap | 1.1.1 | Zlib |
@@ -586,7 +614,6 @@ user's machine.
 | thiserror | 2.0.21 | MIT OR Apache-2.0 |
 | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 |
 | tiff | 0.11.3 | MIT |
-| tiny-keccak | 2.0.2 | CC0-1.0 |
 | tiny-skia | 0.11.4 | BSD-3-Clause |
 | tiny-skia-path | 0.11.4 | BSD-3-Clause |
 | tinystr | 0.8.5 | Unicode-3.0 |
@@ -657,23 +684,32 @@ user's machine.
 | which (Windows only) | 8.0.6 | MIT |
 | windows (Windows only) | 0.62.2 | MIT OR Apache-2.0 |
 | windows_x86_64_msvc (Windows only) | 0.52.6 | MIT OR Apache-2.0 |
+| windows-collections (Windows only) | 0.100.0 | MIT OR Apache-2.0 |
 | windows-collections (Windows only) | 0.3.2 | MIT OR Apache-2.0 |
+| windows-core (Windows only) | 0.100.0 | MIT OR Apache-2.0 |
 | windows-core (Windows only) | 0.62.2 | MIT OR Apache-2.0 |
+| windows-future (Windows only) | 0.100.0 | MIT OR Apache-2.0 |
 | windows-future (Windows only) | 0.3.2 | MIT OR Apache-2.0 |
+| windows-implement (Windows only) | 0.100.0 | MIT OR Apache-2.0 |
 | windows-implement (Windows only) | 0.60.2 | MIT OR Apache-2.0 |
+| windows-interface (Windows only) | 0.100.0 | MIT OR Apache-2.0 |
 | windows-interface (Windows only) | 0.59.3 | MIT OR Apache-2.0 |
+| windows-link (Windows only) | 0.100.0 | MIT OR Apache-2.0 |
 | windows-link (Windows only) | 0.2.1 | MIT OR Apache-2.0 |
 | windows-numerics (Windows only) | 0.3.1 | MIT OR Apache-2.0 |
-| windows-registry (Windows only) | 0.6.1 | MIT OR Apache-2.0 |
+| windows-registry (Windows only) | 0.100.0 | MIT OR Apache-2.0 |
+| windows-result (Windows only) | 0.100.0 | MIT OR Apache-2.0 |
 | windows-result (Windows only) | 0.4.1 | MIT OR Apache-2.0 |
+| windows-strings (Windows only) | 0.100.0 | MIT OR Apache-2.0 |
 | windows-strings (Windows only) | 0.5.1 | MIT OR Apache-2.0 |
 | windows-sys (Windows only) | 0.59.0 | MIT OR Apache-2.0 |
 | windows-sys (Windows only) | 0.61.2 | MIT OR Apache-2.0 |
 | windows-targets (Windows only) | 0.52.6 | MIT OR Apache-2.0 |
+| windows-threading (Windows only) | 0.100.0 | MIT OR Apache-2.0 |
 | windows-threading (Windows only) | 0.2.1 | MIT OR Apache-2.0 |
 | winnow (macOS only) | 0.7.15 | MIT |
 | winnow | 1.0.5 | MIT |
-| winreg (Windows only) | 0.55.0 | MIT |
+| winreg (Windows only) | 0.56.0 | MIT |
 | writeable | 0.6.4 | Unicode-3.0 |
 | wuff (macOS only) | 0.2.10 | MIT |
 | xml | 1.4.0 | MIT |
@@ -696,6 +732,8 @@ user's machine.
 | zlib-rs | 0.6.8 | Zlib |
 | zmij | 1.0.23 | MIT |
 | zopfli | 0.8.4 | Apache-2.0 |
+| zstd | 0.13.5 | BSD-3-Clause |
+| zstd-safe | 7.4.1 | BSD-3-Clause |
 | zstd-sys | 2.1.3+zstd.1.5.7 | BSD-3-Clause AND BSD-2-Clause |
 | zune-core | 0.5.3 | MIT OR Apache-2.0 OR Zlib |
 | zune-inflate | 0.2.54 | MIT OR Apache-2.0 OR Zlib |
@@ -709,15 +747,8 @@ Bundled into the interface (`app.skpk`).
 
 | Package | Version | License |
 |---|---|---|
-| @skathi-native/runtime | 0.8.5 | MIT OR Apache-2.0 |
-| @tauri-apps/api | 2.12.5 | Apache-2.0 OR MIT |
-| @tauri-apps/plugin-deep-link | 2.6.3 | MIT OR Apache-2.0 |
-| @tauri-apps/plugin-dialog | 2.8.4 | MIT OR Apache-2.0 |
-| @tauri-apps/plugin-opener | 2.7.3 | MIT OR Apache-2.0 |
-| @tauri-apps/plugin-process | 2.4.0 | MIT OR Apache-2.0 |
-| @tauri-apps/plugin-updater | 2.14.1 | MIT OR Apache-2.0 |
+| @skathi-native/runtime | 0.10.0 | MIT OR Apache-2.0 |
 | svelte | 5.59.0 | MIT |
-| tauri-plugin-libmpv-api | 0.3.2 | MPL-2.0 |
 
 ---
 
@@ -729,6 +760,7 @@ for the crates also from crates.io at the version listed above.
 
 - cbindgen 0.28.0 — <https://github.com/mozilla/cbindgen>
 - cssparser 0.37.0 — <https://github.com/servo/rust-cssparser>
+- cssparser 0.38.0 — <https://github.com/servo/rust-cssparser>
 - cssparser-color 0.5.0 — <https://github.com/servo/rust-cssparser>
 - cssparser-macros 0.7.1 — <https://github.com/servo/rust-cssparser>
 - dtoa-short 0.3.5 — <https://github.com/upsuper/dtoa-short>
@@ -738,7 +770,6 @@ for the crates also from crates.io at the version listed above.
 - parcel_selectors 0.28.3 — <https://github.com/parcel-bundler/lightningcss>
 - static-self 0.1.2 — <https://github.com/parcel-bundler/lightningcss>
 - static-self-derive 0.1.1 — <https://github.com/parcel-bundler/lightningcss>
-- tauri-plugin-libmpv-api 0.3.2 — <https://github.com/nini22P/tauri-plugin-libmpv>
 
 ---
 
@@ -1759,6 +1790,857 @@ necessary.  Here is a sample; alter the names:
   Ty Coon, President of Vice
 
 That's all there is to it!
+```
+
+### FFmpeg, the DLLs and ffmpeg.exe beside the executable
+
+LGPL-3.0-or-later — <https://ffmpeg.org/>
+
+```
+                   GNU LESSER GENERAL PUBLIC LICENSE
+                       Version 3, 29 June 2007
+
+ Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+ Everyone is permitted to copy and distribute verbatim copies
+ of this license document, but changing it is not allowed.
+
+  This version of the GNU Lesser General Public License incorporates
+the terms and conditions of version 3 of the GNU General Public
+License, supplemented by the additional permissions listed below.
+
+  0. Additional Definitions.
+
+  As used herein, "this License" refers to version 3 of the GNU Lesser
+General Public License, and the "GNU GPL" refers to version 3 of the GNU
+General Public License.
+
+  "The Library" refers to a covered work governed by this License,
+other than an Application or a Combined Work as defined below.
+
+  An "Application" is any work that makes use of an interface provided
+by the Library, but which is not otherwise based on the Library.
+Defining a subclass of a class defined by the Library is deemed a mode
+of using an interface provided by the Library.
+
+  A "Combined Work" is a work produced by combining or linking an
+Application with the Library.  The particular version of the Library
+with which the Combined Work was made is also called the "Linked
+Version".
+
+  The "Minimal Corresponding Source" for a Combined Work means the
+Corresponding Source for the Combined Work, excluding any source code
+for portions of the Combined Work that, considered in isolation, are
+based on the Application, and not on the Linked Version.
+
+  The "Corresponding Application Code" for a Combined Work means the
+object code and/or source code for the Application, including any data
+and utility programs needed for reproducing the Combined Work from the
+Application, but excluding the System Libraries of the Combined Work.
+
+  1. Exception to Section 3 of the GNU GPL.
+
+  You may convey a covered work under sections 3 and 4 of this License
+without being bound by section 3 of the GNU GPL.
+
+  2. Conveying Modified Versions.
+
+  If you modify a copy of the Library, and, in your modifications, a
+facility refers to a function or data to be supplied by an Application
+that uses the facility (other than as an argument passed when the
+facility is invoked), then you may convey a copy of the modified
+version:
+
+   a) under this License, provided that you make a good faith effort to
+   ensure that, in the event an Application does not supply the
+   function or data, the facility still operates, and performs
+   whatever part of its purpose remains meaningful, or
+
+   b) under the GNU GPL, with none of the additional permissions of
+   this License applicable to that copy.
+
+  3. Object Code Incorporating Material from Library Header Files.
+
+  The object code form of an Application may incorporate material from
+a header file that is part of the Library.  You may convey such object
+code under terms of your choice, provided that, if the incorporated
+material is not limited to numerical parameters, data structure
+layouts and accessors, or small macros, inline functions and templates
+(ten or fewer lines in length), you do both of the following:
+
+   a) Give prominent notice with each copy of the object code that the
+   Library is used in it and that the Library and its use are
+   covered by this License.
+
+   b) Accompany the object code with a copy of the GNU GPL and this license
+   document.
+
+  4. Combined Works.
+
+  You may convey a Combined Work under terms of your choice that,
+taken together, effectively do not restrict modification of the
+portions of the Library contained in the Combined Work and reverse
+engineering for debugging such modifications, if you also do each of
+the following:
+
+   a) Give prominent notice with each copy of the Combined Work that
+   the Library is used in it and that the Library and its use are
+   covered by this License.
+
+   b) Accompany the Combined Work with a copy of the GNU GPL and this license
+   document.
+
+   c) For a Combined Work that displays copyright notices during
+   execution, include the copyright notice for the Library among
+   these notices, as well as a reference directing the user to the
+   copies of the GNU GPL and this license document.
+
+   d) Do one of the following:
+
+       0) Convey the Minimal Corresponding Source under the terms of this
+       License, and the Corresponding Application Code in a form
+       suitable for, and under terms that permit, the user to
+       recombine or relink the Application with a modified version of
+       the Linked Version to produce a modified Combined Work, in the
+       manner specified by section 6 of the GNU GPL for conveying
+       Corresponding Source.
+
+       1) Use a suitable shared library mechanism for linking with the
+       Library.  A suitable mechanism is one that (a) uses at run time
+       a copy of the Library already present on the user's computer
+       system, and (b) will operate properly with a modified version
+       of the Library that is interface-compatible with the Linked
+       Version.
+
+   e) Provide Installation Information, but only if you would otherwise
+   be required to provide such information under section 6 of the
+   GNU GPL, and only to the extent that such information is
+   necessary to install and execute a modified version of the
+   Combined Work produced by recombining or relinking the
+   Application with a modified version of the Linked Version. (If
+   you use option 4d0, the Installation Information must accompany
+   the Minimal Corresponding Source and Corresponding Application
+   Code. If you use option 4d1, you must provide the Installation
+   Information in the manner specified by section 6 of the GNU GPL
+   for conveying Corresponding Source.)
+
+  5. Combined Libraries.
+
+  You may place library facilities that are a work based on the
+Library side by side in a single library together with other library
+facilities that are not Applications and are not covered by this
+License, and convey such a combined library under terms of your
+choice, if you do both of the following:
+
+   a) Accompany the combined library with a copy of the same work based
+   on the Library, uncombined with any other library facilities,
+   conveyed under the terms of this License.
+
+   b) Give prominent notice with the combined library that part of it
+   is a work based on the Library, and explaining where to find the
+   accompanying uncombined form of the same work.
+
+  6. Revised Versions of the GNU Lesser General Public License.
+
+  The Free Software Foundation may publish revised and/or new versions
+of the GNU Lesser General Public License from time to time. Such new
+versions will be similar in spirit to the present version, but may
+differ in detail to address new problems or concerns.
+
+  Each version is given a distinguishing version number. If the
+Library as you received it specifies that a certain numbered version
+of the GNU Lesser General Public License "or any later version"
+applies to it, you have the option of following the terms and
+conditions either of that published version or of any later version
+published by the Free Software Foundation. If the Library as you
+received it does not specify a version number of the GNU Lesser
+General Public License, you may choose any version of the GNU Lesser
+General Public License ever published by the Free Software Foundation.
+
+  If the Library as you received it specifies that a proxy can decide
+whether future versions of the GNU Lesser General Public License shall
+apply, that proxy's public statement of acceptance of any version is
+permanent authorization for you to choose that version for the
+Library.
+
+----------------------------------------------------------------------
+The GNU Lesser General Public License, version 3, incorporates the terms
+of the GNU General Public License, version 3, which follows.
+----------------------------------------------------------------------
+
+                    GNU GENERAL PUBLIC LICENSE
+                       Version 3, 29 June 2007
+
+ Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+ Everyone is permitted to copy and distribute verbatim copies
+ of this license document, but changing it is not allowed.
+
+                            Preamble
+
+  The GNU General Public License is a free, copyleft license for
+software and other kinds of works.
+
+  The licenses for most software and other practical works are designed
+to take away your freedom to share and change the works.  By contrast,
+the GNU General Public License is intended to guarantee your freedom to
+share and change all versions of a program--to make sure it remains free
+software for all its users.  We, the Free Software Foundation, use the
+GNU General Public License for most of our software; it applies also to
+any other work released this way by its authors.  You can apply it to
+your programs, too.
+
+  When we speak of free software, we are referring to freedom, not
+price.  Our General Public Licenses are designed to make sure that you
+have the freedom to distribute copies of free software (and charge for
+them if you wish), that you receive source code or can get it if you
+want it, that you can change the software or use pieces of it in new
+free programs, and that you know you can do these things.
+
+  To protect your rights, we need to prevent others from denying you
+these rights or asking you to surrender the rights.  Therefore, you have
+certain responsibilities if you distribute copies of the software, or if
+you modify it: responsibilities to respect the freedom of others.
+
+  For example, if you distribute copies of such a program, whether
+gratis or for a fee, you must pass on to the recipients the same
+freedoms that you received.  You must make sure that they, too, receive
+or can get the source code.  And you must show them these terms so they
+know their rights.
+
+  Developers that use the GNU GPL protect your rights with two steps:
+(1) assert copyright on the software, and (2) offer you this License
+giving you legal permission to copy, distribute and/or modify it.
+
+  For the developers' and authors' protection, the GPL clearly explains
+that there is no warranty for this free software.  For both users' and
+authors' sake, the GPL requires that modified versions be marked as
+changed, so that their problems will not be attributed erroneously to
+authors of previous versions.
+
+  Some devices are designed to deny users access to install or run
+modified versions of the software inside them, although the manufacturer
+can do so.  This is fundamentally incompatible with the aim of
+protecting users' freedom to change the software.  The systematic
+pattern of such abuse occurs in the area of products for individuals to
+use, which is precisely where it is most unacceptable.  Therefore, we
+have designed this version of the GPL to prohibit the practice for those
+products.  If such problems arise substantially in other domains, we
+stand ready to extend this provision to those domains in future versions
+of the GPL, as needed to protect the freedom of users.
+
+  Finally, every program is threatened constantly by software patents.
+States should not allow patents to restrict development and use of
+software on general-purpose computers, but in those that do, we wish to
+avoid the special danger that patents applied to a free program could
+make it effectively proprietary.  To prevent this, the GPL assures that
+patents cannot be used to render the program non-free.
+
+  The precise terms and conditions for copying, distribution and
+modification follow.
+
+                       TERMS AND CONDITIONS
+
+  0. Definitions.
+
+  "This License" refers to version 3 of the GNU General Public License.
+
+  "Copyright" also means copyright-like laws that apply to other kinds of
+works, such as semiconductor masks.
+
+  "The Program" refers to any copyrightable work licensed under this
+License.  Each licensee is addressed as "you".  "Licensees" and
+"recipients" may be individuals or organizations.
+
+  To "modify" a work means to copy from or adapt all or part of the work
+in a fashion requiring copyright permission, other than the making of an
+exact copy.  The resulting work is called a "modified version" of the
+earlier work or a work "based on" the earlier work.
+
+  A "covered work" means either the unmodified Program or a work based
+on the Program.
+
+  To "propagate" a work means to do anything with it that, without
+permission, would make you directly or secondarily liable for
+infringement under applicable copyright law, except executing it on a
+computer or modifying a private copy.  Propagation includes copying,
+distribution (with or without modification), making available to the
+public, and in some countries other activities as well.
+
+  To "convey" a work means any kind of propagation that enables other
+parties to make or receive copies.  Mere interaction with a user through
+a computer network, with no transfer of a copy, is not conveying.
+
+  An interactive user interface displays "Appropriate Legal Notices"
+to the extent that it includes a convenient and prominently visible
+feature that (1) displays an appropriate copyright notice, and (2)
+tells the user that there is no warranty for the work (except to the
+extent that warranties are provided), that licensees may convey the
+work under this License, and how to view a copy of this License.  If
+the interface presents a list of user commands or options, such as a
+menu, a prominent item in the list meets this criterion.
+
+  1. Source Code.
+
+  The "source code" for a work means the preferred form of the work
+for making modifications to it.  "Object code" means any non-source
+form of a work.
+
+  A "Standard Interface" means an interface that either is an official
+standard defined by a recognized standards body, or, in the case of
+interfaces specified for a particular programming language, one that
+is widely used among developers working in that language.
+
+  The "System Libraries" of an executable work include anything, other
+than the work as a whole, that (a) is included in the normal form of
+packaging a Major Component, but which is not part of that Major
+Component, and (b) serves only to enable use of the work with that
+Major Component, or to implement a Standard Interface for which an
+implementation is available to the public in source code form.  A
+"Major Component", in this context, means a major essential component
+(kernel, window system, and so on) of the specific operating system
+(if any) on which the executable work runs, or a compiler used to
+produce the work, or an object code interpreter used to run it.
+
+  The "Corresponding Source" for a work in object code form means all
+the source code needed to generate, install, and (for an executable
+work) run the object code and to modify the work, including scripts to
+control those activities.  However, it does not include the work's
+System Libraries, or general-purpose tools or generally available free
+programs which are used unmodified in performing those activities but
+which are not part of the work.  For example, Corresponding Source
+includes interface definition files associated with source files for
+the work, and the source code for shared libraries and dynamically
+linked subprograms that the work is specifically designed to require,
+such as by intimate data communication or control flow between those
+subprograms and other parts of the work.
+
+  The Corresponding Source need not include anything that users
+can regenerate automatically from other parts of the Corresponding
+Source.
+
+  The Corresponding Source for a work in source code form is that
+same work.
+
+  2. Basic Permissions.
+
+  All rights granted under this License are granted for the term of
+copyright on the Program, and are irrevocable provided the stated
+conditions are met.  This License explicitly affirms your unlimited
+permission to run the unmodified Program.  The output from running a
+covered work is covered by this License only if the output, given its
+content, constitutes a covered work.  This License acknowledges your
+rights of fair use or other equivalent, as provided by copyright law.
+
+  You may make, run and propagate covered works that you do not
+convey, without conditions so long as your license otherwise remains
+in force.  You may convey covered works to others for the sole purpose
+of having them make modifications exclusively for you, or provide you
+with facilities for running those works, provided that you comply with
+the terms of this License in conveying all material for which you do
+not control copyright.  Those thus making or running the covered works
+for you must do so exclusively on your behalf, under your direction
+and control, on terms that prohibit them from making any copies of
+your copyrighted material outside their relationship with you.
+
+  Conveying under any other circumstances is permitted solely under
+the conditions stated below.  Sublicensing is not allowed; section 10
+makes it unnecessary.
+
+  3. Protecting Users' Legal Rights From Anti-Circumvention Law.
+
+  No covered work shall be deemed part of an effective technological
+measure under any applicable law fulfilling obligations under article
+11 of the WIPO copyright treaty adopted on 20 December 1996, or
+similar laws prohibiting or restricting circumvention of such
+measures.
+
+  When you convey a covered work, you waive any legal power to forbid
+circumvention of technological measures to the extent such circumvention
+is effected by exercising rights under this License with respect to
+the covered work, and you disclaim any intention to limit operation or
+modification of the work as a means of enforcing, against the work's
+users, your or third parties' legal rights to forbid circumvention of
+technological measures.
+
+  4. Conveying Verbatim Copies.
+
+  You may convey verbatim copies of the Program's source code as you
+receive it, in any medium, provided that you conspicuously and
+appropriately publish on each copy an appropriate copyright notice;
+keep intact all notices stating that this License and any
+non-permissive terms added in accord with section 7 apply to the code;
+keep intact all notices of the absence of any warranty; and give all
+recipients a copy of this License along with the Program.
+
+  You may charge any price or no price for each copy that you convey,
+and you may offer support or warranty protection for a fee.
+
+  5. Conveying Modified Source Versions.
+
+  You may convey a work based on the Program, or the modifications to
+produce it from the Program, in the form of source code under the
+terms of section 4, provided that you also meet all of these conditions:
+
+    a) The work must carry prominent notices stating that you modified
+    it, and giving a relevant date.
+
+    b) The work must carry prominent notices stating that it is
+    released under this License and any conditions added under section
+    7.  This requirement modifies the requirement in section 4 to
+    "keep intact all notices".
+
+    c) You must license the entire work, as a whole, under this
+    License to anyone who comes into possession of a copy.  This
+    License will therefore apply, along with any applicable section 7
+    additional terms, to the whole of the work, and all its parts,
+    regardless of how they are packaged.  This License gives no
+    permission to license the work in any other way, but it does not
+    invalidate such permission if you have separately received it.
+
+    d) If the work has interactive user interfaces, each must display
+    Appropriate Legal Notices; however, if the Program has interactive
+    interfaces that do not display Appropriate Legal Notices, your
+    work need not make them do so.
+
+  A compilation of a covered work with other separate and independent
+works, which are not by their nature extensions of the covered work,
+and which are not combined with it such as to form a larger program,
+in or on a volume of a storage or distribution medium, is called an
+"aggregate" if the compilation and its resulting copyright are not
+used to limit the access or legal rights of the compilation's users
+beyond what the individual works permit.  Inclusion of a covered work
+in an aggregate does not cause this License to apply to the other
+parts of the aggregate.
+
+  6. Conveying Non-Source Forms.
+
+  You may convey a covered work in object code form under the terms
+of sections 4 and 5, provided that you also convey the
+machine-readable Corresponding Source under the terms of this License,
+in one of these ways:
+
+    a) Convey the object code in, or embodied in, a physical product
+    (including a physical distribution medium), accompanied by the
+    Corresponding Source fixed on a durable physical medium
+    customarily used for software interchange.
+
+    b) Convey the object code in, or embodied in, a physical product
+    (including a physical distribution medium), accompanied by a
+    written offer, valid for at least three years and valid for as
+    long as you offer spare parts or customer support for that product
+    model, to give anyone who possesses the object code either (1) a
+    copy of the Corresponding Source for all the software in the
+    product that is covered by this License, on a durable physical
+    medium customarily used for software interchange, for a price no
+    more than your reasonable cost of physically performing this
+    conveying of source, or (2) access to copy the
+    Corresponding Source from a network server at no charge.
+
+    c) Convey individual copies of the object code with a copy of the
+    written offer to provide the Corresponding Source.  This
+    alternative is allowed only occasionally and noncommercially, and
+    only if you received the object code with such an offer, in accord
+    with subsection 6b.
+
+    d) Convey the object code by offering access from a designated
+    place (gratis or for a charge), and offer equivalent access to the
+    Corresponding Source in the same way through the same place at no
+    further charge.  You need not require recipients to copy the
+    Corresponding Source along with the object code.  If the place to
+    copy the object code is a network server, the Corresponding Source
+    may be on a different server (operated by you or a third party)
+    that supports equivalent copying facilities, provided you maintain
+    clear directions next to the object code saying where to find the
+    Corresponding Source.  Regardless of what server hosts the
+    Corresponding Source, you remain obligated to ensure that it is
+    available for as long as needed to satisfy these requirements.
+
+    e) Convey the object code using peer-to-peer transmission, provided
+    you inform other peers where the object code and Corresponding
+    Source of the work are being offered to the general public at no
+    charge under subsection 6d.
+
+  A separable portion of the object code, whose source code is excluded
+from the Corresponding Source as a System Library, need not be
+included in conveying the object code work.
+
+  A "User Product" is either (1) a "consumer product", which means any
+tangible personal property which is normally used for personal, family,
+or household purposes, or (2) anything designed or sold for incorporation
+into a dwelling.  In determining whether a product is a consumer product,
+doubtful cases shall be resolved in favor of coverage.  For a particular
+product received by a particular user, "normally used" refers to a
+typical or common use of that class of product, regardless of the status
+of the particular user or of the way in which the particular user
+actually uses, or expects or is expected to use, the product.  A product
+is a consumer product regardless of whether the product has substantial
+commercial, industrial or non-consumer uses, unless such uses represent
+the only significant mode of use of the product.
+
+  "Installation Information" for a User Product means any methods,
+procedures, authorization keys, or other information required to install
+and execute modified versions of a covered work in that User Product from
+a modified version of its Corresponding Source.  The information must
+suffice to ensure that the continued functioning of the modified object
+code is in no case prevented or interfered with solely because
+modification has been made.
+
+  If you convey an object code work under this section in, or with, or
+specifically for use in, a User Product, and the conveying occurs as
+part of a transaction in which the right of possession and use of the
+User Product is transferred to the recipient in perpetuity or for a
+fixed term (regardless of how the transaction is characterized), the
+Corresponding Source conveyed under this section must be accompanied
+by the Installation Information.  But this requirement does not apply
+if neither you nor any third party retains the ability to install
+modified object code on the User Product (for example, the work has
+been installed in ROM).
+
+  The requirement to provide Installation Information does not include a
+requirement to continue to provide support service, warranty, or updates
+for a work that has been modified or installed by the recipient, or for
+the User Product in which it has been modified or installed.  Access to a
+network may be denied when the modification itself materially and
+adversely affects the operation of the network or violates the rules and
+protocols for communication across the network.
+
+  Corresponding Source conveyed, and Installation Information provided,
+in accord with this section must be in a format that is publicly
+documented (and with an implementation available to the public in
+source code form), and must require no special password or key for
+unpacking, reading or copying.
+
+  7. Additional Terms.
+
+  "Additional permissions" are terms that supplement the terms of this
+License by making exceptions from one or more of its conditions.
+Additional permissions that are applicable to the entire Program shall
+be treated as though they were included in this License, to the extent
+that they are valid under applicable law.  If additional permissions
+apply only to part of the Program, that part may be used separately
+under those permissions, but the entire Program remains governed by
+this License without regard to the additional permissions.
+
+  When you convey a copy of a covered work, you may at your option
+remove any additional permissions from that copy, or from any part of
+it.  (Additional permissions may be written to require their own
+removal in certain cases when you modify the work.)  You may place
+additional permissions on material, added by you to a covered work,
+for which you have or can give appropriate copyright permission.
+
+  Notwithstanding any other provision of this License, for material you
+add to a covered work, you may (if authorized by the copyright holders of
+that material) supplement the terms of this License with terms:
+
+    a) Disclaiming warranty or limiting liability differently from the
+    terms of sections 15 and 16 of this License; or
+
+    b) Requiring preservation of specified reasonable legal notices or
+    author attributions in that material or in the Appropriate Legal
+    Notices displayed by works containing it; or
+
+    c) Prohibiting misrepresentation of the origin of that material, or
+    requiring that modified versions of such material be marked in
+    reasonable ways as different from the original version; or
+
+    d) Limiting the use for publicity purposes of names of licensors or
+    authors of the material; or
+
+    e) Declining to grant rights under trademark law for use of some
+    trade names, trademarks, or service marks; or
+
+    f) Requiring indemnification of licensors and authors of that
+    material by anyone who conveys the material (or modified versions of
+    it) with contractual assumptions of liability to the recipient, for
+    any liability that these contractual assumptions directly impose on
+    those licensors and authors.
+
+  All other non-permissive additional terms are considered "further
+restrictions" within the meaning of section 10.  If the Program as you
+received it, or any part of it, contains a notice stating that it is
+governed by this License along with a term that is a further
+restriction, you may remove that term.  If a license document contains
+a further restriction but permits relicensing or conveying under this
+License, you may add to a covered work material governed by the terms
+of that license document, provided that the further restriction does
+not survive such relicensing or conveying.
+
+  If you add terms to a covered work in accord with this section, you
+must place, in the relevant source files, a statement of the
+additional terms that apply to those files, or a notice indicating
+where to find the applicable terms.
+
+  Additional terms, permissive or non-permissive, may be stated in the
+form of a separately written license, or stated as exceptions;
+the above requirements apply either way.
+
+  8. Termination.
+
+  You may not propagate or modify a covered work except as expressly
+provided under this License.  Any attempt otherwise to propagate or
+modify it is void, and will automatically terminate your rights under
+this License (including any patent licenses granted under the third
+paragraph of section 11).
+
+  However, if you cease all violation of this License, then your
+license from a particular copyright holder is reinstated (a)
+provisionally, unless and until the copyright holder explicitly and
+finally terminates your license, and (b) permanently, if the copyright
+holder fails to notify you of the violation by some reasonable means
+prior to 60 days after the cessation.
+
+  Moreover, your license from a particular copyright holder is
+reinstated permanently if the copyright holder notifies you of the
+violation by some reasonable means, this is the first time you have
+received notice of violation of this License (for any work) from that
+copyright holder, and you cure the violation prior to 30 days after
+your receipt of the notice.
+
+  Termination of your rights under this section does not terminate the
+licenses of parties who have received copies or rights from you under
+this License.  If your rights have been terminated and not permanently
+reinstated, you do not qualify to receive new licenses for the same
+material under section 10.
+
+  9. Acceptance Not Required for Having Copies.
+
+  You are not required to accept this License in order to receive or
+run a copy of the Program.  Ancillary propagation of a covered work
+occurring solely as a consequence of using peer-to-peer transmission
+to receive a copy likewise does not require acceptance.  However,
+nothing other than this License grants you permission to propagate or
+modify any covered work.  These actions infringe copyright if you do
+not accept this License.  Therefore, by modifying or propagating a
+covered work, you indicate your acceptance of this License to do so.
+
+  10. Automatic Licensing of Downstream Recipients.
+
+  Each time you convey a covered work, the recipient automatically
+receives a license from the original licensors, to run, modify and
+propagate that work, subject to this License.  You are not responsible
+for enforcing compliance by third parties with this License.
+
+  An "entity transaction" is a transaction transferring control of an
+organization, or substantially all assets of one, or subdividing an
+organization, or merging organizations.  If propagation of a covered
+work results from an entity transaction, each party to that
+transaction who receives a copy of the work also receives whatever
+licenses to the work the party's predecessor in interest had or could
+give under the previous paragraph, plus a right to possession of the
+Corresponding Source of the work from the predecessor in interest, if
+the predecessor has it or can get it with reasonable efforts.
+
+  You may not impose any further restrictions on the exercise of the
+rights granted or affirmed under this License.  For example, you may
+not impose a license fee, royalty, or other charge for exercise of
+rights granted under this License, and you may not initiate litigation
+(including a cross-claim or counterclaim in a lawsuit) alleging that
+any patent claim is infringed by making, using, selling, offering for
+sale, or importing the Program or any portion of it.
+
+  11. Patents.
+
+  A "contributor" is a copyright holder who authorizes use under this
+License of the Program or a work on which the Program is based.  The
+work thus licensed is called the contributor's "contributor version".
+
+  A contributor's "essential patent claims" are all patent claims
+owned or controlled by the contributor, whether already acquired or
+hereafter acquired, that would be infringed by some manner, permitted
+by this License, of making, using, or selling its contributor version,
+but do not include claims that would be infringed only as a
+consequence of further modification of the contributor version.  For
+purposes of this definition, "control" includes the right to grant
+patent sublicenses in a manner consistent with the requirements of
+this License.
+
+  Each contributor grants you a non-exclusive, worldwide, royalty-free
+patent license under the contributor's essential patent claims, to
+make, use, sell, offer for sale, import and otherwise run, modify and
+propagate the contents of its contributor version.
+
+  In the following three paragraphs, a "patent license" is any express
+agreement or commitment, however denominated, not to enforce a patent
+(such as an express permission to practice a patent or covenant not to
+sue for patent infringement).  To "grant" such a patent license to a
+party means to make such an agreement or commitment not to enforce a
+patent against the party.
+
+  If you convey a covered work, knowingly relying on a patent license,
+and the Corresponding Source of the work is not available for anyone
+to copy, free of charge and under the terms of this License, through a
+publicly available network server or other readily accessible means,
+then you must either (1) cause the Corresponding Source to be so
+available, or (2) arrange to deprive yourself of the benefit of the
+patent license for this particular work, or (3) arrange, in a manner
+consistent with the requirements of this License, to extend the patent
+license to downstream recipients.  "Knowingly relying" means you have
+actual knowledge that, but for the patent license, your conveying the
+covered work in a country, or your recipient's use of the covered work
+in a country, would infringe one or more identifiable patents in that
+country that you have reason to believe are valid.
+
+  If, pursuant to or in connection with a single transaction or
+arrangement, you convey, or propagate by procuring conveyance of, a
+covered work, and grant a patent license to some of the parties
+receiving the covered work authorizing them to use, propagate, modify
+or convey a specific copy of the covered work, then the patent license
+you grant is automatically extended to all recipients of the covered
+work and works based on it.
+
+  A patent license is "discriminatory" if it does not include within
+the scope of its coverage, prohibits the exercise of, or is
+conditioned on the non-exercise of one or more of the rights that are
+specifically granted under this License.  You may not convey a covered
+work if you are a party to an arrangement with a third party that is
+in the business of distributing software, under which you make payment
+to the third party based on the extent of your activity of conveying
+the work, and under which the third party grants, to any of the
+parties who would receive the covered work from you, a discriminatory
+patent license (a) in connection with copies of the covered work
+conveyed by you (or copies made from those copies), or (b) primarily
+for and in connection with specific products or compilations that
+contain the covered work, unless you entered into that arrangement,
+or that patent license was granted, prior to 28 March 2007.
+
+  Nothing in this License shall be construed as excluding or limiting
+any implied license or other defenses to infringement that may
+otherwise be available to you under applicable patent law.
+
+  12. No Surrender of Others' Freedom.
+
+  If conditions are imposed on you (whether by court order, agreement or
+otherwise) that contradict the conditions of this License, they do not
+excuse you from the conditions of this License.  If you cannot convey a
+covered work so as to satisfy simultaneously your obligations under this
+License and any other pertinent obligations, then as a consequence you may
+not convey it at all.  For example, if you agree to terms that obligate you
+to collect a royalty for further conveying from those to whom you convey
+the Program, the only way you could satisfy both those terms and this
+License would be to refrain entirely from conveying the Program.
+
+  13. Use with the GNU Affero General Public License.
+
+  Notwithstanding any other provision of this License, you have
+permission to link or combine any covered work with a work licensed
+under version 3 of the GNU Affero General Public License into a single
+combined work, and to convey the resulting work.  The terms of this
+License will continue to apply to the part which is the covered work,
+but the special requirements of the GNU Affero General Public License,
+section 13, concerning interaction through a network will apply to the
+combination as such.
+
+  14. Revised Versions of this License.
+
+  The Free Software Foundation may publish revised and/or new versions of
+the GNU General Public License from time to time.  Such new versions will
+be similar in spirit to the present version, but may differ in detail to
+address new problems or concerns.
+
+  Each version is given a distinguishing version number.  If the
+Program specifies that a certain numbered version of the GNU General
+Public License "or any later version" applies to it, you have the
+option of following the terms and conditions either of that numbered
+version or of any later version published by the Free Software
+Foundation.  If the Program does not specify a version number of the
+GNU General Public License, you may choose any version ever published
+by the Free Software Foundation.
+
+  If the Program specifies that a proxy can decide which future
+versions of the GNU General Public License can be used, that proxy's
+public statement of acceptance of a version permanently authorizes you
+to choose that version for the Program.
+
+  Later license versions may give you additional or different
+permissions.  However, no additional obligations are imposed on any
+author or copyright holder as a result of your choosing to follow a
+later version.
+
+  15. Disclaimer of Warranty.
+
+  THERE IS NO WARRANTY FOR THE PROGRAM, TO THE EXTENT PERMITTED BY
+APPLICABLE LAW.  EXCEPT WHEN OTHERWISE STATED IN WRITING THE COPYRIGHT
+HOLDERS AND/OR OTHER PARTIES PROVIDE THE PROGRAM "AS IS" WITHOUT WARRANTY
+OF ANY KIND, EITHER EXPRESSED OR IMPLIED, INCLUDING, BUT NOT LIMITED TO,
+THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
+PURPOSE.  THE ENTIRE RISK AS TO THE QUALITY AND PERFORMANCE OF THE PROGRAM
+IS WITH YOU.  SHOULD THE PROGRAM PROVE DEFECTIVE, YOU ASSUME THE COST OF
+ALL NECESSARY SERVICING, REPAIR OR CORRECTION.
+
+  16. Limitation of Liability.
+
+  IN NO EVENT UNLESS REQUIRED BY APPLICABLE LAW OR AGREED TO IN WRITING
+WILL ANY COPYRIGHT HOLDER, OR ANY OTHER PARTY WHO MODIFIES AND/OR CONVEYS
+THE PROGRAM AS PERMITTED ABOVE, BE LIABLE TO YOU FOR DAMAGES, INCLUDING ANY
+GENERAL, SPECIAL, INCIDENTAL OR CONSEQUENTIAL DAMAGES ARISING OUT OF THE
+USE OR INABILITY TO USE THE PROGRAM (INCLUDING BUT NOT LIMITED TO LOSS OF
+DATA OR DATA BEING RENDERED INACCURATE OR LOSSES SUSTAINED BY YOU OR THIRD
+PARTIES OR A FAILURE OF THE PROGRAM TO OPERATE WITH ANY OTHER PROGRAMS),
+EVEN IF SUCH HOLDER OR OTHER PARTY HAS BEEN ADVISED OF THE POSSIBILITY OF
+SUCH DAMAGES.
+
+  17. Interpretation of Sections 15 and 16.
+
+  If the disclaimer of warranty and limitation of liability provided
+above cannot be given local legal effect according to their terms,
+reviewing courts shall apply local law that most closely approximates
+an absolute waiver of all civil liability in connection with the
+Program, unless a warranty or assumption of liability accompanies a
+copy of the Program in return for a fee.
+
+                     END OF TERMS AND CONDITIONS
+
+            How to Apply These Terms to Your New Programs
+
+  If you develop a new program, and you want it to be of the greatest
+possible use to the public, the best way to achieve this is to make it
+free software which everyone can redistribute and change under these terms.
+
+  To do so, attach the following notices to the program.  It is safest
+to attach them to the start of each source file to most effectively
+state the exclusion of warranty; and each file should have at least
+the "copyright" line and a pointer to where the full notice is found.
+
+    <one line to give the program's name and a brief idea of what it does.>
+    Copyright (C) <year>  <name of author>
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+Also add information on how to contact you by electronic and paper mail.
+
+  If the program does terminal interaction, make it output a short
+notice like this when it starts in an interactive mode:
+
+    <program>  Copyright (C) <year>  <name of author>
+    This program comes with ABSOLUTELY NO WARRANTY; for details type `show w'.
+    This is free software, and you are welcome to redistribute it
+    under certain conditions; type `show c' for details.
+
+The hypothetical commands `show w' and `show c' should show the appropriate
+parts of the General Public License.  Of course, your program's commands
+might be different; for a GUI interface, you would use an "about box".
+
+  You should also get your employer (if you work as a programmer) or school,
+if any, to sign a "copyright disclaimer" for the program, if necessary.
+For more information on this, and how to apply and follow the GNU GPL, see
+<https://www.gnu.org/licenses/>.
+
+  The GNU General Public License does not permit incorporating your program
+into proprietary programs.  If your program is a subroutine library, you
+may consider it more useful to permit linking proprietary applications with
+the library.  If this is what you want to do, use the GNU Lesser General
+Public License instead of this License.  But first, please read
+<https://www.gnu.org/licenses/why-not-lgpl.html>.
 ```
 
 ### libass
@@ -8506,6 +9388,303 @@ WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 /
+```
+
+### Onest
+
+OFL-1.1 — <https://fonts.google.com/specimen/Onest>
+
+```
+Copyright 2021 The Onest Project Authors (https://github.com/googlefonts/onest)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+### Inter
+
+OFL-1.1 — <https://fonts.google.com/specimen/Inter>
+
+```
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+### Golos Text
+
+OFL-1.1 — <https://fonts.google.com/specimen/Golos+Text>
+
+```
+Copyright 2019 The Golos Text Project Authors (https://github.com/googlefonts/golos-text)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://scripts.sil.org/OFL
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
 
 ### Rubik

@@ -1,0 +1,1389 @@
+/**
+ * Watch history, the "continue watching" list, and the privacy rules around them.
+ *
+ * By default the player remembers where you stopped. It can be turned off
+ * entirely, and individual folders can be excluded — inside them NOTHING is
+ * written: no position, no snapshot for restoring after an update, no thumbnail
+ * storyboard on disk. That last one is enforced in Rust, hence `set_private_paths`;
+ * privacy has to hold in all three places or it leaks.
+ */
+
+import { isDemoSource } from './demo.svelte';
+import { pathsExist, setPrivatePaths } from '$host/files';
+import { oembedTitle } from '$host/system';
+import { clearThumbCache, forgetThumbs, forgetThumbsUnder, posterFrame, posterFrameWide, posterSaved } from '$host/thumbs';
+import { torrentOfflineFile } from '$host/torrents';
+import { open } from '$host/dialogs';
+
+import { baseName, displayName, pathUnder } from './format';
+import { t } from './i18n.svelte';
+import { showOsd } from './osd.svelte';
+import { type Attempt, latest } from './latest';
+import { isNetworkSource, isSong, player, type TrackWish } from './player.svelte';
+import { neighbours, type RecentItem } from './recents';
+import { isLocalFile, parseTorrentUrl, sourceId, torrentFolderKey } from './source';
+import type { UpscaleMode } from './upscale-plan';
+
+/// Seconds to rewind when resuming, so playback starts just before where the
+/// viewer left off rather than exactly on it.
+export const RESUME_OFFSET = 3;
+
+/// How many entries are looked for on disk before the list is published. They
+/// are more than the home screen shows; the rest is checked after it is up.
+const CHECK_FIRST = 36;
+
+const HISTORY_KEY = 'frameplayer.history';
+const POSITIONS_KEY = 'frameplayer.positions';
+const RESUME_KEY = 'frameplayer.resume';
+const TRACKS_KEY = 'frameplayer.tracks';
+
+type HistoryPrefs = { enabled: boolean; excluded: string[] };
+
+export type { RecentItem };
+
+class History {
+  prefs = $state<HistoryPrefs>({ enabled: true, excluded: [] });
+  recent = $state<RecentItem[]>([]);
+  /// The card that was just removed and can be put back, by its name.
+  removedName = $state<string | null>(null);
+}
+
+export const history = new History();
+
+// ---- Chosen tracks, per file ---------------------------------------------
+// A separate store from the watch positions on purpose: those are deleted once
+// a file is finished (past 97%), and "which dub I watch this show in" should
+// outlive finishing an episode. Only *explicit* choices are recorded — mirroring
+// back whatever mpv auto-selected would freeze it against later alang/slang
+// changes for no benefit.
+
+/// Legacy shape: plain mpv ids, written before the choice learned to describe
+/// itself. Still read so a remembered dub is not silently lost on upgrade —
+/// an id is meaningless in another file, but it is exact in the one it came
+/// from, which is where it was stored.
+type TrackChoice = { aid?: string; sid?: string; ts: number };
+
+type TrackEntry = {
+  audio?: TrackWish;
+  sub?: TrackWish;
+  /// The second subtitle (`secondary-sid`). Remembered exactly like the first —
+  /// a description, per source and per folder — because a viewer learning a
+  /// language wants the pair back in the next episode, not one of them.
+  sub2?: TrackWish;
+  /// Subtitle and audio delay, in seconds. Same store as the track choice
+  /// because it answers the same question — "how does this file need to be
+  /// played" — and has the same lifetime: a badly muxed rip needs its half
+  /// second every time it is opened, long after the position is forgotten.
+  subDelay?: number;
+  audioDelay?: number;
+  /// `secondary-sub-delay`: the second subtitle is usually another release's
+  /// file and off by its own amount.
+  sub2Delay?: number;
+  /// mpv's `sub-speed`: subtitle fps / video fps, for a subtitle made for a
+  /// different frame rate. Here for the same reason as the delays, and per
+  /// source for the same reason too.
+  subSpeed?: number;
+  /// The black bars removed from this file's picture (crop.svelte.ts), as a
+  /// cache of the rectangle this file came to. What the viewer *chose* is
+  /// `cropMode`, kept for the playlist; the rectangle is never shared, because
+  /// one file's bars inherited by another cut picture off.
+  crop?: SavedCrop;
+  /// In the folder store only: the crop mode chosen anywhere in this playlist
+  /// ('none' included, so turning it off on one episode turns it off for all).
+  cropMode?: string;
+  /// Brightness, contrast, saturation, gamma and hue (picture-adjust.svelte.ts). In
+  /// the file store when it applies to one file, in the folder store when it
+  /// applies to the playlist.
+  adjust?: Adjust;
+  /// The upscaler (upscale.svelte.ts), in the same two stores as `adjust` and
+  /// for the same reason; 'off' is kept in the file store only where the
+  /// playlist would otherwise show through.
+  upscale?: UpscaleMode;
+  ts: number;
+};
+
+/// mpv's five equalizer properties, each -100..100.
+export type Adjust = { brightness: number; contrast: number; saturation: number; gamma: number; hue: number };
+
+/// A record written before hue existed has four fields; reading it as five
+/// keeps every consumer from seeing `undefined` where a slider wants a number.
+function fullAdjust(a: Partial<Adjust> | null | undefined): Adjust | null {
+  return a ? { brightness: 0, contrast: 0, saturation: 0, gamma: 0, hue: 0, ...a } : null;
+}
+
+/// How a crop was chosen, and the rectangle it came to. The rectangle is stored
+/// rather than recomputed so reopening a file does not decode it again; the
+/// frame size beside it is what places the hover preview on the kept part.
+export type SavedCrop = { mode: string; rect: string; fw: number; fh: number };
+
+function tracksLoad(): Record<string, TrackChoice> {
+  try {
+    return JSON.parse(localStorage.getItem(TRACKS_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+export function rememberTrackChoice(path: string, kind: 'audio' | 'sub', value: string) {
+  if (isPrivatePath(path)) return;
+  try {
+    const map = tracksLoad();
+    const entry: TrackChoice = { ...map[path], ts: Date.now() };
+    if (kind === 'audio') entry.aid = value;
+    else entry.sid = value;
+    map[path] = entry;
+    const keys = Object.keys(map);
+    if (keys.length > 300) {
+      keys.sort((a, b) => map[a].ts - map[b].ts);
+      for (const k of keys.slice(0, keys.length - 300)) delete map[k];
+    }
+    localStorage.setItem(TRACKS_KEY, JSON.stringify(map));
+  } catch {
+    // localStorage unavailable — not critical
+  }
+}
+
+export function trackChoiceFor(path: string): TrackChoice | null {
+  if (isPrivatePath(path)) return null;
+  const entry = tracksLoad()[sourceId(path)];
+  // Only the legacy shape has these; the new one stores descriptors.
+  return entry && (entry.aid || entry.sid) ? entry : null;
+}
+
+// ---- Titles of network sources --------------------------------------------
+//
+// One cache, keyed by source id, filled from two places. mpv gives a title for
+// free once a video plays (yt-dlp resolves it), and that covers everything ever
+// watched. What it cannot cover is a link sitting in a list having never played
+// — or one whose load failed — and there the site's own oEmbed endpoint is
+// asked instead. Both write here, so the rest of the UI has one place to look.
+
+const TITLES_KEY = 'frameplayer.titles';
+const TITLES_LIMIT = 200;
+
+function titlesLoad(): Record<string, string> {
+  try {
+    return JSON.parse(localStorage.getItem(TITLES_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+export function titleFor(src: string): string | null {
+  return titlesLoad()[sourceId(src)] ?? null;
+}
+
+export function rememberTitle(src: string, title: string) {
+  if (!title.trim() || isPrivatePath(src) || isDemoSource(src)) return;
+  try {
+    const map = titlesLoad();
+    const id = sourceId(src);
+    if (map[id] === title) return;
+    map[id] = title;
+    const keys = Object.keys(map);
+    // No timestamps here — a title never goes stale, so the oldest inserted is
+    // as good a thing to drop as any, and the order Object.keys returns is
+    // insertion order.
+    if (keys.length > TITLES_LIMIT) {
+      for (const k of keys.slice(0, keys.length - TITLES_LIMIT)) delete map[k];
+    }
+    localStorage.setItem(TITLES_KEY, JSON.stringify(map));
+  } catch {
+    // localStorage unavailable — not critical
+  }
+}
+
+/**
+ * Ask the site what the video is called, and remember the answer.
+ *
+ * Only when nothing is known already, and never for a local file: this is a
+ * request that tells someone what is being watched, so it goes only to the site
+ * already serving the video and only when there is something to gain.
+ */
+export async function resolveTitle(src: string): Promise<string | null> {
+  if (!isNetworkSource(src) || isPrivatePath(src)) return null;
+  const known = titleFor(src);
+  if (known) return known;
+  const title = await oembedTitle<string | null>({ url: src }).catch(() => null);
+  if (title) rememberTitle(src, title);
+  return title ?? null;
+}
+
+// ---- Subtitles we downloaded ----------------------------------------------
+//
+// A record of the files this player put on disk, and the only thing that
+// distinguishes them from a subtitle the viewer made, corrected or dragged in.
+// It exists for one action: removing a subtitle track. Detaching one we
+// downloaded has to delete the file as well, because it was deliberately named
+// so `sub-auto=fuzzy` picks it up — leave it and the removal quietly undoes
+// itself the next time the episode is opened. A file we did not create is never
+// deleted, so an unrecorded path simply detaches.
+//
+// Privacy-gated like the position store: the path is named after the video, so
+// keeping it says what was watched.
+
+const DOWNLOADED_SUBS_KEY = 'frameplayer.subs';
+const DOWNLOADED_SUBS_LIMIT = 200;
+
+function downloadedSubs(): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(DOWNLOADED_SUBS_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberDownloadedSub(path: string) {
+  if (!history.prefs.enabled || isPrivatePath(path)) return;
+  try {
+    const next = [path, ...downloadedSubs().filter((x) => x !== path)].slice(
+      0,
+      DOWNLOADED_SUBS_LIMIT,
+    );
+    localStorage.setItem(DOWNLOADED_SUBS_KEY, JSON.stringify(next));
+  } catch {
+    // localStorage unavailable — the subtitle still works, it just cannot be
+    // told apart from the viewer's own later on.
+  }
+}
+
+export function isDownloadedSub(path: string): boolean {
+  return downloadedSubs().includes(path);
+}
+
+export function forgetDownloadedSub(path: string) {
+  try {
+    localStorage.setItem(
+      DOWNLOADED_SUBS_KEY,
+      JSON.stringify(downloadedSubs().filter((x) => x !== path)),
+    );
+  } catch {
+    // nothing to do
+  }
+}
+
+// ---- Recent links ---------------------------------------------------------
+
+const LINKS_KEY = 'frameplayer.links';
+/// Declared here rather than in torrent/remembered.ts because `IDENTIFIED_STORES`
+/// has to name it and the dependency runs torrent → history, never back.
+export const TORRENTS_KEY = 'frameplayer.torrents';
+const LINKS_LIMIT = 8;
+
+/// Links, most recent first. Kept apart from the watch positions because they
+/// answer a different question: not "where did I stop" but "what did I paste" —
+/// a link is worth offering again even when it was closed after ten seconds,
+/// which is exactly when nothing reaches the position store.
+export function recentLinks(): string[] {
+  if (!history.prefs.enabled) return [];
+  try {
+    const list = JSON.parse(localStorage.getItem(LINKS_KEY) ?? '[]');
+    return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function rememberLink(url: string) {
+  if (!history.prefs.enabled) return;
+  try {
+    // Compared by identity, so the same video pasted from a share button and
+    // from the address bar does not fill the list twice.
+    const id = sourceId(url);
+    const next = [url, ...recentLinks().filter((x) => sourceId(x) !== id)].slice(0, LINKS_LIMIT);
+    localStorage.setItem(LINKS_KEY, JSON.stringify(next));
+  } catch {
+    // localStorage unavailable — not critical
+  }
+}
+
+export function forgetLinks() {
+  try {
+    localStorage.removeItem(LINKS_KEY);
+  } catch {
+    // nothing to do
+  }
+}
+
+// ---- Chosen tracks, per file and per folder -------------------------------
+//
+// Two scopes, and the second is the point: watching episode 1 with the Russian
+// dub should mean episode 2 opens with it too, and the file-keyed store can
+// never say that — the next episode is a path it has never seen.
+//
+// The folder is the scope rather than "everywhere", because a folder is what a
+// season is, and it is already what the play queue is built from. A global
+// memory would carry an anime's Japanese track onto an unrelated film; a
+// per-queue one would not survive a restart. A folder of assorted downloads
+// degrades to roughly "the last thing I picked", which is a fair answer there.
+//
+// **A torrent has a folder too, and reading it as a stream cost this exactly
+// where it is wanted most.** An episode plays from
+// `http://127.0.0.1:<port>/t/<hash>/<index>/<name>`, so `isNetworkSource` is
+// true for it and both halves of the folder scope were skipped — every episode
+// of a season an island, a dub picked on the first forgotten by the second, and
+// mpv's own `alang` quietly taking the first track of the right language
+// instead (on a release carrying seven Russian dubs, reliably the wrong one).
+// The guard is right about a *site* and wrong about a torrent: an info hash is
+// the most exact folder there is, one torrent being one season, and
+// `parseTorrentUrl` already reads it out of the URL.
+//
+// So the question is "which folder is this in", asked once. It used to be
+// spelled out at both call sites, which is what let them be a pair that could
+// disagree — and a scope guarded on two sides is only ever as good as the
+// looser one.
+
+const FOLDER_TRACKS_KEY = 'frameplayer.tracks.folder';
+
+/**
+ * The folder scope a source belongs to, or null for one that has none.
+ *
+ * A local path gives its directory, case-insensitively — like the privacy roots
+ * and for the same reason: the same folder comes back spelled differently
+ * depending on how the file was opened. A torrent gives `torrent:<hash>/`,
+ * which is the folder its episodes sit in. Any other URL gives null, because a
+ * site is not a folder: taking one would put every video on it into a single
+ * `youtube.com/watch` bucket deciding the dub for all of them.
+ *
+ * **The trailing slash on the torrent key is load-bearing rather than
+ * cosmetic**: it makes the key its own `torrent:<hash>/` prefix, which is the
+ * question `purgeTorrentHistory` asks — so forgetting a torrent takes the dub
+ * chosen for that season with it, and the purge needed no widening to reach a
+ * store that until now could never hold anything it was looking for.
+ */
+function folderScopeKey(path: string): string | null {
+  const torrent = parseTorrentUrl(path);
+  // `parseTorrentUrl` lower-cases the hash, exactly as `sourceId` does.
+  if (torrent) return torrentFolderKey(torrent.infoHash);
+  if (isNetworkSource(path)) return null;
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return (cut > 0 ? path.slice(0, cut) : path).toLowerCase();
+}
+
+function entriesLoad(key: string): Record<string, TrackEntry> {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+function entriesSave(key: string, map: Record<string, { ts: number }>, limit: number) {
+  try {
+    const keys = Object.keys(map);
+    if (keys.length > limit) {
+      keys.sort((a, b) => map[a].ts - map[b].ts);
+      for (const k of keys.slice(0, keys.length - limit)) delete map[k];
+    }
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // localStorage unavailable — not critical
+  }
+}
+
+/**
+ * Record an explicit pick, for this file and for its folder.
+ *
+ * Both, because they answer different questions: the file remembers exactly
+ * what was playing here, the folder remembers what to look for next door. Only
+ * explicit picks get here — mirroring back whatever mpv auto-selected would
+ * freeze it against later `alang`/`slang` changes for no benefit.
+ */
+export function rememberTrack(path: string, kind: 'audio' | 'sub' | 'sub2', wish: TrackWish) {
+  if (isPrivatePath(path)) return;
+  const scopes: [string, string, number][] = [[TRACKS_KEY, sourceId(path), 300]];
+  const folder = folderScopeKey(path);
+  if (folder) scopes.push([FOLDER_TRACKS_KEY, folder, 200]);
+  for (const [key, id, limit] of scopes) {
+    const map = entriesLoad(key);
+    map[id] = { ...map[id], [kind]: wish, ts: Date.now() };
+    entriesSave(key, map, limit);
+  }
+}
+
+/**
+ * Record a delay the viewer dialled in. Per source only — never per folder:
+ * a mux error belongs to one file, and applying one episode's correction to
+ * the next would be inventing a fault the next one may not have.
+ */
+export function rememberDelay(path: string, kind: 'sub' | 'audio' | 'sub2', seconds: number) {
+  if (isPrivatePath(path)) return;
+  const map = entriesLoad(TRACKS_KEY);
+  const id = sourceId(path);
+  const field = kind === 'sub' ? 'subDelay' : kind === 'sub2' ? 'sub2Delay' : 'audioDelay';
+  const entry: TrackEntry = { ...map[id], ts: Date.now() };
+  // Zero is the default, so it is stored as "nothing to say" rather than as a
+  // value — otherwise resetting a delay would leave a record behind for ever.
+  if (seconds === 0) delete entry[field];
+  else entry[field] = seconds;
+  map[id] = entry;
+  entriesSave(TRACKS_KEY, map, 300);
+}
+
+/// Delays recorded for this source, zero meaning none. Zero is also what must
+/// be applied when there is no record: mpv keeps `sub-delay` across a file
+/// change (measured), so an unset one is the previous file's still in force.
+export function delaysFor(path: string): { sub: number; audio: number; sub2: number } {
+  if (isPrivatePath(path)) return { sub: 0, audio: 0, sub2: 0 };
+  const entry = entriesLoad(TRACKS_KEY)[sourceId(path)];
+  return { sub: entry?.subDelay ?? 0, audio: entry?.audioDelay ?? 0, sub2: entry?.sub2Delay ?? 0 };
+}
+
+/// Record the subtitle stretch chosen for this source. 1 deletes the record,
+/// for the reason zero does for a delay.
+export function rememberSubSpeed(path: string, factor: number) {
+  if (isPrivatePath(path)) return;
+  const map = entriesLoad(TRACKS_KEY);
+  const id = sourceId(path);
+  const entry: TrackEntry = { ...map[id], ts: Date.now() };
+  if (factor === 1) delete entry.subSpeed;
+  else entry.subSpeed = factor;
+  map[id] = entry;
+  entriesSave(TRACKS_KEY, map, 300);
+}
+
+/// The stretch recorded for this source, 1 meaning none — which, like a zero
+/// delay, has to be applied rather than assumed: mpv keeps `sub-speed` across
+/// a `loadfile` (measured on 0.41).
+export function subSpeedFor(path: string): number {
+  if (isPrivatePath(path)) return 1;
+  return entriesLoad(TRACKS_KEY)[sourceId(path)]?.subSpeed ?? 1;
+}
+
+/// Record the crop chosen for this source; null deletes it.
+export function rememberCrop(path: string, crop: SavedCrop | null) {
+  if (isPrivatePath(path)) return;
+  const map = entriesLoad(TRACKS_KEY);
+  const id = sourceId(path);
+  const entry: TrackEntry = { ...map[id], ts: Date.now() };
+  if (crop) entry.crop = crop;
+  else delete entry.crop;
+  map[id] = entry;
+  entriesSave(TRACKS_KEY, map, 300);
+}
+
+export function cropFor(path: string): SavedCrop | null {
+  if (isPrivatePath(path)) return null;
+  return entriesLoad(TRACKS_KEY)[sourceId(path)]?.crop ?? null;
+}
+
+/// Whether this source has a playlist scope at all: a folder, or a torrent.
+export function hasPlaylistScope(path: string): boolean {
+  return !!folderScopeKey(path);
+}
+
+/// Record the crop mode for this source's playlist. No-op for a link, which
+/// has none.
+export function rememberCropMode(path: string, mode: string) {
+  if (isPrivatePath(path)) return;
+  const key = folderScopeKey(path);
+  if (!key) return;
+  const map = entriesLoad(FOLDER_TRACKS_KEY);
+  map[key] = { ...map[key], cropMode: mode, ts: Date.now() };
+  entriesSave(FOLDER_TRACKS_KEY, map, 200);
+}
+
+export function cropModeFor(path: string): string | null {
+  if (isPrivatePath(path)) return null;
+  const key = folderScopeKey(path);
+  return key ? (entriesLoad(FOLDER_TRACKS_KEY)[key]?.cropMode ?? null) : null;
+}
+
+// ---- Picture adjustments ---------------------------------------------------
+// Three scopes, narrowest first: this file, its playlist (the folder, or the
+// torrent), every file. The global one has a key of its own because it belongs
+// to no source at all.
+
+const ADJUST_KEY = 'frameplayer.picture';
+
+export type AdjustScope = 'file' | 'folder' | 'all';
+
+/// What each scope holds for this source, and whether it has a folder scope at
+/// all (a link does not).
+export function adjustScopes(path: string): {
+  file: Adjust | null;
+  folder: Adjust | null;
+  all: Adjust | null;
+  hasFolder: boolean;
+} {
+  const folderKey = folderScopeKey(path);
+  const priv = isPrivatePath(path);
+  return {
+    file: priv ? null : fullAdjust(entriesLoad(TRACKS_KEY)[sourceId(path)]?.adjust),
+    folder: priv || !folderKey ? null : fullAdjust(entriesLoad(FOLDER_TRACKS_KEY)[folderKey]?.adjust),
+    all: loadAdjustAll(),
+    hasFolder: !!folderKey,
+  };
+}
+
+export function loadAdjustAll(): Adjust | null {
+  try {
+    const raw = localStorage.getItem(ADJUST_KEY);
+    return raw ? fullAdjust(JSON.parse(raw) as Partial<Adjust>) : null;
+  } catch {
+    return null;
+  }
+}
+
+/// Write one scope for this source; null deletes it. A file under a private
+/// root keeps nothing in the per-source stores, as with every other record.
+/// `path` is not read for `all`.
+export function writeAdjust(path: string, scope: AdjustScope, value: Adjust | null) {
+  if (scope === 'all') {
+    try {
+      if (value) localStorage.setItem(ADJUST_KEY, JSON.stringify(value));
+      else localStorage.removeItem(ADJUST_KEY);
+    } catch {
+      // not critical: the choice simply will not survive a restart
+    }
+    return;
+  }
+  if (isPrivatePath(path)) return;
+  const [key, id, limit] =
+    scope === 'file'
+      ? [TRACKS_KEY, sourceId(path), 300]
+      : [FOLDER_TRACKS_KEY, folderScopeKey(path), 200];
+  if (!id) return;
+  const map = entriesLoad(key);
+  if (!value && !map[id]?.adjust) return;
+  const entry: TrackEntry = { ...map[id], ts: Date.now() };
+  if (value) entry.adjust = value;
+  else delete entry.adjust;
+  map[id] = entry;
+  entriesSave(key, map, limit as number);
+}
+
+// ---- The upscaler -----------------------------------------------------------
+// Two scopes, this file and its playlist, in the stores the picture
+// adjustments use. There is no global one: whether a picture is worth
+// enlarging is a property of a source, and a season shares one.
+
+export type UpscaleScope = 'file' | 'folder';
+
+/// What each scope holds for this source, and whether it has a folder scope at
+/// all (a link does not).
+export function upscaleScopes(path: string): {
+  file: UpscaleMode | null;
+  folder: UpscaleMode | null;
+  hasFolder: boolean;
+} {
+  const folderKey = folderScopeKey(path);
+  const priv = isPrivatePath(path);
+  return {
+    file: priv ? null : (entriesLoad(TRACKS_KEY)[sourceId(path)]?.upscale ?? null),
+    folder: priv || !folderKey ? null : (entriesLoad(FOLDER_TRACKS_KEY)[folderKey]?.upscale ?? null),
+    hasFolder: !!folderKey,
+  };
+}
+
+/// Write one scope for this source; null deletes it. Nothing is kept for a
+/// file under a private root.
+export function writeUpscale(path: string, scope: UpscaleScope, value: UpscaleMode | null) {
+  if (isPrivatePath(path)) return;
+  const [key, id, limit] =
+    scope === 'file'
+      ? [TRACKS_KEY, sourceId(path), 300]
+      : [FOLDER_TRACKS_KEY, folderScopeKey(path), 200];
+  if (!id) return;
+  const map = entriesLoad(key);
+  if (!value && !map[id]?.upscale) return;
+  const entry: TrackEntry = { ...map[id], ts: Date.now() };
+  if (value) entry.upscale = value;
+  else delete entry.upscale;
+  map[id] = entry;
+  entriesSave(key, map, limit as number);
+}
+
+/// What to look for in this file: what was picked here before, or failing that
+/// what was picked in this folder.
+export function trackWishFor(path: string, kind: 'audio' | 'sub' | 'sub2'): TrackWish | null {
+  if (isPrivatePath(path)) return null;
+  const own = entriesLoad(TRACKS_KEY)[sourceId(path)]?.[kind];
+  if (own) return own;
+  const folder = folderScopeKey(path);
+  if (!folder) return null;
+  return entriesLoad(FOLDER_TRACKS_KEY)[folder]?.[kind] ?? null;
+}
+
+/// `title` is what the player itself displayed — mpv's `media-title`, i.e. the
+/// container's own metadata, or the real name yt-dlp resolved for a link. Kept
+/// because the start screen has nothing else to go on: from a path alone the
+/// best possible answer is a tidied file name, and for a URL it is a video id.
+/// Keyed by `sourceId`, not by path — see source.ts. `src` is what to hand
+/// `loadfile` to open it again, which for a local file is the key itself; that
+/// identity is what lets every record written before this change be read
+/// without a migration.
+export function positionsLoad(): Record<
+  string,
+  { pos: number; dur: number; ts: number; title?: string; src?: string }
+> {
+  try {
+    return JSON.parse(localStorage.getItem(POSITIONS_KEY) ?? '{}');
+  } catch {
+    return {};
+  }
+}
+
+// ---- Pinned ---------------------------------------------------------------
+//
+// A record of its own rather than a mark on a position: a finished video's
+// position is deleted, and what was pinned stays. In a key of its own because
+// the positions are in a format version 1 reads and writes. It names what was
+// watched as plainly as a position does, so it is one of `IDENTIFIED_STORES`,
+// nothing private is written to it, and nothing private is read out of it.
+
+const PINS_KEY = 'frameplayer.pins';
+const PINS_LIMIT = 60;
+
+type Pin = { ts: number; dur: number; title?: string; src: string };
+
+function pinsLoad(): Record<string, Pin> {
+  try {
+    const map: unknown = JSON.parse(localStorage.getItem(PINS_KEY) ?? '{}');
+    return map && typeof map === 'object' && !Array.isArray(map) ? (map as Record<string, Pin>) : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Pin these, or let them go. */
+export function setPinned(items: readonly RecentItem[], on: boolean) {
+  try {
+    const map = pinsLoad();
+    for (const item of items) {
+      if (!on) delete map[item.id];
+      else if (!isPrivatePath(item.path) && !isDemoSource(item.path)) {
+        map[item.id] = { ts: item.ts, dur: item.dur, title: item.title ?? undefined, src: item.path };
+      }
+    }
+    entriesSave(PINS_KEY, map, PINS_LIMIT);
+  } catch {
+    // localStorage unavailable — not critical
+  }
+  const pins = pinsLoad();
+  const positions = positionsLoad();
+  for (const item of history.recent) item.pinned = item.id in pins;
+  // An entry that was there for its pin alone.
+  dropRecent((item) => !item.pinned && !(item.id in positions));
+}
+
+export function loadHistoryPrefs() {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (raw) history.prefs = { enabled: true, excluded: [], ...JSON.parse(raw) };
+  } catch {
+    // corrupt entry — the defaults stay
+  }
+  pushPrivatePaths();
+}
+
+function saveHistoryPrefs() {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.prefs));
+  } catch {
+    // not critical
+  }
+  pushPrivatePaths();
+}
+
+/// Hand the list to Rust, where it decides whether to create a thumbnail cache
+/// file at all. History switched off is private wholesale, not by folder.
+function pushPrivatePaths() {
+  void setPrivatePaths({
+    paths: history.prefs.excluded,
+    all: !history.prefs.enabled,
+  }).catch(() => {});
+}
+
+/// Mirror of the Rust `is_private` check: matching on a path component boundary
+/// (otherwise "/Movies" would swallow "/Movies2"), case-insensitive.
+export function isPrivatePath(path: string): boolean {
+  if (!history.prefs.enabled) return true;
+  return history.prefs.excluded.some((root) => pathUnder(path, root));
+}
+
+/**
+ * Past this, a video counts as finished: its position record is deleted, so it
+ * leaves "continue watching" rather than sitting there at 99 %.
+ *
+ * Exported because that deletion is *why* a finished episode leaves no trace,
+ * and the torrent store keeps its own record of watched episodes precisely to
+ * fill the gap. Two thresholds that must agree would drift; one does not.
+ */
+export const FINISHED_FRACTION = 0.97;
+
+export function persistPosition(path: string, pos: number, dur: number, title?: string) {
+  // A demo is nobody's file: neither its place nor its made-up title is kept.
+  if (isPrivatePath(path) || isDemoSource(path)) return;
+  try {
+    const map = positionsLoad();
+    const id = sourceId(path);
+    // The "started watching" threshold is 15 seconds, but no more than 5% of
+    // the duration. A flat 15 s on its own made short clips unrecordable in
+    // principle: a 17-second clip had a two-second window between "not started"
+    // (15 s) and "already finished" (97% = 17 s), and anything under 15.5 s
+    // never entered the history at all. Long files are unaffected: 5% of a
+    // two-hour film is 6 minutes, so the threshold stays those same 15 s.
+    const startedAt = dur > 0 ? Math.min(15, dur * 0.05) : 15;
+    const watched = pos >= startedAt;
+    const finished = dur > 0 && pos / dur > FINISHED_FRACTION;
+    // A song starts from the top every time and is not something to "continue
+    // watching": an album played through would otherwise fill the start screen
+    // with half-heard tracks, and the next play of each would open mid-verse.
+    // Records written before this rule are dropped as the song plays.
+    if (!watched || finished || isSong(path, dur)) delete map[id];
+    // The title is only overwritten by a real one: mpv reports `media-title` a
+    // beat after the file opens, and a null in the meantime must not erase what
+    // an earlier viewing recorded.
+    else map[id] = { pos, dur, ts: Date.now(), title: title || map[id]?.title, src: path };
+    const keys = Object.keys(map);
+    if (keys.length > 300) {
+      keys.sort((a, b) => map[a].ts - map[b].ts);
+      for (const k of keys.slice(0, keys.length - 300)) delete map[k];
+    }
+    localStorage.setItem(POSITIONS_KEY, JSON.stringify(map));
+  } catch {
+    // localStorage unavailable — not critical
+  }
+}
+
+/// Last position seen, so it can still be committed once the file is already
+/// gone from mpv (a playlist switch blanks the mirrors first).
+let lastKnownPos: { path: string; pos: number; dur: number; title: string | null } | null = null;
+let lastPosSaveTs = 0;
+
+/** Updates lastKnownPos on every call, writes to the store at most every 5 s. */
+export function maybeRecordPosition(force = false) {
+  if (!player.filePath || player.duration <= 0 || isDemoSource(player.filePath)) return;
+  lastKnownPos = {
+    path: player.filePath,
+    pos: player.timePos,
+    dur: player.duration,
+    // What the title bar is showing, which for a link is the name yt-dlp
+    // resolved and for a container its own metadata.
+    title: player.mediaTitle,
+  };
+  const now = performance.now();
+  if (!force && now - lastPosSaveTs < 5000) return;
+  lastPosSaveTs = now;
+  persistPosition(player.filePath, player.timePos, player.duration, player.mediaTitle ?? undefined);
+}
+
+/** Commit whatever was last seen — on file change and on window close. */
+export function flushPosition() {
+  if (!lastKnownPos) return;
+  persistPosition(
+    lastKnownPos.path,
+    lastKnownPos.pos,
+    lastKnownPos.dur,
+    lastKnownPos.title ?? undefined,
+  );
+  lastKnownPos = null;
+}
+
+/**
+ * Snapshot of "what to open after the restart" (same file, same position).
+ * Written BEFORE an update install: on Windows the NSIS installer kills the
+ * process inside downloadAndInstall, and code after it never runs.
+ */
+/// Note this one keeps a PATH, not a source id: it is not a lookup key but the
+/// thing handed to `loadfile` after the restart. The id answers "which video is
+/// this"; the path answers "how do I open it", and here only the second is
+/// wanted.
+export function saveResumeSnapshot() {
+  // A private file must not survive the restart: the snapshot sits in
+  // localStorage in plain text and restores itself, unasked.
+  if (player.filePath && !isPrivatePath(player.filePath) && !isDemoSource(player.filePath)) {
+    localStorage.setItem(
+      RESUME_KEY,
+      JSON.stringify({ path: player.filePath, pos: player.timePos, paused: player.paused }),
+    );
+  } else {
+    localStorage.removeItem(RESUME_KEY);
+  }
+}
+
+export function dropResumeSnapshot() {
+  localStorage.removeItem(RESUME_KEY);
+}
+
+/// The list reloads on every return to the start screen, and posters from the
+/// previous pass must not append themselves to it.
+const recentReads = latest();
+
+/// Where to decode this entry's poster from, or null for "there is none".
+///
+/// A torrent episode stores a loopback URL, so the plain path check skipped it
+/// and its card showed the link mark for ever. The file is on disk under the
+/// info hash and the cached `.torrent` beside it names the file —
+/// `torrent_offline_file` answers from those two **without adding the torrent**,
+/// joining the DHT or connecting to a peer, which is what kept this off the
+/// start screen before. It answers only for a complete file: the holes in an
+/// incomplete one read back as zeros, so a poster decoded from one would be a
+/// black rectangle presented as a frame of the film.
+async function posterSource(item: RecentItem): Promise<string | null> {
+  const torrent = parseTorrentUrl(item.path);
+  if (torrent) {
+    const local = await torrentOfflineFile<{ path: string; complete: boolean } | null>({ infoHash: torrent.infoHash, index: torrent.index },
+    ).catch(() => null);
+    return local?.path ?? null;
+  }
+  return isNetworkSource(item.path) || item.missing ? null : item.path;
+}
+
+/// Take entries off the list, with their pictures.
+function dropRecent(gone: (item: RecentItem) => boolean) {
+  const dropped = history.recent.filter(gone);
+  if (!dropped.length) return;
+  for (const item of dropped) {
+    posterDone.delete(item.id);
+    if (item.poster) URL.revokeObjectURL(item.poster);
+  }
+  history.recent = history.recent.filter((item) => !gone(item));
+}
+
+/**
+ * Builds the "continue watching" list: everything the history holds and
+ * everything pinned, newest first. What stands where on the screen is
+ * recents.ts's.
+ *
+ * A file that is not there keeps its place, marked as missing: it can be found
+ * again by hand (`relocateRecent`), and an unplugged drive comes back.
+ */
+export async function loadRecent() {
+  const run = recentReads.begin();
+  if (!history.prefs.enabled) {
+    dropRecent(() => true);
+    return;
+  }
+  const positions = positionsLoad();
+  const pins = pinsLoad();
+  const was = new Map(history.recent.map((r) => [r.id, r]));
+  const entry = (id: string, v: { pos: number; dur: number; ts: number; title?: string; src?: string }): RecentItem => ({
+    id,
+    // What to open. Records from before source ids were keyed by the path
+    // itself, so the key is the fallback and nothing needs rewriting.
+    path: v.src ?? id,
+    name: v.title || displayName(v.src ?? id),
+    title: v.title ?? null,
+    pos: v.pos,
+    dur: v.dur,
+    ts: v.ts ?? 0,
+    poster: null,
+    pinned: id in pins,
+    missing: was.get(id)?.missing ?? false,
+  });
+  const next: RecentItem[] = [
+    ...Object.entries(positions).map(([id, v]) => entry(id, v)),
+    ...Object.entries(pins)
+      .filter(([id]) => !(id in positions))
+      .map(([id, v]) => entry(id, { ...v, pos: 0 })),
+  ]
+    // Both the identity and how it is opened: either may lie in an excluded folder.
+    .filter((r) => !isPrivatePath(r.path) && !isPrivatePath(r.id))
+    .sort((a, b) => b.ts - a.ts);
+  // **Verified before it is published**, as far as the screen can show: a card
+  // that turns grey a moment after it appeared is a screen that moves. Only
+  // local files can be asked about, and only they need it: a URL does not rot
+  // the way a renamed file does.
+  const locals = next.filter((r) => isLocalFile(r.path));
+  await markMissing(locals.slice(0, CHECK_FIRST));
+  if (run.stale) return;
+  // Pictures already decoded stay on screen: the list is rebuilt on every
+  // return to the start screen, and nothing about most of it has changed. Read
+  // here, not before the wait: one may have arrived during it.
+  const shown = new Map(history.recent.map((r) => [r.id, r]));
+  for (const r of next) {
+    const old = shown.get(r.id);
+    if (!old) continue;
+    r.poster = old.poster;
+    shown.delete(r.id);
+    // Another moment of it: the picture stays until the new one is decoded.
+    if (Math.abs(old.pos - r.pos) >= 1) posterDone.delete(r.id);
+  }
+  for (const [id, gone] of shown) {
+    posterDone.delete(id);
+    if (gone.poster) URL.revokeObjectURL(gone.poster);
+  }
+  history.recent = next;
+  // **The returned promise ends here, with the list published and no picture in
+  // it yet.** That is what lets the caller at launch await this before showing
+  // the window. The pictures are asked for by what is on screen (`wantPosters`).
+  const rest = locals.slice(CHECK_FIRST).map((r) => r.id);
+  if (rest.length) {
+    void markMissing(history.recent.filter((r) => rest.includes(r.id)));
+  }
+}
+
+async function markMissing(items: RecentItem[]) {
+  if (!items.length) return;
+  const ok = await pathsExist({ paths: items.map((r) => r.path) }).catch(() => items.map(() => true));
+  items.forEach((item, i) => (item.missing = !ok[i]));
+}
+
+/// What has been decoded or tried, and how wide; an entry in neither is asked
+/// for again.
+const posterDone = new Map<string, 'small' | 'wide'>();
+const posterReads = latest();
+
+/**
+ * The pictures of what is on screen, one at a time rather than in a batch: each
+ * one decodes a frame in the worst case, and starting a dozen decoders for the
+ * start screen is exactly the greed already cured in the storyboard. A call
+ * replaces the one before it.
+ *
+ * **A missing poster does not remove the entry.** It fails for every network
+ * source — a YouTube link, a torrent episode — and dropping those on that basis
+ * meant they could never stay in the list at all.
+ *
+ * `size` is the width asked for: the cards of a tall window's panel are larger than a small frame.
+ */
+export async function wantPosters(ids: readonly string[], size: 'small' | 'wide') {
+  const run = posterReads.begin();
+  for (const id of ids) {
+    const done = posterDone.get(id);
+    if (done === size || done === 'wide') continue;
+    const item = history.recent.find((r) => r.id === id);
+    if (!item || item.missing) continue;
+    posterDone.set(id, size);
+    const buf = await posterOf({ ...item }, size);
+    const live = history.recent.find((r) => r.id === id);
+    if (buf && buf.byteLength > 8 && live) {
+      if (live.poster) URL.revokeObjectURL(live.poster);
+      live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
+    }
+    // Decoded for an entry that has left the list: whatever comes back under
+    // its id starts over.
+    if (!live) posterDone.delete(id);
+    if (run.stale) return;
+  }
+}
+
+async function posterOf(item: RecentItem, size: 'small' | 'wide'): Promise<ArrayBuffer | null> {
+  // A poster captured while the file played beats anything decodable now: it
+  // exists for entries whose file is incomplete, gone or unreadable, and it
+  // was chosen for looking like a picture rather than for sitting at a
+  // particular second.
+  const saved = await posterSaved({ id: item.id }).catch(() => null);
+  if (saved) return saved;
+  const source = await posterSource(item);
+  // Asked again here: the folder may have been excluded since the list was read.
+  if (!source || isPrivatePath(source)) return null;
+  const small = () => posterFrame({ path: source, pos: item.pos }).catch(() => null);
+  if (size === 'small') return small();
+  return posterFrameWide({ path: source, pos: item.pos }).catch(small);
+}
+
+/**
+ * Remove one video from the history, along with its thumbnails on disk.
+ *
+ * **The argument is how to open it; what gets deleted is what it *is*.** This
+ * used to delete `map[path]` from two stores by hand, and every store here is
+ * keyed by `sourceId` — which equals the path for a local file and for nothing
+ * else. So a local card went and the other two kinds came back at the next
+ * `loadRecent`: a torrent episode always (its path is a loopback URL, its key is
+ * `torrent:<hash>/<index>`) and a link whenever `sourceId` had canonicalised it,
+ * which a share URL with `?si=` always has. It looked like a delete that worked
+ * because the card also leaves `history.recent` below, so nothing re-read
+ * localStorage until the next visit to the start screen — or, as it was
+ * reported, until the next launch.
+ *
+ * Going through `purgeStores` rather than fixing the two `delete`s is what makes
+ * that hold for a store added later, and it closes a leak the hand-written pair
+ * had: the remembered titles were not touched, and that store is keyed by
+ * identity, so for a local file it is a list of everything ever watched. The
+ * other stores answer this predicate correctly by themselves — a torrent is
+ * filed under `torrent:<hash>/`, so forgetting one episode cannot forget the
+ * season, the folder track memory is keyed by the folder, and the downloaded
+ * subtitles by their own paths.
+ */
+export function forgetRecent(path: string) {
+  const id = sourceId(path);
+  // The pending position goes too, or the next `flushPosition` writes the entry
+  // straight back — which is what forgetting the file that was just sent to the
+  // trash would otherwise come to.
+  if (lastKnownPos && sourceId(lastKnownPos.path) === id) lastKnownPos = null;
+  const restore = purgeStores((other) => other === id);
+  // Thumbnails are addressed in Rust by a hash of the file path, so this half
+  // is the one thing that legitimately still speaks in paths.
+  void forgetThumbs({ path }).catch(() => {});
+  dropRecent((r) => r.id === id);
+  return restore;
+}
+
+/// How long a removal can be taken back.
+const UNDO_MS = 8000;
+
+/// What the last removal took out of the stores, and whose it was.
+let removed: { restore: () => void; paths: string[] } | null = null;
+let removedTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Remove cards from the history, and keep the way back for a few seconds.
+ *
+ * **The removal is done at once**, not when the offer runs out: a player closed
+ * in between must have forgotten what it was told to forget. What is kept is in
+ * memory, and only to be put back.
+ */
+export function forgetRecents(items: readonly RecentItem[], name: string) {
+  const undo = items.map((item) => forgetRecent(item.path));
+  forgetUndo();
+  removed = { restore: () => undo.forEach((put) => put()), paths: items.map((i) => i.path) };
+  history.removedName = name;
+  removedTimer = setTimeout(forgetUndo, UNDO_MS);
+}
+
+/** Nothing to put back any more. */
+export function forgetUndo() {
+  clearTimeout(removedTimer);
+  removed = null;
+  history.removedName = null;
+}
+
+export function undoForget() {
+  const was = removed;
+  forgetUndo();
+  // Excluded in the meantime, or the history switched off: then it stays gone.
+  if (!was || was.paths.some(isPrivatePath)) return;
+  was.restore();
+  void loadRecent();
+}
+
+/**
+ * "Locate": the file is here now. Everything filed under the old path is filed
+ * under the new one, and so are its neighbours' records when the folder moved
+ * whole. False when the new place is one nothing may be recorded about; then
+ * nothing is changed.
+ */
+export async function relocateRecent(item: RecentItem, to: string): Promise<boolean> {
+  if (!isLocalFile(to) || isPrivatePath(to)) return false;
+  const moves: [string, string][] = [[item.id, to]];
+  const others = neighbours(
+    history.recent.filter((r) => r.missing).map((r) => r.id),
+    item.id,
+    to,
+  ).filter(([, next]) => !isPrivatePath(next));
+  if (others.length) {
+    const there = await pathsExist({ paths: others.map(([, next]) => next) }).catch(() => others.map(() => false));
+    moves.push(...others.filter((_, i) => there[i]));
+  }
+  for (const [from, next] of moves) {
+    for (const key of [POSITIONS_KEY, PINS_KEY, TRACKS_KEY, TITLES_KEY]) moveEntry(key, from, next);
+  }
+  await loadRecent();
+  return true;
+}
+
+function moveEntry(key: string, from: string, to: string) {
+  const map = jsonAt(key, '{}') as Record<string, unknown>;
+  if (!(from in map) || from === to) return;
+  const entry = map[from];
+  // A record the new path already has is the later one.
+  if (!(to in map)) {
+    map[to] = entry && typeof entry === 'object' && 'src' in entry ? { ...entry, src: to } : entry;
+  }
+  delete map[from];
+  try {
+    localStorage.setItem(key, JSON.stringify(map));
+  } catch {
+    // not critical
+  }
+}
+
+/**
+ * Forget everything, on request.
+ *
+ * Driven by the same list as the two selective purges, and that is a fix rather
+ * than tidying: this used to name three keys by hand and cleared three of the
+ * six. What survived was the remembered titles — keyed by source id, which for a
+ * local file *is* the path, so that store on its own is a list of everything
+ * ever watched — along with the per-folder track memory and the paths of every
+ * subtitle the player had downloaded.
+ */
+/**
+ * Only the "Continue watching" list: the positions and the pins it is made of,
+ * nothing else. Track choices, delays, picture settings and the previews stay, which is
+ * the difference from `clearHistory` — a viewer tidying the start screen has
+ * not asked to lose the subtitle track picked for every episode of a show.
+ */
+export function clearRecent() {
+  // The position being played goes too, or the next flush writes it back.
+  lastKnownPos = null;
+  forgetUndo();
+  for (const key of [POSITIONS_KEY, PINS_KEY]) {
+    try {
+      localStorage.removeItem(key);
+    } catch (e) {
+      console.warn(`clearing ${key} failed:`, e);
+    }
+  }
+  dropRecent(() => true);
+  showOsd(t('osd.recent_cleared'));
+}
+
+export async function clearHistory() {
+  forgetUndo();
+  lastKnownPos = null;
+  forgetLinks();
+  for (const store of IDENTIFIED_STORES) {
+    try {
+      localStorage.removeItem(store.key);
+    } catch (e) {
+      console.warn(`clearing ${store.key} failed:`, e);
+    }
+  }
+  await clearThumbCache().catch(() => {});
+  dropRecent(() => true);
+  showOsd(t('osd.history_cleared'));
+}
+
+// ---- The stores, as a list rather than as three lists ---------------------
+
+/**
+ * Every localStorage store that holds something about a *particular video*, and
+ * where inside it that video's identity sits.
+ *
+ * Four separate operations have to walk this set — excluding a folder,
+ * forgetting a torrent, forgetting one card, and clearing the history outright —
+ * and each of them used to enumerate the stores by hand. Hand-written lists of
+ * the same thing are one list too many even before they disagree, and they did
+ * twice: **`clear history` cleared three of the six**, leaving the remembered
+ * titles (which for a local file are keyed by the path, so that store *is* a
+ * list of everything watched), the per-folder track memory and the
+ * downloaded-subtitle paths sitting in localStorage after the viewer had asked
+ * for all of it to go — and `forgetRecent` named two stores, deleted from both
+ * by the wrong kind of string, and left the titles behind as well.
+ *
+ * **Every identity here is `sourceId`-shaped, never a path that happens to
+ * work.** Positions carry `src` beside the key because the two answer different
+ * questions — the id is "which video", `src` is "how do I open it" — and they
+ * coincide only for a local file; a purge must ask the first question, or it
+ * asks the transport where the film went.
+ *
+ * `frameplayer.links` is deliberately absent: a URL has no folder and no
+ * position, so nothing in it can belong to one. It is cleared by name in
+ * `clearHistory` alongside these. `frameplayer.history` is the preferences
+ * themselves, which are not about a video at all.
+ */
+interface IdentifiedStore {
+  key: string;
+  /**
+   * Drop every entry whose identity matches. Never throws for one bad store.
+   * Returns what puts them back where nothing has been written since, or null
+   * when there was nothing to drop.
+   */
+  purge(matches: (id: string) => boolean): (() => void) | null;
+}
+
+function jsonAt(key: string, fallback: string): unknown {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? fallback);
+  } catch {
+    return JSON.parse(fallback);
+  }
+}
+
+/// A `Record<identity, entry>`. `identityOf` exists for the one store whose key
+/// is not the whole answer.
+function mapStore(
+  key: string,
+  identityOf: (id: string, entry: unknown) => string = (id) => id,
+): IdentifiedStore {
+  return {
+    key,
+    purge(matches) {
+      const map = jsonAt(key, '{}') as Record<string, unknown>;
+      const taken: Record<string, unknown> = {};
+      for (const [id, entry] of Object.entries(map)) {
+        if (!matches(identityOf(id, entry))) continue;
+        taken[id] = entry;
+        delete map[id];
+      }
+      if (!Object.keys(taken).length) return null;
+      localStorage.setItem(key, JSON.stringify(map));
+      return () => {
+        const now = jsonAt(key, '{}') as Record<string, unknown>;
+        localStorage.setItem(key, JSON.stringify({ ...taken, ...now }));
+      };
+    },
+  };
+}
+
+/// A bare list of paths.
+function listStore(key: string): IdentifiedStore {
+  return {
+    key,
+    purge(matches) {
+      const list = jsonAt(key, '[]');
+      if (!Array.isArray(list)) return null;
+      const kept = list.filter((p: unknown) => typeof p !== 'string' || !matches(p));
+      if (kept.length === list.length) return null;
+      const taken = list.filter((p: unknown) => !kept.includes(p));
+      localStorage.setItem(key, JSON.stringify(kept));
+      return () => {
+        const now = jsonAt(key, '[]') as unknown[];
+        localStorage.setItem(key, JSON.stringify([...now, ...taken.filter((p) => !now.includes(p))]));
+      };
+    },
+  };
+}
+
+/// One object about one video, which is dropped whole or not at all.
+function singleStore(key: string, field: string): IdentifiedStore {
+  return {
+    key,
+    purge(matches) {
+      const raw = localStorage.getItem(key);
+      if (raw === null) return null;
+      let value: unknown;
+      try {
+        value = JSON.parse(raw);
+      } catch {
+        // Unreadable: it cannot be shown to be safe, so it goes.
+        localStorage.removeItem(key);
+        return null;
+      }
+      const id = (value as Record<string, unknown> | null)?.[field];
+      if (typeof id !== 'string' || !matches(id)) return null;
+      localStorage.removeItem(key);
+      return () => {
+        if (localStorage.getItem(key) === null) localStorage.setItem(key, raw);
+      };
+    },
+  };
+}
+
+const IDENTIFIED_STORES: IdentifiedStore[] = [
+  // **The key, not the `src` beside it.** Reading the identity out of `src` was
+  // wrong in the one case where the two differ at all: for a local file the key
+  // *is* the path, so a folder purge is unaffected either way, while a torrent's
+  // `src` is the loopback URL its session happened to serve it from — so
+  // `purgeTorrentHistory`, which asks a `torrent:<hash>/` question, matched
+  // nothing and left a position behind for every episode of a deleted torrent.
+  // It passed its test because the fixture seeded entries with no `src` at all,
+  // which `persistPosition` never writes.
+  mapStore(POSITIONS_KEY),
+  mapStore(PINS_KEY),
+  // Keyed by the bare info hash, so its identity is spelled the way a torrent's
+  // is everywhere else. **It was missing entirely** — "forget everything" left
+  // behind a magnet per torrent ever opened, which names what was watched as
+  // plainly as a position does, and now also which episodes were finished. The
+  // torrent purge reaches it through `forgetRememberedTorrent` as well; a
+  // second, harmless, route.
+  mapStore(TORRENTS_KEY, (id) => `torrent:${id}/`),
+  mapStore(TRACKS_KEY),
+  // Keyed by the folder rather than the file, which both predicates handle for
+  // free: a folder is under itself, and a torrent's folder key *is* the
+  // `torrent:<hash>/` prefix the torrent purge asks about.
+  mapStore(FOLDER_TRACKS_KEY),
+  mapStore(TITLES_KEY),
+  listStore(DOWNLOADED_SUBS_KEY),
+  // The snapshot restores itself after an update, unasked — a video the viewer
+  // has excluded must not be what comes back.
+  singleStore(RESUME_KEY, 'path'),
+];
+
+/**
+ * Drop everything the stores hold about videos whose identity `matches`.
+ *
+ * The predicate is the only thing that differs between excluding a folder and
+ * forgetting a torrent, which is the whole point: a store added to the list
+ * above is covered by both without either being edited, and a predicate that
+ * has nothing to say about a store simply matches none of its entries.
+ */
+function purgeStores(matches: (id: string) => boolean): () => void {
+  const undo: (() => void)[] = [];
+  for (const store of IDENTIFIED_STORES) {
+    try {
+      const put = store.purge(matches);
+      if (put) undo.push(put);
+    } catch (e) {
+      // One unreadable store must not stop the others: a purge that silently
+      // did half its work is the failure this is guarding against.
+      console.warn(`purging ${store.key} failed:`, e);
+    }
+  }
+  return () => undo.forEach((put) => put());
+}
+
+/**
+ * Delete everything already recorded about the videos inside a folder.
+ *
+ * Excluding a folder used to mean only "stop recording, and hide what is
+ * there": the entries stayed in localStorage and the frames stayed in the
+ * thumbnail cache, so removing the folder from the list brought them all back.
+ * That is the wrong half of a privacy control — the start screen was clean
+ * while the disk was not.
+ *
+ * The thumbnails are Rust's to delete, because their cache is addressed by a
+ * hash of the path.
+ */
+async function purgeFolder(dir: string) {
+  forgetUndo();
+  purgeStores((id) => pathUnder(id, dir));
+  await forgetThumbsUnder({ folder: dir }).catch((e) => {
+    console.warn('purging cached thumbnails failed:', e);
+  });
+}
+
+/**
+ * Forget everything recorded about one torrent.
+ *
+ * The torrent's own data is deleted by `forgetTorrent` in torrent/disk.ts;
+ * this is the history half, kept here because it is the only module that knows
+ * which stores exist and how they are keyed. Every one of them files a torrent
+ * under `torrent:<hash>/<index>` (see `sourceId`), so a prefix match over the
+ * identity is the whole rule — where excluding a folder asks the same stores a
+ * path-shaped question, this asks an id-shaped one and the stores do not care
+ * which.
+ *
+ * The folder track scope answers it too, and used to be listed here as one of
+ * the stores that could not: a torrent's folder key is `torrent:<hash>/`, i.e.
+ * this prefix exactly (`torrentFolderKey` is what both sides call), so
+ * forgetting a season takes the dub chosen for it. The genuinely path-keyed
+ * ones — the downloaded subtitles, the resume snapshot — still match nothing,
+ * which is the right answer: a torrent's snapshot holds a loopback URL.
+ */
+export function purgeTorrentHistory(infoHash: string) {
+  const prefix = torrentFolderKey(infoHash);
+  const mine = (id: string) => id.toLowerCase().startsWith(prefix);
+  purgeStores(mine);
+  dropRecent((item) => mine(item.id));
+}
+
+/** Drop a magnet from the recent-links list — part of forgetting a torrent. */
+export function forgetLink(url: string) {
+  try {
+    localStorage.setItem(LINKS_KEY, JSON.stringify(recentLinks().filter((u) => u !== url)));
+  } catch {
+    // not critical
+  }
+}
+
+export async function addExcludedFolder() {
+  const dir = await open({ directory: true, multiple: false }).catch(() => null);
+  if (typeof dir !== 'string') return;
+  if (!history.prefs.excluded.includes(dir)) {
+    history.prefs.excluded = [...history.prefs.excluded, dir];
+    saveHistoryPrefs();
+    // Order matters: the folder is in the list before anything is deleted, so a
+    // write racing this purge (the position timer fires every ~5 s) is already
+    // refused by `isPrivatePath` rather than landing behind it.
+    await purgeFolder(dir);
+    void loadRecent();
+  }
+}
+
+export function removeExcludedFolder(dir: string) {
+  history.prefs.excluded = history.prefs.excluded.filter((d) => d !== dir);
+  saveHistoryPrefs();
+  void loadRecent();
+}
+
+export function toggleHistory() {
+  history.prefs.enabled = !history.prefs.enabled;
+  forgetUndo();
+  saveHistoryPrefs();
+  void loadRecent();
+}

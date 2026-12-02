@@ -14,7 +14,7 @@ fn main() {
 }
 
 fn macos() {
-    for fw in ["OpenGL", "IOSurface", "Metal", "AppKit", "QuartzCore", "CoreGraphics", "CoreFoundation"] {
+    for fw in ["OpenGL", "IOSurface", "Metal", "AppKit", "QuartzCore", "CoreGraphics", "CoreFoundation", "MetalPerformanceShaders"] {
         println!("cargo:rustc-link-lib=framework={fw}");
     }
     // A development build finds the thumbnail decoder's FFmpeg (version 1's dylibs, through
@@ -31,6 +31,33 @@ fn macos() {
     println!("cargo:rerun-if-changed=src/macos/fullscreen.m");
     cc::Build::new().file("src/macos/fullscreen.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_fullscreen");
     // Quitting stops playback first (quit.rs).
+    // FPUI_GLASS=mpv (prototype): the blurred copy under the control bar (glass.rs).
+    println!("cargo:rerun-if-changed=src/macos/glass.m");
+    cc::Build::new().file("src/macos/glass.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_glass");
+    // glass2 part C: mpv's drawable as a Skathi backdrop source (backdrop.rs).
+    println!("cargo:rerun-if-changed=src/macos/backdrop.m");
+    cc::Build::new().file("src/macos/backdrop.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_backdrop");
+    println!("cargo:rustc-link-lib=framework=IOSurface");
+    // glass3: video latency against mpv's intended time (mpv.rs `bench`).
+    println!("cargo:rerun-if-changed=src/macos/bench.m");
+    cc::Build::new().file("src/macos/bench.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_bench");
+    // A trackpad pinch is the window's size (pinch.rs).
+    println!("cargo:rerun-if-changed=src/macos/pinch.m");
+    cc::Build::new().file("src/macos/pinch.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_pinch");
+    // FPUI_PTR_TEST=1: the pointer fed in process and the window's cursor read back (ptrtest.m).
+    // A mouse-up after a drag keeps its click count (clicks.m): Skathi reads 0 as a cancelled press.
+    println!("cargo:rerun-if-changed=src/macos/clicks.m");
+    cc::Build::new().file("src/macos/clicks.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_clicks");
+    println!("cargo:rerun-if-changed=src/macos/ptrtest.m");
+    cc::Build::new().file("src/macos/ptrtest.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_ptrtest");
+    // AirPlay: the player, the route picker over the cast button, the detector (macos/airplay.rs).
+    println!("cargo:rerun-if-changed=src/macos/airplay.m");
+    cc::Build::new().file("src/macos/airplay.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_airplay");
+    for fw in ["AVFoundation", "AVKit", "CoreMedia", "SystemConfiguration"] {
+        println!("cargo:rustc-link-lib=framework={fw}");
+    }
+    println!("cargo:rerun-if-changed=src/macos/app_menu.m");
+    cc::Build::new().file("src/macos/app_menu.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_app_menu");
     println!("cargo:rerun-if-changed=src/macos/quit.m");
     cc::Build::new().file("src/macos/quit.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_quit");
     // The overlay's un-premultiply pass (Metal compute between mpv's release and Skathi's copy).
@@ -83,10 +110,10 @@ fn windows() {
             .manifest_required()
             .unwrap();
     }
-    // The exe's icon: version 1's icon.ico, so nothing binary is kept twice.
+    // The exe's icon: icons/icon.ico, this folder's own copy.
     println!("cargo:rerun-if-changed=src/windows/app.rc");
-    println!("cargo:rerun-if-changed=../src-tauri/icons/icon.ico");
-    embed_resource::compile("src/windows/app.rc", embed_resource::ParamsIncludeDirs(["../src-tauri/icons"]))
+    println!("cargo:rerun-if-changed=icons/icon.ico");
+    embed_resource::compile("src/windows/app.rc", embed_resource::ParamsIncludeDirs(["icons"]))
         .manifest_optional()
         .unwrap();
 }

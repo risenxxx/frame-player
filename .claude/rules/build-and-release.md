@@ -32,6 +32,8 @@ Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
 
+**Version 1 only.** This is version 1's build and release. Version 2 (`src-skathi/`) is built and packaged by its own scripts ([`v2-host.md`](v2-host.md), `src-skathi/README.md`); what it shares with this chapter is the notices (`scripts/gen-notices.mjs`, `licenses/`) and the library build (`scripts/build-macos-libs.sh --v2`).
+
 ## Modules
 
 | Path | What lives there |

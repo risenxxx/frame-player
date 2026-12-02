@@ -3,6 +3,9 @@ paths:
   - "**/*.css"
   - "src/lib/components/**"
   - "src/routes/**/*.svelte"
+  - "src-skathi/app/src/lib/components/**"
+  - "src-skathi/app/src/routes/**/*.svelte"
+  - "src-skathi/app/src/shell/*.svelte"
 ---
 
 # css — the short form
@@ -13,6 +16,8 @@ by itself when a file it covers is opened with Read/Edit/Write — not when one 
 Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
+
+**Two generations.** The box model and the cascade hold for both pages. The traps "measured in both engines" are WebKit's and WebView2's, which draw version 1; Skathi draws version 2, and where it needs a rule written differently the restatement is in `src-skathi/app/src/shell/Overrides.svelte` (global rules over the page's own classes, held to those classes by `css-orphans`). The paths in the tables below are version 1's; version 2's file has the same name under `src-skathi/app/src/`. A change made in one page is not made in the other by itself (`CLAUDE.md`, "Two generations"). Skathi traps measured in version 2 and written around there: an image from a custom property in a `:hover` rule is painted at rest (a hover is a colour, KNOWN-ISSUES 67); a mask's `calc()` stop drops its layer and a px stop is read in device pixels (stops in per cent, 68); a rule on `body` reaches nothing, the page being mounted under the root (70); a `position: fixed` box inside a blurred sheet is placed against the sheet (put it at the document's root).
 
 ## Modules
 
@@ -36,4 +41,4 @@ Each line is the rule; the chapter it links to is the whole of it.
 - **Reusing a class means beating it, and equal weight is decided by source order — this has now cost two bugs.** The queue rows lost `display: flex` to `.menu-item`'s `display: block` that way; the torrent list's delete button … → [css](../../docs/rules/css.md)
 - **A surface that has faded out must leave the page, not stay transparent.** WebKit paints a layer at `opacity: 0` like a visible one, and the hidden control bar's seekbar was written on every video frame — ~200 MB in WebKit's GPU process for the whole of playback, on macOS. `faded()` adds a `gone` class (`visibility: hidden`) a timer after the fade; a delayed `visibility` *transition* hangs while the app is not frontmost. → [css](../../docs/rules/css.md)
 - **Animating `opacity` on a small glyph makes it twitch, and no amount of measuring geometry will find it.** The torrent list's delete cross was reported "jumping and coming back" on hover. → [css](../../docs/rules/css.md)
-- **Accent colors**: indigo `#6366f1` (fills) / `#818cf8` (hover/active/focus); white text on accent surfaces. → [css](../../docs/rules/css.md)
+- **Accent colors** (version 1; version 2's are tokens, `v2-host.md`): indigo `#6366f1` (fills) / `#818cf8` (hover/active/focus); white text on accent surfaces. → [css](../../docs/rules/css.md)

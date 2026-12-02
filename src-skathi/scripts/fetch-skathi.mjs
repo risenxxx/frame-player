@@ -20,7 +20,7 @@
 //
 // Every run ends by comparing the tarballs' sha512 with app/bun.lock and stops on a difference.
 // bun does not: with its cache warm, `bun install --frozen-lockfile` keeps installing the package
-// the lock last named even when the tarball beside it no longer matches (KNOWN-ISSUES.md, "Reproducible Skathi package tarballs"), and an
+// the lock last named even when the tarball beside it no longer matches (KNOWN-ISSUES 5), and an
 // app built that way refuses to start against the new Skathi crate. bun also keeps an unpacked copy of
 // a `file:` tarball under a key made from its path, not its content, and reinstalls that copy even
 // with `--force`; so a new pack drops those copies, and so does a run that finds the installed
@@ -51,7 +51,7 @@ function walk(root, rel) {
  * A ustar archive of `entries` (paths relative to `root`, directories first), written here rather
  * than by the system's `tar`. Windows' bsdtar records 0666/0777 (NTFS has no mode bits) and a Mac's
  * can add pax headers for extended attributes, so the same files packed to two hashes and bun.lock
- * could hold only one of them (KNOWN-ISSUES.md, "Reproducible Skathi package tarballs"). Every field is fixed here: the modes git checks
+ * could hold only one of them (KNOWN-ISSUES 5). Every field is fixed here: the modes git checks
  * out (0644, 0755 for a directory; Skathi's packages hold no executable), uid/gid 0 with no owner
  * names, one time, the entries in the order given.
  */
@@ -130,7 +130,7 @@ function checkLock() {
   }
   if (process.argv.includes('--update-lock')) writeFileSync(lockPath, lock);
   if (bad) {
-    console.error('skathi packages: the tarballs and bun.lock disagree. After moving the pin, run with --force --update-lock and commit bun.lock; otherwise the packer or the checkout differs from the machine that wrote the lock (KNOWN-ISSUES.md, "Reproducible Skathi package tarballs").');
+    console.error('skathi packages: the tarballs and bun.lock disagree. After moving the pin, run with --force --update-lock and commit bun.lock; otherwise the packer or the checkout differs from the machine that wrote the lock (KNOWN-ISSUES 5).');
     process.exit(1);
   }
 }

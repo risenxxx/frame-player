@@ -3,7 +3,7 @@
 //! mpv event as one JSON object (`{ event: "property-change", name, data, id }`, …) on the
 //! module's `event` event, which the JS bridge re-emits as Tauri's `mpv-event-main`.
 //!
-//! The Windows picture path is a D3D11 producer:
+//! The Windows picture path is the prototype's D3D11 producer (measured in the port's reports 4, 33, 40):
 //! mpv's render API on a D3D11 device of our own (on Skathi's adapter), into a ring of shared
 //! half-float textures, each with a shared fence, handed to `<sk-surface name="video">` with
 //! `present_shared_fenced`. Routes (`FPUI_ROUTE`; `sklayer` unless it says otherwise):
@@ -15,20 +15,20 @@
 //!   count (never above the element's), shown stretched over the element. Subtitles and mpv's
 //!   OSD are in the picture, so they are scaled with it.
 //! - `element`: the same ring at the element's size (sharp subtitles, more memory).
-//! - `layer`: no `<sk-surface>` frames at all. mpv renders into the back buffer of a flip swap
+//! - `layer` (REPORT 45): no `<sk-surface>` frames at all. mpv renders into the back buffer of a flip swap
 //!   chain of our own, in a top-level window that Skathi's window is made the owned window of, so that it
 //!   lies directly under it; the page is transparent over it (`backdrop: transparent`). The swap chain is
 //!   HDR10 (R10G10B10A2, ST 2084 / BT.2020) while the element's display is in HDR, with mpv's SDR white at the
 //!   desktop's SDR white level, and 8-bit sRGB otherwise (`FPUI_LAYER_SDR=1` forces that); it is made anew
 //!   when the display's mode changes. Skathi's window stays 8-bit. No ring, no copy, no overlay pass (the
 //!   picture is the element's size, so the text in it is sharp).
-//! - `sklayer` (default): as `layer`, with the swap chain a visual in Skathi's own
+//! - `sklayer` (default; REPORT 45.11): as `layer`, with the swap chain a visual in Skathi's own
 //!   composition underlay (`<sk-layer name="video">`, `skathi::Layer`) instead of a window of ours.
 //!
 //! There is no ring while there is no picture (no file, or a file without video): mpv's frames are
 //! then skipped, as they are for a hidden window. `FPUI_IDLE_RING=1` keeps the ring from the start.
 //!
-//! The overlay: mpv lays subtitles and OSD out for the element and draws the rows the
+//! The overlay (REPORT 42): mpv lays subtitles and OSD out for the element and draws the rows the
 //! overlay element covers into an 8-bit texture of ours (premultiplied, sRGB-encoded); one D3D11
 //! pass divides by alpha into a shared texture (Skathi composites straight alpha), which is
 //! presented right before the picture of the same render. Only while the picture is scaled: at
@@ -38,7 +38,7 @@
 //! text does not change, and both textures are freed `FPUI_OVL_DROP` ms (2000; 0: never) after
 //! the last text.
 //!
-//! Pacing (`FPUI_SYNC`): `resample` (default): `video-sync=
+//! Pacing (`FPUI_SYNC`): `resample` (default) is the prototype's recipe: `video-sync=
 //! display-resample`, mpv's repeats skipped, `report_swap` right after the present. `audio` is
 //! the macOS port's `video-sync=audio`.
 //!
@@ -67,14 +67,14 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-/// The ring (`FPUI_RING` overrides): a ring of 2 loses no frame and saves a texture (measured).
+/// The ring (`FPUI_RING` overrides): REPORT 33, a ring of 2 loses no frame and saves a texture.
 const RING: usize = 2;
 /// How long a texture's release may take before the frame is given up.
 const SLOT_TIMEOUT_MS: u32 = 1000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Route {
-    /// As `layer`, with the swap chain as a visual in Skathi's own composition underlay
+    /// REPORT 45.11: as `layer`, with the swap chain as a visual in Skathi's own composition underlay
     /// (`<sk-layer name="video">`, `skathi::Layer`) instead of a window of ours under Skathi's.
     SkLayer,
     Layer,
@@ -95,8 +95,265 @@ impl Route {
     }
 }
 
-/// `FPUI_SYNC=audio`: the macOS port's sync mode. Default: display-resample.
-fn resample() -> bool {
+/// The picture is laid out in the window rather than fitted into it: the onboarding demo's backdrop (`unit` > 0,
+/// the page's `window_picture_laid_out`), which mpv stretches over any box (`keepaspect=no`) and whose shader
+/// draws a disc of a radius in `min(h, unit * w)` about a centre counted from the box's middle in that same
+/// measure. Two sizes of the box are then one picture at two scales about their middles. 0: a film.
+///
+/// While the box changes size the swap chain keeps its own (a fullscreen change animates the visual, a sizing
+/// loop resizes the chain once it has settled), and a chain stretched to the box, as `keepaspect=no` is for a film,
+/// showed the sun 13 % wider than tall by the end of the way into fullscreen and 29 % through a drag of the right
+/// edge by 480 px (measured in every desktop frame, KNOWN-ISSUES 44). So a laid-out picture's chain is shown at one
+/// scale, the ratio of the two measures, middle on middle (`laid_fit`), which is the picture the new size will
+/// draw; and so that this leaves nothing of the box uncovered, the chain is made wider than the box: as wide as the
+/// screen's shape at the box's height, and wider again by a quarter in a sizing loop (`laid_chain`). At rest that
+/// chain is shown at scale 1, the box a window on its middle, pixel for pixel what a chain of the box's size holds.
+static LAID_UNIT: AtomicU32 = AtomicU32::new(0);
+/// The screen's width over its height, for `laid_chain`.
+static LAID_WIDE: AtomicU32 = AtomicU32::new(0);
+
+/// `unit` > 0: the picture is laid out in the window (see `LAID_UNIT`); `screen`: the shape of the screen the
+/// window is on. The next render makes the chain the new state wants.
+pub fn set_laid_out(unit: f64, screen: f64) {
+    LAID_WIDE.store((screen as f32).to_bits(), Ordering::Relaxed);
+    LAID_UNIT.store((unit.max(0.0) as f32).to_bits(), Ordering::Relaxed);
+    kick_sk();
+}
+
+/// The layout's unit and the screen's shape while a laid-out picture is up.
+fn laid_out() -> Option<(f64, f64)> {
+    let unit = f32::from_bits(LAID_UNIT.load(Ordering::Relaxed)) as f64;
+    (unit > 0.0).then(|| (unit, f32::from_bits(LAID_WIDE.load(Ordering::Relaxed)) as f64))
+}
+
+/// The measure a laid-out picture is drawn in, for a box of that size.
+fn laid_unit(k: f64, w: f64, h: f64) -> f64 {
+    h.min(k * w)
+}
+
+/// A laid-out picture's chain for a fullscreen change between a box whose measure is its width and one whose
+/// measure is its height (a window narrower than `1 / k` going to the screen, or back).
+///
+/// No chain drawn the ordinary way serves both ends: measured by its height it is too short for the narrow
+/// box, measured by its width too narrow for the wide one (`laid_chain`), and the one chain a transition holds
+/// was the narrow window's, shown large enough to cover the screen: the sun a third too big and off its place
+/// through the way in and until the chain was remade (measured, KNOWN-ISSUES 50). The picture is the same
+/// picture at any measure, though: every length the shader draws is its radius or its centre's offset, both
+/// given in the measure (`sun_r`, `sun_x`, `sun_y`). So a chain of any shape can hold the picture for a
+/// measure of our choosing, if those three are given scaled by that measure over the chain's own. The span is
+/// such a chain: as wide, in measures, as the wider box and as tall as the taller, drawn with the three options
+/// scaled, shown at the ratio of the box's measure to its own. It is exact for every box of the way.
+///
+/// The options and the chain change together or the picture is wrong for a frame: the options are set from
+/// the interface's thread while this thread starts no frame (`LAID_HOLD`), and the chain is made at once.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    /// The chain's size.
+    pub chain: (u32, u32),
+    /// The measure its picture is drawn for, in its pixels.
+    pub unit: f64,
+    /// `glsl-shader-opts` as the page had them, and as they are for this chain.
+    pub was: String,
+    pub set: String,
+    at: Instant,
+}
+
+static LAID_SPAN: Mutex<Option<Span>> = Mutex::new(None);
+/// The render thread starts no frame: the options and the chain they belong to are being changed.
+static LAID_HOLD: AtomicBool = AtomicBool::new(false);
+/// The render thread has taken a buffer to draw into and has not come round again: a frame is being drawn.
+static LAID_TURN: AtomicBool = AtomicBool::new(false);
+
+/// No frame is started from here on, and the one being drawn, if any, is let finish (it reads mpv's options
+/// as it goes: one drawn into the old chain with the new options was the sun a third too large for a frame,
+/// measured). At most a tenth of a second.
+fn laid_hold() {
+    LAID_HOLD.store(true, Ordering::Release);
+    kick_sk();
+    let since = Instant::now();
+    while LAID_TURN.load(Ordering::Acquire) && since.elapsed() < Duration::from_millis(100) {
+        std::thread::sleep(Duration::from_micros(300));
+    }
+}
+
+/// The chain the picture now wants is made at once, not after the settle time.
+static LAID_NOW: AtomicBool = AtomicBool::new(false);
+/// The span's end is under way (once).
+static LAID_ENDING: AtomicBool = AtomicBool::new(false);
+/// Ends a span from a thread of its own: the page's options back, then the ordinary chain (app.rs).
+pub static SPAN_END: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> = std::sync::OnceLock::new();
+
+fn span() -> Option<Span> {
+    LAID_SPAN.lock().unwrap().clone()
+}
+
+/// The measure a chain's picture is drawn for: the span's own, or what its size makes it.
+fn laid_chain_unit(k: f64, chain: (u32, u32)) -> f64 {
+    match &*LAID_SPAN.lock().unwrap() {
+        Some(span) if span.chain == chain => span.unit,
+        _ => laid_unit(k, chain.0 as f64, chain.1 as f64),
+    }
+}
+
+/// The span for a change between boxes `a` and `b`: the chain's size, its measure, and what the shader's
+/// three lengths are multiplied by. `None` when an ordinary chain serves both.
+fn span_for(k: f64, a: (f64, f64), b: (f64, f64)) -> Option<((u32, u32), f64, f64)> {
+    let (ua, ub) = (laid_unit(k, a.0, a.1), laid_unit(k, b.0, b.1));
+    if ua <= 0.0 || ub <= 0.0 {
+        return None;
+    }
+    // In measures: how wide and how tall the picture has to be for either box. Along the way from one to the
+    // other both stay between the ends' values.
+    let wide = (a.0 / ua).max(b.0 / ub);
+    let tall = (a.1 / ua).max(b.1 / ub);
+    if wide <= 1.0 / k + 0.002 || tall <= 1.002 {
+        return None;
+    }
+    // No coarser than half the larger box's measure (what a windowed chain is to the screen it grows to),
+    // no finer than it needs, and no more than 12 million pixels.
+    let unit = ua.min(ub).max(ua.max(ub) / 2.0).min((12.0e6 / (wide * tall)).sqrt());
+    let (cw, ch) = ((wide * unit).ceil() as u32 + 2, (tall * unit).ceil() as u32 + 2);
+    let own = laid_unit(k, cw as f64, ch as f64);
+    Some(((cw, ch), unit, unit / own))
+}
+
+/// `glsl-shader-opts` with the sun's radius and its centre's offset multiplied by `f`.
+fn span_opts(opts: &str, f: f64) -> String {
+    let mut radius = false;
+    let mut out: Vec<String> = opts
+        .split(',')
+        .filter(|kv| !kv.is_empty())
+        .map(|kv| match kv.split_once('=') {
+            Some((name @ ("sun_x" | "sun_y" | "sun_r"), v)) => {
+                radius |= name == "sun_r";
+                v.trim().parse::<f64>().map_or_else(|_| kv.to_string(), |v| format!("{name}={:.6}", v * f))
+            }
+            _ => kv.to_string(),
+        })
+        .collect();
+    if !radius {
+        // The shader's own default (onboarding-sun.glsl `sun_r`).
+        out.push(format!("sun_r={:.6}", 0.37 * f));
+    }
+    out.join(",")
+}
+
+/// A fullscreen change of a laid-out picture is about to start, between boxes `a` and `b` (px): the span for
+/// it, if it needs one. On the interface's thread, with mpv's options read and set through `get` and `set`.
+pub fn span_begin(a: (f64, f64), b: (f64, f64), get: impl Fn() -> Option<String>, set: impl Fn(&str) -> bool) {
+    let Some((k, _)) = laid_out() else { return };
+    let Some((chain, unit, f)) = span_for(k, a, b) else { return };
+    // A span still up (the way out asked before the way in had ended): the page's options are its `was`.
+    let was = match span() {
+        Some(old) => old.was,
+        None => match get() {
+            Some(o) => o,
+            None => return,
+        },
+    };
+    let scaled = span_opts(&was, f);
+    laid_hold();
+    let ok = set(&scaled);
+    if ok {
+        *LAID_SPAN.lock().unwrap() = Some(Span { chain, unit, was, set: scaled, at: Instant::now() });
+        LAID_ENDING.store(false, Ordering::Relaxed);
+        LAID_NOW.store(true, Ordering::Relaxed);
+        eprintln!("[frameplayer mpv] laid-out span: {a:?} <-> {b:?}, chain {chain:?} for a measure of {unit:.1} px, lengths x {f:.4}");
+    }
+    LAID_HOLD.store(false, Ordering::Release);
+    kick_sk();
+}
+
+/// The change is over and settled: the page's options back and the ordinary chain, together. On a thread
+/// that is neither the interface's nor the render thread (`SPAN_END`).
+pub fn span_end(get: impl Fn() -> Option<String>, set: impl Fn(&str) -> bool) {
+    let Some(sp) = span() else { return };
+    laid_hold();
+    // Only our own options are taken back: the page may have set others since.
+    if get().is_some_and(|now| now == sp.set) {
+        set(&sp.was);
+    }
+    *LAID_SPAN.lock().unwrap() = None;
+    LAID_NOW.store(true, Ordering::Relaxed);
+    LAID_HOLD.store(false, Ordering::Release);
+    kick_sk();
+}
+
+/// The scale a chain holding a laid-out picture is shown at in a box of `w` x `h`: the ratio of the two measures
+/// (`exact`), which is the picture a chain of the box's own size would draw, and the scale the chain is really
+/// shown at, never less than what covers the box. The two differ only while a chain that the box has outrun is
+/// being replaced: for those frames a picture a little too large is shown rather than black at the box's sides
+/// (the black was measured: KNOWN-ISSUES 46).
+fn laid_scale(k: f64, chain: (u32, u32), w: f64, h: f64) -> Option<(f64, f64)> {
+    let (cw, ch) = (chain.0 as f64, chain.1 as f64);
+    let from = laid_chain_unit(k, chain);
+    if from <= 0.0 || w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let exact = laid_unit(k, w, h) / from;
+    Some((exact, exact.max(w / cw).max(h / ch)))
+}
+
+/// How a chain holding a laid-out picture is shown in the box `b`: one scale, middle on middle.
+fn laid_fit(k: f64, chain: (u32, u32), b: [f64; 4]) -> Fit {
+    let (cw, ch) = (chain.0 as f64, chain.1 as f64);
+    let Some((_, s)) = laid_scale(k, chain, b[2], b[3]) else { return [1.0, 1.0, b[0] as f32, b[1] as f32] };
+    [s as f32, s as f32, (b[0] + (b[2] - s * cw) / 2.0) as f32, (b[1] + (b[3] - s * ch) / 2.0) as f32]
+}
+
+/// Whether that chain covers a box of `w` x `h` at the scale the two measures call for.
+fn laid_covers(k: f64, chain: (u32, u32), w: u32, h: u32) -> bool {
+    laid_scale(k, chain, w as f64, h as f64).is_some_and(|(s, _)| s * chain.0 as f64 >= w as f64 - 0.5 && s * chain.1 as f64 >= h as f64 - 0.5)
+}
+
+/// The chain a laid-out picture wants for a box of `w` x `h`.
+///
+/// A box whose measure is its height (at least `1 / k` wide for its height): the box's height, and the width of
+/// the wider of the box's shape and the screen's (`wide`), so that the chain still covers the box when it has
+/// grown to the screen (the way into fullscreen) or come back from it; in a sizing loop a quarter wider than the
+/// box, so that a drag outwards does not outrun it at once.
+///
+/// A narrower box, whose measure is its width: a chain measured by its height is too short for it at that scale
+/// (it showed black above and below the picture while a side was dragged inwards, KNOWN-ISSUES 46), and one
+/// measured by its width is too narrow for any wider box, so no one chain serves both and the kind changes where
+/// the box crosses that shape (`target_visual` does not wait for a chain that does not cover). Here the chain is
+/// the box's own size, and in a sizing loop a quarter taller, for a side dragged further in or the bottom out.
+fn laid_chain(k: f64, wide: f64, w: u32, h: u32, sizing: bool) -> (u32, u32) {
+    if w == 0 || h == 0 {
+        return (w, h);
+    }
+    // The box's own parity in the padded direction, so that the box's window on the chain starts on a whole pixel.
+    if k * (w as f64) < h as f64 {
+        let ch = (h as f64 * if sizing { 1.25 } else { 1.0 }).ceil() as u32;
+        return (w, (ch + ((ch ^ h) & 1)).max(h));
+    }
+    let shape = w as f64 / h as f64;
+    let want = wide.max(shape * if sizing { 1.25 } else { 1.0 });
+    let cw = (h as f64 * want).ceil() as u32;
+    let cw = cw + ((cw ^ w) & 1);
+    (cw.max(w), h)
+}
+
+/// The part of the chain that `laid_fit` shows in a box of `w` x `h` (chain pixels: x, y, width, height).
+fn laid_visible(k: f64, chain: (u32, u32), w: u32, h: u32) -> [u32; 4] {
+    let Some((_, s)) = laid_scale(k, chain, w as f64, h as f64) else { return [0, 0, chain.0, chain.1] };
+    let (vw, vh) = (((w as f64 / s).round() as u32).clamp(1, chain.0), ((h as f64 / s).round() as u32).clamp(1, chain.1));
+    [(chain.0 - vw) / 2, (chain.1 - vh) / 2, vw, vh]
+}
+
+/// The layer's presents since mpv last said a file's playback began (its playback-restart after a start-file):
+/// 0 until the file's first frame has been presented. What the page asks before it lets a start's cover go and
+/// the demo's sound in (`picture_presents`, tauri-stub.ts): mpv reports the restart when the frame is queued,
+/// and the frame is on screen only after this thread has rendered it, a shader's first compile later.
+static PICTURE_RESTARTED: AtomicBool = AtomicBool::new(false);
+static PICTURE_PRESENTS: AtomicU32 = AtomicU32::new(0);
+
+pub fn picture_presents() -> u32 {
+    PICTURE_PRESENTS.load(Ordering::Relaxed)
+}
+
+/// `FPUI_SYNC=audio`: the macOS port's sync mode. Default: the prototype's display-resample recipe.
+pub(crate) fn resample() -> bool {
     !std::env::var("FPUI_SYNC").is_ok_and(|v| v == "audio")
 }
 
@@ -533,14 +790,14 @@ unsafe fn event_json(e: &MpvEvent) -> Option<Value> {
 
 // ---- the D3D11 producer --------------------------------------------------------------------------
 
-struct Slot {
-    tex: ID3D11Texture2D,
-    fence: ID3D11Fence,
-    shared: SharedTexture,
+pub(crate) struct Slot {
+    pub(crate) tex: ID3D11Texture2D,
+    pub(crate) fence: ID3D11Fence,
+    pub(crate) shared: SharedTexture,
     /// The next unused fence value: a present takes `next` (wait) and `next + 1` (release).
-    next: u64,
+    pub(crate) next: u64,
     /// The release value of the last present Skathi accepted; 0 before any.
-    last_release: u64,
+    pub(crate) last_release: u64,
 }
 
 struct Wake {
@@ -557,6 +814,14 @@ impl Wake {
         }
         *self.pending.lock().unwrap() = true;
         self.cond.notify_one();
+    }
+}
+
+/// glass.rs: the glass box changed; wake the render thread (it decides whether to draw again).
+pub fn kick_sk() {
+    let wake = SK_WAKE.load(Ordering::Relaxed);
+    if !wake.is_null() {
+        unsafe { &*wake }.kick(false);
     }
 }
 
@@ -602,7 +867,7 @@ unsafe fn own_device(stop: &AtomicBool, surface: &SurfaceHandle) -> Result<ID3D1
     dev.ok_or_else(|| "D3D11CreateDevice gave no device".to_string())
 }
 
-unsafe fn make_slot(stop: &AtomicBool, dev: &ID3D11Device, w: u32, h: u32, format: DXGI_FORMAT) -> Result<Slot, String> {
+pub(crate) unsafe fn make_slot(stop: &AtomicBool, dev: &ID3D11Device, w: u32, h: u32, format: DXGI_FORMAT) -> Result<Slot, String> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: w,
         Height: h,
@@ -652,7 +917,7 @@ unsafe fn make_ring(stop: &AtomicBool, dev: &ID3D11Device, n: usize, size: (u32,
     (0..n).map(|_| make_slot(stop, dev, size.0, size.1, DXGI_FORMAT_R16G16B16A16_FLOAT)).collect()
 }
 
-// ---- the layer under the window --------------------------------------------------------
+// ---- the layer under the window (REPORT 45) --------------------------------------------------------
 
 /// Skathi's window, for the layer window's WM_CLOSE (a tool that closes "the main window" of the process finds
 /// the layer: it is the one without an owner).
@@ -673,7 +938,7 @@ unsafe extern "system" fn layer_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> L
     }
 }
 
-// ---- the layer as a visual in Skathi's underlay ---------------------------------------
+// ---- the layer as a visual in Skathi's underlay (REPORT 45.11) ---------------------------------------
 
 /// The render thread's wake, for `place` (UI thread) to ask for a turn.
 static SK_WAKE: std::sync::atomic::AtomicPtr<Wake> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
@@ -717,10 +982,37 @@ pub struct SkVisual {
     back_clipped: bool,
     /// FPUI_FS_ANIM: which fullscreen change runs and which the page asked for last (`FsQueue`).
     pub queue: FsQueue,
+    /// A sizing loop in which the box follows the window by itself (`size_loop`, `sized`): the window.
+    sizing: Option<isize>,
+    /// What Skathi placed last, kept apart from `bounds` while `sizing` holds the box.
+    sk_bounds: Option<[i32; 4]>,
+    /// A sizing loop of ours has ended and Skathi's placement has not been checked against the box yet: when it
+    /// ended, and the page frames since.
+    sized_at: Option<(Instant, u32)>,
 }
 unsafe impl Send for SkVisual {}
 
-/// The fullscreen requests, one transition at a time. The page asks for the state it wants;
+/// `FPUI_RZ_SYNC`: how the picture follows a live resize. 2 (the default): the host places it from the window's
+/// own messages and waits for the compositor's frame first (`SkVisual::sized`); 1: the same without the wait;
+/// 0: as before, with the page's frame.
+fn rz_sync() -> u8 {
+    static M: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *M.get_or_init(|| std::env::var("FPUI_RZ_SYNC").ok().and_then(|v| v.parse().ok()).unwrap_or(2))
+}
+
+/// `FPUI_RZ_FILL=0`: a sizing loop keeps mpv's own rounding of the picture (a bar of one pixel at some sizes).
+fn rz_fill() -> bool {
+    static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *M.get_or_init(|| !std::env::var("FPUI_RZ_FILL").is_ok_and(|v| v == "0"))
+}
+
+unsafe fn client_size(hwnd: isize) -> (i32, i32) {
+    let mut c = RECT::default();
+    let _ = GetClientRect(HWND(hwnd as *mut _), &mut c);
+    (c.right, c.bottom)
+}
+
+/// The fullscreen requests, one transition at a time (beta.10, REPORT 56). The page asks for the state it wants;
 /// this decides what the stub does next, and the stub carries it out (its two frames, the window, `fs_enter`/
 /// `fs_exit`) and comes back with `next` once `fs_busy` reads `false`. A request while a transition runs only
 /// replaces `want`: when the running one is over, the next starts if the window is not in that state, so only the
@@ -775,7 +1067,7 @@ impl FsQueue {
     }
 }
 
-/// `FPUI_FS_ANIM=1` (the default): a fullscreen transition with no black. The swap chain keeps its size;
+/// The `FPUI_FS_ANIM=1` prototype: a fullscreen transition with no black. The swap chain keeps its size;
 /// the visual's offset and scale are animated by DirectComposition from the video's old box to its new
 /// one; the chain is resized once, `SETTLE` after the animation ends.
 #[derive(Default)]
@@ -796,7 +1088,12 @@ struct FsAnim {
     full_origin: (i32, i32),
     /// Entering: the windowed client origin, to see the window's move to the screen's (`fs_landed`).
     enter_origin: (i32, i32),
+    /// Entering: the window's own corner on screen (its frame's, not its client area's), for `fs_landing`.
+    enter_corner: (i32, i32),
     runs: u32,
+    /// An animation asked for while the chain it is for (a laid-out picture's span) has not been presented
+    /// yet: from, to, its length. It starts in the commit that gives the visual that chain (`presented_size`).
+    deferred: Option<([i32; 4], [i32; 4], u32)>,
 }
 
 /// How the visual shows a swap chain of one size in a box of another: scale x and y, offset x and y.
@@ -815,20 +1112,48 @@ impl SkVisual {
     /// The rest of the chain (its bars) is black, as is what it leaves of the box (the backstop); `frame`'s
     /// clip cuts what goes past the box. A stretch of the whole chain to the box, as before, when the layout is
     /// not known or mpv itself fills the box (`keepaspect=no`); none when the sizes are the same.
-    fn fit(chain: (u32, u32), b: [f64; 4]) -> Fit {
+    ///
+    /// `fill` (a sizing loop of ours): a picture that mpv would end within a pixel and a half of the box on every
+    /// side is put on the box itself. A window that holds the video's shape has whole-pixel sides, so at about half
+    /// of all sizes mpv's rect is a pixel short of one of them (1268x713 for 16:9: a picture of 1267), and through
+    /// a drag that pixel of black came and went at the edge with every step.
+    fn fit(chain: (u32, u32), b: [f64; 4], fill: bool) -> Fit {
+        if let Some((k, _)) = laid_out() {
+            return laid_fit(k, chain, b);
+        }
+        let layout = *PIC_LAYOUT.lock().unwrap();
+        Self::fit_in(&layout, chain, b, fill)
+    }
+
+    /// The size the chain should have for the box `b`: the box's own, or a laid-out picture's wider one.
+    fn wanted_chain(&self, b: [i32; 4]) -> (u32, u32) {
+        let (w, h) = (b[2].max(0) as u32, b[3].max(0) as u32);
+        match laid_out() {
+            // A fullscreen change's own chain, whatever the box is on the way.
+            Some(_) if span().is_some() => span().map_or((w, h), |s| s.chain),
+            Some((k, wide)) => laid_chain(k, wide, w, h, self.sizing.is_some()),
+            None => (w, h),
+        }
+    }
+
+    /// `fit` for a given layout of the picture.
+    fn fit_in(layout: &PicLayout, chain: (u32, u32), b: [f64; 4], fill: bool) -> Fit {
         let (cw, ch) = (chain.0 as f64, chain.1 as f64);
         if cw <= 0.0 || ch <= 0.0 {
             return [1.0, 1.0, b[0] as f32, b[1] as f32];
         }
         let stretch = [(b[2] / cw) as f32, (b[3] / ch) as f32, b[0] as f32, b[1] as f32];
-        if (b[2] - cw).abs() < 0.5 && (b[3] - ch).abs() < 0.5 {
+        if !fill && (b[2] - cw).abs() < 0.5 && (b[3] - ch).abs() < 0.5 {
             return stretch;
         }
-        let layout = *PIC_LAYOUT.lock().unwrap();
         let (Some(p0), Some(p1)) = (layout.rect(chain.0 as i32, chain.1 as i32), layout.rect(b[2].round() as i32, b[3].round() as i32)) else { return stretch };
         let (w0, h0, w1, h1) = (p0[2] - p0[0], p0[3] - p0[1], p1[2] - p1[0], p1[3] - p1[1]);
         if w0 < 1.0 || h0 < 1.0 {
             return stretch;
+        }
+        if fill && p1[0].abs() < 1.6 && p1[1].abs() < 1.6 && (b[2] - p1[2]).abs() < 1.6 && (b[3] - p1[3]).abs() < 1.6 {
+            let (sx, sy) = (b[2] / w0, b[3] / h0);
+            return [sx as f32, sy as f32, (b[0] - sx * p0[0]) as f32, (b[1] - sy * p0[1]) as f32];
         }
         // The longer side carries the scale: mpv's rects are whole pixels, and the error is smaller there.
         let s = if w0 >= h0 { w1 / w0 } else { h1 / h0 };
@@ -848,6 +1173,16 @@ impl SkVisual {
         if cw == 0 || ch == 0 || ms == 0 {
             return false;
         }
+        // A span that this thread has not been given yet: the animation is for that chain, and starts with it.
+        // Until then the transform stays where it is (`until` holds `apply` off it).
+        if laid_out().is_some() && span().is_some_and(|s| s.chain != (cw, ch)) {
+            self.fs.deferred = Some((from, to, ms));
+            let hold = Instant::now() + Duration::from_millis(ms as u64 + 250);
+            self.fs.until = Some(hold);
+            self.resized_at = Some(hold);
+            crate::rz::fs(|| format!("animate deferred {from:?} -> {to:?} chain {:?}", self.chain_size));
+            return true;
+        }
         let t = ms as f64 / 1000.0;
         // value(s) = a + d·(3u − 3u² + u³), u = s/T: ease-out cubic as DirectComposition's polynomial in s.
         let curve = |a: f32, b: f32| -> windows::core::Result<IDCompositionAnimation> {
@@ -858,19 +1193,52 @@ impl SkVisual {
             Ok(anim)
         };
         let f = |b: [i32; 4]| [b[0] as f64, b[1] as f64, b[2] as f64, b[3] as f64];
-        let (a, b) = (Self::fit((cw, ch), f(from)), Self::fit((cw, ch), f(to)));
+        let (a, b) = (Self::fit((cw, ch), f(from), false), Self::fit((cw, ch), f(to), false));
+        // A laid-out picture's scale is the box's measure over the chain's, and the measure is the box's height
+        // or a share of its width, whichever is less: along the way from a narrow box to a wide one it changes
+        // from the one to the other, at `turn` of the way, and the scale and the offsets have a corner there.
+        // One curve from end to end drew the sun up to a fifth too small in the middle of the way.
+        let turn = laid_out().and_then(|(k, _)| {
+            let (w0, h0, w1, h1) = (from[2] as f64, from[3] as f64, to[2] as f64, to[3] as f64);
+            let den = k * (w1 - w0) - (h1 - h0);
+            let e = if den.abs() > 1e-9 { (h0 - k * w0) / den } else { -1.0 };
+            (e > 0.02 && e < 0.98).then_some(e)
+        });
+        let mid = turn.map(|e| {
+            let at = |i: usize| from[i] as f64 + (to[i] - from[i]) as f64 * e;
+            Self::fit((cw, ch), [at(0), at(1), at(2), at(3)], false)
+        });
+        // value = a to m over the first `e` of the eased way, m to b over the rest: two cubics in time.
+        let curve2 = |a: f32, m: f32, b: f32, e: f64| -> windows::core::Result<IDCompositionAnimation> {
+            let anim = device.CreateAnimation()?;
+            let d1 = (m - a) as f64 / e;
+            anim.AddCubic(0.0, a, (3.0 * d1 / t) as f32, (-3.0 * d1 / (t * t)) as f32, (d1 / (t * t * t)) as f32)?;
+            // The eased way is 1 - (1 - u)^3: it reaches `e` at u = 1 - q, q the cube root of 1 - e, and from
+            // there, in the time since, it is 3 q^2 v - 3 q v^2 + v^3 (v the time since over the whole).
+            let q = (1.0 - e).cbrt();
+            let d2 = (b - m) as f64 / (1.0 - e);
+            anim.AddCubic((1.0 - q) * t, m, (3.0 * q * q * d2 / t) as f32, (-3.0 * q * d2 / (t * t)) as f32, (d2 / (t * t * t)) as f32)?;
+            anim.End(t, b)?;
+            Ok(anim)
+        };
+        let part = |i: usize| -> windows::core::Result<IDCompositionAnimation> {
+            match (turn, mid) {
+                (Some(e), Some(m)) => curve2(a[i], m[i], b[i], e),
+                _ => curve(a[i], b[i]),
+            }
+        };
         let r = (|| -> windows::core::Result<()> {
             let scale = device.CreateScaleTransform()?;
-            scale.SetScaleX(&curve(a[0], b[0])?)?;
-            scale.SetScaleY(&curve(a[1], b[1])?)?;
+            scale.SetScaleX(&part(0)?)?;
+            scale.SetScaleY(&part(1)?)?;
             visual.SetTransform(&scale)?;
-            visual.SetOffsetX(&curve(a[2], b[2])?)?;
-            visual.SetOffsetY(&curve(a[3], b[3])?)?;
+            visual.SetOffsetX(&part(2)?)?;
+            visual.SetOffsetY(&part(3)?)?;
             clip.SetLeft(&curve(from[0] as f32, to[0] as f32)?)?;
             clip.SetTop(&curve(from[1] as f32, to[1] as f32)?)?;
             clip.SetRight(&curve((from[0] + from[2]) as f32, (to[0] + to[2]) as f32)?)?;
             clip.SetBottom(&curve((from[1] + from[3]) as f32, (to[1] + to[3]) as f32)?)?;
-            // The black behind the picture moves with it (KNOWN-ISSUES.md, "Our own fullscreen transition"): the window is full screen for the
+            // The black behind the picture moves with it (KNOWN-ISSUES 33): the window is full screen for the
             // whole transition, and an unclipped backstop made all of it black around the moving picture.
             if let (Some(holder), Some(bc)) = (&self.backstop, &self.back_clip) {
                 bc.SetLeft(&curve(from[0] as f32, to[0] as f32)?)?;
@@ -895,6 +1263,15 @@ impl SkVisual {
         true
     }
 
+    /// The box's size now, and the size of the box a way out of fullscreen goes back to.
+    pub fn box_size(&self) -> Option<(f64, f64)> {
+        self.bounds.map(|b| (b[2] as f64, b[3] as f64))
+    }
+
+    pub fn restore_size(&self) -> Option<(f64, f64)> {
+        self.fs.restore.map(|b| (b[2] as f64, b[3] as f64))
+    }
+
     /// FPUI_FS_ANIM, entering: remember the video's box on screen; the next `place` with another size animates.
     pub unsafe fn fs_enter(&mut self, hwnd: isize, ms: u32) -> bool {
         let Some([x, y, w, h]) = self.bounds else { return false };
@@ -902,8 +1279,12 @@ impl SkVisual {
         let screen = [x + ox, y + oy, w, h];
         self.fs.hwnd = hwnd;
         self.fs.enter_origin = (ox, oy);
+        let mut rc = RECT::default();
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(HWND(hwnd as *mut _), &mut rc);
+        self.fs.enter_corner = (rc.left, rc.top);
         self.fs.restore = Some(screen);
         self.fs.pending = Some((screen, ms, Instant::now()));
+        crate::rz::fs(|| format!("fs_enter bounds {:?} origin {:?} screen {screen:?} until {:?}", self.bounds, (ox, oy), self.fs.until.map(|t| t.saturating_duration_since(Instant::now()))));
         true
     }
 
@@ -924,6 +1305,7 @@ impl SkVisual {
         }
         self.fs.landing = true;
         self.fs.exit_at = Some(Instant::now());
+        crate::rz::fs(|| format!("fs_exit from {cur:?} to {to:?} origin {:?}", (ox, oy)));
         true
     }
 
@@ -934,17 +1316,92 @@ impl SkVisual {
     /// started inside any of these took its box from the first one's state: `fs_enter` over a pending way out
     /// replaced `restore` with the full-screen box, `fs_exit` over a running way in restarted from the full box
     /// (one frame of the picture past where it was, measured), and the exit's restore landing after a new way in
-    /// left the window and the page apart. Each wait is bounded, so a window that never moves does not
+    /// left the window and the page apart (REPORT 56). Each wait is bounded, so a window that never moves does not
     /// hold the next request for longer than a second.
     pub fn fs_busy(&self) -> bool {
         let now = Instant::now();
         let waiting = self.fs.pending.is_some_and(|(_, _, at)| at.elapsed() < Duration::from_secs(1));
         let animating = self.fs.until.is_some_and(|t| now < t);
         let landing = self.fs.landing && self.fs.exit_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
-        let settling = self.bounds.is_some_and(|b| b[2] > 0 && b[3] > 0 && (b[2] as u32, b[3] as u32) != self.chain_size)
+        let settling = self.bounds.is_some_and(|b| b[2] > 0 && b[3] > 0 && self.wanted_chain(b) != self.chain_size)
             && self.chain.is_some()
             && self.resized_at.is_some_and(|t| t.elapsed() < SETTLE + Duration::from_millis(400));
-        waiting || animating || landing || settling
+        // A laid-out picture's span is up until the change has settled and the ordinary chain is back
+        // (`span_due`); it ends by itself after three seconds whatever happens.
+        let spanned = span().is_some_and(|s| s.at.elapsed() < Duration::from_secs(3));
+        waiting || animating || landing || settling || spanned
+    }
+
+    /// A fullscreen change has the picture: waiting for its first placement, animating, or waiting to land.
+    fn fs_moving_picture(&self) -> bool {
+        let waiting = self.fs.pending.is_some_and(|(_, _, at)| at.elapsed() < Duration::from_secs(2));
+        let animating = self.fs.until.is_some_and(|t| Instant::now() < t);
+        let landing = self.fs.landing && self.fs.exit_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+        waiting || animating || landing || self.fs.deferred.is_some()
+    }
+
+    /// A laid-out picture's span has done its work: the change is over and has settled.
+    fn span_due(&self) -> bool {
+        let Some(sp) = span() else { return false };
+        if sp.at.elapsed() > Duration::from_secs(3) {
+            return true;
+        }
+        let now = Instant::now();
+        let waiting = self.fs.pending.is_some_and(|(_, _, at)| at.elapsed() < Duration::from_secs(2));
+        let animating = self.fs.until.is_some_and(|t| now < t);
+        let landing = self.fs.landing && self.fs.exit_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+        self.chain_size == sp.chain && !waiting && !animating && !landing && self.fs.deferred.is_none() && !self.resized_at.is_some_and(|t| t.elapsed() < SETTLE)
+    }
+
+    /// FPUI_FS_ANIM: the window is about to move (WM_WINDOWPOSCHANGING, on its thread), and `fs_landed` will put
+    /// the picture back at its box on screen: entering before the animation has started, leaving while the
+    /// window's restore is awaited. The window's move and that commit are two things to the compositor, and it
+    /// took them in different frames now and then: the move alone in one, the picture in the next, so that for
+    /// one desktop frame the windowed picture stood in the screen's top-left corner (entering; 4 of 45 entries
+    /// at 240 Hz, measured). The caller waits for the compositor's frame to end, so both come early in the next
+    /// one. `FPUI_FS_FLUSH=0` leaves the wait out.
+    pub fn fs_moving(&self) -> bool {
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *OFF.get_or_init(|| std::env::var("FPUI_FS_FLUSH").is_ok_and(|v| v == "0")) {
+            return false;
+        }
+        let entering = self.fs.until.is_none() && self.fs.pending.is_some_and(|(_, _, at)| at.elapsed() < Duration::from_secs(2));
+        let leaving = self.fs.landing && self.fs.exit_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1));
+        entering || leaving
+    }
+
+    /// FPUI_FS_ANIM, leaving: the window is about to be given back its rect, with its corner at `corner` (the end
+    /// of WM_WINDOWPOSCHANGING, on its thread, right after the wait `fs_moving` asked for). The picture is put
+    /// at its box in the coordinates the restored window will have, and committed now, before the system applies
+    /// the rect. Committed in WM_WINDOWPOSCHANGED instead (`fs_landed`), it came after the compositor had begun
+    /// the frame that already had the window's new rect: the restored window with its picture out of it, the
+    /// desktop through the whole of it for one desktop frame at the first way out after a start, where the
+    /// window's thread is kept 5 to 6 ms longer between the rect and that message than at any later one
+    /// (KNOWN-ISSUES 53; measured in every desktop frame). The client area's corner is foretold from the way
+    /// in: the window goes back where it was, so its client area is as far from its corner as it was then.
+    /// `fs_landed` still runs after the move and puts right what this got wrong, as before.
+    /// `FPUI_FS_LAND=late` leaves this out.
+    pub unsafe fn fs_landing(&mut self, corner: (i32, i32)) {
+        static LATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *LATE.get_or_init(|| std::env::var("FPUI_FS_LAND").is_ok_and(|v| v == "late")) {
+            return;
+        }
+        if !(self.fs.landing && self.fs.exit_at.is_some_and(|t| t.elapsed() < Duration::from_secs(1))) {
+            return;
+        }
+        let Some(r) = self.fs.restore else { return };
+        let (ox, oy) = (corner.0 + self.fs.enter_origin.0 - self.fs.enter_corner.0, corner.1 + self.fs.enter_origin.1 - self.fs.enter_corner.1);
+        if (ox, oy) == self.fs.full_origin {
+            return; // not the restore
+        }
+        let b = [r[0] - ox, r[1] - oy, r[2], r[3]];
+        crate::rz::fs(|| format!("fs_landing corner {corner:?} origin foretold {:?} bounds -> {b:?}, commit", (ox, oy)));
+        // The animation is over whatever its clock says, as in `fs_landed`; the black follows the box (`landing`
+        // holds its clip until the window has moved).
+        self.fs.until = None;
+        self.bounds = Some(b);
+        self.back_clip_set(Some(b));
+        self.apply(true);
     }
 
     /// FPUI_FS_ANIM: the window has just moved (WM_WINDOWPOSCHANGED, on its thread). The visual's offset is in
@@ -954,10 +1411,23 @@ impl SkVisual {
     /// coordinates, and commit now, with the window's own move.
     pub unsafe fn fs_landed(&mut self) {
         let (ox, oy) = client_origin(self.fs.hwnd);
+        crate::rz::fs(|| {
+            format!(
+                "fs_landed origin {:?} pending {:?} enter_origin {:?} until {:?} landing {} full_origin {:?} bounds {:?}",
+                (ox, oy),
+                self.fs.pending.map(|(f, _, at)| (f, at.elapsed().as_millis())),
+                self.fs.enter_origin,
+                self.fs.until.map(|t| t.saturating_duration_since(Instant::now())),
+                self.fs.landing,
+                self.fs.full_origin,
+                self.bounds
+            )
+        });
         // Entering: the window is at the screen's origin and the animation waits for its first `place`.
         if let Some((from, _, at)) = self.fs.pending {
             if (ox, oy) != self.fs.enter_origin && at.elapsed() < Duration::from_secs(2) && self.fs.until.is_none() {
                 let b = [from[0] - ox, from[1] - oy, from[2], from[3]];
+                crate::rz::fs(|| format!("fs_landed enter: bounds -> {b:?}, commit"));
                 self.bounds = Some(b);
                 // The window is full screen from this commit on, and the animation starts at the first `place`:
                 // until then the black stays the old box's too.
@@ -976,11 +1446,88 @@ impl SkVisual {
         // The window has moved: the animation is over whatever its clock says (the page's timer and this one's
         // `until` are two clocks; skipping here left the landing to Skathi's next placement).
         let early = self.fs.until.map(|t| t.saturating_duration_since(Instant::now()));
-        eprintln!("[frameplayer mpv] fs-anim landed: origin {:?} -> {:?}, animation left {early:?}", self.fs.full_origin, (ox, oy));
         self.fs.landing = false;
         self.fs.until = None;
         self.bounds = Some([r[0] - ox, r[1] - oy, r[2], r[3]]);
         self.apply(true);
+        // After the commit: written to a file, this line took about 2 ms of the frame the commit is for (measured).
+        eprintln!("[frameplayer mpv] fs-anim landed: origin {:?} -> {:?}, animation left {early:?}", self.fs.full_origin, (ox, oy));
+    }
+
+    /// Whether `fit` puts a picture that all but fills the box on the box itself: in a sizing loop of ours.
+    fn filling(&self) -> bool {
+        self.sizing.is_some() && rz_fill()
+    }
+
+    /// A sizing loop begins or ends (WM_ENTERSIZEMOVE / WM_EXITSIZEMOVE, on the window's thread). While one runs
+    /// and the video's box is the whole client area, the box follows the window by itself (`sized`) rather than
+    /// Skathi's placement, which comes with the page's frame: after the window when it shrinks (measured: in each
+    /// of 49 steps the picture stood at the old scale for one to eleven desktop frames, cut by the window, and
+    /// with the left or top edge dragged its far side jumped a step and back), and now and then a frame before
+    /// it when it grows. Not while a fullscreen transition owns the box.
+    pub unsafe fn size_loop(&mut self, hwnd: isize, on: bool) {
+        if !on {
+            if self.sizing.take().is_some() {
+                self.sized_at = Some((Instant::now(), 0));
+                // Without `fill` from here on: mpv's own rect again, as the chain of the final size will have it.
+                self.apply(true);
+            }
+            return;
+        }
+        let (cw, ch) = client_size(hwnd);
+        let whole = self.bounds == Some([0, 0, cw, ch]);
+        let fs = self.fs.pending.is_some() || self.fs.landing || self.fs.until.is_some_and(|t| Instant::now() < t);
+        if rz_sync() == 0 || !whole || fs || self.chain.is_none() {
+            return;
+        }
+        self.sizing = Some(hwnd);
+        self.sized_at = None;
+    }
+
+    /// In a sizing loop of ours the window is about to change size (WM_WINDOWPOSCHANGING, after Skathi has had
+    /// the message): whether to wait for the compositor's frame to end, so that the new rect and the picture's
+    /// box, committed in `sized` a moment later, come early in the same one (as `fs_moving` does for the
+    /// fullscreen transition's move).
+    pub fn size_moving(&self) -> bool {
+        self.sizing.is_some() && rz_sync() >= 2
+    }
+
+    /// The window has moved or changed size (WM_WINDOWPOSCHANGED, on its thread, before Skathi hears of it): in
+    /// a sizing loop of ours the box becomes the new client area, committed now, with the window's own rect.
+    pub unsafe fn sized(&mut self) {
+        let Some(hwnd) = self.sizing else { return };
+        let (cw, ch) = client_size(hwnd);
+        let Some(old) = self.bounds else { return };
+        if cw <= 0 || ch <= 0 || old == [0, 0, cw, ch] {
+            return;
+        }
+        self.resized_at = Some(Instant::now());
+        self.bounds = Some([0, 0, cw, ch]);
+        self.apply(true);
+        if crate::rz::log_on() {
+            crate::rz::line(format!("{:.3} sync [0, 0, {cw}, {ch}] chain {:?}", crate::rz::ms(crate::rz::qpc()), self.chain_size));
+        }
+        let wake = SK_WAKE.load(Ordering::Relaxed);
+        if !wake.is_null() {
+            (*wake).kick(true);
+        }
+    }
+
+    /// After a sizing loop of ours: Skathi's placement is the box again. Its frames since the loop ended were laid
+    /// out at the final size, so from the second one (or `late`, with no frame to wait for) a placement that is
+    /// not the box replaces it. They are the same whenever the element is the whole client area, as it was when
+    /// the loop began; this is for a page that changed the element meanwhile.
+    unsafe fn size_settled(&mut self, late: bool) {
+        let Some((at, frames)) = self.sized_at else { return };
+        if self.sizing.is_some() || !(frames >= 2 || (late && at.elapsed() > Duration::from_millis(400))) {
+            return;
+        }
+        self.sized_at = None;
+        if self.sk_bounds.is_some() && self.sk_bounds != self.bounds {
+            self.resized_at = Some(Instant::now());
+            self.bounds = self.sk_bounds;
+            self.apply(true);
+        }
     }
 
     /// The backstop's clip (`back_clip`): a box in window pixels, or none (the whole window). Not committed here.
@@ -1005,9 +1552,10 @@ impl SkVisual {
     /// `commit`: only from the render thread. On the UI thread (`attach`, `place`) Skathi commits the device
     /// itself right after presenting the frame that carried the placement (`Layer::presented`); a commit of
     /// ours there put the video's new box on screen a frame before the page around it whenever Skathi dropped
-    /// that present, which it does while a resize is in progress (KNOWN-ISSUES.md, "Live resize: frames out of order").
+    /// that present, which it does while a resize is in progress (KNOWN-ISSUES 3).
     unsafe fn apply(&mut self, commit: bool) {
         let animating = self.fs.until.is_some_and(|t| Instant::now() < t);
+        crate::rz::fs(|| format!("apply commit {commit} animating {animating} bounds {:?} chain {:?} pending {} landing {}", self.bounds, self.chain_size, self.fs.pending.is_some(), self.fs.landing));
         // The backstop's clip goes once nothing holds it: not while the animation runs, nor while the way out
         // waits for the window's restore (`landing`), nor while the way in waits for its first `place`
         // (`pending`, at most its two seconds).
@@ -1026,7 +1574,7 @@ impl SkVisual {
         self.fs.until = None;
         match self.bounds {
             Some([x, y, w, h]) => {
-                let [sx, sy, ox, oy] = Self::fit(self.chain_size, [x as f64, y as f64, w as f64, h as f64]);
+                let [sx, sy, ox, oy] = Self::fit(self.chain_size, [x as f64, y as f64, w as f64, h as f64], self.filling());
                 let _ = visual.SetOffsetX2(ox);
                 let _ = visual.SetOffsetY2(oy);
                 let _ = visual.SetTransform2(&windows_numerics::Matrix3x2 { M11: sx, M12: 0.0, M21: 0.0, M22: sy, M31: 0.0, M32: 0.0 });
@@ -1111,6 +1659,9 @@ impl skathi::Layer for SkVideoLayer {
 
     fn place(&mut self, placement: Option<skathi::LayerPlacement>) {
         let mut s = self.0.lock().unwrap();
+        if let Some(p) = &placement {
+            crate::backdrop::note_scale(p.scale);
+        }
         let bounds = placement.map(|p| [p.bounds[0].round() as i32, p.bounds[1].round() as i32, p.bounds[2].round().max(1.0) as i32, p.bounds[3].round().max(1.0) as i32]);
         match bounds {
             Some(_) => s.places += 1,
@@ -1118,6 +1669,15 @@ impl skathi::Layer for SkVideoLayer {
         }
         if s.places + s.hides <= 6 || bounds.is_none() != s.bounds.is_none() {
             eprintln!("[frameplayer mpv] sk-layer place {}: {:?}", s.places + s.hides, placement.map(|p| (p.bounds, p.clip, p.scale, p.opacity)));
+        }
+        s.sk_bounds = bounds;
+        // A sizing loop of ours: the box is the window's (`sized`), and this placement is the page's frame
+        // catching up with it, or running ahead of it.
+        if s.sizing.is_some() && bounds.is_some() && s.bounds.is_some() {
+            if crate::rz::log_on() {
+                crate::rz::line(format!("{:.3} place {:?} chain {:?} (kept {:?})", crate::rz::ms(crate::rz::qpc()), bounds, s.chain_size, s.bounds));
+            }
+            return;
         }
         let mut animated = false;
         if let (Some(a), Some(b)) = (s.bounds, bounds) {
@@ -1136,9 +1696,13 @@ impl skathi::Layer for SkVideoLayer {
                 }
             }
         }
+        crate::rz::fs(|| format!("place {:?} -> {bounds:?} animated {animated} origin {:?}", s.bounds, unsafe { client_origin(s.fs.hwnd) }));
         s.bounds = bounds;
         if !animated {
             unsafe { s.apply(false) };
+        }
+        if crate::rz::log_on() && crate::rz::SIZING.load(Ordering::Relaxed) {
+            crate::rz::line(format!("{:.3} place {:?} chain {:?}", crate::rz::ms(crate::rz::qpc()), bounds, s.chain_size));
         }
         drop(s);
         let wake = SK_WAKE.load(Ordering::Relaxed);
@@ -1146,9 +1710,28 @@ impl skathi::Layer for SkVideoLayer {
             unsafe { &*wake }.kick(true);
         }
     }
+
+    /// FPUI_GLASS=slang: mpv's picture is what the page's backdrop effects see under the page (backdrop.rs).
+    fn picture(&mut self) -> Option<SurfaceHandle> {
+        crate::backdrop::picture().cloned()
+    }
+
+    /// Every page frame of the window: the glass sync's take wait looks again (backdrop.rs).
+    fn frame_submitted(&mut self, frame: skathi::LayerFrame) {
+        {
+            let mut s = self.0.lock().unwrap();
+            if let Some((_, frames)) = s.sized_at.as_mut() {
+                *frames += 1;
+                unsafe { s.size_settled(false) };
+            }
+        }
+        if crate::backdrop::enabled() {
+            crate::backdrop::page_frame(frame);
+        }
+    }
 }
 
-/// Whether the layer is an HDR10 swap chain or an 8-bit one: HDR10 while the display the element
+/// Whether the layer is an HDR10 swap chain or an 8-bit one (REPORT 45.9): HDR10 while the display the element
 /// is on is in HDR, 8-bit sRGB otherwise, and `None` until the display is known. `FPUI_LAYER_SDR=1` forces
 /// the 8-bit path on any display.
 fn layer_hdr(display: &skathi::SurfaceDisplay) -> Option<bool> {
@@ -1197,7 +1780,17 @@ impl Layer {
         }
         s.chain = Some(chain.clone());
         s.chain_size = self.size;
+        // An animation that waited for this chain (a laid-out picture's span) starts in the same commit.
+        if let Some((from, to, ms)) = s.fs.deferred.take() {
+            s.fs.until = None;
+            if !s.animate(from, to, ms) {
+                s.resized_at = Some(Instant::now());
+            }
+        }
         s.apply(true);
+        if crate::rz::log_on() && crate::rz::SIZING.load(Ordering::Relaxed) {
+            crate::rz::line(format!("{:.3} vchain {}x{} committed", crate::rz::ms(crate::rz::qpc()), self.size.0, self.size.1));
+        }
     }
 
     unsafe fn new(dev: &ID3D11Device, above: HWND) -> Result<Self, String> {
@@ -1221,8 +1814,19 @@ impl Layer {
     /// `sklayer`: the swap chain at the element's size (as `place` last gave it), made or resized here and
     /// handed to the visual; the back buffer to render into.
     unsafe fn target_visual(&mut self, dev: &ID3D11Device, hdr: Option<bool>) -> Result<Option<ID3D11Texture2D>, String> {
+        // The options and the chain they belong to are being changed (a laid-out picture's span): no frame.
+        LAID_TURN.store(false, Ordering::Release);
+        if LAID_HOLD.load(Ordering::Acquire) {
+            return Ok(None);
+        }
         let sk = self.sk.clone().unwrap();
         let mut s = sk.lock().unwrap();
+        if s.span_due() && !LAID_ENDING.swap(true, Ordering::Relaxed) {
+            if let Some(end) = SPAN_END.get() {
+                std::thread::spawn(end);
+            }
+        }
+        s.size_settled(true);
         let (Some([_, _, w, h]), Some(want_hdr)) = (s.bounds, hdr) else { return Ok(None) };
         if s.visual.is_none() {
             return Ok(None);
@@ -1232,7 +1836,18 @@ impl Layer {
                 eprintln!("[frameplayer mpv] sk-layer backstop: {e}");
             }
         }
-        let size = (w as u32, h as u32);
+        let size = s.wanted_chain([0, 0, w, h]);
+        // A laid-out picture's chain that no longer covers the box at its scale (a drag past its margin, or across
+        // the shape where the measure changes) is not waited for: until the new one is in, the box shows the old
+        // one larger than the scale calls for (`laid_scale`). Not when the wanted chain is the box itself (a narrow
+        // box out of a sizing loop): that would be a chain remade with every step of whatever moves the box.
+        //
+        // And not through a fullscreen change. Its animation is made for the chain it started with: a chain put
+        // in under it was shown with that animation's transform, and since nothing places the picture again
+        // once the change is over, it stayed so. From a window narrower than 4:3 that was the screen's own chain
+        // at five times its size, a corner of the sun in a black screen until the next fullscreen change
+        // (measured, KNOWN-ISSUES 50).
+        let uncovered = !s.fs_moving_picture() && laid_out().is_some_and(|(k, _)| size != (w as u32, h as u32) && !laid_covers(k, self.size, w as u32, h as u32));
         if self.chain.is_some() && self.hdr != Some(want_hdr) {
             if let Some(v) = &s.visual {
                 let _ = v.SetContent(None::<&windows::core::IUnknown>);
@@ -1251,14 +1866,14 @@ impl Layer {
             self.chain = Some(chain);
             self.size = size;
             s.apply(true);
-        } else if size != self.size && !s.resized_at.is_some_and(|t| t.elapsed() < SETTLE) {
+        } else if size != self.size && (uncovered || LAID_NOW.swap(false, Ordering::Relaxed) || !s.resized_at.is_some_and(|t| t.elapsed() < SETTLE)) {
             // The box has kept this size for `SETTLE`: a chain of that size, rendered and presented before the
             // visual takes it (`presented_size`), so content and stretch change in one commit. Until then the
             // chain keeps its size and the visual stretches it to the box, and that stretch goes on screen
             // only in Skathi's own commit, with the frame of the page that carried the box. A chain resized
             // with every step had its new-size frame presented on our clock while the window took the step
             // on Skathi's: shrinking, the picture was a step smaller than the window for a desktop frame,
-            // the desktop showing through at its edge (measured, KNOWN-ISSUES.md, "Live resize: frames out of order").
+            // the desktop showing through at its edge (measured, KNOWN-ISSUES 3).
             self.chain = Some(self.make_chain(dev, size, want_hdr)?);
             self.size = size;
             // Rendered even when nothing new is playing (paused).
@@ -1268,11 +1883,17 @@ impl Layer {
             }
         }
         let Some(chain) = &self.chain else { return Ok(None) };
+        // A frame is drawn from here until this is called again; a hold set meanwhile waits for that.
+        LAID_TURN.store(true, Ordering::Release);
+        if LAID_HOLD.load(Ordering::Acquire) {
+            LAID_TURN.store(false, Ordering::Release);
+            return Ok(None);
+        }
         chain.GetBuffer::<ID3D11Texture2D>(0).map(Some).map_err(|e| format!("GetBuffer: {e}"))
     }
 
     /// A live resize on Windows shows each step's window frame a desktop frame before Skathi's content
-    /// of that size arrives (measured on a page with no video too: KNOWN-ISSUES.md, "Live resize: a strip and a one-frame shift at the edge"). The window is
+    /// of that size arrives (measured on a page with no video too: KNOWN-ISSUES 20). The window is
     /// transparent, so the strip in between showed whatever is behind it. This visual is opaque black,
     /// 16000 px square around the client origin, behind everything in the underlay: the strip is black
     /// instead, the colour of the player's own edges. A 16x16 swap chain cleared once and stretched;
@@ -1320,12 +1941,15 @@ impl Layer {
     }
 
     unsafe fn make_chain(&self, dev: &ID3D11Device, size: (u32, u32), hdr: bool) -> Result<IDXGISwapChain1, String> {
+        crate::rz::start_chain(size.0, size.1);
         let desc = DXGI_SWAP_CHAIN_DESC1 {
             Width: size.0,
             Height: size.1,
             Format: if hdr { DXGI_FORMAT_R10G10B10A2_UNORM } else { DXGI_FORMAT_B8G8R8A8_UNORM },
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+            // Shader input too while the video is the glass's picture: an HDR10 frame is mapped from the back buffer
+            // into the picture's 8-bit texture by a pass (backdrop.rs).
+            BufferUsage: if crate::backdrop::enabled() { DXGI_USAGE_RENDER_TARGET_OUTPUT | DXGI_USAGE_SHADER_INPUT } else { DXGI_USAGE_RENDER_TARGET_OUTPUT },
             BufferCount: 2,
             Scaling: DXGI_SCALING_STRETCH,
             SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
@@ -1647,7 +2271,7 @@ fn render_thread(
         state.phase.store(1, Ordering::Release);
 
         let idle_ring = std::env::var("FPUI_IDLE_RING").is_ok_and(|v| v == "1");
-        // The layer under the window instead of the surface's ring.
+        // REPORT 45: the layer under the window instead of the surface's ring.
         if route == Route::SkLayer {
             SK_WAKE.store(wake as *const Wake as *mut Wake, Ordering::Relaxed);
         }
@@ -1672,6 +2296,26 @@ fn render_thread(
         // period seen, for a turn that finds none.
         let mut render_time = Duration::ZERO;
         let mut last_period = Duration::from_micros(4167);
+        // glass-proto, FPUI_GLASS=native: the control bar's blur, drawn into the sklayer chain (glass.rs).
+        let mut glass_pass = match (route == Route::SkLayer && crate::glass::native_on()).then(|| crate::glass::GlassPass::new(&dev)) {
+            Some(Ok(g)) => Some(g),
+            Some(Err(e)) => {
+                eprintln!("[frameplayer glass] off: {e}");
+                None
+            }
+            None => None,
+        };
+        // glass2, FPUI_GLASS=slang…: the video's frame as a backdrop source (backdrop.rs).
+        let mut backdrop_pass = match (route == Route::SkLayer && crate::backdrop::enabled()).then(|| crate::backdrop::BackdropPass::new(&dev)) {
+            Some(Ok(b)) => Some(b),
+            Some(Err(e)) => {
+                eprintln!("[frameplayer backdrop] off: {e}");
+                None
+            }
+            None => None,
+        };
+        let mut last_present = Instant::now();
+        let mut glass_ns: u64 = 0;
         while !stop.load(Ordering::Relaxed) {
             {
                 let mut pending = wake.pending.lock().unwrap();
@@ -1688,7 +2332,7 @@ fn render_thread(
             if !shown && ovl_shown {
                 ovl_shown = false;
             }
-            // No picture, no ring: on the start screen mpv has nothing but one black frame,
+            // No picture, no ring (REPORT 43.8, 44): on the start screen mpv has nothing but one black frame,
             // and a ring for it is two element-sized half-float textures plus Skathi's copies of them (and the
             // window's switch to half-float output) behind an interface that covers them. The ring is made when
             // the video's size is known and dropped when the file is gone. FPUI_IDLE_RING=1: as before.
@@ -1710,12 +2354,31 @@ fn render_thread(
                     }
                 };
                 let update = (api.render_update)(rctx) & UPDATE_FRAME != 0;
-                let force = target.is_some() && wake.force.swap(false, Ordering::Relaxed);
+                let mut force = target.is_some() && wake.force.swap(false, Ordering::Relaxed);
+                // The glass moved or faded: drawn with the next video frame, or now if none came for two refreshes.
+                if glass_pass.is_some() && target.is_some() && crate::glass::DIRTY.load(Ordering::Relaxed) {
+                    if !update && last_present.elapsed() >= Duration::from_millis(8) {
+                        force = true;
+                    } else if !update {
+                        std::thread::sleep(Duration::from_millis(2));
+                        wake.kick(false);
+                    }
+                }
+                // A backdrop reads the video and has no frame of it that matches the screen (the glass appeared over
+                // a paused picture, or over one paused or resized while the bar was hidden).
+                let wants_backdrop = backdrop_pass.as_mut().is_some_and(|b| {
+                    let bounds = sk_visual.lock().unwrap().bounds;
+                    let format = if layer.hdr == Some(true) { DXGI_FORMAT_R10G10B10A2_UNORM } else { DXGI_FORMAT_B8G8R8A8_UNORM };
+                    b.wants_frame(bounds.map(|b| (layer.size, b, format)))
+                });
+                if wants_backdrop && target.is_some() && !update && last_present.elapsed() >= Duration::from_millis(8) {
+                    force = true;
+                }
                 if !(update || force) {
                     continue;
                 }
                 // A forced turn (a new size, a redraw) is not paced: the picture of the new size is late already,
-                // and the wait was up to a refresh more of the old frame stretched (KNOWN-ISSUES.md, "Live resize: frames out of order").
+                // and the wait was up to a refresh more of the old frame stretched (KNOWN-ISSUES 3).
                 if skip_repeats && !force {
                     let d = info.display;
                     match (d.last_vblank, d.refresh_period) {
@@ -1750,12 +2413,79 @@ fn render_thread(
                     RenderParam { kind: PARAM_END, data: std::ptr::null_mut() },
                 ];
                 let e = (api.render_render)(rctx, params.as_mut_ptr());
+                crate::glass::DIRTY.store(false, Ordering::Relaxed);
+                if let (Some(gp), true) = (glass_pass.as_mut(), e >= 0) {
+                    let place = *crate::glass::PLACE.lock().unwrap();
+                    if let Some(g) = place {
+                        // The glass box in the chain's pixels: through the visual's transform while the chain
+                        // keeps an old size (SkVisual::fit), else relative to the video's box.
+                        let (bounds, fill) = { let s = sk_visual.lock().unwrap(); (s.bounds, s.filling()) };
+                        if let Some([bx, by, bw, bh]) = bounds {
+                            let [sx, sy, ox, oy] = if !fill && (bw as u32, bh as u32) == layer.size {
+                                [1.0, 1.0, bx as f32, by as f32]
+                            } else {
+                                SkVisual::fit(layer.size, [bx as f64, by as f64, bw as f64, bh as f64], fill)
+                            };
+                            let r = [(g.bounds[0] - ox) / sx, (g.bounds[1] - oy) / sy, g.bounds[2] / sx, g.bounds[3] / sy];
+                            let white = shown_on.sdr_white_nits.unwrap_or(203.0);
+                            let t0 = Instant::now();
+                            if let Err(err) = gp.run(&dev, &ctx, &tex, layer.size, r, g.radius / sx, g.opacity, layer.hdr == Some(true), white) {
+                                if logged_errors < 20 {
+                                    logged_errors += 1;
+                                    eprintln!("[frameplayer glass] {err}");
+                                }
+                            }
+                            glass_ns += t0.elapsed().as_nanos() as u64;
+                        }
+                    }
+                }
+                if let (Some(bp), true) = (backdrop_pass.as_mut(), e >= 0) {
+                    let bounds = sk_visual.lock().unwrap().bounds;
+                    if let Some(b) = bounds {
+                        let format = if layer.hdr == Some(true) { DXGI_FORMAT_R10G10B10A2_UNORM } else { DXGI_FORMAT_B8G8R8A8_UNORM };
+                        let white = shown_on.sdr_white_nits.unwrap_or(203.0);
+                        // What of the chain the box shows: all of it, or a laid-out picture's middle.
+                        let visible = laid_out().map_or([0, 0, layer.size.0, layer.size.1], |(k, _)| laid_visible(k, layer.size, b[2].max(1) as u32, b[3].max(1) as u32));
+                        bp.run(&dev, &ctx, &ctx4, &tex, layer.size, format, b, white, visible);
+                    }
+                }
                 drop(tex);
                 if e < 0 {
                     stats.render_errors.fetch_add(1, Ordering::Relaxed);
                 }
+                // The hold is not part of the turn the pacing plans for (it shifts the present, not the render).
+                let held = Instant::now();
+                if let Some(bp) = backdrop_pass.as_ref() {
+                    bp.wait_presented();
+                }
+                let held = held.elapsed();
                 match layer.chain.as_ref().unwrap().Present(0, DXGI_PRESENT(0)).ok() {
                     Ok(()) => {
+                        crate::rz::start_present(layer.size.0, layer.size.1);
+                        if PICTURE_RESTARTED.load(Ordering::Relaxed) {
+                            PICTURE_PRESENTS.fetch_add(1, Ordering::Relaxed);
+                        }
+                        // FPUI_RZ_LOG (rz.rs): this present's statistics while a sizing loop runs.
+                        if crate::rz::log_on() && crate::rz::SIZING.load(Ordering::Relaxed) {
+                            let chain = layer.chain.as_ref().unwrap();
+                            let mut st = DXGI_FRAME_STATISTICS::default();
+                            let ok = chain.GetFrameStatistics(&mut st).is_ok();
+                            let mode = chain.cast::<IDXGISwapChainMedia>().ok().and_then(|m| {
+                                let mut s = DXGI_FRAME_STATISTICS_MEDIA::default();
+                                m.GetFrameStatisticsMedia(&mut s).ok().map(|_| s.CompositionMode.0)
+                            });
+                            crate::rz::line(format!(
+                                "{:.3} vpresent {}x{} stats {ok} pc {} prc {} src {} sync {:.3} mode {mode:?}",
+                                crate::rz::ms(crate::rz::qpc()),
+                                layer.size.0,
+                                layer.size.1,
+                                st.PresentCount,
+                                st.PresentRefreshCount,
+                                st.SyncRefreshCount,
+                                crate::rz::ms(st.SyncQPCTime)
+                            ));
+                        }
+                        last_present = Instant::now();
                         layer.presented_size(info.display.refresh_period.unwrap_or(last_period));
                         stats.presented.fetch_add(1, Ordering::Relaxed);
                         stats.ring_w.store(layer.size.0, Ordering::Relaxed);
@@ -1769,7 +2499,7 @@ fn render_thread(
                         }
                     }
                 }
-                render_time = (render_time * 7 + began.elapsed()) / 8;
+                render_time = (render_time * 7 + began.elapsed().saturating_sub(held)) / 8;
                 (api.render_report_swap)(rctx);
                 continue;
             }
@@ -1816,7 +2546,8 @@ fn render_thread(
             if !(update || force) {
                 continue;
             }
-            // Pacing, as Skathi's documentation has it (and as measured): with display-resample mpv draws once per refresh and takes its clock from
+            // Pacing, as Skathi's documentation has it and the prototype measured it (REPORT 14,
+            // "doc"): with display-resample mpv draws once per refresh and takes its clock from
             // how long each turn takes, so each turn starts at a fixed point of the refresh, early
             // enough that the present lands near its middle. Without this nothing holds mpv back:
             // a skipped frame returns at once, and a hidden window played a 30 s clip in under 2 s.
@@ -1957,7 +2688,7 @@ fn render_thread(
                             overlay = None;
                             stats.ovl_drops.fetch_add(1, Ordering::Relaxed);
                             // Skathi's own copies of the last text stay (22 MB screen-sized): `clear()`
-                            // does not free them, and neither did a 16x16 transparent frame.
+                            // does not free them, and neither did a 16x16 transparent frame (REPORT 42.6).
                             eprintln!("[frameplayer mpv] overlay textures freed");
                         }
                     }
@@ -2076,9 +2807,17 @@ fn render_thread(
                 }
             }
             render_time = (render_time * 7 + began.elapsed()) / 8;
-            // One flip report per render, right after the present (Skathi's documented recipe).
+            // One flip report per render, right after the present (REPORT 14: the "doc" recipe).
             (api.render_report_swap)(rctx);
         }
+        if let Some(gp) = &glass_pass {
+            eprintln!("[frameplayer glass] passes {}, CPU time recording them {:.1} ms", gp.runs, glass_ns as f64 / 1e6);
+        }
+        drop(glass_pass);
+        if let Some(s) = crate::backdrop::summary() {
+            eprintln!("[frameplayer backdrop] {s}");
+        }
+        drop(backdrop_pass);
         drop(layer);
         drop(_watch);
         drop(_watch_overlay);
@@ -2211,6 +2950,7 @@ impl Core {
         }
         let surface = self.surface.get().cloned().ok_or("no video surface")?;
         let api = Arc::new(Api::load(&self.dll)?);
+        crate::rz::start_note("mpv create");
         let handle = Raw(unsafe { (api.create)() });
         if handle.0.is_null() {
             return Err("mpv_create failed".into());
@@ -2219,7 +2959,7 @@ impl Core {
 
         // The interface's options, then what this host needs whatever they say: mpv draws through
         // the render API (no window of its own), into a linear-light extended sRGB surface whose
-        // 1.0 is SDR white at 203 nits (the options the D3D11 producer was measured with).
+        // 1.0 is SDR white at 203 nits (the prototype's options, REPORT 4 and 36.4).
         let mut all: Vec<(String, String)> = options
             .iter()
             .filter(|(k, _)| !matches!(k.as_str(), "wid" | "vo" | "gpu-api" | "gpu-context"))
@@ -2237,8 +2977,8 @@ impl Core {
         }
         // The 8-bit layer's transfer: the interface's own `target-trc` (version 1's colour setting; mpv's `auto`,
         // no adaptation, when it sets none), as version 1 draws SDR on an SDR display. A forced `srgb` re-encoded
-        // the picture: on an HDR desktop, composed as SDR, the shadows came out lifted (a ramp's 1/11 step
-        // at 2.93 nits against Media Player's 1.94, measured). `FPUI_SDR_TRC` sets it for measuring.
+        // the picture: on this PC's HDR desktop, composed as SDR, the shadows came out lifted (a ramp's 1/11 step
+        // at 2.93 nits against Media Player's 1.94; ui-port REPORT 53). `FPUI_SDR_TRC` sets it for measuring.
         let sdr_trc = std::env::var("FPUI_SDR_TRC").ok().or_else(|| all.iter().rev().find(|(k, v)| k == "target-trc" && v != "linear").map(|(_, v)| v.clone())).unwrap_or_else(|| "auto".into());
         if self.route == Route::Layer || self.route == Route::SkLayer {
             // The layer's target is set by the control thread once the display is known (HDR10 or 8-bit sRGB);
@@ -2246,6 +2986,14 @@ impl Core {
             for (k, v) in [("target-trc", sdr_trc.as_str()), ("target-prim", "bt.709"), ("target-peak", "auto")] {
                 all.push((k.into(), v.into()));
             }
+        }
+        // mpv's own stats script is not loaded: nothing in the player can show its overlay, and loaded it
+        // observes `current-window-scale`, which mpv works out at every change of the size it draws at by a
+        // call into its VO thread. On macOS that call stood in the way of every property read of a resize with
+        // a file playing (KNOWN-ISSUES 41); what it costs here is measured there too. Not when the options name
+        // it already: a viewer's own mpv.conf comes with the interface's, and `FPUI_MPV_EXTRA` goes last.
+        if !all.iter().any(|(k, _)| k == "load-stats-overlay") {
+            all.push(("load-stats-overlay".into(), "no".into()));
         }
         if self.mute {
             for (k, v) in [("ao", "null"), ("mute", "yes"), ("volume", "0")] {
@@ -2276,6 +3024,7 @@ impl Core {
             destroy(&api);
             return Err(format!("mpv_initialize: {}", api.err(e)));
         }
+        crate::rz::start_note("mpv initialized");
         for (i, (name, format)) in observed.iter().enumerate() {
             let n = cstr(name)?;
             let e = unsafe { (api.observe_property)(handle.0, i as u64 + 1, n.as_ptr(), format_code(format)) };
@@ -2330,6 +3079,27 @@ impl Core {
                             break;
                         }
                         continue;
+                    }
+                    match event.event_id {
+                        6 => {
+                            PICTURE_RESTARTED.store(false, Ordering::Relaxed);
+                            PICTURE_PRESENTS.store(0, Ordering::Relaxed);
+                        }
+                        21 => PICTURE_RESTARTED.store(true, Ordering::Relaxed),
+                        _ => {}
+                    }
+                    if crate::rz::start_log() {
+                        match event.event_id {
+                            6 => crate::rz::start_note("mpv start-file"),
+                            8 => crate::rz::start_note("mpv file-loaded"),
+                            17 => crate::rz::start_note("mpv video-reconfig"),
+                            18 => crate::rz::start_note("mpv audio-reconfig"),
+                            21 => {
+                                crate::rz::start_note("mpv playback-restart");
+                                crate::rz::start_restarted();
+                            }
+                            _ => {}
+                        }
                     }
                     if let (Some(ui), Some(json)) = (&ui, unsafe { event_json(event) }) {
                         let _ = ui.emit_to("mpv", "event", &json);
@@ -2423,7 +3193,7 @@ impl Core {
                         let info = surface.info();
                         let peak = (203.0 * info.content_headroom() as f64).max(203.0);
                         if layer_route {
-                            // HDR10 layer: PQ in BT.2020 to the display's peak, with SDR white at the
+                            // REPORT 45.9. HDR10 layer: PQ in BT.2020 to the display's peak, with SDR white at the
                             // desktop's SDR white level (Windows' "SDR content brightness", as Skathi reads it for the
                             // element's display), so that SDR video and the interface's white are the same light;
                             // 37.4's option. 8-bit layer: sRGB, mpv tone-maps HDR content down. Re-applied whenever
@@ -2561,5 +3331,153 @@ impl Core {
             let _ = t.join();
         }
         unsafe { (live.api.terminate_destroy)(live.handle.0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn layout(dw: i32, dh: i32) -> PicLayout {
+        PicLayout { dw, dh, w: dw, h: dh, keepaspect: true, unscaled: 0, recenter: false, panscan: 0.0, zoom: 0.0, pan: [0.0; 2], align: [0.0; 2], scale: [1.0; 2], margin: [0.0; 4] }
+    }
+
+    /// A laid-out picture (the onboarding sun: a disc of radius 0.42 of `min(h, 0.75 w)` about a centre 0.166 of
+    /// it left of the middle and 0.03 under it) as a chain of one size shows it in a box of another: the disc's
+    /// centre and radius on screen against what a chain of the box's own size would draw.
+    fn disc(chain: (u32, u32), b: [f64; 4]) -> ([f64; 3], [f64; 3]) {
+        let k = 0.75;
+        let at = |w: f64, h: f64| { let u = laid_unit(k, w, h); [w / 2.0 - 0.166 * u, h / 2.0 + 0.03 * u, 0.42 * u] };
+        let [s, _, ox, oy] = laid_fit(k, chain, b);
+        let c = at(chain.0 as f64, chain.1 as f64);
+        let want = at(b[2], b[3]);
+        ([ox as f64 + s as f64 * c[0], oy as f64 + s as f64 * c[1], s as f64 * c[2]], [b[0] + want[0], b[1] + want[1], want[2]])
+    }
+
+    #[test]
+    fn a_laid_out_picture_is_one_picture_at_any_size_of_the_box() {
+        // The window onboarding opens, the screen, a tall drag, a wide one; each chain as `laid_chain` makes it.
+        for (from, to) in [((1650, 1050), (3840, 2160)), ((3840, 2160), (1650, 1050)), ((1650, 1050), (1650, 1200)), ((1650, 1050), (1860, 1050)), ((1100, 700), (2560, 1440))] {
+            let chain = laid_chain(0.75, 16.0 / 9.0, from.0, from.1, false);
+            let (got, want) = disc(chain, [7.0, 3.0, to.0 as f64, to.1 as f64]);
+            for i in 0..3 {
+                assert!((got[i] - want[i]).abs() < 0.01, "{from:?} -> {to:?}: {got:?} against {want:?}");
+            }
+            assert!(laid_covers(0.75, chain, to.0, to.1), "{chain:?} does not cover {to:?}");
+        }
+    }
+
+    #[test]
+    fn a_laid_out_chain_is_the_box_at_rest_and_wider() {
+        // The screen's shape at the box's height, the box's width's parity: its window on the chain is whole pixels.
+        assert_eq!(laid_chain(0.75, 16.0 / 9.0, 1650, 1050, false), (1868, 1050));
+        assert_eq!(laid_visible(0.75, (1868, 1050), 1650, 1050), [109, 0, 1650, 1050]);
+        assert_eq!(laid_fit(0.75, (1868, 1050), [0.0, 0.0, 1650.0, 1050.0]), [1.0, 1.0, -109.0, 0.0]);
+        // Already the screen's shape, or wider: the box itself.
+        assert_eq!(laid_chain(0.75, 16.0 / 9.0, 3840, 2160, false), (3840, 2160));
+        assert_eq!(laid_chain(0.75, 16.0 / 9.0, 2400, 1000, false), (2400, 1000));
+        // In a sizing loop: a quarter wider than the box when that is more than the screen's shape.
+        assert_eq!(laid_chain(0.75, 16.0 / 9.0, 1650, 1050, true), (2064, 1050));
+        // Narrower than its measure by height allows: the box's own, a quarter taller in a sizing loop.
+        assert_eq!(laid_chain(0.75, 16.0 / 9.0, 900, 1300, false), (900, 1300));
+        assert_eq!(laid_chain(0.75, 16.0 / 9.0, 900, 1300, true), (900, 1626));
+        assert_eq!(laid_chain(0.75, 16.0 / 9.0, 901, 1051, true), (901, 1315));
+        assert!(!laid_covers(0.75, (1868, 1050), 2000, 1050));
+        assert!(laid_covers(0.75, (2064, 1050), 2000, 1050));
+    }
+
+    #[test]
+    fn a_span_holds_the_picture_of_both_ends_of_a_fullscreen_change() {
+        let k = 0.75;
+        // Ordinary windows need none: wide to wide, and a narrow box to a narrow screen.
+        assert_eq!(span_for(k, (1650.0, 1050.0), (3840.0, 2160.0)), None);
+        assert_eq!(span_for(k, (720.0, 1350.0), (1080.0, 1920.0)), None);
+        assert_eq!(span_for(k, (1440.0, 1080.0), (3840.0, 2160.0)), None);
+        // 480x900 CSS px at 150 % to a 4K screen, and back.
+        for (a, b) in [((720.0, 1350.0), (3840.0, 2160.0)), ((3840.0, 2160.0), (720.0, 1350.0)), ((1200.0, 1050.0), (3840.0, 2160.0))] {
+            let ((cw, ch), unit, f) = span_for(k, a, b).unwrap();
+            // As wide and as tall, in measures, as either box asks.
+            for (w, h) in [a, b] {
+                let u = laid_unit(k, w, h);
+                assert!(cw as f64 / unit >= w / u && ch as f64 / unit >= h / u, "{a:?} {b:?}: {cw}x{ch} at {unit} for {w}x{h}");
+            }
+            // The shader, given its lengths times f, draws for that measure: its own measure times f.
+            assert!((laid_unit(k, cw as f64, ch as f64) * f - unit).abs() < 1e-6);
+            assert!(f > 0.2 && f < 1.0 && (cw as u64 * ch as u64) < 12_500_000, "{cw}x{ch} f {f}");
+        }
+        assert_eq!(span_opts("sun_x=-0.166,sun_y=-0.03,sun_r=0.42,sun_glow=1.4,sun_fps=60", 0.75), "sun_x=-0.124500,sun_y=-0.022500,sun_r=0.315000,sun_glow=1.4,sun_fps=60");
+        assert_eq!(span_opts("sun_fps=30", 0.5), "sun_fps=30,sun_r=0.185000");
+    }
+
+    #[test]
+    fn a_laid_out_picture_never_leaves_its_box_uncovered() {
+        // A side dragged in from the window onboarding opens: the chain of the start, kept through the drag.
+        let chain = laid_chain(0.75, 16.0 / 9.0, 1650, 1050, true);
+        for w in (400..=1650).step_by(50) {
+            let [s, _, ox, oy] = laid_fit(0.75, chain, [0.0, 0.0, w as f64, 1050.0]);
+            let (s, ox, oy) = (s as f64, ox as f64, oy as f64);
+            assert!(ox <= 0.01 && oy <= 0.01 && ox + s * chain.0 as f64 >= w as f64 - 0.01 && oy + s * chain.1 as f64 >= 1049.99, "{w}: {s} at {ox},{oy}");
+            // At the scale of the two measures while the chain covers at it, and only then; larger otherwise.
+            let exact = (1050.0f64).min(0.75 * w as f64) / 1050.0;
+            assert_eq!(laid_covers(0.75, chain, w, 1050), w >= 1400, "{w}");
+            assert!(if w >= 1400 { (s - exact).abs() < 1e-6 } else { s > exact }, "{w}: {s} against {exact}");
+            // What the glass is given is what the box shows.
+            let [vx, vy, vw, vh] = laid_visible(0.75, chain, w, 1050);
+            assert!(vx + vw <= chain.0 && vy + vh <= chain.1 && ((vw as f64 * s) - w as f64).abs() <= s.max(1.0) && ((vh as f64 * s) - 1050.0).abs() <= s.max(1.0), "{w}: {vw}x{vh}");
+        }
+        // The narrow box's chain of a sizing loop: the same picture at the measures' scale for a side dragged in by
+        // a fifth, the bottom dragged out by a quarter, and back out to where the measure becomes the height.
+        let chain = laid_chain(0.75, 16.0 / 9.0, 1200, 1050, true);
+        assert_eq!(chain, (1200, 1314));
+        for to in [(1200, 1050), (960, 1050), (1200, 1310), (1000, 900), (1400, 1050)] {
+            assert!(laid_covers(0.75, chain, to.0, to.1), "{chain:?} does not cover {to:?}");
+            let (got, want) = disc(chain, [7.0, 3.0, to.0 as f64, to.1 as f64]);
+            for i in 0..3 {
+                assert!((got[i] - want[i]).abs() < 0.01, "{to:?}: {got:?} against {want:?}");
+            }
+        }
+        // Outrun, or wider than the measure by width serves: not covered at that scale, so remade at once.
+        assert!(!laid_covers(0.75, chain, 900, 1050));
+        assert!(!laid_covers(0.75, chain, 1500, 1050));
+        // A box of no size: shown as it is.
+        assert_eq!(laid_fit(0.75, (0, 0), [5.0, 6.0, 100.0, 100.0]), [1.0, 1.0, 5.0, 6.0]);
+    }
+
+    /// Where `fit` puts the chain's picture in the window: x0, y0, x1, y1.
+    fn shown(l: &PicLayout, chain: (u32, u32), b: [f64; 4], fill: bool) -> [f64; 4] {
+        let [sx, sy, ox, oy] = SkVisual::fit_in(l, chain, b, fill);
+        let p = l.rect(chain.0 as i32, chain.1 as i32).unwrap();
+        [ox as f64 + sx as f64 * p[0], oy as f64 + sy as f64 * p[1], ox as f64 + sx as f64 * p[2], oy as f64 + sy as f64 * p[3]]
+    }
+
+    #[test]
+    fn a_sizing_loop_fills_a_box_that_holds_the_shape() {
+        let l = layout(1920, 1080);
+        // mpv's own rect in 1268x713 is a pixel short of the width.
+        assert_eq!(l.rect(1268, 713), Some([0.0, 0.0, 1267.0, 713.0]));
+        let exact = shown(&l, (1280, 720), [0.0, 0.0, 1268.0, 713.0], false);
+        assert!((exact[2] - 1267.0).abs() < 0.01, "{exact:?}");
+        let filled = shown(&l, (1280, 720), [0.0, 0.0, 1268.0, 713.0], true);
+        assert!((filled[2] - 1268.0).abs() < 0.01 && (filled[3] - 713.0).abs() < 0.01, "{filled:?}");
+        // Every size a held 16:9 window passes through, from a chain of any of them: the picture is the box, so
+        // its far edge moves with the window's and never against it.
+        for chain in [(1280u32, 720u32), (1268, 713), (1601, 901)] {
+            for w in 400..=2400 {
+                let h = (w as f64 * 9.0 / 16.0).round();
+                let r = shown(&l, chain, [3.0, 5.0, w as f64, h], true);
+                assert!((r[0] - 3.0).abs() < 0.01 && (r[1] - 5.0).abs() < 0.01 && (r[2] - 3.0 - w as f64).abs() < 0.01 && (r[3] - 5.0 - h).abs() < 0.01, "{chain:?} {w}x{h}: {r:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_box_of_another_shape_keeps_its_bars() {
+        let l = layout(1920, 1080);
+        // 4:3 box: the bars are mpv's, with or without `fill`.
+        let (a, b) = (shown(&l, (1280, 720), [0.0, 0.0, 1200.0, 900.0], false), shown(&l, (1280, 720), [0.0, 0.0, 1200.0, 900.0], true));
+        assert_eq!(a, b);
+        assert!((a[1] - 112.0).abs() < 1.0 && (a[3] - 787.0).abs() < 1.0, "{a:?}");
+        // Outside a sizing loop a chain of the box's size is shown as it is.
+        assert_eq!(SkVisual::fit_in(&l, (1268, 713), [0.0, 0.0, 1268.0, 713.0], false), [1.0, 1.0, 0.0, 0.0]);
     }
 }

@@ -1,0 +1,100 @@
+<script lang="ts">
+  /// Settings → Appearance: the way into the interactive setup, the five
+  /// linked choices of the look (the same cards the setup shows) and the
+  /// seekbar's own settings.
+  import LookChoices from '$lib/components/LookChoices.svelte';
+  import HomeLayoutCards from '$lib/components/settings/HomeLayoutCards.svelte';
+  import SettingRow from '$lib/components/settings/SettingRow.svelte';
+  import SwitchRow from '$lib/components/settings/SwitchRow.svelte';
+  import { appearance } from '$lib/appearance.svelte';
+  import { DIGIT_FACES, DIGIT_FACE_NAME } from '$lib/digit-face';
+  import { digits, setDigits } from '$lib/digit-face.svelte';
+  import { t } from '$lib/i18n.svelte';
+  import { onboardingOffered } from '$lib/onboarding.svelte';
+  import {
+    SEEKBAR_THICKNESS,
+    seekbarLook,
+    setSeekbarThickness,
+    timeReadout,
+    toggleRemaining,
+  } from '$lib/seekbar.svelte';
+
+  interface Props {
+    /// Page-owned: it closes this sheet and whatever is playing first.
+    onOnboarding: () => void;
+  }
+
+  let { onOnboarding }: Props = $props();
+</script>
+
+<!-- First on the tab: the same choices can be made on a live preview, and
+     that is the easier way to make them. A compact row, text and one button
+     of the sheet's own size, since it is a way in and not a setting. -->
+{#if onboardingOffered()}
+  <div class="set-group">{t('sec.onboarding')}</div>
+  <div class="set-panel">
+    <SettingRow id="set.onboarding_again" hint={t('set.onboarding_again_hint')}>
+      <button class="btn-outline btn-sm" onclick={onOnboarding}>{t('set.onboarding_start')}</button>
+    </SettingRow>
+  </div>
+{/if}
+
+<!-- Only where the host can draw more than one look: version 1's window has
+     the classic bar and nothing to choose between. -->
+{#if appearance.caps.panel}
+  <div class="set-group">{t('sec.look')}</div>
+  <div class="set-panel">
+    <div class="look-in">
+      <LookChoices />
+    </div>
+    <div class="settings-foot set-note lines">{t('look.hint')}</div>
+    <div class="settings-foot set-note lines">{t('set.preview_place_hint')}</div>
+  </div>
+{/if}
+
+<div class="set-group">{t('sec.look_seekbar')}</div>
+<div class="set-panel">
+  <SettingRow id="set.seekbar_thickness" hint={t('set.seekbar_thickness_hint')}>
+    <div class="segmented">
+      {#each SEEKBAR_THICKNESS as v (v)}
+        <button class="segopt" class:sel={seekbarLook.thickness === v} onclick={() => setSeekbarThickness(v)}>
+          {t(`set.seekbar_${v}`)}
+        </button>
+      {/each}
+    </div>
+  </SettingRow>
+  <SwitchRow
+    id="set.time_left"
+    hint={t('set.time_left_hint')}
+    on={timeReadout.remaining}
+    onclick={toggleRemaining}
+  />
+</div>
+
+<!-- Whose digits: Onest's, or another face's in its text, to compare in real use (the owner,
+     «Детали 2» 17). Applies at once, everywhere. -->
+<div class="set-group">{t('sec.look_type')}</div>
+<div class="set-panel">
+  <SettingRow id="set.digits" hint={t('set.digits_hint')}>
+    <div class="segmented">
+      {#each DIGIT_FACES as f (f)}
+        <button class="segopt" class:sel={digits.face === f} aria-pressed={digits.face === f} onclick={() => setDigits(f)}>
+          {DIGIT_FACE_NAME[f]}
+        </button>
+      {/each}
+    </div>
+  </SettingRow>
+</div>
+
+<div class="set-group">{t('sec.look_home')}</div>
+<div class="set-panel">
+  <SettingRow id="set.home_layout" hint={t('set.home_layout_hint')}>
+    {#snippet below()}<HomeLayoutCards />{/snippet}
+  </SettingRow>
+</div>
+
+<style>
+  .look-in {
+    padding: 10px;
+  }
+</style>
