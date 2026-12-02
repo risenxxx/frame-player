@@ -29,13 +29,88 @@ let tipTimer: ReturnType<typeof setTimeout> | undefined;
 /// it away.
 let pressed: Element | null = null;
 
+/// The anchor of the tip on screen, watched for its `data-tip` changing under
+/// it. A tip read its text once, when it appeared, so one that names a value —
+/// the volume slider's "Volume: 30" — went on saying 30 while the wheel took
+/// the volume to 80 under a stationary cursor. Watching the attribute rather
+/// than the value keeps this file knowing nothing about what a tip says.
+let shown: HTMLElement | null = null;
+let watcher: MutationObserver | null = null;
+
+function clearTip() {
+  clearTimeout(tipTimer);
+  tips.tooltip = null;
+  watcher?.disconnect();
+  shown = null;
+}
+
 /// Takes a tooltip down at once — for a press anywhere, which comes before
 /// the pointer has moved off the anchor. Given the press's target, the
 /// anchor under it stays quiet until the pointer leaves it.
 export function hideTooltip(target?: EventTarget | null) {
-  clearTimeout(tipTimer);
-  tips.tooltip = null;
+  clearTip();
   pressed = target instanceof Element ? target.closest('[data-tip]') : null;
+}
+
+/// Shows `el`'s tip, placed against it. Run when the hover delay is over, and
+/// again whenever the anchor's text changes while its tip is up: a new text is
+/// a new width, so it is measured and centred afresh, before paint as the
+/// first time.
+async function place(el: HTMLElement) {
+  const text = el.getAttribute('data-tip');
+  // The anchor may have been removed during the wait, and a detached
+  // element's rect is **all zeros** (measured) — which `flipAxis` and
+  // `shiftAxis` then faithfully place in the top-left corner of the
+  // window, where it sat with no anchor left to send a pointerout.
+  if (!el.isConnected || !text) {
+    clearTip();
+    return;
+  }
+  // Rendered unplaced first, then measured, then moved — all before
+  // paint. Measuring has to happen at the window's origin, because a box
+  // positioned with `left` has only the space to its right to lay out
+  // in: a tip near the right edge wrapped to one word per line, and the
+  // clamp that followed then read that wrapped width and called it a
+  // fit. It is placed with a transform for the same reason — a transform
+  // moves the box after layout instead of deciding it.
+  tips.tooltip = { text, pos: null };
+  await tick();
+  // `tooltip` already null means something else cleared it — a click, or
+  // the pointer leaving — and this pass has simply been overtaken.
+  if (!tips.el || !tips.tooltip) return;
+  // Checked again on this side of the await, because `tick()` is exactly
+  // when a pending unmount flushes: the anchor can be connected when the
+  // timer fires and gone one line later.
+  if (!el.isConnected) {
+    clearTip();
+    return;
+  }
+  const r = el.getBoundingClientRect();
+  const w = tips.el.offsetWidth;
+  const h = tips.el.offsetHeight;
+  // Above by default, which is right for anything in a bar: the tip
+  // appears over the picture rather than over the next control. An
+  // element opts out with `data-tip-below` when the thing it names is
+  // *above* it and would be covered — a recents card, where the tip
+  // belongs to the poster it would otherwise hide. Only the preference
+  // moves; flipAxis still puts the tip on whichever side has the room.
+  const v = flipAxis({
+    near: r.top,
+    far: r.bottom,
+    size: h,
+    limit: window.innerHeight,
+    gap: 7,
+    preferBefore: !el.hasAttribute('data-tip-below'),
+  });
+  tips.tooltip = {
+    text,
+    pos: { x: shiftAxis(r.left + r.width / 2 - w / 2, w, window.innerWidth), y: v.pos },
+  };
+  if (shown !== el) {
+    watcher?.disconnect();
+    shown = el;
+    watcher?.observe(el, { attributes: true, attributeFilter: ['data-tip'] });
+  }
 }
 
 /// Registers the window's listeners and returns their removal.
@@ -62,72 +137,29 @@ export function initTooltips(): () => void {
       // authoritative "nothing to show" — including the pointerover the
       // browser re-dispatches for whatever is revealed when an element under
       // the cursor disappears.
-      clearTimeout(tipTimer);
-      tips.tooltip = null;
+      clearTip();
       return;
     }
     clearTimeout(tipTimer);
-    tipTimer = setTimeout(async () => {
-      // The anchor may have been removed during the wait, and a detached
-      // element's rect is **all zeros** (measured) — which `flipAxis` and
-      // `shiftAxis` then faithfully place in the top-left corner of the
-      // window, where it sat with no anchor left to send a pointerout.
-      if (!el.isConnected) {
-        tips.tooltip = null;
-        return;
-      }
-      // Rendered unplaced first, then measured, then moved — all before
-      // paint. Measuring has to happen at the window's origin, because a box
-      // positioned with `left` has only the space to its right to lay out
-      // in: a tip near the right edge wrapped to one word per line, and the
-      // clamp that followed then read that wrapped width and called it a
-      // fit. It is placed with a transform for the same reason — a transform
-      // moves the box after layout instead of deciding it.
-      tips.tooltip = { text, pos: null };
-      await tick();
-      // `tooltip` already null means something else cleared it — a click, or
-      // the pointer leaving — and this pass has simply been overtaken.
-      if (!tips.el || !tips.tooltip) return;
-      // Checked again on this side of the await, because `tick()` is exactly
-      // when a pending unmount flushes: the anchor can be connected when the
-      // timer fires and gone one line later.
-      if (!el.isConnected) {
-        tips.tooltip = null;
-        return;
-      }
-      const r = el.getBoundingClientRect();
-      const w = tips.el.offsetWidth;
-      const h = tips.el.offsetHeight;
-      // Above by default, which is right for anything in a bar: the tip
-      // appears over the picture rather than over the next control. An
-      // element opts out with `data-tip-below` when the thing it names is
-      // *above* it and would be covered — a recents card, where the tip
-      // belongs to the poster it would otherwise hide. Only the preference
-      // moves; flipAxis still puts the tip on whichever side has the room.
-      const v = flipAxis({
-        near: r.top,
-        far: r.bottom,
-        size: h,
-        limit: window.innerHeight,
-        gap: 7,
-        preferBefore: !el.hasAttribute('data-tip-below'),
-      });
-      tips.tooltip = {
-        text,
-        pos: { x: shiftAxis(r.left + r.width / 2 - w / 2, w, window.innerWidth), y: v.pos },
-      };
-    }, 450);
+    tipTimer = setTimeout(() => void place(el), 450);
   };
   const onTipOut = (e: PointerEvent) => {
     if (!(e.target as HTMLElement | null)?.closest('[data-tip]')) return;
-    clearTimeout(tipTimer);
-    tips.tooltip = null;
+    clearTip();
   };
 
+  // Only while a tip is up, and only its own anchor: one observer, re-pointed
+  // by `place`. An attribute set to the same string does not reach Svelte's
+  // DOM, so this fires on a real change only.
+  watcher = new MutationObserver(() => {
+    if (shown && tips.tooltip) void place(shown);
+  });
   window.addEventListener('pointerover', onTipOver);
   window.addEventListener('pointerout', onTipOut);
   return () => {
     window.removeEventListener('pointerover', onTipOver);
     window.removeEventListener('pointerout', onTipOut);
+    clearTip();
+    watcher = null;
   };
 }
