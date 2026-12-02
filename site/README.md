@@ -244,6 +244,12 @@ of the query and the referrer cut to its origin. The site's settings in Rybbit
 need **First-Party Proxy** switched on, or every visitor is counted from the
 worker's address.
 
+Two clicks are counted as events, through `data-rybbit-event` attributes:
+`download` (with the `platform` of the installer and the `place` of the button)
+and `brew_copy`. The goals and funnels in Rybbit match these names and values,
+so a new download button carries the same attributes, and renaming one means
+changing them there too — `src/analytics.ts` says why they exist.
+
 ```bash
 curl -H 'Accept: text/markdown' https://frameplayer.app/torrent-streaming
 curl https://frameplayer.app/torrent-streaming.md   # the same bytes
