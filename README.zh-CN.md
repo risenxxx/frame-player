@@ -13,12 +13,14 @@
   <a href="https://github.com/risenxxx/frame-player/releases/latest"><img src="https://img.shields.io/github/v/release/risenxxx/frame-player?label=release&color=6366f1" alt="最新版本"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-6366f1" alt="Windows 和 macOS">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/risenxxx/frame-player?color=6366f1" alt="许可证：GPL-3.0"></a>
+  <a href="https://github.com/sponsors/risenxxx"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-6366f1?logo=githubsponsors&logoColor=white" alt="在 GitHub 上赞助"></a>
 </p>
 
 <p align="center">
   <a href="https://frameplayer.app"><b>官网</b></a> ·
   <a href="https://github.com/risenxxx/frame-player/releases/latest"><b>下载</b></a> ·
-  <a href="https://frameplayer.app/updates">更新日志</a>
+  <a href="https://frameplayer.app/updates">更新日志</a> ·
+  <a href="https://github.com/sponsors/risenxxx">♥ 赞助</a>
 </p>
 
 <p align="center">

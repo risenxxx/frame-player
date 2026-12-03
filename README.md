@@ -13,12 +13,14 @@
   <a href="https://github.com/risenxxx/frame-player/releases/latest"><img src="https://img.shields.io/github/v/release/risenxxx/frame-player?label=release&color=6366f1" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-6366f1" alt="Windows and macOS">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/risenxxx/frame-player?color=6366f1" alt="License: GPL-3.0"></a>
+  <a href="https://github.com/sponsors/risenxxx"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-6366f1?logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
 </p>
 
 <p align="center">
   <a href="https://frameplayer.app"><b>Website</b></a> ·
   <a href="https://github.com/risenxxx/frame-player/releases/latest"><b>Download</b></a> ·
-  <a href="https://frameplayer.app/updates">What’s new</a>
+  <a href="https://frameplayer.app/updates">What’s new</a> ·
+  <a href="https://github.com/sponsors/risenxxx">♥ Sponsor</a>
 </p>
 
 <p align="center">
