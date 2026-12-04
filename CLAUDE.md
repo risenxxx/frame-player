@@ -59,6 +59,7 @@ there is the one without a chapter.
 | `torrents.md` | Torrent streaming: piece priority from playback, what a partial file can be used for, casting one |
 | `subtitles-in-the-interface.md` | Drawing subtitles in the web view instead of mpv: the measurements (screenshots, latency, look), why ASS and image tracks stay with mpv, the costs, frame export and dragging |
 | `distribution.md` | Shipping: signing, Gatekeeper, SmartScreen, updates, stores |
+| `mpv-patches.md` | What our own libmpv would change: direct bindings in place of the wrapper, the patches that would retire today's workarounds (stepping, the decoder hand-over, atomic properties, previews), what keeping them costs and what building them needs |
 
 A finding earns a line in `docs/rules/` when breaking it would break the player;
 it stays in `docs/` when its value is saving the next investigation. **The

@@ -122,6 +122,81 @@ it (a release with 24 seeders that would not download at all) was a
 dead tracker announce, not a slow swarm — see the tracker section of
 `torrents.md` and `src-tauri/vendor/README.md`.
 
+### 40. Our own libmpv: direct bindings and a patch stack
+
+Each item would replace a workaround the player carries today. **Step back
+from a cache of frames already shown**, with no seek and no reversal buffer. **A
+step that mpv queues instead of dropping** during an exact seek. **The hardware
+decoder given back at a keyframe** during playback, instead of a resume that
+costs up to 1.6 s. **An event when the reversal buffer overflows.** **Several
+properties set in one frame**, which would retire `zoompan.lua`. **Hover
+previews decoded inside libmpv**, in playback's own colour. **The keyframe
+index as a property.** **An event per presented frame.**
+
+It starts with something that needs no mpv build: replacing `libmpv-wrapper`
+with direct bindings, which retires both crash rules at the top of
+[architecture.md](architecture.md). Windows needs a libmpv build of our own
+before any patch reaches it. Each patch, its cost, the build and the order are
+in [mpv-patches.md](mpv-patches.md).
+
+### 41. Clips from the A–B loop
+
+The loop already marks a stretch of the film; saving it is the missing half. Two
+kinds, because they are different jobs. **Without re-encoding** is instant and
+keeps the original picture, but can only start on a keyframe, so the viewer is
+told where it will really start. **For sharing** re-encodes to a small file that
+a messenger plays, cut to the exact frame, with the chosen audio track and, if
+asked, the subtitles burned in. Open: which encoder ships (what the bundled
+FFmpeg builds carry, what their licences ask, and the hardware encoders), and
+what a file still being downloaded may offer: only a stretch that is already
+whole on the disk.
+
+### 42. AnimeJaNai upscaling
+
+A mode above "Anime" in the upscaling panel (item 38), for a strong graphics
+card. Unlike ArtCNN and Anime4K these are ONNX models and not mpv shaders: they
+need an inference engine inside the filter chain. The project runs them with
+TensorRT on NVIDIA and DirectML on AMD and Intel, on Windows and Linux; its own
+minimum for 1080p to 4K is an RTX 3060 for the lightest profile. So the engine
+and the models are a download on request, never part of the installer.
+
+**The licence comes first.** The project's repository is CC BY-NC-SA 4.0
+(checked December 2026): no commercial use, derivatives under the same terms.
+That does not fit inside a GPL-3.0 application, so the models cannot ship with
+it. What is left to find out is whether their author agrees to other terms, and
+failing that, whether the player may only run a model the viewer downloaded from
+the author. Then: whether the frames can stay on the graphics card, how it meets
+HDR and the renderer of version 2, and whether macOS has a way at all (Core ML).
+
+### 43. Choosing the video track
+
+A file can carry several pictures: SDR and HDR, two cuts, a camera angle. The
+player counts video tracks and offers no choice. A menu that exists only when
+there is more than one, with resolution, codec and range in the row, cover art
+left out, and the choice remembered the way the audio choice is. Everything that
+was worked out for the old picture follows the switch: the previews, the crop,
+the upscaler, and what casting says the television will get.
+
+### 44. Frames and clips in folders
+
+Saved frames all land in one `Frame Player` folder in Pictures. An option, off by
+default, puts them, and the clips of item 41, in a folder per series or film, and
+per season under it. The name comes from the same release-name parsing the rest
+of the player uses, and a file it cannot name stays in the common folder. A file
+under a private root keeps the plain folder: a folder named after a film is a
+record of having watched it.
+
+### 45. Retiming subtitles by what is heard
+
+Delay and the frame-rate stretch exist, and both ask for a number. The viewer
+knows something else: which line is being said now. Pick a line from a short list
+around the current moment, press "this is now", and the delay is what follows
+from it. A second mark, far enough from the first, gives the delay and the
+stretch together, which is what a drifting subtitle needs. Text tracks first; for
+image tracks, where there are times but no words, the list can only show times.
+Remembered for the file, undone in one press, and never written into the
+subtitle file itself.
+
 ## Under consideration
 
 No firm plans. Each of these is either large, dependent on somebody else's
