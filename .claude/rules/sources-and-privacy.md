@@ -11,6 +11,7 @@ paths:
   - "src/lib/components/start/**"
   - "src-tauri/src/logs.rs"
   - "src-tauri/src/install_count.rs"
+  - "src-tauri/src/announce.rs"
   - "src-tauri/src/shell_handler.rs"
   - "src-tauri/src/trash.rs"
   - "src-tauri/src/lib.rs"
@@ -49,4 +50,5 @@ Each line is the rule; the chapter it links to is the whole of it.
 - **The issue report is the ninth privacy enforcement point, and redaction runs over the assembled text, never over known fields.** So no source of lines can reach the output around it; names come in as literals (`logs::remember` where discovery reads them), a device model is kept and its owner's name is not, and nothing leaves until the viewer has seen the exact string — the issue link carries only the version and the OS. The verbose log is one `AtomicBool`, read at every call site, switched at runtime and forgotten at restart; stderr is captured with a passthrough, and the capture's reader must never write to stderr. → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
 - **Watch history & privacy**: a file enters the history only once playback passes `min(15 s, 5 % of duration)` and leaves it again past 97 % — the relative half of that floor is not optional, a flat 15 s made anything shorter than … → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
 - **The installation count is one request in the life of an installation, carrying the platform and nothing else.** `install_count.rs` runs before the main window, because an installation older than the counter is in the site's starting number and knows itself by the `mpv.conf` the frontend writes on every first start. → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
+- **The announcement feed is one signed file read with nothing that identifies the installation, and the switch turns off the request, not the drawing.** Same host and headers as the update check, at start and every 6 h, only while *News and invitations* is on; targeting (rollout draw, v2 installed, version, dates) is decided here and never sent. Not a tenth enforcement point because nothing about a file is in it — an identifier, a "shown" ping or an impression count would make it one. → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
 - **Sending the playing file to the trash acts only on a local file, only to the trash, and only after mpv has let go of it.** Unbound by default; refused for streams, torrents, casting and rooms out loud; `playlist-remove current` → wait for `path` to move → `trash_file` → `forgetRecent`; nothing falls back to a permanent delete (Windows refuses non-fixed drives, where the shell would). → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)

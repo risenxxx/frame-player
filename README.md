@@ -293,6 +293,12 @@ Settings → Privacy & Security* — the path that has a way out, as opposed to 
 - **Auto-updates** — signed installers; the player checks a manifest at startup
   and every 6 hours and offers a one-click update that reopens the current video
   at the same position.
+- **News and invitations** — occasionally a short note from the project (an
+  invitation to try a new version, say) in the title bar or on the start screen,
+  never over a film. The player reads one signed file from the update server
+  with nothing that identifies the installation, at start and every 6 hours;
+  *Settings → General → News and invitations* turns it off, and then nothing is
+  requested.
 
 ## Watch together
 
