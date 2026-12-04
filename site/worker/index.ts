@@ -218,15 +218,23 @@ function wantsMarkdown(accept: string): boolean {
   return markdown > 0 && markdown >= html
 }
 
-/** The Markdown twin of a document address, or null for a path that has none. */
+/**
+ * The Markdown twin of a document address, or null for a path that has none.
+ *
+ * Only a page's one address has a twin. `/page/`, `//page` and `/index` go on
+ * to the assets, which redirect them to it: answered here, they would name
+ * themselves canonical, and `new URL('//page.md', url)` reads `page.md` as a
+ * host, so the answer would be another page.
+ */
 function twinOf(pathname: string): string | null {
+  if (pathname !== '/' && /\/\/|\/$|\/index$/.test(pathname)) return null
   /* A home page's twin is its language's llms.txt: `/llms.txt`, `/ru/llms.txt`. */
   if (basePath(pathname) === '/' && !/\.[a-z0-9]+$/i.test(pathname)) {
     const lang = localeOf(pathname)
     return lang === 'en' ? '/llms.txt' : `/${lang}/llms.txt`
   }
   if (/\.[a-z0-9]+$/i.test(pathname)) return null
-  return `${pathname.replace(/\/+$/, '')}.md`
+  return `${pathname}.md`
 }
 
 export default {

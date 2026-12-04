@@ -236,7 +236,9 @@ page's own source. `run_worker_first` in `wrangler.jsonc` keeps everything with
 an extension — the hashed bundles, the pictures — on the CDN, where the worker
 never sees it, except `.md`: a twin fetched at its own address goes out with
 `Link: <page>; rel="canonical"`, because the page's head links to it and
-without that header a search engine finds a second copy of every page.
+without that header a search engine finds a second copy of every page. Only a
+page's one address is negotiated: `/page/`, `//page` and `/index` redirect to it
+whatever was asked for.
 
 The same worker is the page counter's address. Visits are counted by
 [Rybbit](https://rybbit.com) — no cookies, nothing written to the device — and
