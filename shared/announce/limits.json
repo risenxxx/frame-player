@@ -1,0 +1,16 @@
+{
+  "$comment": "Lengths in units: a Latin or Cyrillic character is 1, a Han character or full-width punctuation is 2. Measured against the narrowest surface each text is drawn on (see README.md, 'Limits'). Read by the player's tests and by scripts/announce/check.ts.",
+  "label": 22,
+  "tag": 10,
+  "short": 64,
+  "title": 60,
+  "text": 700,
+  "listItem": 140,
+  "listItems": 6,
+  "actionLabel": 30,
+  "alt": 140,
+  "blocks": 8,
+  "actions": 2,
+  "entries": 16,
+  "feedBytes": 262144
+}

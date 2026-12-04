@@ -1634,6 +1634,7 @@ version = "1.51.0"
 dependencies = [
  "anyhow",
  "arboard",
+ "base64 0.22.1",
  "block2",
  "bytes",
  "core-foundation 0.10.1",
@@ -1659,6 +1660,7 @@ dependencies = [
  "quick-xml",
  "rand 0.9.5",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

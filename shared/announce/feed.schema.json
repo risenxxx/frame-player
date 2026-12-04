@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://frameplayer.app/schema/announce-feed-1.json",
+  "title": "Frame Player announcement feed, format 1",
+  "description": "See shared/announce/README.md. Unknown fields and unknown block types are allowed by design: a player skips what it does not know. The lengths in limits.json are checked by scripts/announce/check.ts, not here, because they are counted in display units.",
+  "type": "object",
+  "required": ["format", "serial", "entries"],
+  "properties": {
+    "format": { "const": 1 },
+    "serial": { "type": "integer", "minimum": 1 },
+    "published": { "type": "string", "format": "date-time" },
+    "entries": { "type": "array", "maxItems": 16, "items": { "$ref": "#/$defs/entry" } }
+  },
+  "$defs": {
+    "text": {
+      "type": "object",
+      "required": ["en"],
+      "properties": {
+        "en": { "type": "string", "minLength": 1 },
+        "ru": { "type": "string", "minLength": 1 },
+        "zh": { "type": "string", "minLength": 1 }
+      }
+    },
+    "textList": {
+      "type": "object",
+      "required": ["en"],
+      "properties": {
+        "en": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 6 },
+        "ru": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 6 },
+        "zh": { "type": "array", "items": { "type": "string", "minLength": 1 }, "maxItems": 6 }
+      }
+    },
+    "url": {
+      "oneOf": [
+        { "type": "string", "pattern": "^https://" },
+        {
+          "type": "object",
+          "required": ["en"],
+          "properties": {
+            "en": { "type": "string", "pattern": "^https://" },
+            "ru": { "type": "string", "pattern": "^https://" },
+            "zh": { "type": "string", "pattern": "^https://" }
+          }
+        }
+      ]
+    },
+    "media": { "type": "string", "pattern": "^(https://|[a-z0-9])" },
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "emphasis": { "enum": ["accent", "quiet"] },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?$" },
+    "entry": {
+      "type": "object",
+      "required": ["id", "for", "show", "label", "short", "post"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9-]{1,64}$" },
+        "priority": { "type": "integer" },
+        "for": {
+          "type": "object",
+          "required": ["player"],
+          "properties": {
+            "player": { "type": "array", "minItems": 1, "items": { "enum": ["v1", "v2"] } },
+            "platform": { "type": "array", "minItems": 1, "items": { "enum": ["macos", "windows"] } },
+            "minVersion": { "$ref": "#/$defs/version" },
+            "maxVersion": { "$ref": "#/$defs/version" },
+            "from": { "type": "string", "format": "date-time" },
+            "until": { "type": "string", "format": "date-time" },
+            "rollout": { "type": "number", "minimum": 0, "maximum": 100 },
+            "notIfInstalled": { "enum": ["frameplayer2"] }
+          }
+        },
+        "show": {
+          "type": "object",
+          "properties": {
+            "titlebar": { "type": "object", "properties": { "emphasis": { "$ref": "#/$defs/emphasis" } } },
+            "start": { "type": "object", "properties": { "emphasis": { "$ref": "#/$defs/emphasis" } } },
+            "auto": {
+              "type": "object",
+              "required": ["as", "when"],
+              "properties": {
+                "as": { "enum": ["notification", "post"] },
+                "when": { "enum": ["launch", "after-update", "start-screen"] },
+                "delay": { "type": "number", "minimum": 0, "maximum": 600 },
+                "autoClose": { "type": "number", "minimum": 0, "maximum": 600 },
+                "times": { "type": "integer", "minimum": 1, "maximum": 10 }
+              }
+            }
+          }
+        },
+        "label": { "$ref": "#/$defs/text" },
+        "tag": { "$ref": "#/$defs/text" },
+        "short": { "$ref": "#/$defs/text" },
+        "post": {
+          "type": "object",
+          "required": ["title", "blocks"],
+          "properties": {
+            "layout": { "enum": ["media-top"] },
+            "title": { "$ref": "#/$defs/text" },
+            "blocks": { "type": "array", "maxItems": 8, "items": { "$ref": "#/$defs/block" } },
+            "actions": { "type": "array", "maxItems": 2, "items": { "$ref": "#/$defs/action" } }
+          }
+        }
+      }
+    },
+    "block": {
+      "type": "object",
+      "required": ["type"],
+      "properties": { "type": { "type": "string" } },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "text" } } },
+          "then": { "required": ["md"], "properties": { "md": { "$ref": "#/$defs/text" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "list" } } },
+          "then": { "required": ["items"], "properties": { "items": { "$ref": "#/$defs/textList" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "image" } } },
+          "then": {
+            "required": ["src", "sha256", "alt"],
+            "properties": {
+              "src": { "$ref": "#/$defs/media" },
+              "sha256": { "$ref": "#/$defs/sha256" },
+              "alt": { "$ref": "#/$defs/text" },
+              "width": { "type": "integer", "minimum": 1 },
+              "height": { "type": "integer", "minimum": 1 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "video" } } },
+          "then": {
+            "required": ["poster", "posterSha256", "sources"],
+            "properties": {
+              "poster": { "$ref": "#/$defs/media" },
+              "posterSha256": { "$ref": "#/$defs/sha256" },
+              "sources": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "required": ["type", "id"],
+                      "properties": {
+                        "type": { "const": "youtube" },
+                        "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{11}$" }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": ["type", "src"],
+                      "properties": {
+                        "type": { "const": "file" },
+                        "src": { "$ref": "#/$defs/media" },
+                        "subtitles": {
+                          "type": "object",
+                          "properties": {
+                            "en": { "$ref": "#/$defs/media" },
+                            "ru": { "$ref": "#/$defs/media" },
+                            "zh": { "$ref": "#/$defs/media" }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "action": {
+      "type": "object",
+      "required": ["kind"],
+      "oneOf": [
+        {
+          "properties": { "kind": { "const": "open" }, "label": { "$ref": "#/$defs/text" }, "url": { "$ref": "#/$defs/url" } },
+          "required": ["kind", "label", "url"]
+        },
+        {
+          "properties": { "kind": { "const": "dismiss" }, "label": { "$ref": "#/$defs/text" } },
+          "required": ["kind"]
+        }
+      ]
+    }
+  }
+}
