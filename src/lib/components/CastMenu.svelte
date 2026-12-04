@@ -432,11 +432,15 @@
   }
 
   .cast-spin {
-    display: inline-block;
-    vertical-align: -2px;
+    /* Centred on the label by the row's `align-items` rather than nudged down
+       with `vertical-align`, which needs a line box: Skathi does not have one.
+       The flex row also drops the space after the spinner that an inline row
+       kept, so the margin takes that space in: 7px + one space of 12.5px text
+       (3px in WebKit) = 10px. */
+    flex: none;
     width: 11px;
     height: 11px;
-    margin-right: 7px;
+    margin-right: 10px;
     border-radius: 50%;
     border: 2px solid rgba(232, 232, 236, 0.25);
     border-top-color: rgba(232, 232, 236, 0.7);
@@ -444,6 +448,8 @@
   }
 
   .cast-empty {
+    display: flex;
+    align-items: center;
     padding: 10px 14px;
     font-size: 12.5px;
     color: rgba(232, 232, 236, 0.55);
