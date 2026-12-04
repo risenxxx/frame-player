@@ -33,10 +33,13 @@ function headers(): AstroIntegration {
           /*
             The player's YouTube wrapper is the one page meant to be framed —
             by the player, for a video in an announcement (src/pages/embed.astro).
-            `!` detaches the DENY the rule above gave it.
+            `!` detaches the DENY the rule above gave it, and frame-ancestors
+            lets only the player's own origins frame it: `tauri://localhost`
+            on macOS, `http(s)://tauri.localhost` in WebView2.
           */
           '/embed',
           '  ! X-Frame-Options',
+          '  Content-Security-Policy: frame-ancestors tauri: tauri://localhost http://tauri.localhost https://tauri.localhost',
           '  X-Robots-Tag: noindex, nofollow',
           '/_astro/*',
           '  Cache-Control: public, max-age=31536000, immutable',

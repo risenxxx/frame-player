@@ -358,7 +358,7 @@ const WHEEL_AXIS_RESET_MS = 400;
 /// everywhere else — scrolling the queue was changing the volume. One list
 /// here rather than a stopPropagation on each surface, because that is a
 /// list nobody sees until the one surface missing from it is found by hand.
-const WHEEL_SURFACES = '.ctxmenu, .menu, .settings, .settings-backdrop, .overlay';
+const WHEEL_SURFACES = '.ctxmenu, .menu, .settings, .settings-backdrop, .overlay, .post-backdrop, .toast';
 
 /**
  * The gesture is over — fingers lifted off the trackpad, which macOS reports

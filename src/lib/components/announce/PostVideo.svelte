@@ -96,7 +96,8 @@
       <iframe
         src="{embedBase}?v={source.id}&hl={lang}"
         {title}
-        allow="autoplay; encrypted-media; picture-in-picture"
+        allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+        allowfullscreen
         referrerpolicy="strict-origin"
       ></iframe>
     {/key}

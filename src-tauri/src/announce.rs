@@ -55,6 +55,11 @@ pub struct Announcements {
     /// Debug builds pointed at a local server: that origin is allowed for media
     /// too. Always `None` in a release build.
     pub dev_origin: Option<String>,
+    /// The pair was read and refused. Publishing writes the signature and the
+    /// feed one after the other, so a read between the two is refused for a
+    /// few seconds; the frontend asks once more a few minutes later rather
+    /// than drawing nothing for six hours.
+    pub refused: bool,
 }
 
 // ---- Keys and signatures ----------------------------------------------------
@@ -530,6 +535,7 @@ fn answer(app: &AppHandle, feed: &Value, serial: u64, url: &str, draw: f64) -> A
         base: url.to_owned(),
         entries: select(feed, &target),
         dev_origin: dev_origin(url),
+        refused: false,
     }
 }
 
@@ -651,7 +657,7 @@ pub async fn announce_fetch(app: AppHandle) -> Announcements {
                 Verdict::Refuse(why) => {
                     say(&format!("refused ({why}); nothing is drawn"));
                     drop_cache(&dir, &mut state);
-                    Announcements::default()
+                    Announcements { refused: true, ..Default::default() }
                 }
             },
         }

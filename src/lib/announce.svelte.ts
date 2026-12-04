@@ -39,6 +39,9 @@ const STORE_KEY = 'frameplayer.announce';
 /// A few seconds after the start, like the update check, and every six hours.
 const FIRST_FETCH_MS = 5000;
 const FETCH_EVERY_MS = 6 * 3600 * 1000;
+/// One more read after a refused pair: publishing writes the signature and
+/// then the feed, so a read in between is refused for a few seconds.
+const RETRY_REFUSED_MS = 5 * 60 * 1000;
 
 interface Stored extends Memory {
   enabled: boolean;
@@ -51,6 +54,7 @@ interface Answer {
   base: string;
   entries: unknown[];
   devOrigin: string | null;
+  refused?: boolean;
 }
 
 /** A surface open on screen, and how long before it closes itself (0 = never). */
@@ -130,12 +134,16 @@ export async function loadAnnouncements() {
   save();
 }
 
-async function fetchNow() {
+let retry: ReturnType<typeof setTimeout> | undefined;
+
+async function fetchNow(again = true) {
   if (!announce.enabled) return;
   const answer = await invoke<Answer>('announce_fetch').catch(() => null);
   // Turned off while the request was out: forget what came back.
   if (!announce.enabled) return;
   take(answer);
+  clearTimeout(retry);
+  if (answer?.refused && again) retry = setTimeout(() => void fetchNow(false), RETRY_REFUSED_MS);
   // Not on screen: the start screen takes the fresh list when it is entered
   // next (see `initAnnounce`), never while somebody is looking at it.
   if (!startScreen.showEmpty) announce.startEntries = announce.entries;
@@ -253,6 +261,7 @@ export function initAnnounce() {
     return () => {
       clearTimeout(first);
       clearInterval(every);
+      clearTimeout(retry);
     };
   });
 

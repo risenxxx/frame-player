@@ -42,6 +42,11 @@ What a player does with each answer:
 | A lower serial | the cache, as it was | kept |
 | No answer (offline, timeout, 5xx) | the cache, verified again from disk | kept |
 
+A refused pair is read once more five minutes later. Publishing uploads the
+signature and then the feed, so a read that falls between the two sees a new
+signature over the old body for a few seconds; without the second read that
+player would draw nothing until the next read, six hours on.
+
 ## The file
 
 ```jsonc

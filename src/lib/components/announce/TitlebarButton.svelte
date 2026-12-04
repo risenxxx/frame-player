@@ -133,16 +133,16 @@
     border-color: rgba(255, 255, 255, 0.36);
   }
 
-  /* The large pill: the button's own height less the ring, flush with its
-     right end. */
+  /* The large pill: inset 3px from the ring on every side (23px inside the
+     ring, 17px pill; the right gap is the 11px padding less 8px). */
   .tag {
     font-style: normal;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 600;
-    line-height: 19px;
+    line-height: 17px;
     border-radius: 999px;
-    padding: 0 9px;
-    margin-right: -9px;
+    padding: 0 8px;
+    margin-right: -8px;
     background: linear-gradient(100deg, #f5a24b, #e0622e);
     color: #241003;
   }
