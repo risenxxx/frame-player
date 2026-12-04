@@ -133,8 +133,10 @@
     border-color: rgba(255, 255, 255, 0.36);
   }
 
-  /* The large pill: inset 3px from the ring on every side (23px inside the
-     ring, 17px pill; the right gap is the 11px padding less 8px). */
+  /* The large pill: inset 3px from the ring above and below (23px inside the
+     ring, 17px pill) and 3.5px at the right (the 11px padding less 7.5px):
+     at 150 % its right edge lands between device pixels and its antialiased
+     edge made an equal 3px read narrower than the top and bottom. */
   .tag {
     font-style: normal;
     font-size: 11.5px;
@@ -142,7 +144,7 @@
     line-height: 17px;
     border-radius: 999px;
     padding: 0 8px;
-    margin-right: -8px;
+    margin-right: -7.5px;
     background: linear-gradient(100deg, #f5a24b, #e0622e);
     color: #241003;
   }
