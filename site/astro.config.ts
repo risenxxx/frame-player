@@ -30,6 +30,14 @@ function headers(): AstroIntegration {
           '  Referrer-Policy: strict-origin-when-cross-origin',
           '  X-Frame-Options: DENY',
           ...(preview ? ['  X-Robots-Tag: noindex, nofollow'] : []),
+          /*
+            The player's YouTube wrapper is the one page meant to be framed —
+            by the player, for a video in an announcement (src/pages/embed.astro).
+            `!` detaches the DENY the rule above gave it.
+          */
+          '/embed',
+          '  ! X-Frame-Options',
+          '  X-Robots-Tag: noindex, nofollow',
           '/_astro/*',
           '  Cache-Control: public, max-age=31536000, immutable',
           /*

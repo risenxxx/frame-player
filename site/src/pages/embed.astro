@@ -1,0 +1,106 @@
+---
+/*
+  The player's YouTube wrapper: the one page of the site that is framed by
+  the player, for a video in an announcement's post (shared/announce/README.md).
+
+  Why it exists: embedded straight from the player's own origin
+  (`tauri://localhost`), WKWebView sends no Referer and YouTube answers with
+  error 153; the same embed inside a page served over https plays. So the
+  player frames this page, and this page frames YouTube.
+
+  What it does not do: no analytics, no cookies of ours, no script from
+  anywhere but this file. The video is youtube-nocookie's, and the iframe is
+  created by the player only after the viewer pressed play on the poster.
+  Only an eleven-character YouTube id is accepted; anything else draws
+  nothing and tells the player, which then plays the next source.
+
+  It talks to the player in one direction, by `postMessage`:
+  `{ source: 'frameplayer-embed', state: 'ready' | 'playing' | 'error' }`.
+  The states come from YouTube's own iframe messages (`enablejsapi=1`), read
+  without loading YouTube's API script. `X-Frame-Options` is lifted for this
+  path only (astro.config.ts, `_headers`).
+*/
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="referrer" content="strict-origin" />
+    <title>Frame Player video</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #000;
+        overflow: hidden;
+      }
+      iframe {
+        position: fixed;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <script is:inline>
+      (function () {
+        var params = new URLSearchParams(location.search);
+        var id = params.get('v') || '';
+        var hl = params.get('hl') || 'en';
+        if (['en', 'ru', 'zh'].indexOf(hl) < 0) hl = 'en';
+        var parentWin = window.parent !== window ? window.parent : null;
+        function tell(state) {
+          // Nothing private travels: a state word. The player checks the origin.
+          if (parentWin) parentWin.postMessage({ source: 'frameplayer-embed', state: state }, '*');
+        }
+        if (!/^[A-Za-z0-9_-]{11}$/.test(id)) {
+          tell('error');
+          return;
+        }
+        var origin = 'https://www.youtube-nocookie.com';
+        var q = new URLSearchParams({
+          autoplay: '1',
+          playsinline: '1',
+          rel: '0',
+          hl: hl,
+          cc_lang_pref: hl,
+          cc_load_policy: '1',
+          enablejsapi: '1',
+          origin: location.origin,
+        });
+        var frame = document.createElement('iframe');
+        frame.src = origin + '/embed/' + id + '?' + q.toString();
+        frame.title = 'YouTube';
+        frame.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+        frame.referrerPolicy = 'strict-origin';
+        var said = false;
+        window.addEventListener('message', function (e) {
+          if (e.origin !== origin || typeof e.data !== 'string') return;
+          var m;
+          try {
+            m = JSON.parse(e.data);
+          } catch (_) {
+            return;
+          }
+          if (m.event === 'onReady' || m.event === 'initialDelivery') {
+            if (!said) tell('ready');
+            said = true;
+          } else if (m.event === 'onError') tell('error');
+          else if (m.event === 'infoDelivery' && m.info && m.info.playerState === 1) tell('playing');
+          else if (m.event === 'onStateChange' && m.info === 1) tell('playing');
+        });
+        frame.addEventListener('load', function () {
+          // Ask the YouTube frame to report its events to this window.
+          frame.contentWindow.postMessage(JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }), origin);
+        });
+        document.body.appendChild(frame);
+      })();
+    </script>
+  </body>
+</html>
