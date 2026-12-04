@@ -20,6 +20,9 @@ concurrency:
 permissions:
   contents: read
   pull-requests: write
+  # Search Console, keyless: the deploy signs in as the account in
+  # vars.GSC_SERVICE_ACCOUNT, which only main of this repository may use.
+  id-token: write
 
 defaults:
   run:
@@ -94,6 +97,31 @@ jobs:
           workingDirectory: site
           packageManager: bun
           command: deploy
+
+      # Search Console rereads a sitemap on its own schedule, days apart; a
+      # submission makes it fetch now. Google has no ping any more and takes no
+      # part in IndexNow, so this is the only way to tell it. The account is a
+      # Full user of the property and nothing else; a failure here leaves the
+      # site deployed and only costs the early read.
+      - name: Sign in to Search Console
+        id: gsc
+        if: github.event_name != 'pull_request' && vars.GSC_WIF_PROVIDER != ''
+        continue-on-error: true
+        uses: google-github-actions/auth@v3
+        with:
+          workload_identity_provider: ${{ vars.GSC_WIF_PROVIDER }}
+          service_account: ${{ vars.GSC_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/webmasters
+
+      - name: Submit the sitemap
+        if: steps.gsc.outputs.access_token != ''
+        continue-on-error: true
+        env:
+          TOKEN: ${{ steps.gsc.outputs.access_token }}
+        run: |
+          curl -fsS -X PUT -H "Authorization: Bearer $TOKEN" -H 'Content-Length: 0' \
+            'https://www.googleapis.com/webmasters/v3/sites/sc-domain%3Aframeplayer.app/sitemaps/https%3A%2F%2Fframeplayer.app%2Fsitemap.xml'
 
       # Forks do not get the secrets, so they build and stop there.
       - name: Upload preview version

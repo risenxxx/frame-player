@@ -17,7 +17,11 @@ bun run og         # re-render public/og.png and the touch icon (needs Chrome)
 Deployment is [`.github/workflows/site.yml`](../.github/workflows/site.yml):
 every push to `main` that touches `site/` builds and deploys, a pull request
 gets its own preview address. It needs the repository secrets
-`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. After a deploy it submits
+the sitemap to Search Console, keyless, as the account in the repository
+variables `GSC_SERVICE_ACCOUNT` and `GSC_WIF_PROVIDER` (a Full user of the
+property, set up by the private SEO repository); without them the step is
+skipped.
 
 ## Download links that outlive a release
 
