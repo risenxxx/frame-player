@@ -47,6 +47,11 @@ signature and then the feed, so a read that falls between the two sees a new
 signature over the old body for a few seconds; without the second read that
 player would draw nothing until the next read, six hours on.
 
+The cache draws the button and the badge from the first frame; the automatic
+surface waits for the launch's first read (about five seconds), and its
+`delay` counts from there. Otherwise an entry taken down since the last launch
+would show itself once more from the cache, and count the showing.
+
 ## The file
 
 ```jsonc

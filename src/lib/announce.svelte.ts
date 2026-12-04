@@ -76,6 +76,10 @@ class Announce {
   devOrigin = $state<string | null>(null);
   memory = $state<Memory>({ shown: {}, dismissed: [] });
   firstStart = $state(false);
+  /// This launch has asked the host once (whatever it answered). The cache is
+  /// enough for the button and the badge, never for the automatic surface: an
+  /// entry taken down since would show itself once more and count a showing.
+  checked = $state(false);
   toast = $state<Shown | null>(null);
   post = $state<Shown | null>(null);
 }
@@ -142,6 +146,7 @@ async function fetchNow(again = true) {
   // Turned off while the request was out: forget what came back.
   if (!announce.enabled) return;
   take(answer);
+  announce.checked = true;
   clearTimeout(retry);
   if (answer?.refused && again) retry = setTimeout(() => void fetchNow(false), RETRY_REFUSED_MS);
   // Not on screen: the start screen takes the fresh list when it is entered
@@ -280,7 +285,7 @@ export function initAnnounce() {
   // start screen of this launch (a launch with a file defers them there);
   // `start-screen` at any. The delay is waited out and the rules asked again.
   $effect(() => {
-    if (!announce.enabled || announce.toast || announce.post) return;
+    if (!announce.enabled || !announce.checked || announce.toast || announce.post) return;
     const now = launchAnswered ? (['start-screen'] as Trigger[]) : triggers;
     const entry = forAuto(announce.entries, announce.memory, moment(), now, shownThisLaunch);
     if (!entry) return;
