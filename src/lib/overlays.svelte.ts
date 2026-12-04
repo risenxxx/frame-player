@@ -66,6 +66,9 @@ class Overlays {
   /// does — it is a fact about the ORDER of the surfaces, not about what any of
   /// them is for.
   folded = $state(false);
+  /// An announcement's post is open (announce.svelte.ts writes it). A sheet
+  /// over the window like the settings; it takes Escape itself.
+  announcing = $state(false);
 
   /// The two track menus share their whole body (list + delay stepper), which
   /// the chapter menu does not — and every call in there takes 'audio' | 'sub',
@@ -79,6 +82,7 @@ class Overlays {
       this.licenses ||
       this.report ||
       this.room ||
+      this.announcing ||
       catalog.open ||
       net.ask !== null,
   );
@@ -100,6 +104,7 @@ export function initOverlays() {
       overlays.licenses ||
       overlays.report ||
       overlays.room ||
+      overlays.announcing ||
       catalog.open ||
       net.ask !== null;
   });

@@ -37,6 +37,9 @@
   import FeedPickDialog from '$lib/components/FeedPickDialog.svelte';
   import TorrentUpdateDialog from '$lib/components/TorrentUpdateDialog.svelte';
   import VpnRouteDialog from '$lib/components/VpnRouteDialog.svelte';
+  import AnnounceToast from '$lib/components/announce/Toast.svelte';
+  import AnnouncePost from '$lib/components/announce/PostDialog.svelte';
+  import { announce, initAnnounce } from '$lib/announce.svelte';
   import {
     initSync,
     sync,
@@ -265,6 +268,10 @@
 
   // The seekbar and the taskbar follow the TV while casting — see bridge.svelte.ts.
   initCastFollow();
+  // The announcement feed: its fetch schedule (none while "News and
+  // invitations" is off), the start screen's snapshot and the automatic
+  // surface — see announce.svelte.ts.
+  initAnnounce();
 </script>
 
 <main
@@ -414,6 +421,13 @@
   <ResizeEdges />
 
   <Dialogs />
+
+  {#if announce.toast && startScreen.showEmpty}
+    <AnnounceToast shown={announce.toast} />
+  {/if}
+  {#if announce.post}
+    <AnnouncePost shown={announce.post} />
+  {/if}
 
   {#if tips.tooltip}
     <Tooltip tooltip={tips.tooltip} bind:el={tips.el} />

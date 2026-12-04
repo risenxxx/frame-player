@@ -1102,4 +1102,15 @@ export const zh = {
   'sync.err_not_allowed': '仅房主可控制播放。',
   'sync.err_unreachable': '无法连接到房间服务器。',
   'sync.err_no_relay': '该房间服务器地址不可用。请在“设置 › 常规”中检查，地址需要以 https 开头。',
+  'sec.news': '新闻与邀请',
+  'set.news': '新闻与邀请',
+  'set.news_hint':
+    '播放器每天会从 updates.frameplayer.app 读取几次一份经过签名的简短公告列表：新版本的消息和试用邀请。不含任何标识符，不会发送任何关于你的信息。关闭后不会发出任何请求。',
+  'ann.more': '了解详情',
+  'ann.not_now': '暂不',
+  'ann.close': '关闭',
+  'ann.region': '公告',
+  'ann.play': '播放视频',
+  'ann.youtube_hint': 'YouTube，点击后加载',
+  'ann.video_failed': '视频未能加载',
 } satisfies Record<MessageKey, string>;

@@ -5,6 +5,8 @@
   import { withKey } from '$lib/keys.svelte';
 
   import CatalogButton from './CatalogButton.svelte';
+  import StartBadge from '../announce/StartBadge.svelte';
+  import { openPost, startEntry } from '$lib/announce.svelte';
 
   interface Props {
     onOpenFile: () => void;
@@ -14,9 +16,16 @@
   }
 
   let { onOpenFile, onOpenLink, onOpenCatalog }: Props = $props();
+
+  /// The announcement over the name, from the list frozen when the start
+  /// screen was entered — it does not change while it is looked at.
+  const announced = $derived(startEntry());
 </script>
 
 <div class="panel">
+  {#if announced}
+    <StartBadge entry={announced} onopen={() => openPost(announced)} />
+  {/if}
   <h1>Frame Player</h1>
   <p>{t('start.hint')}</p>
   <div class="start-actions">

@@ -56,6 +56,7 @@ import { hideTooltip, initTooltips } from './tooltip.svelte';
 import { loadTorrentPrefs } from './torrent.svelte';
 import { secondSub } from './tracks.svelte';
 import { checkForUpdate } from './updater.svelte';
+import { loadAnnouncements } from './announce.svelte';
 import { initUpscale } from './upscale.svelte';
 import {
   applyAlwaysOnTop,
@@ -165,6 +166,9 @@ export async function boot() {
   // on every launch, and the one moment where the player has nothing else to
   // do but be ready.
   if (startScreen.showEmpty) await Promise.all([loadRecent(), refreshTorrents()]);
+  // The announcement's switch, its memory and the verified cache — local, no
+  // request — so the start screen's badge is there in its first frame too.
+  await loadAnnouncements();
   loadWindowPrefs();
   await restoreGeometry();
   void applyAlwaysOnTop();
