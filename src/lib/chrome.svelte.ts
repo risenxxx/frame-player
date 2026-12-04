@@ -639,7 +639,7 @@ export function startResize(
 /// Breathing space between the title and whichever cluster it reaches first.
 /// Added to the measurement rather than to the CSS, so the number lives in
 /// one language only.
-const BAR_TITLE_GAP = 16;
+export const BAR_TITLE_GAP = 16;
 
 
 function barSideEffect() {

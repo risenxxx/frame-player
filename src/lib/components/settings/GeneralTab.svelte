@@ -21,6 +21,7 @@
     toggleLinkPosters,
   } from '$lib/history.svelte';
   import { debugLog, setDebugLog } from '$lib/report.svelte';
+  import { announce, setNewsEnabled } from '$lib/announce.svelte';
   import {
     AUTO_HIDE_CHOICES,
     HIDE_DELAY_CHOICES,
@@ -448,6 +449,31 @@
        offered, inside that dialog. No rules between the parts: the panel
        already says where the section starts and stops, and a line between
        four short items read as a list of separate settings. -->
+<!-- The announcement feed. Off is not "hide the announcements": it is no
+     request at all, which is the one thing a viewer who turns it off wants
+     to be true (the privacy chapter lists it). -->
+<div class="set-group">{t('sec.news')}</div>
+<div class="set-panel">
+  <div class="setting">
+    <div class="row-toggle">
+      <div class="row-text">
+        <div class="setting-label">{t('set.news')}</div>
+        <div class="setting-hint">{t('set.news_hint')}</div>
+      </div>
+      <button
+        class="switch"
+        class:on={announce.enabled}
+        role="switch"
+        aria-checked={announce.enabled}
+        aria-label={t('set.news')}
+        onclick={() => setNewsEnabled(!announce.enabled)}
+      >
+        <span class="switch-knob"></span>
+      </button>
+    </div>
+  </div>
+</div>
+
 <!-- Reporting a problem, beside the version it is about. The switch is
      here as well as in the report itself because the order of use is
      "turn it on, reproduce, collect": somebody following that from an

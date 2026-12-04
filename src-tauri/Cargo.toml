@@ -115,6 +115,11 @@ tauri-plugin-deep-link = "2.4.9"
 # for what the other codecs would have bought.
 zip = { version = "4", default-features = false, features = ["deflate-flate2"] }
 sha2 = "0.10"
+# announce.rs: the announcement feed's Ed25519 signature, and its base64. Both
+# already in the tree (rustls' crypto provider, the updater); named here
+# because the feed is verified with them directly.
+ring = "0.17"
+base64 = "0.22"
 
 # macOS: native window chrome (rounded corners, transparent title bar, the
 # system traffic-light buttons) — see macos_chrome in lib.rs.

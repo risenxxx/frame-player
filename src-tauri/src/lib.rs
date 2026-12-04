@@ -9,6 +9,7 @@ mod macos_chrome;
 mod macos_menu;
 mod airplay;
 mod airplay_hls;
+mod announce;
 mod audio_meta;
 mod audio_output;
 mod cast;
@@ -1571,6 +1572,10 @@ pub fn run() {
             cast::cast_disconnect,
             catalog::catalog_ready,
             catalog::catalog_config,
+            announce::announce_cached,
+            announce::announce_fetch,
+            announce::announce_media,
+            announce::announce_first_start,
             catalog::catalog_trending,
             catalog::catalog_search,
             catalog::catalog_details,
@@ -1675,6 +1680,7 @@ pub fn run() {
             // Before the window, so before the frontend writes mpv.conf: see
             // install_count.rs for why that order is the whole of it.
             install_count::start(app.handle());
+            announce::note_first_start(app.handle());
             create_main_window(app);
             #[cfg(not(target_os = "macos"))]
             create_veil(app);

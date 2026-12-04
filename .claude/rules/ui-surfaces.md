@@ -8,6 +8,8 @@ paths:
   - "src/lib/tooltip.svelte.ts"
   - "src/lib/faded.svelte.ts"
   - "src/lib/links.ts"
+  - "src/lib/announce.svelte.ts"
+  - "src/lib/announce/**"
 ---
 
 # ui-surfaces — the short form
@@ -49,3 +51,4 @@ Each line is the rule; the chapter it links to is the whole of it.
 - **In the track menus a choice is a name and an action is a verb with a mark.** Tracks and "Off" first, then a `menu-sep`, then `.track-action` rows with a leading glyph and a quieter — not disabled-looking — label. → [ui-surfaces](../../docs/rules/ui-surfaces.md)
 - **Tooltips**: put `data-tip="..."` (+ matching `aria-label`) on any element — a delegated handler renders the custom tooltip. → [ui-surfaces](../../docs/rules/ui-surfaces.md)
 - **OSD**: `showOsd(text, { sub, progress, sticky })` — a label, an optional bar and an optional smaller second line, up for 1.2 s. No icons, and it sits at `z-index: 80`, above the dialog backdrop, which is safe only because it takes no clicks. → [ui-surfaces](../../docs/rules/ui-surfaces.md)
+- **An announcement is drawn where the viewer is not watching anything, and a film always wins the room.** Title-bar button beside the update button (folds to the mark by `foldAnnouncement`, never the title or the update button), badge above the start screen's name, a notification over the start screen only (`times`, once per launch, `autoClose` 15 s, paused under pointer/focus), the post as its own dialog (`overlays.announcing`). Never over an opened film, fullscreen, the mini player, casting, a room, onboarding or the very first start. → [ui-surfaces](../../docs/rules/ui-surfaces.md)

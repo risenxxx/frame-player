@@ -1213,4 +1213,15 @@ export const en = {
   'sync.err_not_allowed': 'Only the host controls playback.',
   'sync.err_unreachable': 'The room server cannot be reached.',
   'sync.err_no_relay': 'That room server address will not do. Check it in Settings → General — it needs https.',
+  'sec.news': 'News and invitations',
+  'set.news': 'News and invitations',
+  'set.news_hint':
+    'A few times a day the player reads a short signed list of announcements from updates.frameplayer.app: new versions and invitations to try them. No identifiers, nothing about you is sent. Off means no request at all.',
+  'ann.more': 'Learn more',
+  'ann.not_now': 'Not now',
+  'ann.close': 'Close',
+  'ann.region': 'Announcement',
+  'ann.play': 'Play the video',
+  'ann.youtube_hint': 'YouTube, loads when pressed',
+  'ann.video_failed': 'The video did not load',
 } satisfies Record<MessageKey, string>;

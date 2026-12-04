@@ -1,0 +1,38 @@
+{
+  "$comment": "What a player must conclude from each vector, for the target below. Written by scripts/announce/vectors.ts.",
+  "target": {
+    "player": "v1",
+    "platform": "macos",
+    "version": "1.52.0",
+    "now": "2026-12-15T00:00:00Z",
+    "draw": 42
+  },
+  "valid": {
+    "verified": true,
+    "serial": 42,
+    "selected": [
+      "frame-player-2",
+      "whats-next"
+    ]
+  },
+  "tampered": {
+    "verified": false
+  },
+  "lower-serial": {
+    "verified": true,
+    "serial": 41,
+    "refusedAfter": "valid"
+  },
+  "unknown-format": {
+    "verified": true,
+    "drawn": false
+  },
+  "unknown-block": {
+    "verified": true,
+    "serial": 44,
+    "blockTypes": [
+      "text",
+      "list"
+    ]
+  }
+}

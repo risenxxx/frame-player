@@ -8,7 +8,7 @@
   /// have reached this element from there; they arrive as props and are written
   /// on the bar itself.
   import type { Snippet } from 'svelte';
-  import { chrome } from '$lib/chrome.svelte';
+  import { BAR_TITLE_GAP, chrome } from '$lib/chrome.svelte';
   import { t } from '$lib/i18n.svelte';
   import { withKey } from '$lib/keys.svelte';
   import { faded } from '$lib/faded.svelte';
@@ -21,6 +21,9 @@
   import { wire, type RoomEvent } from '$lib/sync/wire.svelte';
   import type { TorrentStatus } from '$lib/torrent.svelte';
   import type { Waiting } from '$lib/updater.svelte';
+  import { openPost, titlebarEntry } from '$lib/announce.svelte';
+  import { foldAnnouncement } from '$lib/announce/fit';
+  import TitlebarButton from '$lib/components/announce/TitlebarButton.svelte';
 
   interface Props {
     idle: boolean;
@@ -92,6 +95,54 @@
     if (!notes) return undefined;
     return notesTip(t('bar.update_notes', { version: updateAvail.version }), notes, (n) => t('bar.update_more', { n }));
   });
+
+  // ---- the announcement ----
+
+  /// The entry the title bar announces, if any (announce.svelte.ts decides,
+  /// from the feed and from what the player is doing).
+  const annEntry = $derived(titlebarEntry());
+  let annFull = $state(0);
+  let annDrawn = $state(0);
+  let titleEl = $state<HTMLElement | null>(null);
+  let titleWidth = $state(0);
+  let winWidth = $state(0);
+  let brandWidth = $state(0);
+  let chromeWidth = $state(0);
+
+  /// The title's own width, unclipped, and the clusters around it — measured
+  /// rather than estimated, because a translation or an update button changes
+  /// all of them. See announce/fit.ts for the rule.
+  $effect(() => {
+    const els = [titleEl, brandEl, chromeEl].filter((e): e is HTMLElement => !!e);
+    const measure = () => {
+      titleWidth = barTitleText ? (titleEl?.scrollWidth ?? 0) : 0;
+      brandWidth = brandEl?.getBoundingClientRect().width ?? 0;
+      chromeWidth = chromeEl?.getBoundingClientRect().width ?? 0;
+      winWidth = window.innerWidth;
+    };
+    void barTitleText;
+    measure();
+    const ro = new ResizeObserver(measure);
+    for (const el of els) ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  });
+
+  const annFolded = $derived(
+    !!annEntry &&
+      foldAnnouncement({
+        window: winWidth,
+        brand: brandWidth,
+        chrome: chromeWidth,
+        drawn: annDrawn,
+        full: annFull,
+        title: titleWidth,
+        gap: BAR_TITLE_GAP,
+      }),
+  );
 
   // ---- the room indicator ----
 
@@ -182,12 +233,22 @@
   <div class="titlecenter">
     <span
       class="title"
+      bind:this={titleEl}
       class:slide-out-next={titleSlide === 'out-next'}
       class:slide-out-prev={titleSlide === 'out-prev'}
       class:slide-prep-next={titleSlide === 'prep-next'}
       class:slide-prep-prev={titleSlide === 'prep-prev'}>{barTitleText}</span>
   </div>
   <div class="chrome" bind:this={chromeEl}>
+  {#if annEntry}
+    <TitlebarButton
+      entry={annEntry}
+      folded={annFolded}
+      bind:fullWidth={annFull}
+      bind:drawnWidth={annDrawn}
+      onopen={() => openPost(annEntry)}
+    />
+  {/if}
   {#if updateAvail}
     <button
       class="updbtn"
