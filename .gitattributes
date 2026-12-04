@@ -11,3 +11,8 @@
 LICENSE                 text eol=lf
 THIRD-PARTY-NOTICES.md  text eol=lf
 licenses/**             text eol=lf
+
+# A signature covers the exact bytes. The announcement feed's test vectors are
+# signed files, and a CRLF checkout on Windows changed every byte count, so the
+# Rust tests there refused each valid one as a bad signature.
+shared/announce/vectors/**  -text
