@@ -8,6 +8,7 @@
 #import <Cocoa/Cocoa.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/QuartzCore.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 #import <sys/stat.h>
 
@@ -1072,7 +1073,10 @@ static void fp_test(void) {
           else if ([what isEqual:@"yield"]) {
               NSRunningApplication *other = g_test_front;
               if (other && ![other isEqual:NSRunningApplication.currentApplication]) {
-                  if (@available(macOS 14.0, *)) [NSApp yieldActivationToApplication:other];
+                  // Not `@available`: below the deployment target it calls compiler-rt's
+                  // __isPlatformVersionAtLeast, which the Rust link does not carry under LTO.
+                  SEL yield = NSSelectorFromString(@"yieldActivationToApplication:");
+                  if ([NSApp respondsToSelector:yield]) ((void (*)(id, SEL, id))objc_msgSend)(NSApp, yield, other);
                   [other activateWithOptions:0];
               } else [NSApp deactivate];
               dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ fp_keys_note("yield"); });
