@@ -32,6 +32,7 @@
     type PictureKind,
   } from '$lib/airplay-choice';
   import { t } from '$lib/i18n.svelte';
+  import Parts from './Parts.svelte';
   import { IS_MAC } from '$lib/platform';
   import CastIcon from './CastIcon.svelte';
   import MenuBack from './MenuBack.svelte';
@@ -66,6 +67,17 @@
       stopCastDiscovery();
     };
   });
+
+  /// The rows' second lines, read again when what they depend on is changed by hand (the revisions).
+  function summaryOf(device: Parameters<typeof deviceSummary>[0]): string[] {
+    void cast.profileRevision;
+    return deviceSummary(device);
+  }
+
+  function airplayLine(): string[] {
+    void cast.airplayRevision;
+    return airplaySummary();
+  }
 </script>
 
 {#snippet gearGlyph()}
@@ -124,7 +136,7 @@
             <span class="cast-text">
               <span class="cast-name">{device.name}</span>
               <span class="cast-model">
-                {(cast.profileRevision, deviceSummary(device))}
+                <Parts line={summaryOf(device)} />
               </span>
             </span>
           </button>
@@ -235,7 +247,7 @@
             <CastIcon kind="airplay" />
             <span class="cast-text">
               <span class="cast-name">{t('cast.airplay_row')}</span>
-              <span class="cast-model">{(cast.airplayRevision, airplaySummary())}</span>
+              <span class="cast-model"><Parts line={airplayLine()} /></span>
             </span>
           </button>
           <button

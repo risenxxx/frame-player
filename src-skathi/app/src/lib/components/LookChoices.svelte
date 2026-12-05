@@ -31,6 +31,7 @@
   import { DEMO_FRAME } from '$lib/demo-frame';
   import { t } from '$lib/i18n.svelte';
   import { mark } from '$lib/settings/mark.svelte';
+  import { PREVIEW_TEXTS, seekbarLook, setDragPreview, setPreviewText } from '$lib/seekbar.svelte';
 
   interface Props {
     /// Onboarding's panel, which shows every choice at once.
@@ -183,6 +184,35 @@
         </button>
       {/each}
     </div>
+  </div>
+
+  <!-- The preview's text, stacked or in one row: beside its place, and not one of the linked
+       choices (it follows nothing, so no "auto"), nor in onboarding, whose panel is tall enough. -->
+  <div class="look-switch" class:set-marked={mark.id === 'look.preview_text'} data-set="look.preview_text" role="group" aria-labelledby="look-preview-text">
+    <span class="look-label" id="look-preview-text">{t('look.preview_text')}</span>
+    <div class="segmented">
+      {#each PREVIEW_TEXTS as v (v)}
+        <button class="segopt" class:sel={seekbarLook.previewText === v} aria-pressed={seekbarLook.previewText === v} onclick={() => setPreviewText(v)}>
+          {t(`look.preview_text_${v}`)}
+        </button>
+      {/each}
+    </div>
+  </div>
+
+  <!-- The preview while the knob is dragged: on or off, so a switch, beside the preview's other two;
+       like the text's, it follows nothing. -->
+  <div class="look-switch" class:set-marked={mark.id === 'look.drag_preview'} data-set="look.drag_preview">
+    <span class="look-label">{t('look.drag_preview')}</span>
+    <button
+      class="switch"
+      class:on={seekbarLook.dragPreview}
+      role="switch"
+      aria-checked={seekbarLook.dragPreview}
+      aria-label={t('look.drag_preview')}
+      onclick={() => setDragPreview(!seekbarLook.dragPreview)}
+    >
+      <span class="switch-knob"></span>
+    </button>
   </div>
 
   <div class="look-row" class:set-marked={mark.id === 'look.transport'} data-set="look.transport" role="group" aria-label={t('look.transport')}>

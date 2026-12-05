@@ -209,15 +209,40 @@ __attribute__((constructor)) static void fp_main_sample(void) {
           usleep((useconds_t)(period * 1000));
       }
       fprintf(stderr, "[sample] %d samples every %.2f ms from t=%.1f to t=%.1f\n", n, period, g_sample_at[0], n ? g_sample_at[n - 1] : 0);
+      // One write a sample: stderr is unbuffered, and the other threads' lines landed inside a stack
+      // written a frame at a time.
       for (int i = 0; i < n; i++) {
-          fprintf(stderr, "[sample] t=%.2f", g_sample_at[i]);
+          char *line = NULL;
+          size_t size = 0;
+          FILE *f = open_memstream(&line, &size);
+          fprintf(f, "[sample] t=%.2f", g_sample_at[i]);
           for (int k = 0; k < FP_SAMPLE_DEPTH && g_samples[i][k]; k++) {
               Dl_info di;
               uintptr_t pc = g_samples[i][k] & 0x0000007fffffffffull; // pointer authentication bits off
-              if (dladdr((void *)pc, &di) && di.dli_sname) fprintf(stderr, " < %.80s", di.dli_sname);
-              else fprintf(stderr, " < ?%s", di.dli_fname ? strrchr(di.dli_fname, '/') ?: "" : "");
+              if (dladdr((void *)pc, &di) && di.dli_sname) fprintf(f, " < %.80s", di.dli_sname);
+              else fprintf(f, " < ?%s", di.dli_fname ? strrchr(di.dli_fname, '/') ?: "" : "");
           }
-          fprintf(stderr, "\n");
+          fprintf(f, "\n");
+          fclose(f);
+          fwrite(line, 1, size, stderr);
+          free(line);
       }
     });
+}
+
+// FPUI_FOLLOW_LOG=1 (KNOWN-ISSUES 97): each video drawable's present and its size (`[follow] present`), and when it
+// reached the screen (`shown`; through a live resize every one says `dropped`, presentedTime 0, though captures show
+// the film going on), on the native clock, to set against the window's steps (child.rs `fp_follow_step`). Render
+// thread, before the drawable is presented.
+extern double fp_now_ms(void);
+void fp_follow_watch(void *dp) {
+    id<CAMetalDrawable> d = (__bridge id<CAMetalDrawable>)dp;
+    NSUInteger w = d.texture.width, h = d.texture.height;
+    fprintf(stderr, "[follow] present t=%.2f %lux%lu\n", fp_now_ms(), (unsigned long)w, (unsigned long)h);
+    [d addPresentedHandler:^(id<MTLDrawable> x) {
+      CFTimeInterval p = x.presentedTime;
+      double off = fp_now_ms() - CACurrentMediaTime() * 1000.0;
+      if (p > 0) fprintf(stderr, "[follow] shown t=%.2f %lux%lu\n", p * 1000.0 + off, (unsigned long)w, (unsigned long)h);
+      else fprintf(stderr, "[follow] dropped t=%.2f %lux%lu\n", fp_now_ms(), (unsigned long)w, (unsigned long)h);
+    }];
 }

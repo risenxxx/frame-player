@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { menuEnds } from '$lib/menu-ends';
   /// The right-click menu in windows of its own: the same rows as `ContextMenu`
   /// (`ContextRows`), each level a popup of the engine's that belongs to the
   /// player's window and may pass its edges. Behind the switch of
@@ -26,6 +27,7 @@
   import { adjust, dismissAdjustConflict, setAdjust, type AdjustParam } from '$lib/picture-adjust.svelte';
   import { player } from '$lib/player.svelte';
   import { arrowValue, plateFill, popupMaterial } from '$lib/popup-material';
+  import { IS_WINDOWS } from '$lib/platform';
   import { mini } from '$lib/window-prefs.svelte';
 
   interface Props {
@@ -50,6 +52,7 @@
 
   let topShown = $state(false);
   const subShown = $state<Record<CtxSub, boolean>>({ file: false, frame: false, playback: false, geometry: false, picture: false, window: false });
+  const subEls: Partial<Record<CtxSub, HTMLElement>> = {};
   const heads: Partial<Record<CtxSub, HTMLElement>> = {};
 
   /// The engine says a level closed whoever closed it. The top one going is the
@@ -63,7 +66,10 @@
     },
   );
   const levels = Object.fromEntries(
-    SUBS.map((key) => [key, popupLevel(() => material.backdrop, (open) => (subShown[key] = open))]),
+    SUBS.map((key) => [
+      key,
+      popupLevel(() => material.backdrop, (open) => (subShown[key] = open), key),
+    ]),
   ) as Record<CtxSub, ReturnType<typeof popupLevel>>;
 
   const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
@@ -147,14 +153,54 @@
     dismissAdjustConflict();
   });
 
+  /// Which row has the submenu, and when (KNOWN-ISSUES 82, 87): the engine's motion aim (`aim: "motion"`,
+  /// argon-chat/skathi#252, the port of what was `lib/menu-aim.ts` here; `host/popup-menu.ts` asks for it). Heading
+  /// into the submenu and moving, it stays; otherwise the row under the pointer has the mark and its submenu at once.
+  /// A held pointer that stops on another row gives it to that row after 75 ms; a pass over the rows at a sweep's
+  /// speed opens nothing until it stops (24 ms without a move) or lingers on one row for 60 ms (on macOS every
+  /// submenu is a window made and taken away). The row whose submenu is out shows a weaker fill while the pointer
+  /// is elsewhere (`data-hot`, below). `FPUI_GLASS_MENU_AIM=engine` asks for the engine's default wedge instead.
+
+  /// The row under the pointer in the top level: the row whose submenu is out looks open but not hovered
+  /// while the pointer is anywhere else.
+  let hot: HTMLElement | null = null;
+  function setHot(row: HTMLElement | null) {
+    if (row === hot) return;
+    hot?.removeAttribute('data-hot');
+    hot = row;
+    hot?.setAttribute('data-hot', '');
+  }
+
+  function onTopPointer(e: MouseEvent) {
+    setHot((e.target as HTMLElement | null)?.closest<HTMLElement>('[role="menuitem"], [data-sk-menu-row]') ?? null);
+  }
+  function leaveTop() {
+    setHot(null);
+  }
+
   function attachTop(el: HTMLElement) {
     top.attach(el);
-    return () => top.attach(null);
+    el.addEventListener('mousemove', onTopPointer);
+    el.addEventListener('mouseover', onTopPointer);
+    el.addEventListener('mouseleave', leaveTop);
+    window.addEventListener('keydown', leaveTop, true);
+    return () => {
+      el.removeEventListener('mousemove', onTopPointer);
+      el.removeEventListener('mouseover', onTopPointer);
+      el.removeEventListener('mouseleave', leaveTop);
+      window.removeEventListener('keydown', leaveTop, true);
+      leaveTop();
+      top.attach(null);
+    };
   }
   function attachSub(key: CtxSub) {
     return (el: HTMLElement) => {
+      subEls[key] = el;
       levels[key].attach(el);
-      return () => levels[key].attach(null);
+      return () => {
+        levels[key].attach(null);
+        if (subEls[key] === el) delete subEls[key];
+      };
     };
   }
   function trigger(key: CtxSub) {
@@ -177,7 +223,9 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
     class="popmenu"
+    use:menuEnds
     class:peek={!!peeking}
+    class:win={IS_WINDOWS}
     data-material={material.backdrop}
     lang={locale()}
     style:--pop-plate={fill}
@@ -198,7 +246,9 @@
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
       class="popmenu sub"
+      use:menuEnds
       class:peek={!!peeking}
+      class:win={IS_WINDOWS}
       data-material={material.backdrop}
       lang={locale()}
       style:--pop-plate={fill}
@@ -256,9 +306,17 @@
     color: var(--fg);
     background: var(--pop-plate, var(--plate));
     font-family:
-      'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
+      var(--face-digits), var(--face), 'Segoe UI Variable', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
       'Microsoft YaHei', system-ui, sans-serif;
     transition: background-color 0.15s ease;
+  }
+
+  /* No hand in a level (KNOWN-ISSUES 77): the frame of the player's window drawn as a level is created
+     took a row's `pointer` at the pointer's place, a flash of the hand on every right click. The
+     level's own window sets no cursor, so nothing in it ever showed the hand. */
+  .popmenu,
+  .popmenu :global(*) {
+    cursor: default;
   }
 
   /* Wide enough for three named scopes in one row of cells, as inside the window. */
@@ -295,6 +353,13 @@
 
   .menu-item.submenu-head.open {
     background: var(--fill);
+  }
+
+  /* The row whose submenu is out, while the pointer is in that submenu, on its way there or on another row:
+     open, but not the row under the pointer (which has the hover's fill), and lighter than it. The
+     keyboard's mark keeps the full fill. */
+  .popmenu .menu-item.submenu-head.open:not([data-hot]):not([data-keyboard]) {
+    background: var(--card);
   }
 
   /* The row the arrows are on (the engine marks it), and with a ring when it

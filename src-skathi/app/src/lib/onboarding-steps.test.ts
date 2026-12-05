@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { findVersion1 } from '$host/import-v1';
 import { DICTS } from './i18n.svelte';
-import { ALL_STEPS, moveStep, panelKey, stepsFor } from './onboarding-steps';
+import { ALL_STEPS, habitsPauseKey, moveStep, panelKey, stepsFor } from './onboarding-steps';
 
 describe("onboarding's steps", () => {
   it('leave the import out while the host cannot', () => {
@@ -52,5 +52,14 @@ describe("the panel's keys", () => {
 describe('the import from version 1', () => {
   it('is not offered by a host that cannot do it', async () => {
     expect(await findVersion1()).toBeNull();
+  });
+});
+
+describe('habitsPauseKey', () => {
+  it('pauses the sun unless Space belongs to a control the keyboard is on', () => {
+    expect(habitsPauseKey('Space', false)).toBe(true);
+    expect(habitsPauseKey('KeyK', false)).toBe(true);
+    expect(habitsPauseKey('Space', true)).toBe(false);
+    expect(habitsPauseKey('KeyK', true)).toBe(true);
   });
 });

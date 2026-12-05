@@ -55,6 +55,45 @@ export function posterCapture(arg: { id: string; path: string; positions: number
   return call('thumbs.posterCapture', () => mpv.posterCapture(String(arg.id ?? ''), String(arg.path ?? ''), arg.positions ?? []));
 }
 
+/** Where mpv is to write the frame a link's poster is made from; emptied first. */
+export function posterFramePath(): Promise<string> {
+  return call('thumbs.posterFramePath', () => mpv.posterFramePath());
+}
+
+/** Waits for the frame mpv is writing, scales it and files it under `id`; false for a degenerate one. */
+export function posterFromFrame(arg: { id: string; source: string }): Promise<boolean> {
+  return call('thumbs.posterFromFrame', () => mpv.posterFromFrame(String(arg.id ?? ''), String(arg.source ?? '')));
+}
+
+/** Whether mpv has finished writing the frame (waits up to 5 s). */
+export function posterFrameReady(): Promise<boolean> {
+  return call('thumbs.posterFrameReady', () => mpv.posterFrameReady());
+}
+
+/** Frames of captures that filed nothing, and of a run that ended mid-way. */
+export function sweepPosterFrames(): Promise<void> {
+  return call('thumbs.sweepPosterFrames', () => mpv.sweepPosterFrames());
+}
+
+/** The frame mpv wrote for nothing: the file changed, or the switch went off. */
+export function discardPosterFrame(): Promise<void> {
+  return call('thumbs.discardPosterFrame', () => mpv.discardPosterFrame());
+}
+
+export function forgetPoster(arg: { id: string }): Promise<void> {
+  return call('thumbs.forgetPoster', () => mpv.forgetPoster(String(arg.id ?? '')));
+}
+
+/** Every saved poster taken from a link's picture; how many went. */
+export function purgeLinkPosters(): Promise<number> {
+  return call('thumbs.purgeLinkPosters', () => mpv.purgeLinkPosters());
+}
+
+/** Every saved poster whose id is not in `keep`; how many went. */
+export function prunePosters(arg: { keep: string[] }): Promise<number> {
+  return call('thumbs.prunePosters', () => mpv.prunePosters(arg.keep ?? []));
+}
+
 /** The picture inside its black bars, measured at these positions (the host's own when `null`). */
 export function cropDetect(arg: { path: string; positions: number[] | null }): Promise<PictureRect | null> {
   return call('thumbs.cropDetect', () => mpv.cropDetect(String(arg.path ?? ''), arg.positions ?? null));

@@ -1,72 +1,25 @@
 <script lang="ts">
-  /// Onboarding's second step, the habits: the three choices people differ on, as pictures (a click
-  /// on the picture, the wheel, the home screen), then three switches (the next file by itself, the
-  /// time left, the history with one line on where it is kept). Every one is the setting itself,
-  /// applied as it is picked, with the same default as in the settings.
+  /// Onboarding's second step, the habits: the three choices people differ on (a click and a double
+  /// click on the picture, as two rows of named actions shared with Settings, ClickChoices.svelte; the
+  /// wheel and the home screen, as pictures), then three switches (the next file by itself, the time
+  /// left, the history with one line on where it is kept). Every one is the setting itself, applied as
+  /// it is picked, with the same default as in the settings. The picture behind the panel obeys the
+  /// click and the wheel while this step is up (Onboarding.svelte), so a choice can be tried at once.
   ///
-  /// A picture says what it does: a click's says what a single click and what a double click does,
-  /// each on a row of its own, and "nothing" is drawn as nothing (a dash). Only the chosen picture
-  /// moves, and none does under reduced motion.
+  /// Only the chosen picture moves, and none does under reduced motion.
+  import ClickChoices from '$lib/components/ClickChoices.svelte';
   import HomeLayoutCards from '$lib/components/settings/HomeLayoutCards.svelte';
   import { history, toggleHistory } from '$lib/history.svelte';
   import { t } from '$lib/i18n.svelte';
   import { playlist, setPlaylistPref } from '$lib/playlist.svelte';
   import { WHEEL_MODES, seekSteps, setWheelMode } from '$lib/seek-steps.svelte';
   import { timeReadout, toggleRemaining } from '$lib/seekbar.svelte';
-  import { VIDEO_CLICK_CHOICES, setVideoClick, windowPrefs, type VideoClick } from '$lib/window-prefs.svelte';
-
-  /// What a single and a double click do under each value, as the player does it (`onVideoClick`).
-  const DOES: Record<VideoClick, { one: 'pause' | 'full' | null; two: 'pause' | 'full' | null }> = {
-    both: { one: 'pause', two: 'full' },
-    fullscreen: { one: null, two: 'full' },
-    pause: { one: 'pause', two: null },
-  };
 </script>
 
-{#snippet mouse()}
-  <svg class="hb-mouse" viewBox="0 0 12 18" aria-hidden="true">
-    <rect x="1" y="1" width="10" height="16" rx="5" fill="none" stroke="currentColor" stroke-width="1.4" />
-    <path d="M1.7 6.6V6a4.3 4.3 0 0 1 4.3-4.3v4.9z" fill="currentColor" />
-  </svg>
-{/snippet}
-
-{#snippet result(what: 'pause' | 'full' | null)}
-  {#if what === 'pause'}
-    <svg class="hb-res" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 2h2.8v10H3zM8.2 2H11v10H8.2z" fill="currentColor" /></svg>
-  {:else if what === 'full'}
-    <svg class="hb-res" viewBox="0 0 14 14" aria-hidden="true">
-      <path d="M1.5 5V1.5H5M9 1.5h3.5V5M12.5 9v3.5H9M5 12.5H1.5V9" fill="none" stroke="currentColor" stroke-width="1.7" />
-    </svg>
-  {:else}
-    <span class="hb-none"></span>
-  {/if}
-{/snippet}
-
 <div class="hb">
-  <div class="hb-row" role="group" aria-label={t('set.video_click')}>
+  <div class="hb-row">
     <span class="hb-label">{t('set.video_click')}</span>
-    <div class="hb-cards">
-      {#each VIDEO_CLICK_CHOICES as v (v)}
-        <button
-          class="hb-card"
-          class:sel={windowPrefs.videoClick === v}
-          aria-pressed={windowPrefs.videoClick === v}
-          aria-label={t(`set.video_click_${v}`)}
-          data-tip={t(`set.video_click_${v}`)}
-          onclick={() => setVideoClick(v)}
-        >
-          <span class="hb-pic clicks">
-            <span class="hb-click one">
-              {@render mouse()}<span class="hb-pips"><i></i></span><span class="hb-out">{@render result(DOES[v].one)}</span>
-            </span>
-            <span class="hb-click two">
-              {@render mouse()}<span class="hb-pips"><i></i><i></i></span><span class="hb-out">{@render result(DOES[v].two)}</span>
-            </span>
-          </span>
-          <span class="hb-name">{t(`onb.click_${v}`)}</span>
-        </button>
-      {/each}
-    </div>
+    <ClickChoices tight />
   </div>
 
   <div class="hb-row" role="group" aria-label={t('set.wheel')}>
@@ -211,67 +164,6 @@
     color: #ffffff;
   }
 
-  /* A click: two rows, the single click's and the double click's. */
-  .hb-pic.clicks {
-    flex-direction: column;
-    justify-content: center;
-    gap: 4px;
-  }
-
-  .hb-click {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    height: 16px;
-  }
-
-  .hb-mouse {
-    display: block;
-    flex: none;
-    width: 10px;
-    height: 15px;
-    color: rgba(255, 255, 255, 0.72);
-  }
-
-  /* The clicks: one dot or two. */
-  .hb-pips {
-    display: flex;
-    gap: 2px;
-    width: 12px;
-  }
-
-  .hb-pips i {
-    display: block;
-    width: 4px;
-    height: 4px;
-    border-radius: 2px;
-    background: rgba(255, 255, 255, 0.72);
-  }
-
-  .hb-out {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 14px;
-    height: 14px;
-  }
-
-  .hb-res {
-    display: block;
-    width: 13px;
-    height: 13px;
-  }
-
-  /* Nothing happens: a dash. */
-  .hb-none {
-    display: block;
-    width: 9px;
-    height: 2px;
-    border-radius: 1px;
-    background: rgba(255, 255, 255, 0.3);
-  }
-
   /* The wheel: a mouse, and what its wheel moves. */
   .hb-pic.wheel {
     align-items: center;
@@ -284,6 +176,12 @@
     flex: none;
     width: 14px;
     height: 21px;
+  }
+
+  .hb-mouse {
+    display: block;
+    flex: none;
+    color: rgba(255, 255, 255, 0.72);
   }
 
   .hb-mouse.big {
@@ -382,60 +280,6 @@
     line-height: 16px;
   }
 
-  /* Only the chosen picture moves. A cycle of 2.8s: the single click (its dot, then what it does),
-     a pause, the double click (two dots, then what it does). Opacity and transform only. */
-  .hb-card.sel .hb-click.one .hb-pips i,
-  .hb-card.sel .hb-click.one .hb-out {
-    animation: hb-one 2.8s ease-in-out infinite;
-  }
-
-  .hb-card.sel .hb-click.two .hb-pips i,
-  .hb-card.sel .hb-click.two .hb-out {
-    animation: hb-two 2.8s ease-in-out infinite;
-  }
-
-  .hb-card.sel .hb-click.two .hb-pips i + i {
-    animation-name: hb-two-b;
-  }
-
-  @keyframes hb-one {
-    0%,
-    40%,
-    100% {
-      opacity: 0.45;
-    }
-    8%,
-    30% {
-      opacity: 1;
-    }
-  }
-
-  @keyframes hb-two {
-    0%,
-    48%,
-    92%,
-    100% {
-      opacity: 0.45;
-    }
-    54%,
-    82% {
-      opacity: 1;
-    }
-  }
-
-  @keyframes hb-two-b {
-    0%,
-    54%,
-    92%,
-    100% {
-      opacity: 0.45;
-    }
-    60%,
-    82% {
-      opacity: 1;
-    }
-  }
-
   .hb-card.sel .hb-roll {
     animation: hb-roll 2.4s ease-in-out infinite;
   }
@@ -481,8 +325,6 @@
   }
 
   @media (prefers-reduced-motion: reduce) {
-    .hb-card.sel .hb-click .hb-pips i,
-    .hb-card.sel .hb-click .hb-out,
     .hb-card.sel .hb-roll,
     .hb-card.sel .hb-level,
     .hb-card.sel .hb-played,

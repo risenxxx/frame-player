@@ -52,6 +52,16 @@ symptom as it was reported, the build it was seen in, the status, and the cause 
 | 68 | The menus' scroll fade missing (a chevron only); written in pixels, the list cut at half its height | macOS beta.67 | Skathi 0.10 draws none of a two-layer mask with `calc()` stops of registered properties; a `calc()` stop drops the layer; a px stop is read in device pixels. Fixed: one layer in percentages, written by `MenuBody` |
 | 69 | A quick swipe across the home's rail swung back, or stopped 4px in with the left arrow showing | macOS beta.67 | Three of Skathi's: a cancelled wheel puts the boxes under the pointer back (undoing what the handler wrote), the momentum's vertical part moves a sideways-only box backwards, and an arrow appearing under the pointer takes the rest of the gesture. Fixed: the rail's wheel is the page's (`RailWheel`), measured |
 | 70 | A choice of digits' face changed nothing on screen | macOS v2 (task 12, not released) | The page is mounted under the root and not under `body`, so a `body` font rule reached nothing; and a `unicode-range` face asked for before the stylesheets were in stayed `unloaded`. Fixed: the rule on the root, the face loaded after mount |
+| 71 | The home layout preview and the layout cards: thin borders and small shapes vanish or flicker | Windows beta.68 | The preview was the 1280x800 home under `transform: scale(0.27)` (a 1px border a quarter pixel). Fixed: laid out at its own size, every length the home's times the scale in whole device pixels (at least one), cards of whole-pixel width, the plate on a whole pixel; the cards' pictures the same. Engine frames at 100/125/150/175/200 %: the column divider and the buttons' outlines whole at each (before: gone at 175 %, broken at 125 %) |
+| 72 | Live resize goes by sharp jerks with a film and in onboarding | Windows beta.68 | Partly ours: `--bar-reach` on the root flipped 117/121 px several times per step of a drag (offsetTop and innerHeight from different moments), each a restyle of the whole page. Fixed: not measured during a live resize, a pixel's wobble ignored. In-process sizing loop: 0 root writes (was 215 in 2.5 s), step 33.0 -> 28.6 ms with a film, 58 -> 49 ms in onboarding (home 21). The rest is the engine's per-size work (GPU idle wait, swap chain and every offscreen target rebuilt, a paint 13-21 ms with a video layer against 7) and the host's compositor wait; a real drag not checked. **Measured again on beta.71's tree, see below**: half of a film's step is the glass bar's rule, written again at every resize event on Windows only (`glass-content.ts`); held as on macOS, 34 -> 63 visible steps a second on the screen. Not changed here (page code) |
+| 73 | The seekbar knob moves in jerks during playback | Windows beta.68 | mpv reports the position once per video frame: at 240 Hz the knob stood still 10 frames and jumped 2-3 device px. Fixed: it glides on the clock a device pixel at a time (a timer per pixel, only while the bar is shown and playing), 1-px steps every ~4 frames measured |
+| 74 | No desktop shortcut after installing | Windows beta.68 | The pack passed `--shortcuts StartMenuRoot` only; version 1 makes both. Fixed from beta.69: `Desktop,StartMenuRoot` |
+| 75 | A resize by an edge or a pinch goes by jerks: 46 window steps a second playing, 55 paused, on a 120 Hz display | macOS v2 (c4588b2, Skathi `fcc2a198`) | Ours, two thirds: script read boxes from resize handlers and observers (each read lays the page out and draws it once more, inside the frame a window step waits for) and the stylesheets used viewport units. Fixed: no measuring during a live resize (`deferWhileResizing`), observers read their entries, `--win-w`/`--win-h` instead of the units, a film's view sized by the system in the window's step. 90-97 steps playing, 89-99 paused. The rest is Skathi's: a full restyle at every viewport change and the hovered-window query |
+| 76 | The way back from the mini player: the window at its shape's minimum, or the screen's size | macOS v2 (task 13, not released) | Restoring the minimum size raced the frame's restore; the frame is now restored first, awaited, then the minimum set. Fixed in task 13 |
+| 77 | A right click flashes the pointing hand for an instant as the menu opens | macOS v2 (beta, popup menu) | Skathi `fcc2a198`: the frame of the player's window drawn as the menu's level is created, before it moves to its own window, takes the cursor of the level's rows (`cursor: pointer`) at the pointer's place. Avoided: the popup levels say `default` everywhere (their window never sets a cursor of its own). See below |
+| 78 | Leaving the mini player, the window shows black around a small picture for a moment (reported as "transparent first") | Windows beta.70 | The host waited for the page's frame to place the picture, and that frame comes 17-50 ms after the window's new size. Fixed: the host places the picture itself in the window's own size message, the old picture scaled until a new one is drawn. 0 bad frames in 60 ways out and 60 ways in (before: 59 and 57 of them) |
+| 79 | The mini player: opened with its controls up; on a Mac left by a mini-sized window at another place, then grown, and the controls of one size drawn at the other | macOS v2 beta.71 (both systems for the controls) | The way out swapped Skathi's panel back before the frame was set, so the full window came in at the mini player's size, where AppKit may move it; the way in let the main window go at full size with the mini layout in it. Fixed: limits off, the frame in one call with the layout in the same turn, the swap once the window has it (from the menu the swap first), the controls away on the way in until the viewer does something. 0 of 20 ways in and 0 of 19 ways out with a stray frame (before: 11 and 1); controls up on entering 0 of 20 (before: 20) |
+| 80 | The mini player's way in slides into its corner; its controls or a closed menu hang at the old scale on the way out | Windows v2 (beta.71) | The size was set before the position and the corner counted by the content size (the invisible border), so the edge snap glided it in; Skathi shows the last mini-sized page frame until a full-size one. Fixed: one frame change counted by the outer frame, and a topmost cover over the page until the first full-size frame |
 
 Entries 5–34 are at the end of this file.
 
@@ -1572,7 +1582,7 @@ Steady playback, 9 s, 2 runs a cell, before and after: 2160p60 59.9-60.1 frames/
 29.5-33.4 against 25.8-32.6 ms; 1080p24 24.0 both, 46.5-46.8 ms both; mpv's drop, delayed and mistimed counters +0
 in all eight.
 
-**Left.** A window frame still takes a page frame, and playing stays a little under paused at 2160p60. An edge
+**Left.** A window frame still takes a page frame, and playing stays a little under paused at 2160p60. Later, 46 steps a second playing on Skathi `fcc2a198`: entry 75. An edge
 dragged by the pointer was not driven (it needs the pointer); the cause does not depend on who sets the frame (from
 source). Windows draws through the same VO and loads the same script: not measured there, and not changed.
 mpv itself could answer `VOCTRL_GET_UNFS_WINDOW_SIZE` for the libmpv VO without the VO thread: not done.
@@ -2644,8 +2654,9 @@ window; over the control bar, the title bar, onboarding, in fullscreen without a
 page's focus.
 
 **Windows (measured 2026-12-02, Windows 11, one 3840x2160 display at 150 %, 240 Hz, SDR; pin `1b22a3a3`;
-`FPUI_GLASS_MENU=popup`, driven in process, a film playing).** The menu stays **off by default** there
-(`DEFAULT_ON = IS_MAC`), for the cost below.
+`FPUI_GLASS_MENU=popup`, driven in process, a film playing).** The menu was **off by default** there for
+the cost below until the pin `fcc2a198`; since then it is on (`DEFAULT_ON = true`), see "Windows again" after
+the table.
 
 | | Windows |
 |---|---|
@@ -2655,12 +2666,36 @@ page's focus.
 | A press on the player (a press posted to its own window), a change of theme, fullscreen, the mini player | close it |
 | Language, accent | change under the open menu (`--accent`, `--accent-hi`, `--control-on` of a level follow) |
 | Over the title bar, the control bar, a fullscreen player | opens over them |
-| **An always-on-top player, the mini player (topmost on Windows)** | **the popup opened under the player** (an owned window without the topmost style: the part over the player was not seen), as in the prototype. Now the menu inside the window is used there (`popupMenuOver`, `Dialogs.svelte`): measured with the viewer's switch and the mini player |
+| **An always-on-top player, the mini player (topmost on Windows)** | **the popup opened under the player** (an owned window without the topmost style: the part over the player was not seen), as in the prototype. The menu inside the window was used there until the pin `fcc2a198`, where a popup of a topmost owner is topmost too (argon-chat/skathi#214): the exception is gone |
 | A picture slider held | the levels went see-through and the acrylic stayed, a blurred grey patch where each level stood. The host now sets `DWMSBT_NONE` on the popups for the drag and gives back what each had (`windows/sys.rs` `popup_material`): measured, the film shows through but for the live row; the system's shadow and rim stay |
 | Material | glass: acrylic (`DWMSBT_TRANSIENTWINDOW`) under the 90 % plate; matte and minimal: none, the solid plate. Corner `DWMWCP_ROUND` (8 px), the system's shadow. Over white, dark and a busy window of another program the rows read the same |
 | To the page's second frame after an opening, 120 openings 250 ms apart | 40.7 ms median (p90 46.1, max 53.5), inside the window 8.3 (12.5, 19.8). mpv's dropped and decoder-dropped frames: none either way; delayed +8 inside the window, unchanged in popups |
 | **Cost of openings** | 120 openings 250 ms apart: about 800 % of a core and 2.2-2.4 GB private during them and for some 30 s after, then 685 MB (inside the window: 13-16 %, 661-687 MB). 30 openings a second apart: 170-200 % and up to 1.1 GB while they go on, 670 MB after. Skathi's #183 (shaders shared per device) is in the pin; each popup is still a window with a renderer of its own (`DirectXRenderPipelines::new` per renderer, from source): the cause is inferred, not traced |
 | Another program taking the foreground | not checked: Windows refuses the foreground to a window of the test from outside the player, and nothing in process hands it over on this branch. The settings' window taking the keyboard leaves the menu open, as on macOS |
+
+**Windows again (2026-12-03, the same display; pin `fcc2a198`, which has argon-chat/skathi#227: a closed menu
+window is kept about 2 s and reused when the owner, the monitor and the DPI match, and the D3D12 pipelines are
+shared per device; a release build, a 1080p 24 fps film playing, the player never activated).** To the page's
+second frame after an opening, median / p90 (in the window in brackets); CPU and private bytes of the process,
+sampled each second:
+
+| | popup | inside the window |
+|---|---|---|
+| 120 openings 250 ms apart (the window reused) | 23.2 / 26.9 ms | (9.8 / 12.7) |
+| CPU during them, median / peak; private, peak | 29 / 54 %, 754 MB | 31 / 63 %, 747 MB |
+| 30 s after: CPU median, private at the end | 14 %, 677 MB | 22 %, 671 MB |
+| 30 openings a second apart | 16.2 / 18.4 ms; 11 / 26 %, 721 MB | (12.6 / 14.3; 6 / 23 %, 724 MB) |
+| 12 openings 6 s apart (the window made anew each time) | 41.1 / 42.9 ms; 15 / 51 %, 705 MB | (12.6 / 13.7; 6 / 65 %, 703 MB) |
+
+The 800 % and 2.4 GB are gone. A menu made anew still takes about 41 ms to its second frame (macOS ships at
+27-33). mpv dropped no frame; its delayed-frame count rose by 0 to 80 over a popup run and by 0 to 20 over an
+in-window run, from run to run, so the picture was filmed from the screen at 240 Hz around 12 openings made
+anew: the intervals between its changes were the same as in the in-window film, with no gap the clip does not
+have. On screen: over an always-on-top player and over the mini player both levels are topmost and show over
+the player, a submenu included; the levels hang past the window's edges and flip at the screen's corner; glass
+and matte read as before; the arrows, Escape, a press on the player and the window's blur close or walk it as
+listed above. The menu is now on by default on Windows, and `popupMenuOver` (the menu inside the window over a
+floating player) is removed.
 
 **Not measured**: a real pointer (the hover that opens a submenu and the travel to it, a slider's drag across a
 level's edge, the wheel over a level), real keys, native fullscreen and Spaces, a second display, minimising with
@@ -2926,6 +2961,10 @@ adjustments); the seekbar and the volume's popup are the page's own pointer code
 as Windows has it. **After:** 85 kept, a `change` at the release, the hue 304 kept. `FPUI_DRAGUP=raw` leaves the
 events alone, for measuring against. Reported upstream as skathi#228.
 
+**Fixed upstream** in Skathi 06671c4e (#244 keeps the press's count on a drag's release). Measured on that pin
+with the monitor off: the volume 85 and the hue 304 kept, with a `change` and a `pointerup`. `clicks.m` and
+`FPUI_DRAGUP` are gone; `hptr:dragup` still sends the release as AppKit does, for checking a later pin.
+
 **Windows** never had it (2026-12-02, beta.68 at 150 %, the host's pointer fed in process, `hptr:` with
 `FPUI_PTR_TEST=1`, press, six moves with the button held, release): the volume over a film 9 → 91 and 91 → 34, over
 onboarding 0 → 91, the hue 200 → 292, the level 80 → 81 at the release, each with its `change` and `pointerup`.
@@ -3041,3 +3080,1074 @@ Rubik the whole readout, Onest's colon with it, is drawn 2 device px lower than 
 vertical metrics do not explain it (ascent 0.969 / 0.980 / 0.935 of the em against Onest's 0.970, descents
 smaller). Not fixed: the engine's, to be looked at.
 
+
+**After task 13** (macOS): the digits' files carry Onest's vertical metrics now (hhea, typo and win
+ascent and descent, `scripts/make-faces.py`), where they had their own (win ascent 1.108 / 0.980 / 1.066
+against Onest's 1.212). On a Mac nothing moved (the line boxes were the same before). On Windows the 2 px
+drop may have been those metrics: not checked there.
+
+**Task 16** (macOS; reported on both systems at beta.73: no face applied). A face chosen while its file
+was not loaded yet was laid out with the next family of the stack, Onest, and stayed so until another
+change: measured on the time readout (2x captures, matched against renders of each woff2), the first
+explicit digits face of a run drew Onest's digits pixel for pixel, and so did Rubik's after Golos'; with
+the four files loaded beforehand every choice drew its own. **Fixed** (`face.svelte.ts`): the variables
+are written once the chosen files have loaded (1.5 s at most), each write in the other quote so Skathi
+sees a changed declaration; after mount `loadChosenFaces` does the same for a stored choice. After: two
+fresh runs, every text and digits choice drawn in its face on the readout and in the settings.
+Guards: `face.test.ts` (each woff2 names the family its `@font-face` and the setting use), the
+`facecheck` and `faceplate` steps of `FPUI_GLASS_SEQ`. Windows: not checked.
+
+## 76. The way back from the mini player: the window at its shape's minimum, or the screen's size (macOS)
+
+**Seen** in task 13's runs (the owner reported sizes not coming back). With "match the picture's shape"
+on and a 2.39:1 film, the window left at 1100x460 came back at 767x320 (the minimum of that shape) now
+and then; after the change below that went wrong at first, every time.
+
+**Cause (measured, `FPUI_GLASS_WINLOG=1`).** On the way out the window's minimum went back to 480x320
+before the frame: Skathi fits a window to a limit that changes, with the shape held over it, at the size
+it has then, and the mini player's 487x204 grew to 767x320, racing the frame. Set right after the frame,
+the bounds read at that moment were still the mini player's (the frame is the window's a moment after
+the call), and the race was lost every time. Entered from fullscreen, the frame kept was read while the
+way out was running, the screen's. The frame was kept in physical pixels, which a display of another
+scale reads as another place and size.
+
+**Fixed** (`window-prefs.svelte.ts`, `lib/mini-geometry.ts`, tested): the frame is set, the window
+waited for until it has it (up to 20 frames), and only then the minimum; the way in waits for the way
+out of fullscreen to be over (`transitionSettled`, then the window no longer fullscreen) before it reads
+the frame; the frame is kept in CSS px. The mini player opens at the area it was left at, at the
+picture's shape, never more than half the work area either way, never under 240x135.
+**After**: six round trips with the shape held, 1320x552 every time; fullscreen, mini, back: 1100x460
+at 313,202 as before fullscreen. The desktop through the window on the way back (the owner's report):
+not reproduced, 0 frames in 5 runs and 20 ways back captured at 120 Hz (the app's windows only on a
+grey ground; playing, paused, glass and matte, the shape held or not, the key and the corner button).
+
+**Not checked**: a second display (the unit test covers the scale's change), Windows.
+
+**Windows** (beta.70 at 150 %, by the page's own steps): the window's frame comes back exactly, from a
+window, from fullscreen (to the frame before it) and from maximized (maximized again, then restored to the
+frame before). The mini player itself grew 14x8 px at every round trip: its size was kept from the outer
+size, which on Windows has the invisible border, and opened as the content's. Fixed: the content's size is
+kept. The desktop through the window on the way back: not checked on Windows (the display was off).
+
+## 75. A live resize goes by jerks (macOS)
+
+**Seen (c4588b2, Skathi `fcc2a198`; measured, a pinch driven in process as entry 41: out to 1.4 in 3 s and back in 3 s,
+`FPUI_PINCH_DRIVE`, 1080p24 testsrc, M-series 120 Hz display).** Window steps a second 45.4 and 46.4 playing, 54.4 and
+55.4 paused (95th percentile interval 32-34 ms playing, 27 paused), where entry 41 had 88-90 on Nov 28. The Nov 30 build
+on Skathi `6fad6815`, run the same way: 65.7 playing, 71.7 paused. The video is not what is late: a frame at a step's
+new size comes 3-4 ms after the page's placement of it. The main thread, sampled (`FPUI_MAIN_SAMPLE=2:6500:5000`):
+playing 41 % in a box read from script (Skathi's `geometry_js` → `sync_layout_by`, a layout and a draw of the page
+inside the current frame; 52 % of samples in JavaScript), 22 % committing layers, 11-25 % gpui's query of the window
+under the pointer (`windowNumberAtPoint`, every frame: skathi#229), 9 % idle; paused the same within a few points.
+
+**Cause.** A window step on a Mac waits for the page's frame (Skathi's view presents with its transaction), so whatever
+the page does per step comes off the step rate. Per step the page ran resize handlers and `ResizeObserver` callbacks
+that read boxes: the control bar's fit (`Controls.svelte`), the seekbar's track, the title bar's sides
+(`chrome.svelte.ts`), the bar's reach (`bars.svelte.ts`), Svelte's `bind:offsetHeight` (its observer reads
+`offsetHeight`), the menus' and dialogs' fades; all of them for bars that are away for the whole resize
+(`chrome.unsteady`). And 25 viewport units in the stylesheets, which Skathi recompiles at every viewport change
+(skathi#230).
+
+**Fix.**
+1. Nothing measured from script during a live resize: `deferWhileResizing` (chrome.svelte.ts) puts a measurement off and
+   runs it once when the resize ends, before the bars come back; where an observer still measures, it reads its entry
+   (`observedSize`), and `borderHeight` (lib/dom.ts) replaces `bind:offsetHeight`. The bar's own reach keeps the
+   Windows fix of entry 72 (not measured while resizing). After: 99.2, 99.3 playing; 98.2, 98.8 paused; p95 18 ms;
+   no box read left in the samples (0 %), JavaScript 2 %.
+2. No viewport units: `var(--win-w)` / `var(--win-h)` (lib/window-size.ts), written at each resize event but once, at
+   the release, for a live resize; the settings' own window writes its own (Skathi resolved the units against the
+   player's window in every window). `viewport-units.test.ts` keeps them out. The boxes of the link, catalog and
+   settings sheets, the audio menu and the title at 480x320 and 1500x950: the same to the pixel before and after.
+   Steps after (with the Windows merge of the same hour): 90.3, 95.2 playing; 89.2, 97.2 paused. The full restyle
+   stays at 21-25 % of the main thread: Skathi restyles the whole page at every change of the viewport whatever the
+   sheets use (`set_env` marks the tree dirty, `FullReason::Env`); only the recompile of the units is gone.
+3. Through a live resize (an edge or a pinch) a film that fills the window is sized by the system: the video's view
+   gets an autoresizing mask (as `freeze` gives it for fullscreen) and the drawable is asked for at the view's size
+   from its frame-change notification, in the window's own step (child.rs `live_follow`); Skathi's placement, a page
+   frame later, keeps the layer's other properties only. The mini player (the page says so, `windowPictureFollows`)
+   and onboarding's laid-out picture keep the placement. `FPUI_LIVE_FOLLOW=0` is the old path. After: 84-96 steps
+   playing (9 runs), 89, 97 paused; a frame of a step's size 4.5-5.2 ms after the step against 6.7-7.4 ms (counted
+   from the window's step, not the placement). 55 window captures during a pinch with it and 54 without: no
+   see-through pixel inside the window's edge in either; after the release the picture is the window's size and shape.
+
+**Since** (entry 97): the drawable is no longer asked for at every step, only once the view is 1 % off it, and at
+the view's exact size when the steps stop and at the release; the view itself still follows the window at every step.
+
+**Left.** Skathi's: the full restyle per viewport change (above), the hovered-window query (skathi#229), and a window
+step that waits for the page's frame. A frame of the step's own size does not always come before the next step at
+~95 steps a second (38-70 % of steps go with the previous size's frame, stretched by under 1 %). One run of 18 with
+the follow path stopped presenting, page and video, 240 ms after the release, until the run was ended; not seen again
+in 17 runs (8 of them sampling the main thread after the release). The seekbar's knob during playback with the bar up:
+69 moves for 37 position reports in 1.5 s, steps of 1 device px (entry 73's glide). Not checked: an edge dragged by
+the pointer (no synthetic input), Windows.
+
+## 77. A right click flashes the pointing hand as the menu opens (macOS)
+
+**Reported.** On a right click the cursor turns for an instant into the pointing hand, as over something
+clickable, and back to the arrow while the context menu appears.
+
+**Measured** (in process: the pointer fed with `hptr:move` of `FPUI_GLASS_SEQ` and `FPUI_PTR_TEST=1`, the menu
+opened with `ctx:0.5:0.5` at the same point, a scratch build of the pinned Skathi whose gpui printed every cursor
+it resolved and the window it chose). Every run with the menu in windows of its own:
+
+```
+[glass] seq ctx:0.5:0.5 t=3806.6
+[gpui-cursor] window WindowId(1v1) active true resolves PointingHand at Point { x: 550px, y: 230px }
+[gpui-cursor] style PointingHand hovered #<menu panel> nonactivating false key #-1 main #<player>
+[gpui-cursor] window WindowId(1v1) active true resolves Arrow at Point { x: 550px, y: 230px }   (~5 ms later)
+[ptr] rects t=3859.2 GPUIPanel#<menu panel> cursor arrow
+```
+
+The hand is resolved by the player's window, once, in the frame drawn as the level is created, before the level
+is shown in its own window; the page's own hit test at that point finds only the picture (`auto`). The level's
+rows say `cursor: pointer` (`.menu-item`), and in that one frame Skathi lays the level out in the player's window
+and takes its rows' cursor where the pointer is (the engine asks every painted box, entry on the modal cursor in
+app.css). The menu's own window never resolves a cursor at all (it is a `GPUIPanel`, not the nonactivating kind
+gpui's hovered-window branch looks for), so a row's hand was never shown inside it either.
+
+**Fixed.** `PopupContextMenu.svelte`: `.popmenu` and everything in it say `default`. Nothing changes inside the
+menu (its window takes no cursor of its own); the frame in the player's window has nothing to take. Before: the
+hand in 3 runs of 3 (the menu inside the window, `FPUI_GLASS_MENU=window`: 0 of 2, it opens with its plain corner
+at the pointer). After: 0 of 3, and 0 over the start screen.
+
+**Not checked.** A real right click and the system cursor on screen (no synthetic input); the order of AppKit's
+own cursor update against these frames; Windows, where the menu stays inside the window.
+
+## 78. The way out of the mini player: the picture in its corner, black around it (Windows)
+
+**Seen** on beta.70 at 3840x2160, 240 Hz, 150 % (recorded from the screen). The owner reported that the window
+"shows transparent first". At every way out of the mini player the window took its full size in one desktop
+frame, and the picture stayed at the mini player's size in the top-left corner, with the black backstop around
+it. This lasted 42-50 ms by the corner button, 13-30 ms by `P`, and up to 92 ms from a maximized window. The
+way in had the opposite fault for 12-21 ms: a picture of the old size, cut by the smaller window. The desktop
+never showed through.
+
+**Cause** (**measured**, `FPUI_FS_LOG`). The window's size changes in one step (`setBounds`, then
+`SetWindowPos`). The video's box followed the window only through Skathi's placement, which comes with the page's
+frame laid out at the new size. That placement reached the host 7-8 ms after the window's size changed, on every
+way out. The host does not commit it on Skathi's UI thread: Skathi commits it once it has presented that page
+frame (KNOWN-ISSUES 3), and that took 17-50 ms. The button is slower than the key because the pointer is over
+the window. The first page frame at the new size then has the controls in it, and the mini player's own
+controls from the previous frame stay up until it is presented.
+
+**Fixed** (`windows/mpv.rs` `size_jump`/`jump_to`, `windows/sys.rs`). A one-step size change outside a sizing
+loop is handled like a step of a live resize (`size_loop`). This covers the mini player's way in and out, a
+maximize or restore, and a fit. When the video's box is the whole client area, the host waits for the
+compositor's frame in WM_WINDOWPOSCHANGING. Then, in WM_WINDOWPOSCHANGED, it makes the box the new client area
+and commits it together with the window's rect. The swap chain keeps its size until the box has kept its own
+for `SETTLE`, and until then the picture it has is scaled to where mpv will draw it (`fit`). A placement of
+Skathi's of another size is put aside until it agrees, or for three page frames or 400 ms (`jump_settled`).
+None of this applies while a fullscreen change, a laid-out picture or a minimized window has the box.
+`FPUI_SIZE_JUMP=0` restores the old path.
+
+**After** (recorded from the screen, the same matrix: matte and glass, playing and paused, from a normal
+window, and two runs from a maximized one; 10 round trips each, half by the corner button and half by `P`).
+Before: 59 of 60 ways out and 57 of 60 ways in had frames like these. After: 0 of 60 and 0 of 60. A frame
+counts when the box is at least 5 % black, the first colour bar is off a sixth of the box by more than 12 %,
+or the backdrop shows through. The picture is a little soft until the chain's first frame at the new size,
+120 ms later.
+
+**Left.** By the corner button, the mini player's controls from the page's last frame stay at mini scale in the
+window's top-left corner for 41-55 ms, the same before and after. That is Skathi presenting the page's first
+frame at the new size, and the full-size picture is now under them (fixed since: entry 80). **Not checked**: macOS. The Mac host has
+no such hook: `live_follow` covers a live resize only and is off for the mini player. Entry 76 counted no
+desktop there, but did not look for a picture of the old size.
+
+**macOS** (checked 2026-12-03 on b5f020f, a 120 Hz display; nothing to fix). The Mac has no
+one-step resize here: Skathi makes an always-on-top window a panel of its own (`GPUIWorkspacePanel`), and the
+page's content view, the video's view with it, moves between the two windows (`attach #n` in the layer's log).
+The main window is resized while it is ordered out and comes back already at its size. **Measured**: the app's
+windows recorded at 120 Hz on an orange ground (ScreenCaptureKit, the app's windows only), a SMPTE-bars film,
+the same counting as above (5 % black on a band through the picture, the first bar off a sixth of the box by
+more than 12 %, or the ground through the window). Nine runs: glass and matte, playing and paused, from a
+normal and from a zoomed window, half the ways out by the corner button (`hptr`, in process) and half by `P`.
+54 ways out and 52 ways in: **0 frames** with a mini-sized picture in the full window, an old picture cut by
+the mini player, black, or the desktop. The first frame of the full window has the picture at its size. The
+page, not the picture: on the way in the main window's closing animation shows the mini player's controls
+laid out at the full size for 42-67 ms (13 of 17 ways in that were measured for it, rarely from a zoomed
+window). On the way out, they were laid out at the full size once in 18, for 25 ms (paused, by the key). They
+never stayed at mini scale in a corner. Not checked: a second display, the hidden desktop (there is one
+desktop on the test Mac, so the runs were on the visible one), a real pointer.
+
+## 80. The mini player's way in slides into its corner; its controls or a closed menu hang at the old scale on the way out (Windows)
+
+**Seen** by the owner on beta.71 (3840x2160, 240 Hz, 150 %), and recorded from the screen. **Way in**: the mini
+player appeared a little right of and below its corner, then slid into it. Every way in, 159-237 ms. **Way out**:
+the mini player's own controls (by the corner button), or the context menu that had just been closed (by its
+"Mini player" row), stayed at mini scale in the top-left corner of the full window for 25-91 ms, 28 of 40 ways
+out from a window, 14 of 20 to a maximized one. By the key, with the controls already hidden, nothing showed.
+
+**Cause, way in** (measured, `FPUI_GLASS_WINLOG`). Two changes and a glide: `setSize` left the mini player at
+the old window's top-left corner for a frame or more, `setPosition` put it at the corner counted by its content
+size, and the frame's invisible resize border (11 px each side at 150 %) put it 22x11 px off the place the edge
+snap rests a window at, counted by the frame. The move started the snap, whose 190 ms glide was the slide.
+**Cause, way out.** Skathi's swap chain holds the page's last frame, laid out at the old size, until it presents
+one at the new size, and the compositor shows it from the window's corner over the full-size picture. A menu
+closed by its row is gone from the page but not yet from that frame.
+
+**Fixed.** Way in (`window-prefs.svelte.ts`, Windows only; tested): the frame in one change
+(`windowFrameGlide` at `ms: 0`), by its outer size, at the snap's resting place; the snap then has nothing to do.
+Way out and any one-step change of a third or more in area (`windows/mpv.rs`, `Cover`): from the change's own
+commit until Skathi presents the page at the new size, a second, topmost composition target on the window, from
+Skathi's own device, shows the picture on the backstop's black over the page, i.e. the window as the page shows
+it with nothing drawn. The placement of that first full-size frame takes it away, so Skathi's commit after the
+present ends it in the same composition frame; otherwise the hold of entry 78 (three page frames or 400 ms).
+Glide steps are smaller and keep the page. `FPUI_JUMP_COVER=0` leaves it out.
+
+**After** (the same recording, 12 runs: matte and glass, playing and paused, from a window and to a maximized
+one, 10 round trips each; in by `P` and by the menu, out by the button, `P` and the menu): ways in at a wrong
+place or sliding 60 of 60 before, 0 of 60 after. Ways out with the old page at mini scale 42 of 60 before, 1
+of 60 after: one desktop frame (9 ms) of the closed menu, to a maximized window. No black and no desktop
+through the window after (before, the closed menu's frame read as 5 % black or more on 12 ways out). **Left**: that frame; the mini player's controls still come up by
+themselves after the way in (the page's to change). **Not checked**: macOS (the cover is the Windows host's),
+a second display.
+## 79. The mini player's way in and out: controls up on entering, a mini-sized window at another place on the way out (macOS; the controls on both systems)
+
+**Seen** (the owner, beta.71). (A) The mini player opened with its controls up: on a Mac at once, from
+the click or key that opened it; on Windows the picture first and the controls a moment later, without
+the pointer over it. (B) On a Mac, leaving by the corner button, the window jumped at the mini player's
+size to another place and then grew to its full size; by the menu it went to the same wrong place at
+once at full size; either way the window did not come back where and as large as it was. (C) On Windows
+the mini player first landed a little right and down of its place and slid into it.
+
+**Cause** (measured: the app's windows at 120 Hz on an orange ground, ScreenCaptureKit, a flat-colour film,
+in-process steps; `FPUI_GLASS_WINLOG`). On a Mac an always-on-top window over other apps' Spaces is a
+panel of Skathi's, and switching to it or back moves the page into the other window, which takes the frame
+the first one has at that moment. The way out swapped first (`floatOverFullscreen(false)` before the frame),
+so the full window was ordered in at the mini player's size and place, where AppKit is free to move it
+(captured: a mini player partly off the screen's edge came back on it, 28 px to the left, for 50 ms, then
+grew), and only then got its frame. The way in swapped at the full size, and the main window went with
+the mini player's controls laid out over the whole of it for 25-83 ms (11 of 20 ways in). Every limit
+change (the shape's hold, the minimum) is fitted by Skathi to the window as it is at that moment, and the
+way in set the size and the position as two calls, with a pixel of the shape's rounding that the edge
+snap then corrected with a glide. The controls: nothing sent them away on the way in, and the click or
+key that opened the mini player had raised them for the hide delay. A snap of the mini player could run
+during the way out and take the full window for it (not seen in a run, closed anyway).
+
+**Fixed** (`window-prefs.svelte.ts` `toggleMini`, `chrome.svelte.ts` `miniUi`, `host/popup-menu.ts`
+`popupClosedAgo`; tests in `window-prefs.test.ts`). Both ways are one order: the shape's hold let go and
+(on the way in) the minimum lowered, at the size the window has; the frame in one call
+(`windowFrameGlide`, no animation) with the mode's layout (`mini.on`) in the same turn; the level and the
+Spaces only once the page's viewport has the new size (the window's bounds answer the size asked for at
+once, before the window has it); then the window's minimum, and the shape held again after the way has
+ended (`leaving`). The mini player opens at the picture's shape exactly when that is held, so holding it
+again fits nothing. From the context menu the order is the other way round: a menu's window that has
+just closed holds the window it belonged to, which then showed no change of its own frame for 400 ms
+(measured, with the frame long since set), while a window ordered in shows at once. No snap runs while
+a way runs, and a second press during one is the same press. The controls go away instantly as the way
+in begins and come with the next thing the viewer does over the mini player (a pointer move, a key), not
+with the focus or pointer reports the window's change makes (400 ms after it ends); a viewer who set
+them never to hide keeps them. The way out shows the full window's controls from its first frame, and
+the mini player's go with its layout; nothing fades across the change (`--chrome-fade` 0 for it).
+
+**After**, the same four runs before and after (all ways glass and playing, the mini player moved to five
+places and left by each way on matte, made larger past the screen's edge, all ways paused; ways in by the
+key and the menu, ways out by the corner button, the menu and the key): ways in 20 and 20, a stray frame
+(the mini layout over the full window) 11 before, 0 after; ways out 19 and 19, a window at an interim
+place or size 1 before (off the edge), 0 after; the frame restored to the pixel in all; controls up in the
+mini player's first second 20 of 20 before, 0 of 20 after. In development runs a 58 ms shadow of the old
+frame was seen once in about 25 ways out (glass, from the top edge, by the menu), not in the final runs.
+
+**Not checked**: a real pointer (the corner button is pressed through the host's pointer path), another
+Space and a second display, Windows (the page's part is shared: the order of the calls, one `setBounds`
+on the way in instead of `setSize` and `setPosition`, the controls).
+
+## 72. A live resize on Windows: where a step goes (measured again after beta.71)
+
+**Seen** (the owner, beta.71): the jerks are smaller than before and the resize still looks poor.
+
+**Method.** 3840x2160 at 150 %, 240 Hz; a 1600x900 window; the host's stand-in sizing loop (`FPUI_RZ_DRIVE`, a step
+every 8 ms, nothing else on the machine building) with `FPUI_RZ_LOG`, the engine's own counters (`SK_PERF`) and,
+for the engine's part, timers in a local Skathi build; then the same loop recorded from the screen at 240 Hz (the
+window over an orange ground; a step is visible when the window's box changes size). The bars are away for the
+whole drag (`resizing`).
+
+**Where a film's step goes** (playing, 30 ms a step, 33 a second): the page's frame at the new size 21 ms (one to
+three frames a step), `WM_WINDOWPOSCHANGING` 5 ms (our compositor wait 2.5-3, the engine's growth frame), the
+size messages 2.6. Of the page's frame, the engine's drawing (record, present) is 0.3 ms; the rest is the
+script and the restyle. Swap chain: `ResizeBuffers` 2.5 ms a step, its GPU wait 0.04 ms. Paused: the same.
+
+**The cause on our side: the glass bar's rule** (`shell/glass-content.ts`). On Windows it is written again at every
+resize event (`QUIET_MS` is 0 there, 100 on macOS), and every stylesheet written makes Skathi compile all of
+them again. Held during the resize as on macOS (one line, measured locally, not changed here: the page is not
+this host's): film playing 30.7 -> 14.6 ms a step, paused 28.6 -> 15.6, settings open 45 -> 26. On the screen:
+34 -> 63 visible steps a second playing (interval p90 41 -> 25 ms), 35 -> 64 paused (38 -> 21), 22 -> 38 with
+the settings open. The film's picture followed the window in every step in every run (0 of 80 steps with a
+picture of another size or a band: the host places it from the window's own messages, `size_loop`).
+
+**The engine's part** (Skathi `fcc2a198`, prototypes in a local build, all off by default):
+
+| Step, ms (visible steps a second on the screen) | as shipped | rule held | + no full restyle on a size change + spare swap chain |
+|---|---|---|---|
+| film, playing | 30.7 (34) | 14.6 (63) | 8.5 (98) |
+| home | 23.8 (40-45) | the same | 12.3 (75) |
+| onboarding | 50 (20) | 47 (22) | 33 (33) |
+| settings open over a film | 45 (22) | 26 (38) | - |
+
+Skathi marks the whole tree for a cascade at every change of the window's environment, its size included
+(`sk_tree::set_env`): about 1000 nodes and 9-14 ms a step on the home screen. A spare swap chain (the monitor's
+size through the loop, `SetSourceSize` per step) removes the 2.5 ms of `ResizeBuffers`. Onboarding also makes 7
+offscreen targets again at every step (2.3 ms).
+
+**Tried in the host and not kept**: page paints at most every 16 or 33 ms during the drag (36-37 a second on the
+screen, the steps uneven), the compositor wait left out after an engine frame (the desktop through the window in
+1-4 frames a run), the glass's picture not handed over during the loop (no difference).
+
+**Seen again** (the owner, beta.74): after a drag of the mini player's top-left corner, the mini player's resize
+and then the full window's were both very jerky, and better after the player was started again. **Not
+reproduced** in process (task 17, the display asleep, so the host's numbers only): the stand-in loop on the
+top-left corner (`edge=tl`, a step every 4 ms) before the mini player, in it, and after leaving it, in one run;
+again after the context menu opened and closed, and after eight ways in and out. Every drive after
+the first took 16.4-21 ms a step (p50) with 2.1-2.4 video presents a step, in the mini player and after it
+alike; private memory stayed 710-835 MB and the handles 1310-1324. The morph's flags (`BUSY`, `WITHHELD`,
+`GIVEN_UP`) are cleared at the end of every way and `resizing` is said false on every `WM_EXITSIZEMOVE`. **Not
+checked**: a drag by the real pointer through the page's corner strip (`startResizeDragging`), what reaches the
+screen.
+
+## 81. The context menu's end rows rounder than its corner (Windows)
+
+**Reported** on beta.72 (the menu in windows of its own since 7211c87): the rows at the menu's top and bottom
+are rounder than the menu's corner; on macOS they are concentric.
+
+**Measured** at 3840x2160, 150 % (desktop captures of our own windows, `FPUI_GLASS_MENU_SEQ`; the radius from the
+area each corner cuts from the window's rectangle against the plate and the background next to it): a level's
+window has DWM's round corner (`DWMWA_WINDOW_CORNER_PREFERENCE` reads 2, Skathi's `corner` default "round"),
+12.04, 12.18, 12.41 and 12.54 device px on the top level's four corners and 12.13 on a submenu's (the other
+three over the parent, low contrast, 12.8-13.4), so 8 CSS px: the system's 8px, scaled. The rows stand 5px in
+(7 device px), and the end rows took the macOS corner's 16px less that, 11px.
+
+**Fixed.** `.popmenu.win { --menu-r: 8px }` (app.css, the class from `PopupContextMenu.svelte` on Windows): the
+ends take 3px, the floor the rule already had. The rows between keep the rows' own radius, as on macOS (task 13).
+The menu inside the window (`.ctxmenu`, the fallback) draws its own corner and was concentric already.
+
+**Revised** (the owner, beta.74: end rows of 3px beside middle rows of 8px read as two shapes). A level's corner
+large enough for every row to keep 8px (13 CSS px, 19.5 device px at 150 %) is not available on Windows: DWM's
+corner preference has round (8px), small (4px) and none, nothing larger. A shape of our own would be a window
+region, whose edge is not antialiased and for which DWM draws neither its round corner nor its shadow, or a
+transparent window with our own plate, behind which the acrylic still fills the whole rectangle (glass) and
+whose shadow would need room the level does not have. So on Windows every row of a level and of a submenu takes
+the ends' 3px on all four corners (`html:root .popmenu.win :is(.menu-item, .adj-row)`, app.css); macOS keeps
+the concentric ends. **Not checked**: captures of the result (the display was asleep through the task).
+
+## 82. A submenu stays at the old row while the pointer rests on the next one (both systems)
+
+**Reported** on beta.72: with "Frame" open, the pointer on the near edge of "File" lights "File" but "Frame"'s
+submenu stays; it switches only when the pointer goes on to about the row's middle.
+
+**Cause** (Skathi fcc2a198, `crates/sk-tree/src/context_menu/aim.rs`, the same on master): while a submenu is out,
+a move onto another row is first asked whether it is on the way to the submenu: a wedge from where the pointer
+crossed the trigger row (its leftmost point within 32px) to the submenu's near edge, its top and bottom 4px
+outside the submenu's plus 3px. Inside it the row is lit by the page's `:hover` but not made the active one, and
+the submenu stays. The wedge has no time in it: a pointer that stops inside it holds the old submenu for as long
+as it rests. Near the submenu's side the wedge reaches about 12px above the trigger row (a third of a row) and to
+the submenu's bottom below it, so a short step onto a neighbour, the usual way, lands in it.
+
+**Measured** (in process: `hover`/`glide` of `FPUI_GLASS_MENU_SEQ` give the engine its mouseover and mousemove at
+points of the rows, the state logged with `levels`). Frame's submenu out, the pointer from 60 % to 95 % of Frame's
+width, then up onto File at 90 % of its height: with the change off (`FPUI_MENU_AIM=nodwell`) Frame's stayed for
+the whole 2.5 s of rest, and went to File only after a move up to 75 % of File's height; with it on, Frame's
+120 ms after the step, File's 290 ms after. A diagonal across Playback to the submenu's side that then leaves the
+level kept Frame's in both. A straight vertical step switches at once either way (the wedge excludes its apex's x).
+
+**Fixed on our side.** `PopupContextMenu.svelte`: a pointer that rests on another row of the top level for 200 ms
+(`popupAim.dwell`, host/popup-menu.ts) takes the submenu there: that row's submenu opens, or for a plain row the
+submenu closes and the engine gets the same move again to mark the row. A move restarts the wait; leaving the level
+for the submenu's window drops it. The menu inside the window opens a submenu on entering its row and has no wedge.
+
+**Not checked.** A real pointer (no synthetic input), and macOS on screen (the code is the same there).
+
+**Replaced** by the aim of 87: the rest is no longer needed for a step onto a neighbour.
+
+## 83. The mini player's way in and out by stages, past the screen's edge; the fit to a film's shape by jerks (macOS; the page's part on both systems)
+
+**Seen** by the owner on beta.72 with a real pointer. (1) The mini player landed with three quarters of it past
+the screen's right edge, and went to its corner only after a drag. (2) Every way out went by stages: the picture
+squeezed in the mini player, then a window of the wrong shape (upright, for a 2.39:1 series) with a mini-sized
+picture and black above and below, then the picture stretched, then the right frame. (3) Crop Auto in the mini
+player re-formed it from its top-left corner (on Windows past the screen's edge), and the first way out after it
+came back with bars and then fitted the shape over 240 ms. (4) Opening a film from the start screen, the window's
+glide to the film's shape went by jerks.
+
+**Not reproduced in process** (1, 2): in-process steps, test windows that never take focus, isolated data; four
+runs at 120 Hz of the app's windows on an orange ground (a 2.39:1 film; a window moved and resized; the mini
+player moved and past the edge; Crop Auto; ways by the key, the corner button through the host's pointer path and
+the menu) showed none of it on beta.72. What the old way left room for: the frame asked for was worked out from
+the page's screen, scale and viewport (`window.innerWidth` is the page's painted root, which lags a change of
+size, and the frame's "chrome" was read as outer minus that), set through Skathi's queue, and the page was laid
+out at the other mode in the same turn while the panel swapped around it. (3) and (4) reproduced: the mini player
+kept its top-left corner (212x124 to 212x93, out of its corner), the way out came back at 16:9 with bars and then
+glided; the fit glide stepped 14-44 times a second with holds up to 129 ms, and the window was black meanwhile.
+
+**Changed** (`morph.{m,rs}`, `child.rs` `window`; `host/window.ts` `windowMorph`; `window-prefs.svelte.ts`;
+`mini-geometry.ts` `insideArea`, `miniAtShape`, tested). On a Mac the way in and out, the mini player's change of
+shape and the fit to a picture's shape are one animated change of the frame by the host: a CADisplayLink steps
+`setFrame:` once per display frame (220 ms in and out, 180 ms a change of shape, 240 ms a fit; cubic ease in and
+out; at once under reduced motion), with mpv's last drawable held and scaled with the window (`freeze`: filling
+on the way in and for a change of shape, so the bars of the window it leaves are cropped and never the picture;
+fitting on the way out, mpv drawing at the end size from the start) and the page's views hidden and kept at
+their size until the end (sized with each step, they laid the page out at every step and held the steps 10-65 ms
+apart). The target is clamped in AppKit's own coordinates into the visible frame of its screen, and the mini
+player's corner is found from the visible frame of the screen the window is on. The page flips the mode once the
+picture is held, so the layout of the other mode is first seen at the end; a swap of Skathi's panel that lands
+during a way is followed to the window it moved to, and a way from the menu waits two page frames for the swap.
+On both systems: no frame read as outer minus the viewport on a Mac; the way in ends with the mini player moved
+whole into the work area (`keepMiniInside`, the path without the host's way); a new shape in the mini player is one
+frame at the same area in the corner it is in, inside the work area (`reformMini`), the old hold let go first; the
+way out after a shape changed goes to the frame the fit would give (`backAtShape`) and is marked fitted.
+
+**After** (the same runs on the same build): every frame of every way in and out, change of shape and fit had the
+picture at 2.39:1 within 1 % (the picture's box measured per captured frame), no window at an interim shape or
+place, no black; the mini player stayed in its corner through Crop Auto, and the way out after it went straight to
+the 2.39:1 frame. Steps 8-9 ms apart with a few of 15-29 ms (was 10-65 ms with the page sized per step). Captures:
+redesign-build shots `t15-mini-mac2/`. **Left**: removing a crop in a full window showed the picture 4-7 % off its
+shape for two frames at the start of the fit (the drawable of the crop before, stretched until the hold).
+**Not checked**: a real pointer and a focused window, a second display, another Space; Windows (since: entry 84) (`windowMorph`
+answers null there and the page takes the old path with the guards above).
+
+**Windows needs, for the same** (a host function `miniMorph(x, y, w, h, corner, pad, ms, grow)` and
+`miniMorphBusy()` in CSS px of the virtual screen, which `host/window.ts` already calls when present): steps of
+`SetWindowPos` (frame and size in one call, `SWP_NOZORDER | SWP_NOACTIVATE`, no `SWP_NOCOPYBITS` games) once per
+vsync from the host's own timer (`DwmFlush` or the compositor's clock), eased by the time each step is presented,
+outside any sizing loop; for each step the video's box made the client area and committed with the window's rect
+as `size_jump` does (entry 78), with the swap chain kept at its size and its picture scaled to the box (`fit`),
+filling on the way in and for a change of shape, fitting on the way out; the page's composition target hidden or
+covered for the length of it (entry 80's `Cover`) and Skathi's placements put aside until the end, then one
+placement and one present at the end size; the target clamped into the work area of the monitor it lands on
+(by the outer frame, invisible border included, as the snap counts it). To check: steps per second against the
+display's rate, the picture's aspect per frame, no page frame at an interim size, no frame of the old mini layout.
+
+## 84. The mini player's way in and out, its change of shape and the fit to a film's shape, animated by the Windows host
+
+**Seen**: entry 83 made these one animated change of the frame on a Mac and left Windows on the old path: the way in
+and out a jump of the frame in one step (entries 78 and 80 made that step clean, not smooth), and the fit to a new
+film's shape Skathi's glide from the page's own frames. **Measured before** (beta.72, 3840x2160, 240 Hz, 150 %, the
+app's windows recorded at 240 Hz over an orange ground of ours, a blue 2.39:1 film with a moving square, in-process
+steps): the way in and out 1-2 desktop frames; the fit 54-64 steps a second, with frames of the whole box black
+and the page's controls drawn in 19-23 frames of each glide.
+
+**Changed** (`windows/morph.rs`, `mpv.rs` `morph_begin`/`morph_end`, `sys.rs`, `app.rs` `mini_morph`). The host now
+answers `miniMorph`/`miniMorphBusy`, so the page's `windowMorph` takes the same path as on a Mac (way in 220 ms, out
+220, the mini player's change of shape 180, a fit 240; cubic ease in and out). A thread of ours waits for the
+compositor's frame (`DwmFlush`) and sends one `SetWindowPos` (frame and size in one call), eased by the time the step
+will be shown. In WM_WINDOWPOSCHANGED the video's box is made the new client area and committed with the window's rect
+(entry 78's `jump_to`), and the chain's picture is placed where mpv will draw it in that box (`fit`), so it keeps its
+shape every frame. Entry 80's cover is up over the page from the start of a way to the page's first frame at the end
+size; Skathi's placements are put aside meanwhile. The engine's WM_SIZE is kept from it until the end (`WITHHELD`),
+so the page is laid out once, at the frame it is for, and not at every step. The way out first makes the chain at the
+end size (9-32 ms, measured), before the first step: made while the steps ran, it stopped them for 29-50 ms. The
+target is the outer frame, kept whole inside the work area of its monitor (`corner`: the work area's bottom right,
+`pad` in). A size change that is not a step of ours (the page's, the system's) gives the way up where it is, and the
+engine hears of it. Not taken (the page's old path): a route other than the video layer, a box that is not the whole
+client area, a fullscreen change, a laid-out picture, a minimized or maximized window, `FPUI_MORPH=0`.
+
+Page, both systems (`window-prefs.svelte.ts` `reformMini`): the mini player's new shape is the content's, the frame
+gets the invisible border back. Worked out on the frame, the content came out 2-3 px off the shape on Windows, and
+the shape's hold then trimmed the window and the snap moved it after the way had landed.
+
+**After** (the same recording, one build): 4 runs (matte and glass, playing and paused), 22 ways in and out by the
+key, the corner button (the host's pointer path) and the popup menu (`menu-drive.ts`): the picture at 2.39:1 within
+1.2 % in every frame, no frame with black, the desktop, or the page's controls, no frame of the old mini layout;
+140-212 steps a second on screen (was one step), the stepping thread's own steps 4.2 ms apart with a few of 8-13.
+The fit: 122-168 steps a second, no black frame beyond the new film's bars before the way, no controls. Crop Auto in
+the mini player: one 180 ms change in its corner, the picture at its shape every frame, nothing moved after it; the
+first way out after it straight to a 2.39:1 frame. Steps waiting in WM_WINDOWPOSCHANGING instead
+(`FPUI_MORPH_SYNC=handler`): 98-145 a second, the window's thread being busy with the page's frames when a step came. **Left**: the
+first 20 ms or so of a way move by less than a pixel a frame (the curve's start), and on the way out by the button the
+controls go 30-50 ms before the window moves (the chain at the end size). **Not checked**: a real pointer and a
+focused window, a second display or another DPI on the way, the way while the taskbar is shown over the corner (here
+the work area is the whole screen and the taskbar draws over a window that is not on top).
+
+## 85. Leaving the mini player by its button or the menu: an upright window at the menu's place, then past the edge; the jump before the way in; the steps; the resize cursor (macOS)
+
+**Seen** by the owner on beta.73 with a real pointer, by the corner button or the menu, never the key. (1) Leaving: the
+window jumped to an upright rectangle near the screen's right edge and then grew to the right, past the edge. (2)
+Entering by the menu from a window partly past an edge: a jump onto the screen first. (3) Less smooth than on Windows.
+(4) The resize cursor at the mini player's edges only once it had been clicked.
+
+**Found** with clicks posted to the application's own queue (`hptr:pdown|pup[:popup:]`, ptrtest.m `fp_post`: the way
+a real click takes after the window server, through `-[NSApplication sendEvent:]` and the window's `sendEvent:`) and
+every frame change logged with its caller (`FPUI_FRAMELOG=1`). (1) Not the button: the way IN by the menu. The click
+on the menu's row is handled in the menu window's commit, and Skathi's `appWindow.getBounds()` is a snapshot of the
+window being committed (`window_app.rs` `refresh`, `window.rs` `snapshot`; on Windows it is `GetWindowRect` of the
+main window, so not there). `enterMini` read it in that turn and kept the menu's frame as the one to go back to:
+`window_morph {"x":1838,"y":912,"width":512,"height":790}` on the way out, the menu's `919,266 256x395` points; the
+shape's fit then grew it. Every way out after a way in by the menu went there, by the button, the menu or the key.
+(2) `sync_panel` orders Skathi's panel in, and AppKit constrains it: `CONSTRAIN {{1400, 265}, {1318, 552}} -> {{410,
+265}, ...} via _overrideDefeatingConstrainFrameRect < _reallyDoOrderWindow < sync_panel`. (3) A step costs 1-2 ms;
+the holds are the main thread elsewhere (`FPUI_STALLDUMP=1`): the page's restyle of the whole tree after its mode
+flips (`restyle_all`, 45 and 25 ms), a stylesheet set mid-way; with the clock alone each hold was followed by a jump.
+After a click on the menu's row the way in stood still 520-558 ms and landed in one step (4 runs of 5). (4) AppKit's
+resize cursor is the frame view's tracking areas, `NSTrackingActiveInActiveApp` (options 0x4042): an inactive
+application's panel shows none.
+
+**Changed.** (1) `host/window.ts` `ownBounds`: on a Mac the page's `outerSize`/`outerPosition` (and the glide's chrome)
+read the frame of the window the picture is in from the host (`windowFrame`, morph.m `fpui_window_frame`). (2) morph.m
+`fp_constrain`: Skathi's panel takes the frame it is ordered in at (the mini player keeps itself inside the work area).
+(3) morph.m: the first step waits for three display link frames on time (150 ms at most), so the restyle lands
+while the window stands; a late step moves the curve one frame on and the clock back (120 ms at most).
+`FPUI_MORPH_SETTLE=0`, `FPUI_MORPH_STRETCH=0` measure against. (4) edges.m: an always-active tracking area on the
+panel's frame view asks AppKit's own `_isInResizeRegion:` and sets the edge's or corner's cursor while the application
+is inactive, keeping GPUI's arrow from replacing it there.
+
+**After**: the way out after a way in by the menu goes to the frame kept (`{206, 309} 1318x552`), by the button and the
+menu, the picture at 2.39:1 in every captured frame that moves; the way in by the menu from `x 1400` starts there.
+Steps: 25-29 a way (one per frame at 120 Hz) against 14-25, none of the 5 ways in by a posted menu click since stood still; the window holds
+45-150 ms before the first step. The edge probe (`hptr:edge:at=`) answers AppKit's band, 3 pt out to 2-3 pt in, corners
+18 pt. **Left**: on screen 15-28 distinct boxes a way (the window server shows fewer than the steps); each step leaves
+another resize tracking area on the frame view (about 20 a way, AppKit's); a posted press on the panel activated the
+application (given back at once in the tests). **Not checked**: the cursor seen on screen (no real pointer), a second
+display, Windows (unchanged: `windowFrame` absent there).
+
+## 86. After leaving the mini player the keys go to another application (macOS); the chapter title in the mini player's held preview cut short (both systems)
+
+**Seen** by the owner on beta.74 with a real pointer. (1) The mini player entered, another application's window
+focused, the mini player clicked, then the key that leaves it: the window had no focus afterwards, and the next
+keys went to the other application. (2) Dragging the mini player's seekbar, the chapter's title in the preview
+ended in an ellipsis long before the line had to.
+
+**Cause.** (1) The mini player is Skathi's panel, which is nonactivating: a click on it gives it the keyboard
+without making the application the active one. Skathi's swap back to the player's own window (gpui_macos
+`sync_panel`) calls `makeKeyWindow` on an ordinary window of an application that is not active, which gets no
+keys from the window server. Measured in process (`FPUI_FS_TEST` `panelkey`, the panel made key as such a click
+leaves it, then `pkey:35`, P posted to the application's queue): after the way out no key window and the
+application not active, and the next P went nowhere; the same after the way out by the corner button and by the
+menu (clicks posted to the application's queue after `yield`, another application active). (2) Not the hidden
+duration: the preview's box stood at `left: x`, and an absolute box is at most as wide as its container is to
+the right of `x`, so the title was cut at half the bar in the middle and to nothing near the right end; the
+position's clamp reads the cut width and let it stay there.
+
+**Fixed.** (1) `fullscreen.m` `fpui_player_keys` (`playerKeys`, `host/window.ts` `windowPlayerKeys`, called from
+`toggleMini`): as a way begins, whether the application is active, whether a window of ours is key, and whether
+the viewer pressed a key or a button in a window of ours in the last second (a local event monitor); once the
+way's swap has landed, the window the player is in now is made key, and when the application was active or that
+press started the way it is ordered front and the application activated again. A way started by anything else
+while another application is active (a media key that ends the last file, the file closing) takes nothing from
+it. A settings window that has the keyboard keeps it. `FPUI_PLAYER_KEYS=0` leaves it out; a test run
+(`SK_WINDOW_FOCUS=never`) has it only with `FPUI_PLAYER_KEYS=1`. (2) `SeekBar.svelte`: in the mini player the
+preview's box is the bar's whole width, moved by the pointer's offset from the middle, and the held line is the
+bar's width less 6 px at each end.
+
+**After.** (1) Our application active at the start, 8 ways (in by the key and the menu, out by the key, the
+corner button and the menu): the player's window key and the application active after every one, the next P
+reached the page every time (also before the fix: the bug needs the other application). Another application
+active and the mini player pressed: out by the key, the button and the menu, before no key window and the next
+P lost (3 of 3), after the player's window key, the application active, the next P reached the page (3 of 3);
+a way out not started by a press left the application in the background. (2) The title's width while held,
+before and after, 240x135 (16:9, the smallest) at the middle 58 -> 165 px, near the end 0 -> 167; 864x362
+(2.39:1, the largest) near the end 3.5 -> 374 px, the whole title; the hover preview with frames unchanged.
+**Left**: the posted press is not the window server's (a click posted to the queue activates the application,
+and `panelkey`'s makeKeyWindow reported it active too), so the inactive-and-key state of a real click is
+emulated, not reproduced; Skathi's swap INTO the panel activated the application by itself once when it was in
+the background (not ours, and no way in starts without a press of the viewer's). **Not checked**: a real pointer
+and keyboard, Windows (the page's part of (2) is shared; there is no panel swap).
+
+## 87. The submenu: an edge slower than a middle, the open row lit after the pointer left it, and lag under a quick sweep (macOS; the aim on both systems)
+
+**Reported** on beta.74 with a real pointer: with a submenu out, the edge of a neighbouring row switched it later than
+the row's middle (on Windows faster, but with a small delay too); the row of the open submenu stayed lit after the
+pointer left it; and on a Mac a quick sweep up and down over the menu made everything lag, submenus opening late and
+the mark trailing the pointer.
+
+**Measured** (in process, `FPUI_GLASS_MENU_SEQ` `glide`/`sweep` with `FPUI_GLASS_MENU_TRACE=1`, Skathi's popup steps
+timed in a local build of the pin; macOS 26, 120 Hz, a paused film). The pointer comes onto Frame moving right, its
+submenu opens, then a step of 33 px in 96 ms onto a neighbour; ms from entering the neighbour to the old submenu
+going and the new one shown (then its window's first frame):
+
+| step | before (the engine's wedge, the 200 ms rest of 82) | after |
+|---|---|---|
+| down onto the edge / the middle | 218 / 258 (258 / 284) | 0.3 / 0.7 (22 / 40) |
+| up onto the edge / the middle | 217 / 18 (244 / 42) | 0.8 / 0.2 (46 / 23) |
+| the same with 3 % drift left, down / up | 225 / 226 | 0.8 / 0.3 |
+| a diagonal to the submenu that stops on Playback | 258 | 134 (held while it moves, 75 ms after its last move) |
+| a diagonal to the submenu that goes into it | Frame's kept | Frame's kept |
+
+The wedge is fixed in space and has no time in it (Skathi `context_menu/aim.rs`): downwards it reaches the submenu's
+bottom, so both the edge and the middle of the row below were held until the rest; upwards it ends a third of a row
+above, so only the edge was. On a Mac each switch is a window taken away and another made: `open_window` 8-14 ms,
+the new window's first frame 20-45 ms after the switch. A sweep with a submenu out made a window per row crossed, and
+the page stopped: in 3 s of moves due every 8 ms only 15-30 ran, late by a median of 0.2-1.7 s; no window drew for
+500 ms stretches or for good until the run ended, the main thread idle in its run loop (`sample`), the window
+server at 35-58 % CPU. With Skathi's closed-window reuse (#213, Windows only) ported to macOS in a local build, the
+same sweep ran 244-302 moves, 76-208 switches, no stall; a switch then costs 20-30 ms of the page's thread.
+
+**Fixed on our side** (`PopupContextMenu.svelte`, `lib/menu-aim.ts`, `host/popup-menu.ts` `popupAimHook`). The
+engine's question "is this move on its way to the submenu?" is answered by the pointer's motion over the last 40 ms:
+heading into the submenu's near edge faster than 120 px/s holds it; anything else gives the row under the pointer the
+mark and its submenu at once. A held pointer that stops gives it after 75 ms; a pass over the rows faster than 900
+px/s opens nothing until it stops (24 ms without a move) or stays 60 ms on one row: with the submenu out, a sweep at
+24 and 14 ms a row made 11-50 and 14-59 switches instead of 127 and 208. The row of the open submenu has a lighter
+fill (`--card`) while the pointer is elsewhere (`data-hot`), the full one under the pointer or the keyboard.
+`FPUI_GLASS_MENU_AIM=engine` gives the judgement back to the wedge. The side the submenu goes to is worked out from
+the screen's work area, as Skathi places it (it does not say).
+
+**Left to Skathi** (drafts outside the repository): a closed menu window kept and reused on macOS too, revealed only
+once it has drawn at its new size (the local port showed a frame of old content at the wrong scale and an empty
+strip); the stall itself; every open popup is drawn again at each frame of its owner; a submenu is placed beside its
+row, not its level, so it covers the level's 5 px inset (7 device px at 150 %); an aim by motion in the engine.
+Of these, the reused macOS panel shown at its old size (#247) and the placement against the level's outer edge (#249,
+argon-chat/skathi#243) are **fixed upstream in `44b05b55`**, the pin now; checked on screen on 2026-12-04: a submenu
+stands border to border against its level's outer edge, tops level, on the right and, near the screen's right edge, on
+the left, and nine glides of the aim (steps onto a neighbour, diagonals towards the submenu) end as they did on
+`06671c4e`, each switch within 25 ms of its time there. The page's model of
+where the submenu stands (`aimTarget` in `PopupContextMenu.svelte`) follows the new placement: its near edge is the
+level's, not the row's. The aim in the engine is argon-chat/skathi#252.
+
+**In the engine since the pin `9d8757e3`** (2026-12-04). The aim above is Skathi's `motion` policy now
+(argon-chat/skathi#252, `SkContextMenu`'s `aim`; the engine's default stays the wedge): `host/popup-menu.ts` asks for it
+when a level opens, and `lib/menu-aim.ts`, the hook on `__sk_context_menu_pointer` and the page's own rest timer are
+gone (their test cases are Skathi's, `context_menu/aim.rs`). The row under the pointer still has its lighter fill here
+(`data-hot`). `FPUI_GLASS_MENU_AIM=engine` (and `nodwell`) asks for the wedge. Measured in process against the page's
+aim on the same pin: the nine glides above end as before (steps onto a neighbour 0.2-0.9 ms, a stop on Playback
+42.9 ms, a diagonal that stops there 133.8 ms, a diagonal into the submenu keeps Frame's); 1,183 frames of recorded
+switches with a submenu in each and none stretched or cut; sweeps with a submenu out ran 347-357 of their moves
+against 295-335, the page's frame 95th percentile 9.9-10.9 ms against 12.3-17.0.
+
+**Left: a flick off a resting trigger** (Skathi's, drafted, not filed). The engine holds the submenu for the first
+move after a rest, which has no motion to judge (1b562f7f, from our 757ef716): a quick diagonal off a trigger the
+pointer rested on would otherwise lose it at the row's border. In the app it never holds: a move onto a new row reaches
+the menu twice at the same point, `mouseover` and then `mousemove` (`pointer.rs` `hover_moved`), and the second sample
+makes a motion of length 0, which reads as a pointer that stopped and gives the row its submenu at once (measured: 2.1,
+0.7 and 1.0 ms for a flick that goes on into the submenu, one that stops, and a straight step; the page's own aim with
+757ef716 on the same pin: 5-6 ms, the same). The fix is Skathi's: a sample at the same point as the last is not a move.
+
+**Not checked.** A real pointer (no synthetic input; moves arrive as the drivers send them, which deliver `mouseover`
+and `mousemove` as the engine does), Windows (the aim is shared code).
+
+## 88. A live resize goes unevenly on a fast display: steps 12.5, 16.7 and 20.8 ms apart, mixed (Windows)
+
+**Seen** (the owner, beta.74): the resize jerky, the mini player's and the window's alike. **Measured before**
+(3840x2160 at 150 %, 240 Hz, a 1080p film playing; the stand-in sizing loop on the top-left corner, a place every 4 ms
+as a 240 Hz mouse gives them, and every 16 ms; the window filmed at 240 Hz over an orange ground of ours, a step
+visible when the box changes). A step costs 12-15 ms (p50 ~13: the engine's growth frame ~2, the rest of
+`SetWindowPos` ~2, the page's paint 8-10), and its only tie to the display was one compositor wait in
+`WM_WINDOWPOSCHANGING`: it went out on whichever refresh came first after its work. At 60 Hz that is the next one.
+At 240 Hz it is any of the next four or five: on the screen the mini player's steps came 3, 4 or 5 refreshes apart
+(12.5/16.7/20.8 ms), 21 of 61 intervals not 4 at a place every 4 ms, 34 of 58 at every 16 ms; the window's 14 of
+57 and 10 of 55, up to 29 ms. Task 17's "42-49 steps a second, runs at 33 ms" was the analysis, not the screen:
+it halved the picture before finding the box, and a 1-2 px step was lost in half the changes (at full size the
+same films have 59-60 a second). Its stand-in also queued every 4 ms place and applied each in turn, which the
+system's loop does not do (its mouse move is one message that carries the pointer's place when it is read).
+
+**Changed** (`windows/pace.rs`, `sys.rs`). In a sizing loop the wait goes on to the refresh that opens the step's
+slot: `n` refreshes after the one the last step went out on, `n` the fewest that hold what a step has cost lately
+(the 75th of the last 24 costs and 0.3 ms to grow; it shrinks when the 90th fits the smaller slot with a
+millisecond to spare; no slot before 8 costs are known). A step that overruns goes out on the next refresh and the
+slots count on from there. The cost leaves out the time the loop sat waiting for the pointer (from the window's
+last message to the step's `WM_SIZING`), so a slow drag does not grow the slot. The step's paint is made part of
+it (`RedrawWindow` with `RDW_UPDATENOW` after the default `WM_WINDOWPOSCHANGED`, so the engine has had `WM_SIZE`),
+not left to the loop's message order. At 240 Hz the slot is 4 refreshes (60 steps a second); at 60 Hz it is 1,
+the single wait as before. The stand-in (`FPUI_RZ_DRIVE`) now takes the pointer's latest place and skips the ones
+between, as the system's loop does (`coalesce=0`: the old queue). `FPUI_RZ_PACE=0`: the single wait.
+
+**After** (the same build with `FPUI_RZ_PACE=0` and without; the window filmed through a 640x400 crop at the dragged
+corner, since a full-window 240 Hz lossless grab itself delays some frames by 1-2 refreshes):
+
+| Intervals not 4 refreshes (visible steps a second, max ms) | place every 4 ms, before | after | every 16 ms, before | after |
+|---|---|---|---|---|
+| mini player | 21/61 (65, 21) | 1/57 (61, 20) | 34/58 (64, 25) | 0/57 (61, 17) |
+| window | 14/57 (60, 25) | 0/58 (61, 17); another run 22/51 (55, 29), the slot at 5 for 15 steps | 10/55 (59, 29) | 8/55 (59, 29) |
+
+On the host's side every step went out 16.2-17.6 ms after the last (p10-p90; before 8.7-20.7). **Left**: the
+window's step costs 14 ms (p50) with a film, near the 16.7 ms a slot of 4 has; in a run where a quarter of its
+steps cost more the slot grows to 5 (48 a second, even) for part of a drag, and single dearer steps are a
+refresh late (the window's 8/55 at 16 ms). Faster than 60 steps a second needs a cheaper step (the engine's paint;
+entry 72). **Not checked**: the system's own loop with a real pointer (no synthetic input); it sends the same
+`WM_SIZING` and `SetWindowPos` through the same handlers, and the stand-in now coalesces as it does.
+
+**Revised** on Skathi `06671c4e` (the swap chain kept and offscreen targets reused through a resize, no full restyle
+on an unchanged size). The same runs against beta.75 (the old pin): a step costs less (p50 10.5 against 12.3 ms in
+the mini player, 11.4 against 13.8 in the window; the engine's growth frame 1.1 against 2.0, the paint 6.5 against
+9), close to the 12.5 ms of a slot of 3 at 240 Hz. There the slot went 3, 4, 3, … within a drag: in a slot of 3 the
+steps cost 3 and 15 ms by turns and grew it back, in a slot of 4 they cost 10 and shrank it. On the screen the mini
+player's intervals not 4 refreshes were 12/58 to 43/66 (beta.75: 1/57 to 12/56); the window's 2-6/56 (1-5). **Changed**
+(`windows/pace.rs`): the first slot holds the 90th cost, not the 75th, and once a slot has grown in a loop it does not
+shrink again before the loop ends (`settle`). **After**: the mini player 5-11/57, playing and paused, a place every 4
+and 16 ms; the window 2/56 at 16 ms and 9-12/55 at 4 ms (a slot of 5 for 3-7 steps, the case left above), 58-62
+visible steps a second throughout. Onboarding's step: 41 ms (22 a second) against 49 (20).
+
+## 89. Onboarding's live resize at 17-28 window steps a second against a film's 115 (macOS; the page's part on both systems)
+
+**Seen** (Skathi `06671c4e`, M3 Max, 120 Hz; `FPUI_FS_TEST` `sweep:1000->1400 wide in 3 s`, in process): onboarding
+16-21 steps a second (median step 47-68 ms), a film 111-115.
+
+**Causes, one at a time** (the same sweep, two runs of two sweeps each, `SK_PERF` and the main thread sampled):
+1. **The test step was not a drag for the page.** The host reports a live resize only when the press that began it
+   is the current event (`live_resize.rs`); the in-process `live` sweep has none, so `chrome.resizing` stayed false
+   and the bar's fit (Controls.svelte) and reach (`bars.svelte.ts`) read boxes at every step: 57 % of the main
+   thread in Skathi's `geometry_js` (a layout and a draw inside the step). A film hid it, its bars being away while
+   idle. New `sweep:…:drag`: `live`, and the host takes it for a drag of an edge. With it: **28** steps a second,
+   no box read during the drag (a probe wrapping every geometry read, not committed).
+2. **A container query in the page turns Skathi's resize shortcut off for every screen.** Since #244 a size-only
+   change skips the full restyle unless a sheet depends on the size (`Engine::resize_preserves_styles`); one
+   `container-type` anywhere is enough (`uses_containers`), and AudioScreen.svelte had one, mounted or not. So every
+   step restyled the whole tree: a film's ~210 nodes (2.5 ms), onboarding's ~1,380 (5.3 ms a pass, 2-3 passes a
+   step with the seekbar's position writes). AudioScreen asks the window instead (its box is the window):
+   `@media` for the widths and heights, `var(--win-w)` / `var(--win-h)` for the cover (held through a live resize
+   by hand, so the cover keeps its size until the release), a class from `bars.windowW` for "taller than wide"
+   (Skathi's `@media` takes no `aspect-ratio`). Its pictures at five sizes are the same as before but for the
+   moving knob. Alone: **42-56**. `viewport-units.test.ts` now keeps container queries out of the stylesheets.
+3. **Onboarding's measuring copies.** Every other step is laid out hidden in `.onb-ghosts` to measure the panel's
+   tallest step: 219 of onboarding's 411 elements, restyled with the rest at each step. They are not mounted while
+   the window is resized by hand (the panel's width is fixed, `heights` keeps what they measured) and come back
+   at the release. Alone: **32-33**.
+
+**After** (2 and 3, with 1's driver): **52-66** steps a second (median 15-19 ms), the panel the same during and
+after a drag; a film 97-115, as before.
+
+**Left**: Skathi still restyles the whole tree at a resize step whenever any sheet depends on the size, mounted
+or not (argon-chat/skathi#230 is open for finer invalidation); onboarding's tree is still about six times a film's.
+**Not checked**: a drag by a real pointer, Windows (the page change is shared), an audio file's cover art (the
+build showed none, before or after).
+
+**The container query is back** (2026-12-04, the pin `9d8757e3`, which keeps the size-only shortcut with container
+rules loaded: c83fdfb5, #253). AudioScreen's `container-type` and `@container` rules are as before 2. Measured the same
+way, three runs each of the scratch build with the query against the build without: onboarding 49.0-52.0 / 52.8-60.9
+steps a second against 45.8-47.3 / 53.9-56.0, the audio screen and the home screen at the display's rate in both
+(93.5-118.4); the audio screen's pictures at 1000x562, 520x760 and 900x330 pixel for pixel the same.
+`viewport-units.test.ts` now names the one file that may have a container query; a new one is measured first.
+
+## 90. A window capture shows mpv's picture black during a resize while the window is covered (macOS; not on the screen)
+
+**Seen** in the Skathi `06671c4e` check: onboarding's sun captured black in the middle of a live resize while the
+glass bar, which copies the same picture, showed it. **Cause**: the capture, not the player. Every black capture in a
+run that logged the window's state (`FPUI_GLASS_LOG`: one run of that check, two here) fell in a span where the
+window was fully covered by other windows (`[fpui window] … seen 0`); with a borderless window of another process
+put over it on purpose, both pins captured it black (old pin 2 and 2 of 12 marks, new pin 5 and 4 of 12); in 9
+runs never covered, 0 of 108 marks on either pin. Core Animation does not bring a covered window's video layer up to a new size, and nobody can see it.
+**For a harness**: run with `FPUI_GLASS_LOG=1` and throw away a capture taken while `seen 0`.
+
+## 91. The mini player's time readout blinked near an end of the seekbar under a hover or a drag (both systems)
+
+**Seen** by the owner on beta.76: in the mini player, hovering near either end of the timeline or dragging there,
+the time over that end of the bar went off and on as the pointer moved.
+
+**Cause.** The readout steps aside where the preview's text comes within 4 px of it (`previewCovers`), and the
+text's width changes with its digits: proportional ones, 81 to 89 px for "m:ss Opening" in the mini player. Near
+an end the preview's middle stands still (clamped by half the frame), so its edge moved only by that change of
+width, back and forth across the threshold. Measured in process (`tiplog` of `FPUI_GLASS_SEQ`, the text's box and
+both readouts at every page frame; the host's pointer stepped to 0.20 ... 0.0 ... 0.05 of the bar, 1100x661 then
+the mini player, a 1:30:00 file with chapters): in the first chapter the left readout changed 5 times in 17
+moves, aside at a width of 88 px and back at 83-87, the preview's middle the same at every one. Nothing changed between two moves: no frame drew a state undone the
+next frame, so the blink is the threshold, not the drawing.
+
+**Fixed** (page, `SeekBar.svelte`, `seek-segments.ts` `readoutAside`): a readout that is aside comes back only
+when the preview is clear of it by 6 px more than the gap that put it there (`ASIDE_HOLD_PX`, more than half the
+digits' range). **After**, the same run: one change in each sweep and drag, at each end, with and without chapters;
+a readout comes back as before once the pointer is away from the end. Shared by both systems and every bar place
+(the panel's places use the same rule). **Not checked**: a real pointer, Windows.
+
+## 92. A live resize on Windows showed the page magnified and cut by the window's edge (Skathi `06671c4e`)
+
+**Seen** by the owner on beta.76: while the window was resized by hand in onboarding (the Appearance step over the
+sun), the panel stayed where it was or was drawn several times too big, cut by the edge, the bar gone, and all of
+it snapped back at the release. beta.75 did not do it.
+
+**Bisected** (stand-in sizing loop `FPUI_RZ_DRIVE=edge=br,steps=40,ms=16,dx=12,dy=8,first=in`, the window from
+1500x1000, filmed at 240 Hz with an orange window behind; per frame, the panel's Next button against the window's
+right edge): beta.75 32 of 554 frames off its place (the ordinary one step behind the edge), the current tree on the
+old pin `fcc2a198` 43 of 582, on the new pin `06671c4e` **166 of 556**, and with onboarding's own change of entry 89
+taken out again still 181 of 566. So it is the pin, not the page. The home screen did the same (title and buttons
+magnified and cut); a film shows no page during a drag.
+
+**Cause** (Skathi's GPUI, `directx12/renderer.rs` `resize`, from argon-chat/skathi#244): through a live resize the
+D3D12 renderer keeps swap-chain capacity (sides rounded up to 128, kept while the window shrinks) and narrows the
+visible part with `SetSourceSize`. Our window is transparent, so its swap chain is a composition one, and a
+composition swap chain stretches its source rectangle over the whole back buffer: every frame appeared magnified by
+buffer / size, 1536/1080 = 1.42 in the capture against a measured 1.39-1.43. An HWND swap chain stretches the source
+over the client area instead, which is why Skathi's own tests did not see it. With the capacity turned off (one line,
+in a local checkout) the same run gave 50 of 552.
+
+**Fixed in Skathi** (not here; a host-side change cannot reach the swap chain): the inverse scale goes on with the
+source size (`IDXGISwapChain2::SetMatrixTransform`), an exact `ResizeBuffers` sets the identity again. Our player
+built against that checkout: 41 of 548, onboarding and the home screen at their size through the drag. Skathi's
+D3D12 tests 42 of 42 with the live-resize test extended to read the transform (it fails without the fix). A pull
+request is prepared (ROADMAP-v2, "the composition swap chain's scale"); the pin moves when it is merged.
+**Fixed upstream in `44b05b55`** (argon-chat/skathi-gpui#11, through Skathi's #251 and its gpui `d717e4a1`), which is
+the pin now; to be checked on screen: the onboarding drag above, run again on the Windows PC.
+**Not checked**: a drag with a real pointer, a window that grows from a reserved buffer by more than one rounding.
+
+## 93. A submenu drawn stretched, or blinking, as the pointer moves between two rows that open submenus (macOS)
+
+**Seen** by the owner on beta.76 (pin `06671c4e`), the context menu in windows of its own: going from one submenu's
+row to its neighbour's, the new submenu showed for a moment stretched, or the place blinked between the two.
+
+**Cause** (Skathi's, from upstream's change): a reused menu panel drew its new menu once at the previous size between
+being shown and being prepared, and AppKit could show that frame scaled to the new place; and a sibling replacing a
+submenu ordered the old panel out at once while the replacement waited for its first Metal frame.
+
+**Fixed upstream in `44b05b55`** (#247: the content goes in after the panel is prepared; a replaced level stays on
+screen until its sibling is revealed, or 250 ms; two idle panels kept so the pair alternates), which is the pin now.
+To be checked on screen with a real pointer; nothing of ours changed for it.
+
+**Checked on screen** (2026-12-04, in process: `hover` of `FPUI_GLASS_MENU_SEQ` on the rows of File, Frame,
+Playback, Geometry and Picture, the app's windows recorded at 120 fps and every frame compared with that submenu's
+settled look): 13 switches 500 ms apart and 40 hovers 60-200 ms apart, 1,366 frames, every one with a submenu and none
+stretched or cut; the new submenu is there in the frame the old one goes (Frame -> File, Playback -> Frame, Frame ->
+Geometry and back). A sweep with a submenu out (`sweep` of 87, three speeds, two runs): the page's frame 95th percentile
+12.3-18.3 ms, the longest 44 ms, where the pin `06671c4e` had stalls of a second. Not checked: a real pointer.
+
+**An empty submenu, only its rim** (the owner, pin `2bd4c632`: now and then, switching between submenus, a submenu
+with nothing in it but its border). Looked for on the pin `2bd4c632` (2026-12-04, in process, glass and matte, a film
+playing): a build of Skathi that logs every frame a menu panel presents, with the panel's alpha, its quads and glyphs
+and their colours' alpha, and every reveal, hand-over and hide; the pointer on a submenu's row, then on a sibling's
+trigger 0-220 ms later, rests of 16 ms to 3 s (a pause past the pool's 2 s gives a new panel). 355 switches, 369
+reveals, 5,919 panel frames: no frame without its rows or its plate on a panel at alpha 1, the frame each panel shows
+at its reveal complete in every case, no hand-over ended by the 250 ms timeout. A panel on its way out redrawn on
+purpose shows its menu (the page's removed level is still in the tree). Not reproduced, so not explained; what the
+driver cannot do is a real pointer (the panels' own native mouse events and the pool's exit on a hidden panel).
+
+**Reproduced and explained** (2026-12-05, pin `2bd4c632`, in process): the pointer moved over the top level as gpui
+mouse moves dispatched to that level's own window (steps of 3-70 pt, 0-40 ms apart, reversals, 300 bursts each
+ending at rest), the app's windows captured at every rest. Three runs, 3,100 sibling swaps: 9 of 900 rests showed a
+submenu panel at its place, revealed at alpha 1, whose menu had been drawn and finished on the GPU before the reveal,
+with nothing of the menu on screen (the material only; the owner saw not even that). The frame a panel waits for
+before its reveal is presented with a Core Animation transaction, and now and then that frame does not reach the
+screen; nothing repaints a static menu, so the panel stays empty until it closes. Skathi's (the menu panels'
+reveal), fixed on the fork branch `fix/macos-menu-redraw-after-reveal` (one ordinary frame after the reveal):
+0 of 600 rests over 2,121 swaps, the same drives.
+
+**Fixed upstream in `6f14643a`** (#260, that branch: a menu panel is drawn once more after its reveal), which is the
+pin now; nothing of ours changed for it. Not checked: a real pointer.
+
+## 94. A frame step pressed just after a seek did nothing, mpv went on playing, and the next presses were lost (both systems)
+
+**Seen** (an in-process regression run, 2026-12-04, macOS): once in four runs a step forward right after a seekbar drag
+moved nothing. **Reproduced** in process (`FPUI_GLASS_SEQ` `seek:` and `key:ArrowRight`, then `key:Period`, the
+position read before and after; a paused 1080p24 film): 19 of 50 steps moved nothing in five runs. The cause, from
+the step's own trace: the step went out while mpv was still `seeking` (a seek here takes 250-600 ms to land). mpv's
+`frame-step` unpauses for one frame and the running seek swallows it: the picture stayed, mpv was left **playing**,
+and the step's wait for a new position held the keys for up to 4 s, so the presses after it were dropped.
+
+**Fixed on our side** (`lib/frame-step.svelte.ts` `seekLanded`): a step, either way, first waits for a running seek's
+`playback-restart` (the waiter goes in before `seeking` is read). After, the same five runs: every press one frame,
+none dropped, mpv never left playing; a step pressed during a slow seek lands with it. `frame-step.test.ts` holds it.
+
+**Windows** (2026-12-04, in process: presses 1 s apart, mpv's `time-pos`, `pause`, `seeking` and `playback-restart`
+observed over its IPC; a paused 1080p60 H.264 file). Steps either way, playing and paused, after a page resize and
+after an arrow key's seek: one frame each. One case was still lost: a step forward pressed during an arrow key's seek
+that came **after steps back**. The steps back hold the decoder in software; the arrow's seek gives it back first
+(`restoreHardware(false)`), counting on its own seek to replace the exact seek the change queues. On Windows that seek
+runs after the arrow's has landed: the step, released by the first `playback-restart`, went out 1-3 ms into it, the
+frame was swallowed, and its wait for a new position held the keys for the whole 4 s (the next three presses lost,
+in every run). **Fixed** (`stepForward`): a `playback-restart` while the step waits, with the position where it was,
+is such a seek, and the step goes out once more. After: that case one frame, every press after it taken
+(`frame-step.test.ts` holds it).
+
+**Not checked.** A seekbar drag by a real pointer (the owner's pointer was in use).
+
+## 95. Onboarding's start: the control bar up, gone and back before the sun (macOS)
+
+**Seen.** At a start into onboarding the control bar (and the title strip) appeared at once, vanished
+abruptly, and came back after the sun had loaded. On Windows it appears once, after the picture.
+
+**Cause (measured, `FPUI_GLASS_START_LOG=1`, the bar's state at every page frame).** The bar is in the page
+from its first frame (266-284 ms) and nothing holds it: with no file the bars do not idle. The demo's
+`loadfile` (771-888 ms) lowers the curtain over no picture (`curtain.bare`), which is `chrome.unsteady` and
+takes the bars away in one frame; the lift after the demo's first picture (1362 ms) faded them back. Windows
+never shows any of it: the start's cover (48) is over the page until the picture has been presented.
+
+**Fix.** `holdBarsForStart` (curtain.svelte.ts), from boot.ts before the window is shown, on a Mac only: the
+same hold from the start, taken over by the demo's own load and ended by the lift, or by `CAP_MS` if no load
+comes. Three runs: away from frame 1, one fade-in from 1400-1414 ms, never away again. The panel still comes
+at the page's second frame (305-310 ms), before the sun, as before.
+
+## 96. A slider's thumb took the plain arrow, and the transport at the left poked past the seekbar (both systems)
+
+**Seen** (the owner, beta notes, 2026-12-04): over the volume slider's thumb the cursor was the arrow, the pointing hand
+only over its line; and with the transport at the left and one file, play/pause stood left of the seekbar's end.
+
+**The slider.** Skathi's window cursor and hover come from the input's own box, and the range skin made that box the
+line, 4px tall (8 for the accent's); the thumb (12-18px) overhangs it and is no part of it. The page's own
+`elementFromPoint` does count the thumb, which is why a page-side check shows nothing wrong. Measured in process
+(`hptr:move`, the window's cursor 120 ms after each 1px step through the thumb): the hand on 4 of 25 rows on the bar's
+volume, 4 on a picture slider, 8 on the accent's hue, the rest arrow. **Fixed**: the input is the hit band (the
+bar's volume the row's 34px, the settings' 18px, the accent's 22px, each at least the hovered thumb), the line is
+`::-webkit-slider-runnable-track` (Skathi centres it in any box), and negative block margins give rows the old height
+(the boxes of every row unchanged, measured). After: the hand on every row through the thumb and the line; the two
+stacked accent sliders' bands abut. The seekbar was right already: its wrapper is the band and holds the hovered knob
+in every thickness.
+
+**The transport.** The one-file row was placed for the play triangle (8 of 24 units into its glyph); playing, the
+pause bars (6 units) stood 3.0px past the seekbar's end on both bar kinds, every size and density. **Fixed**
+(`Overrides.svelte`): placed for the pause bars, the triangle drawn 8/3px left there, so both glyphs are at 0.0px
+(measured in boxes and in the pixels of 2x captures). The owner's other note: the transport's glyphs stood 35-45px
+apart against the volume group's 18.5-20.75, so at the left its boxes are now its glyphs and a little (17-22px apart);
+the centred transport is unchanged (every box equal to before).
+
+## 97. A late first step when a live resize begins over a playing film (macOS)
+
+**Seen** by the owner: now and then a short freeze as a resize by an edge or a pinch begins; the guess was the bars
+fading out while it starts. **Measured** (2026-12-04, pin `2bd4c632`, in process: eight resizes of 600 ms per run,
+`FPUI_FS_TEST` `sweep:…:drag` for an edge and `FPUI_PINCH_DRIVE` for a pinch, the window's steps from
+`FPUI_PINCH_LOG`, the intervals of each resize's first 500 ms; the bars raised 250 ms before each resize so that they
+fade as it begins, or held away; 1080p24, 120 Hz display). Resizes with a step over 25 ms, playing: glass 9 of 40
+fading, 3 of 32 away; matte 35 of 49 fading against 14 of 64 away in one session, and 7 of 40 fading in the next;
+pinches 13 of 24 fading, 11 of 24 away. Paused 0 of 16 and 2 of 15; the home screen 0 of 32; onboarding steps at 60 a
+second throughout. So the bars weigh at most sometimes, and the late step is there without them. Taking the bars off
+the page after the resize's 50 ms fade instead of the viewer's 300 ms (`faded.svelte.ts`) was tried: 12 of 40 with it against
+7 of 40 without, the same session; leaving the root's `unsteady` class and `--chrome-fade` alone: 9 of 41 against 14
+of 64. Neither kept.
+
+**Cause: the picture following the window** (`child.rs` `live_follow`, entry 75). Edge resizes of a playing film,
+the bars away, runs with and without it in turn: with `FPUI_LIVE_FOLLOW=0` no resize with a step over 25 ms in 24
+(longest 22, 95th percentile 9-11 ms); as shipped 14 of 24 (16 steps, longest 38, 95th percentile 12-18). The late steps fall at the same offsets from a resize's start within a run, a
+multiple of the film's frame apart: a step that asks the render thread for a drawable at its new size while a video
+frame is being drawn waits for it. Not changed: the follow is what keeps the picture from trailing the window by a
+frame (entry 75), and trading that back is the owner's call. Ways to look at: asking for the new size only between
+two video frames, or letting a step go without waiting for the video's drawable.
+
+**Measured further** (2026-12-04, same harness, 8 resizes a run, bars away, a scratch build carrying each way behind
+a switch, runs of every way in turn within one session; 1080p testsrc at 24p and 60p). The load of the machine changes
+within a session (the same build gave 0 and 18 of 32), so only runs in turn compare. Resizes with a step over 25 ms in
+their first 500 ms, and the time over 12 ms summed per resize:
+
+- *Where the step waits* (main thread and render thread sampled, `FPUI_MAIN_SAMPLE`, `_THREAD=mpv-render`): never on
+  the render thread. The step's own commit waits 10-16 ms in a message to the window server, and the page's own
+  `nextDrawable` waits for a drawable of its pool (up to 45 % of the main thread through a resize when the machine is
+  busy). Meanwhile the render thread waits up to 15 ms in `nextDrawable` → `CAImageQueueCommit`: a drawable of a new
+  size is new IOSurfaces the server registers, and the follow asks for one at every step.
+- *(b) the size asked for after the step's commit* (a run-loop observer after Core Animation's): 0 of 32 against 4 of
+  32 at 60p, but 16 of 32 against 18 and 11 of 48 against 12 of 47 at 24p (20.0 against 25.3 ms). Not kept.
+- *(a) the size taken with the next film frame* (a redraw only when paused): 1 of 32 against 4 at 60p, 14 of 32
+  against 18 at 24p. Not kept: the drawable trails by up to a film frame.
+- *The drawable not re-sized at all through the resize* (a diagnosis, the picture stretched): 4 of 48 against 12 of 47
+  (12.3 against 25.3 ms), as `FPUI_LIVE_FOLLOW=0` (3 of 48, 9.6 ms). So it is the re-sizing, not the follow.
+- *Re-sized only when the view is more than 1 % off the drawable* (exact again 100 ms after the last step and at the
+  release): 3 of 48 (9.8 ms) and, in a second session, 0 of 48 (longest 19.1, 95th percentile 10.7, 5.2 ms) against
+  5 of 48 (longest 92.9, 14.1 ms); 0.5 % gave 5 of 48. Over the rest of the matrix, against as shipped: 60p edge 0 and
+  0 of 48 (a quiet session), pinch 24p 7 against 13 of 32, pinch 60p 0 against 2, paused edge 1 against 5, paused pinch
+  4 against 5. The build that would have shipped, on the head of that evening, against itself with
+  `FPUI_FOLLOW_QUANT=0` (every step) on a busy machine: edge 24p 8 against 16 of 40 but 30.5 against 30.3 ms, pinch
+  24p 18 against 21 of 40 (21.4 against 29.5 ms). Fewer late resizes, the same time lost.
+- *The picture still follows* with the 1 %: the view is the window's bounds at every step (0 of 2141 steps off, both
+  ways); at each step's end the drawable on screen is 0.42 % off the window's size (95th percentile 0.88-0.94 %, at
+  most 1.25 %) against 0.37 % (0.63-0.87 %, at most 1.54 %) at every step, its shape at most 0.20 % off either way.
+  120 fps captures of the app's windows (a black mark moving 24 px a film frame): no strip at the edge and the picture
+  within 0.4 % of the window, as shipped, (b), and `FPUI_LIVE_FOLLOW=0` alike; the film goes on (longest still one
+  film frame). Through a live resize every video drawable's `presentedTime` is 0 though it is shown: a presented
+  handler cannot time it there.
+
+**Shipped, as a partial improvement** (the owner's call, 2026-12-05): the 1 % (`child.rs` `live_frame_changed`,
+`slack`): the view still follows the window at every step, the drawable is asked for once the view is more than 1 %
+off it in either direction, at the view's exact size 100 ms after the last step (a drag held still) and at the
+release. `FPUI_FOLLOW_QUANT=<percent>`, 0 for every step as before; `FPUI_FOLLOW_LOG=1` prints each step against the
+drawables presented (`[follow]`). The shipped build against itself with `FPUI_FOLLOW_QUANT=0`, in turn on one
+evening's head: edge 24p playing 6 against 5 of 32 (9.6 against 9.0 ms, a quiet session: no difference), pinch 24p
+playing 2 against 9 of 32 (13.9 against 21.1 ms), edge 24p paused 14 against 15 of 24 (27.5 against 37.7 ms).
+
+Left: what remains is mostly Skathi's: on a busy machine the page's own drawables are the larger wait (its
+`nextDrawable` with the timeout off, a pool of three, the drawable re-sized at every step and presented with the step's
+transaction), and a pinch keeps 4-5 of 32 late resizes paused, with no film drawn. Not checked: an edge dragged by a
+real pointer; Windows (`size_loop` has no such re-sizing of the video's drawable to trade).
+
+
+
+## 98. The volume jumped and caught under a fast drag back and forth, and its tooltip went when the pointer left the slider (both systems)
+
+**Seen** (the owner, beta.79 notes, 2026-12-04, Windows): dragged fast back and forth for a while, the volume slider
+starts to jump as if it caught on certain values; and the tooltip with the live value goes as soon as the pointer
+leaves the slider mid-drag.
+
+**Measured** (Windows, in process: `vdrag` of `FPUI_GLASS_SEQ`, `dev/vol-drag.ts`, the host's pointer fed in order
+with `FPUI_PTR_TEST=2`, 20-30 s back and forth across the slider in 250 ms a way, a tick every 5-20 ms with 6 moves in
+it; every shown value against the engine's own reading of the pointer, every `volume` report of mpv's; the film
+playing with `ao=null`). mpv's reports trail a fast drag by up to 9 units and arrive in batches. **The row's slider**
+(the range input) showed the pointer's value on every frame before and after (off by at most 2 in 7104 frames, the
+same with a busy core: software decoding and a blur filter): the engine's next move overwrites the stale report before
+it is painted. **The popup's slider** (a narrow row) drew only mpv's reports: before, off the pointer by a median 3 and
+up to 11, on 1150 of 4665 frames, stepping back at each turn; after, a median 0 and 0 frames off. **The tooltip**:
+before, a press took it down for the whole drag (off in 7058 of 7058 frames); a pointer that slid off the band and
+back brought it up again 450 ms later, and leaving took it away; after, up on every frame of every drag (4597 to 6759
+frames), kept at a release over the slider and gone at one off it.
+
+**Fix.** `setVolume` writes the mirror at once and a report is believed only once mpv has reported the last value
+sent, or after 1 s (`player/setpoint.ts`); `unmute` clears the mirror's mute at once. A press on a range input, or on
+an anchor marked `data-tip-drag` (the popup), holds its tip up until the release (`tooltip.svelte.ts`), and a tip
+whose text changes is placed again at most once a frame.
+
+**Not reproduced**: the row's slider jumping or catching. With the pointer fed in process the engine's range input
+follows it exactly; a real mouse at its own rate, and mpv with a real audio output, were not tried (the players stay
+silent). If it is still seen, the place to look is the engine's range drag under a real mouse
+(`sk-tree/src/range.rs`, `move_to`).
+
+## 99. The row's volume slider moved by leaps under a fast mouse: the page restyled it on every pointer move (both systems' page; measured on Windows)
+
+**Seen** (the owner, beta.79, a real mouse): dragged fast back and forth for a while, the row's slider jumps sharply
+"as if it catches on certain values". Not reproduced by entry 98's drive, whose moves came from the page's timers
+(about one tick every 15 ms).
+
+**Measured** (Windows, `hdrag` of `FPUI_GLASS_SEQ`: the host's own thread sweeps the pressed pointer across the slider
+and back in 300 ms a way, a move every 1 ms (4 ms for comparison) for 30 s, `rz.rs` kind 7; every frame against where
+the pointer was, from the sweep's own clock; `ao=null`). 572baeae over a 4K60 HEVC film: 682 frames in 30 s, gaps
+p95 202 ms and up to 628; the bar off the pointer by up to 22 units (p99 15). The same over a 1080p film (619 frames,
+up to 596 ms) and with entry 98's fix (466 frames, up to 631 ms): neither the file nor the mirror. A move every 4 ms:
+gaps p95 72, up to 200 ms. The page's handler took 0.1 ms an input (0.6 s of 30) and `setProperty` 0.04 ms.
+**Ruled out:** (a) the 1 s resync — its 33 reads take 0.1 ms in all, and 1 of the 170 long gaps had them; (c) a report
+written back over the engine's value — 0 frames showed anything but the engine's last value; (d) a curve or a
+rounding — the bar is the volume, every one of 0..100 comes back to itself (`volume-roundtrip.test.ts`).
+
+**Cause.** Each `input` set the volume, and with it three attributes of the bar (its `--progress` style, its tooltip
+and its label), which the engine restyles the bar for; at a mouse's rate the restyles leave no room for a frame.
+**Fix** (`Controls.svelte`, `barInput`): the engine still moves the thumb on every move; the page takes the bar's
+value once a frame. **After**, a move every 1 ms over the 4K60 film: 3919 frames, gaps p95 9.8 ms, at most 35; the
+bar within 2 units of the pointer; a move every 4 ms: gaps p95 8.3, at most 31.
+
+**Not checked:** a real mouse (the feed posts every move, which a real mouse's are not — the system folds them
+together — so the feed is the harder case), macOS (the page is the same; its engine's restyle cost was not measured).
+
+## 100. A film opened at launch: the controls late and in one step, then gone at once (Windows; the page's part on both systems)
+
+**Seen** (the owner, beta.81, Windows; on an M3 Max hardly): a film given to the app at launch (not from the start
+screen), the player seems to freeze and the controls come late, at once, with no fade; if the pointer moved before
+they came, they go again at once, as in fullscreen's idle. Without a move of the pointer the picture is there much
+sooner; with one, black, and the picture comes with the controls.
+
+**Cause.** (1) The glass bar's first draw waits for its effect's pipeline, which the renderer builds on a thread of
+its own from the start (`effects.prewarm`) and which on Windows is not ready until about 2 s after it: with a film
+nothing draws the glass before the bar's first show, and the frame that starts the bar's fade waits in
+`sync_app_effect` for the build, so the next frame has the fade over. (2) The rest that hides the bars was counted
+from the poke that raised them, while they were held away by the open (`curtain.bare`, then the window's move to the
+film's shape, `chrome.unsteady`) and by that frame: they came up with the delay spent. (3) The window's `focus` is a
+poke too, so the order of the focus and the file's `filename` decides whether they come up with no pointer at all
+(`quietUi` drops a poke before the file).
+
+**Measured, Windows** (beta.81, the PC, three starts each): no pointer, the first video frame at 873-941 ms and no
+bar; the pointer moved at about 300 ms, the bar's first visible frame at 1912-2427 ms already at full opacity and
+already idle (hidden again at 2140-2608), the page's thread held 890-1248 ms, its longest frame 856-1205 ms, inside
+`sync_app_effect` waiting for liquid-plus; the same with `FPUI_SIZE_JUMP=0`; with `FPUI_GLASS=off` the bar at
+950-1060 ms with its fade and no stall; a pointer moved 5 s in, a normal fade. The video kept presenting through the
+stall: the black until the bar came was not reproduced, nor the focus's poke.
+
+**Measured** (macOS, M3 Max, in process: the film given to the process, `FPUI_GLASS_START_LOG=1`, the pointer through
+the host's feed, `hptr:move` of `FPUI_GLASS_SEQ` with `FPUI_PTR_TEST=1`, or the window's `focus` from the page, `focus`;
+hide delay 1.2 s, 1280x720 H.264; three starts each). Before: the bars stood 851-872 ms for a pointer moved before the
+page's first frame, 1016-1157 for one moved while they were held, 1011-1040 for a focus then; glass off the same
+(1074-1094). No frame of 40 ms or more at the bar's first show (on a Mac the effect is built ahead, `effects.prewarm`)
+and its fade whole (206-228 ms). **After**: 1208-1219 ms in every case (the delay and two frames), the fade 210-228,
+the page's first frame and the curtain's lift as before (710-783 and 727-830 ms). The warm-up holds the bars two frames
+(14-25 ms) after the window has settled, once in a process; with the glass off it holds nothing.
+
+**Fix** (the page, both systems). The countdown waits for the end of a hold and starts after the bars' first frame
+drawn (`hide-countdown.ts`, `hide-countdown.test.ts`): a poke while they are held leaves them up for the whole delay
+once they appear, and a hold that begins under a running countdown (a live resize too) gives it back whole at its
+end. The glass is drawn once ahead of the bars (`chrome.warming`, `warmupEffect`): a 4 px element with the bar's
+effect, as under onboarding's start cover (48), in the frame after the window has stopped moving and the curtain has
+lifted, with the bars held until the frame after it; so the bars' first frame builds nothing and their fade runs from
+its start. `FPUI_GLASS_WARMUP=0` is the start without the warm-up. (3) is left as it is: a focus before the file is
+not the viewer's.
+
+**What the fix does not remove** (from source): on Windows the warm-up's frame waits for the same build, so the
+page's thread is still held until about 2 s after the start, now with the picture playing and the bars away rather
+than in the frame of their show; a pointer moved during it brings the bars when it is over, with their fade and their
+whole delay. Drawing it earlier, in the black before the picture, would hold the page's first frame and with it the
+picture (as onboarding's start does, 48). Shorter with the shader's loops below; gone only if the build ends before
+the window settles or the page could learn that it is over (Skathi tells it nothing).
+
+**The build shortened** (`shaders/liquid-plus.slang`): its three sampling loops `[loop]` in place of `[unroll]`.
+Measured on the PC (FXC, `D3DCompile` ps_5_1 O3): 1586 ms, 127 KB, 4554 slots as it was; 659 ms, 70 KB, 2614 slots
+after, with no new warnings but three integer division hints. The background build starts 185 ms in and took about
+1.8 s; no cache across launches. Only the HLSL changes: the Metal and WGSL that `sk build` writes are the same text
+but for the source's hash, so on a Mac the effect is the same pipeline (the bar over a paused test pattern, two
+captures each way: 0 pixels differ). Not measured: the per-pixel cost of the loops on D3D12.
+
+**Not checked:** the fix on Windows; a slower Mac.

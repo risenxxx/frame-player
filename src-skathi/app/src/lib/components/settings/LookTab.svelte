@@ -7,8 +7,8 @@
   import SettingRow from '$lib/components/settings/SettingRow.svelte';
   import SwitchRow from '$lib/components/settings/SwitchRow.svelte';
   import { appearance } from '$lib/appearance.svelte';
-  import { DIGIT_FACES, DIGIT_FACE_NAME } from '$lib/digit-face';
-  import { digits, setDigits } from '$lib/digit-face.svelte';
+  import { DIGITS_CHOICES, FACES, FACE_NAME } from '$lib/face';
+  import { setDigits, setFace, typeface } from '$lib/face.svelte';
   import { t } from '$lib/i18n.svelte';
   import { onboardingOffered } from '$lib/onboarding.svelte';
   import {
@@ -71,15 +71,25 @@
   />
 </div>
 
-<!-- Whose digits: Onest's, or another face's in its text, to compare in real use (the owner,
-     «Детали 2» 17). Applies at once, everywhere. -->
+<!-- The text's face, and whose digits stand in it: "auto" is the text face's own, as the other
+     "auto" choices of the look follow something else (the owner, task 13; «Детали 2» 17). Applies at
+     once, everywhere. -->
 <div class="set-group">{t('sec.look_type')}</div>
 <div class="set-panel">
+  <SettingRow id="set.font" hint={t('set.font_hint')}>
+    <div class="segmented">
+      {#each FACES as f (f)}
+        <button class="segopt" class:sel={typeface.face === f} aria-pressed={typeface.face === f} onclick={() => setFace(f)}>
+          {FACE_NAME[f]}
+        </button>
+      {/each}
+    </div>
+  </SettingRow>
   <SettingRow id="set.digits" hint={t('set.digits_hint')}>
     <div class="segmented">
-      {#each DIGIT_FACES as f (f)}
-        <button class="segopt" class:sel={digits.face === f} aria-pressed={digits.face === f} onclick={() => setDigits(f)}>
-          {DIGIT_FACE_NAME[f]}
+      {#each DIGITS_CHOICES as f (f)}
+        <button class="segopt" class:sel={typeface.digits === f} aria-pressed={typeface.digits === f} onclick={() => setDigits(f)}>
+          {f === 'auto' ? t('set.digits_auto') : FACE_NAME[f]}
         </button>
       {/each}
     </div>

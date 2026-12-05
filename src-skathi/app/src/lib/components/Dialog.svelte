@@ -18,10 +18,12 @@
   /// `class={sheetClass}` passed in from outside would leave `.link-dialog`
   /// looking unused and it would be dropped from the bundle.
   import { onMount, type Snippet } from 'svelte';
+  import Parts from '$lib/components/Parts.svelte';
   import ScrollFade from '$lib/components/ScrollFade.svelte';
   import { blockContextMenu, keepFocusInView } from '$lib/dom';
   import { dragFromTitleStrip } from '$lib/chrome.svelte';
   import { t } from '$lib/i18n.svelte';
+  import { parts, type Part } from '$lib/parts';
 
   interface Props {
     /// Shown in the head. Also the accessible name unless `label` overrides it —
@@ -29,8 +31,8 @@
     /// the picker.
     title: string;
     /// A second line of the head: what the list in the body is, or where it is
-    /// from.
-    sub?: string;
+    /// from. A list is the parts of a line, drawn with `Parts`.
+    sub?: string | readonly Part[];
     label?: string;
     /// Sheet geometry. `settings` is the default width. `split` is a frame
     /// alone: no head and nothing that scrolls, two columns the caller fills
@@ -44,9 +46,6 @@
     /// marked `peek-keep`, so the frame is judged whole and undimmed. What is
     /// shown *inside* that child is the caller's business.
     peek?: boolean;
-    /// The backdrop's padding under the sheet, where the sheet is to end above
-    /// something. 24 is the rule's own.
-    bottom?: number;
     /// While set, neither the backdrop nor the × closes the dialog. The yt-dlp
     /// update dialog uses it to hold itself open across a download.
     closeDisabled?: boolean;
@@ -65,7 +64,6 @@
     scrollable = false,
     closeDisabled = false,
     peek = false,
-    bottom = 24,
     onclose,
     children,
     footer,
@@ -130,7 +128,6 @@
   class:plain={variant !== 'split'}
   class:top={variant === 'catalog'}
   class:peeking={peek}
-  style:--dlg-bottom="{bottom}px"
   role="presentation"
   onmousedown={(e) => {
     pressedOnBackdrop = e.target === e.currentTarget;
@@ -168,7 +165,11 @@
       <div class="settings-head">
         <div class="settings-heads">
           <div class="settings-title">{title}</div>
-          {#if sub}<div class="settings-sub">{sub}</div>{/if}
+          {#if typeof sub === 'string'}
+            {#if sub}<div class="settings-sub">{sub}</div>{/if}
+          {:else if sub && parts(...sub).length}
+            <div class="settings-sub"><Parts line={sub} wrap /></div>
+          {/if}
         </div>
         <button
           class="settings-close"
@@ -208,7 +209,7 @@
        with these numbers rather than in per cent of the grid's area: there a
        per cent inside `min()` is of the whole backdrop, padding and all, and
        a sheet of `min(940px, 100%)` ran past the window's right edge. */
-    padding: 52px 24px var(--dlg-bottom);
+    padding: 52px 24px 24px;
     z-index: 70;
   }
 
@@ -221,8 +222,8 @@
   /* A column: the head, and the body that scrolls under it. An outer width,
      as every size here is. */
   .settings {
-    width: min(598px, calc(100vw - 48px));
-    max-height: calc(100vh - 52px - var(--dlg-bottom));
+    width: min(598px, calc(var(--win-w) - 48px));
+    max-height: calc(var(--win-h) - 52px - 24px);
     display: flex;
     flex-direction: column;
     overflow: hidden;
@@ -236,14 +237,14 @@
 
   /* Narrower than the default: it holds one field. */
   .link-dialog {
-    width: min(558px, calc(100vw - 48px));
+    width: min(558px, calc(var(--win-w) - 48px));
   }
 
   /* Wider than the link dialog: a row here carries a release name, which is
      the one field that must not be truncated to uselessness — it is how you
      tell one rip from another. */
   .subs-dialog {
-    width: min(680px, calc(100vw - 48px));
+    width: min(680px, calc(var(--win-w) - 48px));
   }
 
   /* The widest sheet with a head, and the width is arithmetic rather than
@@ -254,19 +255,19 @@
      player is routinely used at. `100%` still wins in a narrow window, where
      the grid drops to four, three, two columns (CatalogDialog, `.cat-grid`). */
   .catalog-dialog {
-    width: min(856px, calc(100vw - 48px));
+    width: min(856px, calc(var(--win-w) - 48px));
   }
 
   .diag-dialog {
-    width: min(500px, calc(100vw - 48px));
+    width: min(500px, calc(var(--win-w) - 48px));
   }
 
   /* Two columns and no head: the settings. One height whatever the page in it,
      so the sheet does not jump as the viewer goes through them. */
   .split {
     flex-direction: row;
-    width: min(940px, calc(100vw - 48px));
-    height: min(690px, calc(100vh - 52px - var(--dlg-bottom)));
+    width: min(940px, calc(var(--win-w) - 48px));
+    height: min(690px, calc(var(--win-h) - 52px - 24px));
   }
 
   /* 20px from the sheet's edge everywhere (the owner's choice, «Детали 2» 14): the head's text, the
@@ -340,7 +341,7 @@
     }
 
     .plain .settings {
-      max-height: calc(100vh - 56px);
+      max-height: calc(var(--win-h) - 56px);
     }
 
     .plain .settings-head {

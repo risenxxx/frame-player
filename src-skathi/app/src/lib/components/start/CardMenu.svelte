@@ -25,6 +25,7 @@
 </script>
 
 <script lang="ts">
+  import { menuEnds } from '$lib/menu-ends';
   /// A card's menu, in the page: what the "…" and a right click on a card open.
   ///
   /// Drawn outside `.overlay`, which scrolls, in the window's coordinates, and gone as soon as
@@ -111,6 +112,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   class="cardmenu scrollable"
+  use:menuEnds
   role="menu"
   tabindex="-1"
   aria-label={menu.title}
@@ -137,7 +139,7 @@
     position: fixed;
     z-index: 60;
     min-width: 210px;
-    max-width: calc(100vw - 16px);
+    max-width: calc(var(--win-w) - 16px);
     padding: 5px;
     overflow-x: hidden;
     overflow-y: auto;

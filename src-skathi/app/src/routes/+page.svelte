@@ -14,6 +14,7 @@
   import Osd from '$lib/components/Osd.svelte';
   import Curtain from '$lib/components/Curtain.svelte';
   import Dialogs from '$lib/components/Dialogs.svelte';
+  import PreciseHint from '$lib/components/PreciseHint.svelte';
   import MiniButton from '$lib/components/MiniButton.svelte';
   import Osc from '$lib/components/Osc.svelte';
   import ResizeEdges from '$lib/components/ResizeEdges.svelte';
@@ -59,6 +60,7 @@
   import { seek } from '$lib/seek.svelte';
   import { bars, initBars } from '$lib/bars.svelte';
   import { faded } from '$lib/faded.svelte';
+  import { chromeFadeCss } from '$lib/chrome-fade';
   import { initStallWatch } from '$lib/stall.svelte';
   import { initSubShift } from '$lib/sub-shift.svelte';
   import {
@@ -89,8 +91,8 @@
     initTracks,
   } from '$lib/tracks.svelte';
   import {
-    clearCastClick,
     onCastScreenClick,
+    onCastScreenDblClick,
     onContextMenu,
     onVideoClick,
     onVideoDblClick,
@@ -287,7 +289,7 @@
   class:no-video={startScreen.showEmpty}
   class:backdrop={!startScreen.videoReady}
   style:--veil-color={chrome.startScreen ? 'var(--base)' : '#000'}
-  style:--chrome-fade={chrome.unsteady ? '50ms' : null}
+  style:--chrome-fade={chromeFadeCss({ unsteady: chrome.unsteady, instant: chrome.instant, ms: chrome.fadeMs })}
   onmousemove={pokeUi}
   onwheel={onWheel}
   ondblclick={onVideoDblClick}
@@ -390,7 +392,7 @@
     <CastScreen
     title={title.displayTitle}
     onclick={onCastScreenClick}
-    ondblclick={() => { clearCastClick(); void toggleFullscreen(); }}
+    ondblclick={onCastScreenDblClick}
   />
   {/if}
 
@@ -452,6 +454,8 @@
 
   <MiniButton />
 
+  <PreciseHint />
+
   {#if !startScreen.showEmpty}
   <Osc gone={oscGone.on} />
   {/if}
@@ -475,7 +479,7 @@
        whatever `system-ui` resolves to for the glyph. YaHei UI before YaHei:
        the UI cut has the tighter line spacing Windows' own interface uses. */
     font-family:
-      'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
+      var(--face-digits), var(--face), 'Segoe UI Variable', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
       'Microsoft YaHei', system-ui, sans-serif;
     user-select: none;
     -webkit-user-select: none;

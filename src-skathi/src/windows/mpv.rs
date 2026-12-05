@@ -61,7 +61,7 @@ use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::Win32::Graphics::Dxgi::Common::*;
-use windows::Win32::Graphics::DirectComposition::{IDCompositionDevice, IDCompositionRectangleClip, IDCompositionVisual};
+use windows::Win32::Graphics::DirectComposition::{IDCompositionDevice, IDCompositionRectangleClip, IDCompositionTarget, IDCompositionVisual};
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
@@ -989,8 +989,59 @@ pub struct SkVisual {
     /// A sizing loop of ours has ended and Skathi's placement has not been checked against the box yet: when it
     /// ended, and the page frames since.
     sized_at: Option<(Instant, u32)>,
+    /// Between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE, whether or not the box follows the window in it (`sizing`).
+    in_loop: bool,
+    /// A size change of the window in one step, outside a sizing loop (`size_jump`): the window, from
+    /// WM_WINDOWPOSCHANGING to the WM_WINDOWPOSCHANGED that follows it.
+    jumping: Option<isize>,
+    /// After one (`jump_to`): when, and the page frames since. Until Skathi's placement agrees with the box, or
+    /// three page frames or `JUMP_HOLD` have passed, a placement of another size is a page frame laid out before the
+    /// change (or between two steps of a glide) and is kept aside in `sk_bounds` rather than taken.
+    jumped: Option<(Instant, u32)>,
+    /// Over the page through a one-step size change (`Cover`), made at the first one.
+    cover: Option<Cover>,
+    /// A way of the host's runs (morph.rs): every step's box is the client area, Skathi's placements are kept
+    /// aside and the cover is up until the end. Inside, the chain's size for the way (the way out: the end size
+    /// from the start), or none to keep the chain it has.
+    morph: Option<Option<(u32, u32)>>,
 }
 unsafe impl Send for SkVisual {}
+
+/// The picture over the page, from a one-step size change of the window until Skathi presents the page's first
+/// frame at the new size (KNOWN-ISSUES 80). Skathi's swap chain keeps the page's last frame, laid out at the old
+/// size, until then, and DirectComposition shows it from the window's top-left corner: on the way out of the
+/// mini player the mini player's controls (and a context menu that had just closed) at mini scale in the
+/// corner of the full window for 40-100 ms, on the way in the full window's cut by the mini player. Under the
+/// page is only the picture on the black backstop, so the same two over it show the window as the page shows it
+/// with nothing drawn: a second target on the window, topmost (Skathi's is not), from Skathi's own device, so
+/// that its commit after the present of the new frame takes the cover away in the same composition frame.
+struct Cover {
+    _target: IDCompositionTarget,
+    root: IDCompositionVisual,
+    /// The backstop's black, as `make_backstop` stretches it.
+    black: Option<IDCompositionVisual>,
+    /// The picture: as `frame`, `clip` and `visual`, with the same chain as content.
+    frame: IDCompositionVisual,
+    clip: IDCompositionRectangleClip,
+    visual: IDCompositionVisual,
+    content: Option<IDXGISwapChain1>,
+    shown: bool,
+}
+
+/// `FPUI_JUMP_COVER=0`: no cover over the page through a one-step size change (the measurement's "before").
+fn jump_cover_on() -> bool {
+    static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *M.get_or_init(|| !std::env::var("FPUI_JUMP_COVER").is_ok_and(|v| v == "0"))
+}
+
+/// The longest a one-step size change keeps the box from a placement of Skathi's that does not agree with it.
+const JUMP_HOLD: Duration = Duration::from_millis(400);
+
+/// `FPUI_SIZE_JUMP=0`: a one-step size change waits for the page's frame, as before (the measurement's "before").
+fn size_jump_on() -> bool {
+    static M: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *M.get_or_init(|| !std::env::var("FPUI_SIZE_JUMP").is_ok_and(|v| v == "0"))
+}
 
 /// `FPUI_RZ_SYNC`: how the picture follows a live resize. 2 (the default): the host places it from the window's
 /// own messages and waits for the compositor's frame first (`SkVisual::sized`); 1: the same without the wait;
@@ -1128,6 +1179,9 @@ impl SkVisual {
     /// The size the chain should have for the box `b`: the box's own, or a laid-out picture's wider one.
     fn wanted_chain(&self, b: [i32; 4]) -> (u32, u32) {
         let (w, h) = (b[2].max(0) as u32, b[3].max(0) as u32);
+        if let Some(Some(c)) = self.morph {
+            return c;
+        }
         match laid_out() {
             // A fullscreen change's own chain, whatever the box is on the way.
             Some(_) if span().is_some() => span().map_or((w, h), |s| s.chain),
@@ -1466,6 +1520,7 @@ impl SkVisual {
     /// with the left or top edge dragged its far side jumped a step and back), and now and then a frame before
     /// it when it grows. Not while a fullscreen transition owns the box.
     pub unsafe fn size_loop(&mut self, hwnd: isize, on: bool) {
+        self.in_loop = on;
         if !on {
             if self.sizing.take().is_some() {
                 self.sized_at = Some((Instant::now(), 0));
@@ -1495,6 +1550,10 @@ impl SkVisual {
     /// The window has moved or changed size (WM_WINDOWPOSCHANGED, on its thread, before Skathi hears of it): in
     /// a sizing loop of ours the box becomes the new client area, committed now, with the window's own rect.
     pub unsafe fn sized(&mut self) {
+        if let Some(hwnd) = self.jumping.take() {
+            self.jump_to(hwnd);
+            return;
+        }
         let Some(hwnd) = self.sizing else { return };
         let (cw, ch) = client_size(hwnd);
         let Some(old) = self.bounds else { return };
@@ -1511,6 +1570,228 @@ impl SkVisual {
         if !wake.is_null() {
             (*wake).kick(true);
         }
+    }
+
+    /// The window is about to change size in one step, outside a sizing loop (WM_WINDOWPOSCHANGING, after Skathi
+    /// has had the message): the mini player's way in and out, a maximize or a restore, a frame set by a fit, each
+    /// step of an animated one. Whether to wait for the compositor's frame to end first, so that the new rect and
+    /// the box committed in `jump_to` a moment later start a compositor frame together (as `size_moving` does for
+    /// a sizing loop's step).
+    ///
+    /// Before (KNOWN-ISSUES 78): the box waited for Skathi's placement, which comes with the page's frame at the new
+    /// size and is committed only once Skathi has presented that frame. The placement itself was there 7-8 ms after
+    /// the change, the commit 17-50 ms after it (later with the pointer on the window, whose first frame at the new
+    /// size has the controls in it), and for that long the window had its new size around the old box: on the way
+    /// out of the mini player the mini-sized picture in its top-left corner and the black backstop around it, on
+    /// the way in a picture of the old size cut by the window.
+    ///
+    /// Only when the video's box is the whole client area (the box follows the window then; any other layout is the
+    /// page's to place), and not while a fullscreen change or a laid-out picture's span has the box.
+    pub unsafe fn size_jump(&mut self, hwnd: isize) -> bool {
+        self.jumping = None;
+        if self.morph.is_some() {
+            self.jumping = Some(hwnd);
+            // The step was sent right after the compositor's frame (morph.rs `worker_sync`), or waits for it here.
+            return !crate::morph::worker_sync();
+        }
+        if !size_jump_on() || rz_sync() == 0 || self.in_loop || self.sizing.is_some() || self.chain.is_none() || !self.added {
+            return false;
+        }
+        if self.queue.target().is_some() || self.fs_moving_picture() || self.fs.pending.is_some() || span().is_some() || laid_out().is_some() {
+            return false;
+        }
+        if windows::Win32::UI::WindowsAndMessaging::IsIconic(HWND(hwnd as *mut _)).as_bool() {
+            return false;
+        }
+        let (cw, ch) = client_size(hwnd);
+        if cw <= 0 || ch <= 0 || self.bounds != Some([0, 0, cw, ch]) {
+            return false;
+        }
+        self.jumping = Some(hwnd);
+        rz_sync() >= 2
+    }
+
+    /// The window has changed size in one step (`size_jump`, WM_WINDOWPOSCHANGED, on its thread, before Skathi hears
+    /// of it): the box becomes the new client area and is committed now, with the window's own rect. The chain
+    /// keeps its size until the box has kept its own for `SETTLE`, and until then the picture it has is shown
+    /// scaled to where mpv puts it in the new box (`fit`): a picture at the new size and place from the first
+    /// desktop frame of the new rect, sharp again when mpv's first frame at the chain's new size comes.
+    unsafe fn jump_to(&mut self, hwnd: isize) {
+        let (cw, ch) = client_size(hwnd);
+        let Some(old) = self.bounds else { return };
+        if cw <= 0 || ch <= 0 || old == [0, 0, cw, ch] || old[0] != 0 || old[1] != 0 {
+            return;
+        }
+        self.resized_at = Some(Instant::now());
+        self.bounds = Some([0, 0, cw, ch]);
+        if self.morph.is_some() {
+            // A step of the host's way (morph.rs): the cover is up from its start to its end.
+            self.apply(true);
+            crate::rz::fs(|| format!("morph step [0, 0, {cw}, {ch}] chain {:?}", self.chain_size));
+            return;
+        }
+        self.jumped = Some((Instant::now(), 0));
+        // Only for a change of size the eye reads as another layout (the mini player's way in and out, a maximize
+        // or a restore): the steps of a glide are a few pixels each, with a page frame behind each of them, and a
+        // cover put up and taken down at every step would blink the controls.
+        let (oa, na) = (f64::from(old[2]) * f64::from(old[3]), f64::from(cw) * f64::from(ch));
+        if na > oa * 1.5 || oa > na * 1.5 {
+            self.cover_show(hwnd);
+        }
+        self.apply(true);
+        crate::rz::fs(|| format!("jump {old:?} -> [0, 0, {cw}, {ch}] chain {:?}, commit", self.chain_size));
+        if crate::rz::log_on() {
+            crate::rz::line(format!("{:.3} jump [0, 0, {cw}, {ch}] chain {:?}", crate::rz::ms(crate::rz::qpc()), self.chain_size));
+        }
+        let wake = SK_WAKE.load(Ordering::Relaxed);
+        if !wake.is_null() {
+            (*wake).kick(true);
+        }
+    }
+
+    /// After a one-step size change: whether the hold on Skathi's placement is over (three page frames, or
+    /// `JUMP_HOLD`). When it is, a placement kept aside that is not the box replaces it (`late`: from
+    /// `frame_submitted`, where no placement comes with the call).
+    unsafe fn jump_settled(&mut self, late: bool) -> bool {
+        if self.morph.is_some() {
+            return false;
+        }
+        let Some((at, frames)) = self.jumped else { return true };
+        if frames < 3 && at.elapsed() < JUMP_HOLD {
+            return false;
+        }
+        self.jumped = None;
+        let covered = self.cover_hide();
+        if late && self.sk_bounds.is_some() && self.sk_bounds != self.bounds {
+            self.resized_at = Some(Instant::now());
+            self.bounds = self.sk_bounds;
+            self.apply(true);
+        } else if late && covered {
+            // No placement comes with this frame, so Skathi commits nothing after it.
+            if let Some(d) = &self.device {
+                let _ = d.Commit();
+            }
+        }
+        true
+    }
+
+    /// A way of the host's begins (morph.rs): whether this layer can carry it. As for `size_jump`: the video's box is
+    /// the whole client area, and no sizing loop, fullscreen change or laid-out picture has it. The cover goes up
+    /// over the page now and stays until the page has presented a frame at the end size (`morph_end`). `chain`:
+    /// the size the chain is made at for the way (the way out), or none to keep the one it has.
+    pub unsafe fn morph_begin(&mut self, hwnd: isize, chain: Option<(u32, u32)>) -> bool {
+        if self.morph.is_some() || self.in_loop || self.sizing.is_some() || self.chain.is_none() || !self.added {
+            return false;
+        }
+        if self.queue.target().is_some() || self.fs_moving_picture() || self.fs.pending.is_some() || span().is_some() || laid_out().is_some() {
+            return false;
+        }
+        let (cw, ch) = client_size(hwnd);
+        if cw <= 0 || ch <= 0 || self.bounds != Some([0, 0, cw, ch]) {
+            return false;
+        }
+        self.morph = Some(chain);
+        self.jumped = None;
+        self.jumping = None;
+        self.cover_show(hwnd);
+        self.apply(true);
+        crate::rz::fs(|| format!("morph begin [0, 0, {cw}, {ch}] chain {:?} for {chain:?}", self.chain_size));
+        let wake = SK_WAKE.load(Ordering::Relaxed);
+        if !wake.is_null() {
+            (*wake).kick(chain.is_some());
+        }
+        true
+    }
+
+    /// The chain a way asked for (`morph_begin`'s `chain`) has been presented and taken by the visual, or none was
+    /// asked for.
+    pub fn morph_ready(&self) -> bool {
+        match self.morph {
+            Some(Some(c)) => self.chain_size == c,
+            _ => true,
+        }
+    }
+
+    /// The way is over: the window has its end frame and the box with it. The cover stays until Skathi places the
+    /// box at that size, i.e. the page has been laid out and presented at it, or the hold of a one-step change is
+    /// over (`jump_settled`); the chain takes the box's size `SETTLE` from now.
+    pub unsafe fn morph_end(&mut self) {
+        if self.morph.take().is_none() {
+            return;
+        }
+        self.jumped = Some((Instant::now(), 0));
+        self.resized_at = Some(Instant::now());
+        self.apply(true);
+        crate::rz::fs(|| format!("morph end {:?} chain {:?}", self.bounds, self.chain_size));
+    }
+
+    /// The cover over the page (`Cover`), made at the first one-step size change. Committed by the caller.
+    unsafe fn cover_show(&mut self, hwnd: isize) {
+        if !jump_cover_on() {
+            return;
+        }
+        if self.cover.is_none() {
+            let Some(device) = &self.device else { return };
+            let made = (|| -> windows::core::Result<Cover> {
+                let target = device.CreateTargetForHwnd(HWND(hwnd as *mut _), true)?;
+                let root = device.CreateVisual()?;
+                target.SetRoot(&root)?;
+                let black = match &self.backstop_chain {
+                    Some(chain) => {
+                        let v = device.CreateVisual()?;
+                        v.SetContent(chain)?;
+                        let _ = v.SetOffsetX2(-8000.0);
+                        let _ = v.SetOffsetY2(-8000.0);
+                        let _ = v.SetTransform2(&windows_numerics::Matrix3x2 { M11: 1000.0, M12: 0.0, M21: 0.0, M22: 1000.0, M31: 0.0, M32: 0.0 });
+                        Some(v)
+                    }
+                    None => None,
+                };
+                let frame = device.CreateVisual()?;
+                let clip = device.CreateRectangleClip()?;
+                frame.SetClip(&clip)?;
+                let visual = device.CreateVisual()?;
+                frame.AddVisual(&visual, false, None::<&IDCompositionVisual>)?;
+                Ok(Cover { _target: target, root, black, frame, clip, visual, content: None, shown: false })
+            })();
+            match made {
+                Ok(c) => self.cover = Some(c),
+                Err(e) => {
+                    eprintln!("[frameplayer mpv] jump cover: {e}");
+                    return;
+                }
+            }
+        }
+        let Some(c) = self.cover.as_mut() else { return };
+        if c.shown {
+            return;
+        }
+        // The black at the back, the picture in front of it (`true` with no reference: behind every sibling).
+        if let Some(b) = &c.black {
+            let _ = c.root.AddVisual(b, true, None::<&IDCompositionVisual>);
+        }
+        c.shown = match &c.black {
+            Some(b) => c.root.AddVisual(&c.frame, true, b),
+            None => c.root.AddVisual(&c.frame, true, None::<&IDCompositionVisual>),
+        }
+        .is_ok();
+        crate::rz::fs(|| "jump cover on".to_string());
+    }
+
+    /// The page is drawn at the window's size again: the cover goes. Not committed here (Skathi commits after
+    /// presenting the frame whose placement called this). Whether it was shown.
+    unsafe fn cover_hide(&mut self) -> bool {
+        let Some(c) = self.cover.as_mut() else { return false };
+        if !c.shown {
+            return false;
+        }
+        let _ = c.root.RemoveVisual(&c.frame);
+        if let Some(b) = &c.black {
+            let _ = c.root.RemoveVisual(b);
+        }
+        c.shown = false;
+        crate::rz::fs(|| "jump cover off".to_string());
+        true
     }
 
     /// After a sizing loop of ours: Skathi's placement is the box again. Its frames since the loop ended were laid
@@ -1582,6 +1863,22 @@ impl SkVisual {
                 let _ = clip.SetTop2(y as f32);
                 let _ = clip.SetRight2((x + w) as f32);
                 let _ = clip.SetBottom2((y + h) as f32);
+                if let Some(c) = self.cover.as_mut().filter(|c| c.shown) {
+                    let _ = c.visual.SetOffsetX2(ox);
+                    let _ = c.visual.SetOffsetY2(oy);
+                    let _ = c.visual.SetTransform2(&windows_numerics::Matrix3x2 { M11: sx, M12: 0.0, M21: 0.0, M22: sy, M31: 0.0, M32: 0.0 });
+                    let _ = c.clip.SetLeft2(x as f32);
+                    let _ = c.clip.SetTop2(y as f32);
+                    let _ = c.clip.SetRight2((x + w) as f32);
+                    let _ = c.clip.SetBottom2((y + h) as f32);
+                    if c.content != self.chain {
+                        let _ = match &self.chain {
+                            Some(chain) => c.visual.SetContent(chain),
+                            None => c.visual.SetContent(None::<&windows::core::IUnknown>),
+                        };
+                        c.content = self.chain.clone();
+                    }
+                }
                 if !self.added && self.chain.is_some() {
                     // In front of the backstop when there is one; with no reference, `true` puts a visual behind
                     // every sibling (measured: the backstop added with `false` covered the picture).
@@ -1596,6 +1893,13 @@ impl SkVisual {
                 if self.added {
                     let _ = underlay.RemoveVisual(frame);
                     self.added = false;
+                }
+                if let Some(c) = self.cover.as_mut().filter(|c| c.shown) {
+                    let _ = c.root.RemoveVisual(&c.frame);
+                    if let Some(b) = &c.black {
+                        let _ = c.root.RemoveVisual(b);
+                    }
+                    c.shown = false;
                 }
             }
         }
@@ -1619,6 +1923,7 @@ impl skathi::Layer for SkVideoLayer {
             if let (Some(underlay), Some(back)) = (&s.underlay, &s.backstop) {
                 let _ = underlay.RemoveVisual(back);
             }
+            s.cover = None;
             s.backstop = None;
             s.backstop_black = None;
             s.back_clip = None;
@@ -1671,6 +1976,23 @@ impl skathi::Layer for SkVideoLayer {
             eprintln!("[frameplayer mpv] sk-layer place {}: {:?}", s.places + s.hides, placement.map(|p| (p.bounds, p.clip, p.scale, p.opacity)));
         }
         s.sk_bounds = bounds;
+        // A way of the host's (morph.rs): the box is the window's at every step, and the page, not told of the
+        // window's size until the end, places it at the old one.
+        if s.morph.is_some() {
+            crate::rz::fs(|| format!("place {bounds:?} kept aside: the box is {:?} (morph)", s.bounds));
+            return;
+        }
+        // A one-step size change of the window: the box is the window's (`jump_to`); a placement of another size is a
+        // page frame laid out before the change, kept aside until the hold is over (`jump_settled`).
+        if s.jumped.is_some() && bounds.is_some() && s.bounds.is_some() {
+            if bounds == s.bounds {
+                s.jumped = None;
+                unsafe { s.cover_hide() };
+            } else if !unsafe { s.jump_settled(false) } {
+                crate::rz::fs(|| format!("place {bounds:?} kept aside: the box is {:?} (jump)", s.bounds));
+                return;
+            }
+        }
         // A sizing loop of ours: the box is the window's (`sized`), and this placement is the page's frame
         // catching up with it, or running ahead of it.
         if s.sizing.is_some() && bounds.is_some() && s.bounds.is_some() {
@@ -1720,6 +2042,10 @@ impl skathi::Layer for SkVideoLayer {
     fn frame_submitted(&mut self, frame: skathi::LayerFrame) {
         {
             let mut s = self.0.lock().unwrap();
+            if let Some((_, frames)) = s.jumped.as_mut() {
+                *frames += 1;
+                unsafe { s.jump_settled(true) };
+            }
             if let Some((_, frames)) = s.sized_at.as_mut() {
                 *frames += 1;
                 unsafe { s.size_settled(false) };
@@ -1866,7 +2192,7 @@ impl Layer {
             self.chain = Some(chain);
             self.size = size;
             s.apply(true);
-        } else if size != self.size && (uncovered || LAID_NOW.swap(false, Ordering::Relaxed) || !s.resized_at.is_some_and(|t| t.elapsed() < SETTLE)) {
+        } else if size != self.size && (uncovered || s.morph.is_some_and(|m| m == Some(size)) || LAID_NOW.swap(false, Ordering::Relaxed) || !s.resized_at.is_some_and(|t| t.elapsed() < SETTLE)) {
             // The box has kept this size for `SETTLE`: a chain of that size, rendered and presented before the
             // visual takes it (`presented_size`), so content and stretch change in one commit. Until then the
             // chain keeps its size and the visual stretches it to the box, and that stretch goes on screen

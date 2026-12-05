@@ -14,11 +14,11 @@ import {
 } from './appearance';
 
 describe('following', () => {
-  it('with nothing picked: glass, a glass bar, the preview by the seekbar', () => {
+  it('with nothing picked: glass, a glass bar, the preview above the bar', () => {
     expect(resolve({})).toEqual({
       theme: 'glass',
       bar: 'glass',
-      preview: 'near',
+      preview: 'above',
       transport: 'centered',
       density: 'regular',
     });
@@ -34,29 +34,30 @@ describe('following', () => {
     });
   });
 
-  it('the matte theme takes the bar; the preview stays by the seekbar', () => {
-    expect(resolve({ theme: 'matte' })).toMatchObject({ bar: 'matte', preview: 'near' });
+  it('the matte theme takes the bar; the preview stays above it', () => {
+    expect(resolve({ theme: 'matte' })).toMatchObject({ bar: 'matte', preview: 'above' });
   });
 
-  it('the preview follows the bar in force, not the theme', () => {
-    expect(resolve({ theme: 'glass', bar: 'minimal' }).preview).toBe('above');
-    expect(resolve({ theme: 'minimal', bar: 'glass' }).preview).toBe('near');
+  it('the preview is above the bar on every bar', () => {
+    for (const bar of ['glass', 'matte', 'minimal'] as const) {
+      for (const theme of ['glass', 'matte', 'minimal'] as const) expect(resolve({ theme, bar }).preview).toBe('above');
+    }
   });
 });
 
 describe('a pick', () => {
   it('stays through every change of theme', () => {
-    let picks: Picks = withPick({}, 'preview', 'above');
-    for (const theme of ['matte', 'glass', 'minimal', 'glass'] as const) {
+    let picks: Picks = withPick({}, 'preview', 'near');
+    for (const theme of ['matte', 'glass', 'glass'] as const) {
       picks = withPick(picks, 'theme', theme);
-      expect(resolve(picks).preview).toBe('above');
+      expect(resolve(picks).preview).toBe('near');
     }
   });
 
   it('of a bar stays when the theme changes', () => {
     let picks: Picks = withPick({}, 'bar', 'matte');
     picks = withPick(picks, 'theme', 'minimal');
-    expect(resolve(picks)).toMatchObject({ theme: 'minimal', bar: 'matte', preview: 'near' });
+    expect(resolve(picks)).toMatchObject({ theme: 'minimal', bar: 'matte', preview: 'above' });
   });
 
   it('touches no other key', () => {
@@ -82,13 +83,13 @@ describe('what a bar cannot show', () => {
     let picks: Picks = { theme: 'minimal', preview: 'overlap', density: 'compact' };
     expect(resolve(picks)).toMatchObject({ preview: 'above', density: 'compact' });
     picks = withPick(picks, 'theme', 'glass');
-    expect(resolve(picks)).toMatchObject({ preview: 'near', density: 'compact' });
+    expect(resolve(picks)).toMatchObject({ preview: 'above', density: 'compact' });
     expect(resolve(withPick(picks, 'density', 'regular'))).toMatchObject({ preview: 'overlap', density: 'regular' });
   });
 
   it('a compact bar has no room for the preview over the edge, wherever the transport is', () => {
-    expect(resolve({ preview: 'overlap', density: 'compact' }).preview).toBe('near');
-    expect(resolve({ preview: 'overlap', density: 'compact', transport: 'left' }).preview).toBe('near');
+    expect(resolve({ preview: 'overlap', density: 'compact' }).preview).toBe('above');
+    expect(resolve({ preview: 'overlap', density: 'compact', transport: 'left' }).preview).toBe('above');
     expect(resolve({ preview: 'overlap', transport: 'left' }).preview).toBe('overlap');
   });
 
@@ -141,7 +142,7 @@ describe('reset', () => {
   it('`followed` says where a reset would land', () => {
     const picks: Picks = { theme: 'minimal', preview: 'above', bar: 'glass' };
     expect(followed(picks, 'bar')).toBe('minimal');
-    expect(followed(picks, 'preview')).toBe('near'); // the bar in force is glass
+    expect(followed(picks, 'preview')).toBe('above');
     expect(followed(picks, 'theme')).toBe('glass');
   });
 });
@@ -197,14 +198,14 @@ describe('the one layout choice of the first builds', () => {
 describe('migration', () => {
   it('a profile on the defaults keeps following', () => {
     expect(migrate({})).toEqual({});
-    expect(migrate({ preview: 'near' })).toEqual({});
+    expect(migrate({ preview: 'above' })).toEqual({});
   });
 
   it('a value that differs from the default becomes a pick', () => {
-    const picks = migrate({ preview: 'above' });
-    expect(picks).toEqual({ preview: 'above' });
+    const picks = migrate({ preview: 'near' });
+    expect(picks).toEqual({ preview: 'near' });
     // and what the viewer sees is what they had
-    expect(resolve(picks).preview).toBe('above');
+    expect(resolve(picks).preview).toBe('near');
   });
 
   it('what the viewer sees does not change, whatever they had', () => {
@@ -212,7 +213,8 @@ describe('migration', () => {
       for (const transport of ['centered', 'left'] as const) {
         for (const density of ['regular', 'compact'] as const) {
           const seen = resolve(migrate({ preview, transport, density }));
-          const shown = preview === 'overlap' && density === 'compact' ? 'near' : preview;
+          // A compact bar has no room for `overlap`: it steps back to the default.
+          const shown = preview === 'overlap' && density === 'compact' ? 'above' : preview;
           expect(seen).toMatchObject({ theme: 'glass', bar: 'glass', preview: shown, transport, density });
         }
       }

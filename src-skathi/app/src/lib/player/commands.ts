@@ -10,7 +10,7 @@ import { formatTime } from '../format';
 import { t } from '../i18n.svelte';
 import { showOsd } from '../osd.svelte';
 import { SPEED_MAX, SPEED_MIN, clampSpeed } from '../speed';
-import { resyncState } from './mirrors';
+import { resyncState, volumeSetpoint } from './mirrors';
 import { player, type LoopMode } from './state.svelte';
 
 /// Amplification ceiling, in percent. Above 100 the player is amplifying and
@@ -74,6 +74,11 @@ export async function togglePause() {
 
 export function setVolume(v: number): number {
   const clamped = Math.max(0, Math.min(volumeCeiling(), Math.round(v)));
+  // The mirror takes it now rather than when mpv's report arrives: the slider
+  // and the next key step read it, and the reports still on their way are of
+  // earlier writes (`volumeSetpoint`, KNOWN-ISSUES 98).
+  player.volume = clamped;
+  volumeSetpoint.sent(clamped, performance.now());
   void setProperty('volume', clamped);
   localStorage.setItem('frameplayer.volume', String(clamped));
   return clamped;
@@ -108,7 +113,12 @@ export async function toggleMute() {
  * costs at most a write of what mpv already has.
  */
 export function unmute() {
-  if (player.muted) void setProperty('mute', false);
+  if (!player.muted) return;
+  // At once in the mirror too, as the volume is: a muted bar stands at zero,
+  // and until mpv's report came the first moves of a drag up from there drew
+  // it at zero again.
+  player.muted = false;
+  void setProperty('mute', false);
 }
 
 // ---- Repeat ---------------------------------------------------------------

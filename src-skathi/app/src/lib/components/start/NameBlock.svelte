@@ -23,9 +23,11 @@
     onOpenCatalog: (() => void) | null;
     onOpenRoom: () => void;
     onOpenSettings: () => void;
+    /// A beta's way back into onboarding (StartScreen decides), or null: then not drawn.
+    onOnboarding?: (() => void) | null;
   }
 
-  let { left = false, size, low, first, news, onOpenFile, onOpenLink, onOpenCatalog, onOpenRoom, onOpenSettings }: Props = $props();
+  let { left = false, size, low, first, news, onOpenFile, onOpenLink, onOpenCatalog, onOpenRoom, onOpenSettings, onOnboarding = null }: Props = $props();
 </script>
 
 <div class="name-block {size}" class:left class:low>
@@ -54,6 +56,11 @@
     <button class="name-link" onclick={onOpenSettings}>
       <Glyph name="gear" size={15} /><span>{t('set.title')}</span>
     </button>
+    {#if onOnboarding}
+      <button class="name-link onb-again" data-tip={t('start.onboarding')} data-tip-below aria-label={t('start.onboarding')} onclick={onOnboarding}>
+        <Glyph name="spark" size={15} />
+      </button>
+    {/if}
   </div>
   {#if first}
     <p class="name-private">{t('start.empty_private')}</p>

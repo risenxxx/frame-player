@@ -36,6 +36,8 @@
   /// takes a `row-gap` before it — measured, 12px in the diagnosis dialog — and
   /// a fade that adds space to the box it describes is a poor trade.
 
+  import { deferWhileResizing, forgetDeferred } from '$lib/chrome.svelte';
+
   interface Props {
     /// False whenever the box fits, which is what keeps the fade off entirely.
     more?: boolean;
@@ -122,7 +124,12 @@
 
     measure();
     box.addEventListener('scroll', onScroll, { passive: true });
-    const ro = new ResizeObserver(() => schedule(false));
+    // Not while the window is resized by hand: a measure lays the page out
+    // again inside each of its steps. Once, at the release.
+    const resized = () => {
+      if (!deferWhileResizing(resized)) schedule(false);
+    };
+    const ro = new ResizeObserver(resized);
     ro.observe(box);
     /// The container resizing is not enough on its own, and the case that
     /// proves it is the subtitle panel: results arrive into a box with a
@@ -139,6 +146,7 @@
       box.removeEventListener('scroll', onScroll);
       ro.disconnect();
       mo.disconnect();
+      forgetDeferred(resized);
     };
   });
 </script>

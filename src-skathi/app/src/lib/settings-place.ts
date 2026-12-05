@@ -31,46 +31,30 @@ export interface Rect extends Size {
 
 /**
  * What `Dialog`'s backdrop keeps between the window and the sheet: 24 at the sides, 52 at the top
- * (the title bar), and at the bottom whatever `sheetBottom` says. `Dialog.svelte`'s `padding` and
- * the `calc()`s of its sizes are these numbers.
+ * (the title bar), 24 at the bottom. `Dialog.svelte`'s `padding` and the `calc()`s of its sizes are
+ * these numbers.
+ *
+ * The bottom is the window's edge, not the control bar's top: the sheet is modal, its backdrop
+ * covers the bar (which cannot be pressed through it), and a strip of bar left undimmed under the
+ * sheet only took height from it. The bar is away while the sheet is up (`chrome.oscAway`), so the
+ * sheet's box is the same whether the bar was shown or hidden when it opened, and nothing a setting
+ * changes in the bar's layout (a face, a theme, a bar style) can move it.
  */
 export const SHEET_INSET = { side: 24, top: 52, bottom: 24 } as const;
 
-/** The gap the sheet keeps over the control bar. */
-const BAR_GAP = 12;
-
 /**
- * The backdrop's padding under the settings' sheet, and whether the control bar gives way for it.
- *
- * The sheet stands over the bar rather than on it; in a window too low for the sheet's least
- * height above the bar, the bar is what goes (`chrome.oscAway`) and the sheet keeps the rule's own
- * 24. `barReach` is 0 while there is no bar (the start screen).
+ * Whether a window of that size has the room for the settings' sheet: the box `Dialog` gives it,
+ * against what the settings need.
  */
-export function sheetBottom(
-  windowH: number,
-  barReach: number,
-  need: Size = SETTINGS_NEED.min,
-): { bottom: number; barAway: boolean } {
-  const barAway = barReach > 0 && windowH - SHEET_INSET.top - barReach - BAR_GAP < need.height;
-  return { bottom: barReach > 0 && !barAway ? barReach + BAR_GAP : SHEET_INSET.bottom, barAway };
-}
-
-/**
- * Whether a window of that size has the room for the settings' sheet: the box `Dialog` would give
- * it, against what the settings need. `dialogBottom` is the backdrop's bottom padding
- * (`sheetBottom`), so the bar's reach is counted where it stays.
- */
-export function fits(windowW: number, windowH: number, dialogBottom: number, need: Size = SETTINGS_NEED.min): boolean {
+export function fits(windowW: number, windowH: number, need: Size = SETTINGS_NEED.min): boolean {
   const width = windowW - 2 * SHEET_INSET.side;
-  const height = windowH - SHEET_INSET.top - dialogBottom;
+  const height = windowH - SHEET_INSET.top - SHEET_INSET.bottom;
   return width >= need.width && height >= need.height;
 }
 
 export interface PlaceInput {
   windowW: number;
   windowH: number;
-  /** `bars.reach`: from the window's bottom edge to the control bar's top, 0 without a bar. */
-  barReach: number;
   mini: boolean;
   fullscreen: boolean;
   /** The host can open a window (`canHostWindow`). */
@@ -93,8 +77,7 @@ export function choosePlace(i: PlaceInput): SettingsPlace {
   if (i.forced) return i.forced;
   if (i.fullscreen) return 'sheet';
   if (i.mini) return 'window';
-  const { bottom } = sheetBottom(i.windowH, i.barReach, i.need);
-  return fits(i.windowW, i.windowH, bottom, i.need) ? 'sheet' : 'window';
+  return fits(i.windowW, i.windowH, i.need) ? 'sheet' : 'window';
 }
 
 /** What the title bar of the settings' window takes above its content, for keeping it on screen. */

@@ -86,19 +86,19 @@ export async function airplayVerdict(src: string): Promise<CastVerdict> {
 
 /// The AirPlay row's second line: what happens to this file, as every other
 /// row says it.
-export function airplaySummary(): string {
+export function airplaySummary(): string[] {
   const plan = cast.plan;
-  if (!plan) return t('cast.airplay_sum');
-  if (plan.streaming) return t('cast.sum_stream_wait');
-  if (isNetworkSource(plan.src)) return t('cast.local_only');
+  if (!plan) return [t('cast.airplay_sum')];
+  if (plan.streaming) return [t('cast.sum_stream_wait')];
+  if (isNetworkSource(plan.src)) return [t('cast.local_only')];
   const verdict = plan.airplayVerdict;
-  if (!verdict) return t('cast.airplay_sum');
-  if (verdict.kind === 'refuse') return t('cast.sum_refuse');
+  if (!verdict) return [t('cast.airplay_sum')];
+  if (verdict.kind === 'refuse') return [t('cast.sum_refuse')];
   // Tracks and subtitles mean an HLS rendition is cut first — seconds, but a
   // preparation all the same.
   const tracks = hlsWorthIt(tracksPlan(player.audioTracks, player.subTracks));
-  if (airplayMode() !== 'original' && tracks) return t('cast.airplay_sum_tracks');
-  return verdict.kind === 'prepare' ? t('cast.sum_prepare') : t('cast.sum_direct');
+  if (airplayMode() !== 'original' && tracks) return [t('cast.sum_prepare'), t('cast.airplay_sum_tracks')];
+  return verdict.kind === 'prepare' ? [t('cast.sum_prepare')] : [t('cast.sum_direct')];
 }
 
 /**

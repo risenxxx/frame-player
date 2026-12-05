@@ -1,4 +1,6 @@
 import { installConsoleLog } from '$lib/console-log';
+import { familiesFor } from '$lib/face';
+import { typeface } from '$lib/face.svelte';
 
 // Tauri doesn't have a Node.js server to do proper SSR
 // so we use adapter-static with a fallback to index.html to put the site in SPA mode
@@ -25,12 +27,19 @@ const FONT_WAIT_MS = 1500;
  *
  * The two subsets the interface draws with (`unicode-range` loads a face only
  * when text asks for it, so naming the characters is what loads it). The face
- * is variable, so one weight brings all of them.
+ * is variable, so one weight brings all of them. The viewer's own faces (Settings, Appearance,
+ * "Type"), when not Onest, are waited for the same way.
  */
 export async function load() {
   if (typeof document === 'undefined' || !document.fonts) return;
   await Promise.race([
-    Promise.all([document.fonts.load('16px Onest', 'Aa'), document.fonts.load('16px Onest', 'Яя')]).catch(() => {}),
+    Promise.all([
+      document.fonts.load('16px Onest', 'Aa'),
+      document.fonts.load('16px Onest', 'Яя'),
+      ...familiesFor(typeface.face, typeface.digits)
+        .filter((f) => f !== 'Onest')
+        .map((f) => document.fonts.load(`16px "${f}"`, f.startsWith('FP Digits') ? '0' : 'AaЯя')),
+    ]).catch(() => {}),
     new Promise((resolve) => setTimeout(resolve, FONT_WAIT_MS)),
   ]);
 }

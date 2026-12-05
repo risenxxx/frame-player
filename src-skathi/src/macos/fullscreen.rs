@@ -91,6 +91,7 @@ extern "C" {
     fn fpui_fs_on_bar(event: extern "C" fn(c_int));
     fn fpui_fs_logfile(path: *const c_char);
     fn fpui_own_window(what: c_int) -> c_int;
+    fn fpui_player_keys(what: c_int) -> c_int;
 }
 
 /// A window of the page's own beside the player's (the settings'): `front` brings it forward with the
@@ -106,6 +107,23 @@ pub fn own_window(what: &str) -> bool {
         fpui_own_window(what);
     });
     true
+}
+
+/// The keyboard across the mini player's way in and out (fullscreen.m `fpui_player_keys`): `begin` notes
+/// whether this application has it, `end` (once the way's panel swap has landed) gives it to the window the
+/// player is in now, activating the application when that is an ordinary window. On the main thread; true
+/// for `begin` when the application had it, for `end` when it was given.
+pub fn player_keys(what: &str) -> bool {
+    let what: c_int = match what {
+        "begin" => 1,
+        "end" => 2,
+        _ => return false,
+    };
+    let work = move || unsafe { fpui_player_keys(what) != 0 };
+    if unsafe { libc::pthread_main_np() } != 0 {
+        return work();
+    }
+    on_main(Duration::from_millis(500), work).unwrap_or(false)
 }
 
 static BAR: OnceLock<Box<dyn Fn(bool) + Send + Sync>> = OnceLock::new();

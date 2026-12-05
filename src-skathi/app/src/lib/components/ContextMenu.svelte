@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { menuEnds } from '$lib/menu-ends';
   /// The right-click menu.
   ///
   /// Grouped rather than listed: anything with more than two related entries
@@ -231,6 +232,7 @@
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <div
   class="ctxmenu scrollable afloat"
+  use:menuEnds
   class:masked={ctxDrill && !!ctxSubmenu}
   class:peek={!!peeking}
   bind:this={ctxEl}
@@ -302,6 +304,7 @@
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
       class="ctxmenu submenu scrollable"
+      use:menuEnds
       class:peek={!!peeking}
       role="menu"
       tabindex="-1"

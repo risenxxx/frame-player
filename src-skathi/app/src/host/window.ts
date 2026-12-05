@@ -1,7 +1,7 @@
 // The window, as the page uses it. Sizes and positions cross in physical pixels, the unit the
 // page's geometry is written in (a size it wants in CSS px is a `LogicalSize`); Skathi's
 // `appWindow` works in CSS px, and the conversion is here.
-import { call } from './calls';
+import { call, count } from './calls';
 import { signal } from './events';
 import { installFileDrop, type DragDropEvent } from './file-drop';
 import { fsOwnsSize, fsTarget, isFullscreen, macPendingNow, setFullscreen } from './fullscreen';
@@ -49,6 +49,16 @@ const physical = (r: { width: number; height: number }) =>
   new PhysicalSize(Math.round(r.width * appWindow.scaleFactor), Math.round(r.height * appWindow.scaleFactor));
 const physicalAt = (r: { x: number; y: number }) =>
   new PhysicalPosition(Math.round(r.x * appWindow.scaleFactor), Math.round(r.y * appWindow.scaleFactor));
+/**
+ * The player's window's frame in CSS px. On a Mac the host's (`windowFrame`): Skathi's `getBounds()` answers the
+ * window whose frame is being committed, and in a click on a menu's row that is the menu's own window, so the
+ * mini player kept the menu's frame (an upright 256x395 where the menu stood) as the one to go back to, and the
+ * way out by any route went there and then grew past the screen's edge (the owner, beta.73).
+ */
+function ownBounds(): { x: number; y: number; width: number; height: number } {
+  const own = typeof optional.windowFrame === 'function' ? hostCall(() => optional.windowFrame?.() ?? null, null) : null;
+  return own ?? appWindow.getBounds();
+}
 /** A size in CSS px. */
 function logical(size: PhysicalSize | LogicalSize): { width: number; height: number } {
   const k = size.unit === 'physical' ? 1 / appWindow.scaleFactor : 1;
@@ -187,8 +197,8 @@ export const mainWindow = {
   scaleFactor: () => call('window.scaleFactor', () => appWindow.scaleFactor),
   // On macOS `getContentBounds()` is the whole frame, title bar included; the viewport is the client.
   innerSize: () => call('window.innerSize', () => physical({ width: window.innerWidth, height: window.innerHeight })),
-  outerSize: () => call('window.outerSize', () => physical(appWindow.getBounds())),
-  outerPosition: () => call('window.outerPosition', () => physicalAt(appWindow.getBounds())),
+  outerSize: () => call('window.outerSize', () => physical(ownBounds())),
+  outerPosition: () => call('window.outerPosition', () => physicalAt(ownBounds())),
   isFullscreen: () => call('window.isFullscreen', () => isFullscreen()),
   isMaximized: () => call('window.isMaximized', () => appWindow.isMaximized()),
   isMinimized: () => call('window.isMinimized', () => appWindow.isMinimized()),
@@ -330,6 +340,19 @@ export function windowShapeLock(shape: { width: number; height: number }): Promi
   });
 }
 
+/**
+ * The keyboard across the mini player's way in and out (macOS): `begin` as the way starts notes whether this
+ * application has it, `end`, once the window is swapped (Skathi's panel in or out), gives it to the window the
+ * player is in now. The panel does not activate the application, and the window it gives the picture back to
+ * got no keys while another application was the active one (the owner, beta.74). `begin` answers whether
+ * there is anything to give at the end; false where the host has no such call (Windows, where the window is
+ * the same one throughout).
+ */
+export function windowPlayerKeys(what: 'begin' | 'end'): boolean {
+  count('window.playerKeys');
+  return hostCall(() => optional.playerKeys?.(what) ?? false, false);
+}
+
 /** With `alwaysOnTop`, which the mini player sets beside it, the window floats over other apps' fullscreen Spaces. */
 export function windowFloatOverFullscreen(arg: { on: boolean }): Promise<void> {
   return call('window.floatOverFullscreen', () => {
@@ -379,7 +402,7 @@ export function windowFrameGlide(to: { x: number; y: number; width: number; heig
     // The page's frame is the window's, in physical px. Version 1's window has no title bar, and its
     // fallback is `setSize` (the content) plus `setPosition` (the frame's corner), so the target is
     // the content size with this window's chrome added back, as that fallback would land.
-    const k = appWindow.scaleFactor, b = appWindow.getBounds();
+    const k = appWindow.scaleFactor, b = ownBounds();
     // Windows: the window has no title bar, and `getBounds()` is larger than
     // the viewport by the invisible resize border, which `setBounds` does not take back: adding
     // it grew the window by 14.67 px on every file (measured). No chrome is added there.
@@ -393,6 +416,57 @@ export function windowFrameGlide(to: { x: number; y: number; width: number; heig
     );
     if (ms <= 0) return true;
     return glideByTimer ? new Promise<boolean>((done) => setTimeout(() => done(true), ms)) : glideLanded(asked, ms);
+  });
+}
+
+/**
+ * The mini player's way in or out as one animated change of the window's frame (the host's morph.rs): the window
+ * is stepped from its frame to `to` once per display frame over `ms`, with mpv's last picture held and scaled
+ * with it and the page's views hidden, so only the picture shows, at its shape, every frame. Physical px as the
+ * rest of this module. `corner`: `x` and `y` are not used, the frame goes to the bottom right corner of the
+ * visible frame of the screen the window is on, `pad` CSS px in; either way the host keeps it inside its
+ * screen's visible frame. `grow`: the picture is drawn at the size the window ends at from the start (the way
+ * out). `started` runs once the picture is held and the page hidden, before the first step: what the page lays
+ * out from then on is first seen at the end. Answers the frame the window went to once it is there, or null
+ * where the host does not take it (on Windows: a route other than the video layer, a box that is not the whole
+ * window, `FPUI_MORPH=0`) or fullscreen has the window: the caller takes the frame in one call.
+ */
+export function windowMorph(to: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  ms: number;
+  corner?: boolean;
+  pad?: number;
+  grow?: boolean;
+  started?: () => void;
+}): Promise<{ x: number; y: number; width: number; height: number } | null> {
+  return call('window.morph', () => {
+    const morph = optional.miniMorph;
+    if (typeof morph !== 'function' || fsOwnsSize()) return null;
+    const { started, ...asked } = to;
+    logWin('window_morph', asked);
+    const k = appWindow.scaleFactor;
+    const ms = Math.max(0, Number(to.ms) || 0);
+    const r = hostCall(
+      () => morph(to.x / k, to.y / k, to.width / k, to.height / k, !!to.corner, Number(to.pad) || 0, ms, !!to.grow),
+      null,
+    );
+    if (!r) return null;
+    const at = { x: Math.round(r.x * k), y: Math.round(r.y * k), width: Math.round(r.width * k), height: Math.round(r.height * k) };
+    started?.();
+    // Polled on a timer, not on page frames: the page is hidden while the way runs.
+    const from = performance.now();
+    return new Promise<typeof at>((done) => {
+      const look = () => {
+        const busy = ms > 0 && hostCall(() => optional.miniMorphBusy?.() ?? false, false);
+        if (busy && performance.now() - from < ms + 1000) return void setTimeout(look, 8);
+        logWin('window_morph_end', { after: Math.round(performance.now() - from), ...at });
+        done(at);
+      };
+      look();
+    });
   });
 }
 
@@ -439,6 +513,15 @@ export function windowPictureShown(): Promise<void> {
  */
 export function windowPictureLaidOut(arg: { unit: number }): Promise<void> {
   return call('window.pictureLaidOut', () => optional.fsLaidOut?.(Number(arg.unit) || 0));
+}
+
+/**
+ * Whether the picture may follow the window by itself through a live resize: a film filling the window does
+ * (macOS: the video's view is sized by the system in the window's own step, child.rs `live_follow`); the mini
+ * player keeps the page's placement. No such call on Windows.
+ */
+export function windowPictureFollows(arg: { on: boolean }): Promise<void> {
+  return call('window.pictureFollows', () => optional.pictureFollows?.(!!arg.on));
 }
 
 /**

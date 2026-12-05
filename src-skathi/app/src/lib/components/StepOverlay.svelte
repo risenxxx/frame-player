@@ -3,6 +3,7 @@
   /// (`USE_STEP_ENGINE`), so this is normally an empty, invisible layer.
   import { formatTimeMs } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
+  import Parts from './Parts.svelte';
 
   interface Props {
     visible: boolean;
@@ -15,7 +16,7 @@
 
 <div class="stepwrap" class:visible>
   <canvas bind:this={canvas}></canvas>
-  <div class="stepbadge">{t('step.badge')} · {formatTimeMs(pts)}</div>
+  <div class="stepbadge"><Parts line={[t('step.badge'), formatTimeMs(pts)]} /></div>
 </div>
 
 <style>

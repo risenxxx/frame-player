@@ -1,7 +1,18 @@
 <script lang="ts">
   /// Settings → General: the language, the window, the controls and the
-  /// pointer, a portable copy's handler.
+  /// pointer, the files the player opens (the default app, a portable copy's
+  /// handler).
   import { portable, setHandler } from '$lib/portable.svelte';
+  import {
+    canSetDefault,
+    defaultApp,
+    isDefault,
+    makeDefault,
+    openDefaultAppsSettings,
+    refreshDefaultApp,
+    restoreDefault,
+    setDefaultAudio,
+  } from '$lib/default-app.svelte';
 
   import { IS_MAC } from '$lib/platform';
   import { windowTransition } from '$lib/window-transition';
@@ -10,12 +21,11 @@
     AUTO_HIDE_CHOICES,
     HIDE_DELAY_CHOICES,
     CURSOR_HIDE_CHOICES,
-    VIDEO_CLICK_CHOICES,
     PINCH_CHOICES,
     setAutoHide,
+    setChromeFade,
     setCursorHide,
     setHideDelay,
-    setVideoClick,
     setPinch,
     toggleWindowPref,
     windowPrefs,
@@ -24,9 +34,26 @@
     WINDOW_FIT_CHOICES,
     type WindowSwitch,
   } from '$lib/window-prefs.svelte';
+  import { CHROME_FADE_CHOICES } from '$lib/chrome-fade';
   import { LANGUAGES, chooseLocale } from '$lib/locale-choice';
+  import ClickChoices from '$lib/components/ClickChoices.svelte';
   import SettingRow from '$lib/components/settings/SettingRow.svelte';
   import SwitchRow from '$lib/components/settings/SwitchRow.svelte';
+  import { onMount } from 'svelte';
+
+  // Read whenever the page opens: another application, or the viewer in Finder, may have taken a
+  // type since the last look.
+  onMount(() => void refreshDefaultApp());
+
+  /// What the player opens now, in the row's hint (macOS).
+  function defaultHint(): string {
+    const s = defaultApp.state;
+    if (!s) return '';
+    if (!s.available) return t('set.default_app_unavailable');
+    const n = { ours: s.video.ours, total: s.video.types, audio: s.audio.ours, audioTotal: s.audio.types };
+    if (s.audio.ours > 0 || defaultApp.audio) return t(s.allVideo ? 'set.default_app_all_audio' : 'set.default_app_some_audio', n);
+    return t(s.allVideo ? 'set.default_app_all' : 'set.default_app_some', n);
+  }
 </script>
 
 {#snippet windowSwitch(key: WindowSwitch, id: MessageKey, hint?: string)}
@@ -105,6 +132,21 @@
     </div>
   </SettingRow>
 
+  <!-- How long the going takes, beside when it starts: two rows, the window's and the mini
+       player's, since the mini player's controls over a small picture want a quicker fade
+       (`chrome-fade.ts`). -->
+  {#snippet fadePills(which: 'fade' | 'miniFade')}
+    <div class="segmented">
+      {#each CHROME_FADE_CHOICES as v (v)}
+        <button class="segopt" class:sel={windowPrefs[which] === v} onclick={() => setChromeFade(which, v)}>
+          {t(`set.fade_${v}`)}
+        </button>
+      {/each}
+    </div>
+  {/snippet}
+  <SettingRow id="set.fade" hint={t('set.fade_hint')}>{@render fadePills('fade')}</SettingRow>
+  <SettingRow id="set.fade_mini" hint={t('set.fade_mini_hint')}>{@render fadePills('miniFade')}</SettingRow>
+
   <SettingRow id="set.cursor_hide" hint={t('set.cursor_hide_hint')}>
     <div class="segmented">
       {#each CURSOR_HIDE_CHOICES as v (v)}
@@ -119,19 +161,10 @@
 
 <div class="set-group">{t('sec.pointer')}</div>
 <div class="set-panel">
-  <!-- Three named things a click on the picture can mean, so a pill. The
-       default tells a click from a double click without waiting, and the
-       two others are for whoever would rather not pay for that: the
-       blink of a pause under a double click, or a pause where a double
-       click was meant. -->
+  <!-- A click and a double click, each a row of named actions: the same rows as onboarding's Habits
+       step (ClickChoices.svelte), under the label and its hint. -->
   <SettingRow id="set.video_click" hint={t('set.video_click_hint')}>
-    <div class="segmented">
-      {#each VIDEO_CLICK_CHOICES as v (v)}
-        <button class="segopt" class:sel={windowPrefs.videoClick === v} onclick={() => setVideoClick(v)}>
-          {t(`set.video_click_${v}`)}
-        </button>
-      {/each}
-    </div>
+    {#snippet below()}<ClickChoices />{/snippet}
   </SettingRow>
 
   <!-- macOS only: nowhere else does anything native see a pinch as a pinch
@@ -150,19 +183,53 @@
   {/if}
 </div>
 
-<!-- Only a portable copy has this, and only because Windows gives it no
-     choice: a protocol handler and a file type are machine-side
-     registrations, so the one thing a folder cannot carry is being found by
-     the system. The switch shows what is true rather than what was asked
-     for — another copy may have taken the association since. -->
-{#if portable.active}
-  <div class="set-group">{t('sec.portable')}</div>
-  <div class="set-panel">
-    <!-- The switch belongs to a copy that nobody installed. An installation
-         that keeps its state beside itself — the installer's checkbox makes
-         one — got its protocol and its associations from that installer, and
-         the player has no business taking them over or giving them back; it
-         says who owns them instead. -->
+<!-- What opens the player from outside: the default app for its file types,
+     and a portable copy's own registration. One group, so a question about
+     "which player opens my videos" has one place to look. -->
+<div class="set-group">{t('sec.files')}</div>
+<div class="set-panel">
+  <!-- macOS: the host's own count, not what was last asked for (Finder's
+       "Change All…" or another player may have taken a type since), and the
+       player takes the types itself. Windows lets no program choose a
+       default: the button opens the player's own page of Settings → Default
+       apps, where the viewer does. -->
+  <SettingRow id="set.default_app" hint={IS_MAC ? defaultHint() : t('set.default_app_win_hint')}>
+    {#if !IS_MAC}
+      <button class="btn-outline btn-sm" onclick={() => void openDefaultAppsSettings()}>{t('set.default_app_open')}</button>
+    {:else if canSetDefault()}
+      {#if isDefault()}
+        <span class="default-is">{t('set.default_app_is')}</span>
+      {:else}
+        <button class="btn-outline btn-sm" disabled={defaultApp.busy} onclick={() => void makeDefault(defaultApp.audio)}>
+          {t('set.default_app_make')}
+        </button>
+      {/if}
+      {#if (defaultApp.state?.saved ?? 0) > 0}
+        <button class="btn-outline btn-sm" disabled={defaultApp.busy} onclick={() => void restoreDefault()}>
+          {t('set.default_app_restore')}
+        </button>
+      {/if}
+    {/if}
+  </SettingRow>
+  {#if canSetDefault()}
+    <SwitchRow
+      id="set.default_app_audio"
+      hint={t('set.default_app_audio_hint')}
+      on={defaultApp.audio}
+      onclick={() => setDefaultAudio(!defaultApp.audio)}
+    />
+  {/if}
+  <!-- Only a portable copy has this, and only because Windows gives it no
+       choice: a protocol handler and a file type are machine-side
+       registrations, so the one thing a folder cannot carry is being found by
+       the system. The switch shows what is true rather than what was asked
+       for — another copy may have taken the association since. The
+       switch belongs to a copy that nobody installed. An installation that
+       keeps its state beside itself — the installer's checkbox makes one —
+       got its protocol and its associations from that installer, and the
+       player has no business taking them over or giving them back; it says
+       who owns them instead. -->
+  {#if portable.active}
     {#if portable.installed}
       <div class="settings-foot set-note">{t('set.handler_installer')}</div>
     {:else}
@@ -173,7 +240,20 @@
         onclick={() => void setHandler(!portable.handler)}
       />
     {/if}
+  {/if}
+</div>
+
+{#if portable.active}
+  <div class="set-group">{t('sec.portable')}</div>
+  <div class="set-panel">
     <div class="settings-foot set-note">{t('set.portable_foot', { path: portable.location })}</div>
     <div class="settings-foot set-note">{t('set.portable_keychain')}</div>
   </div>
 {/if}
+
+<style>
+  .default-is {
+    color: var(--fg2);
+    font-size: 13px;
+  }
+</style>

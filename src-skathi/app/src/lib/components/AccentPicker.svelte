@@ -80,7 +80,7 @@
         value={accent.pick.hue}
         aria-label={t('accent.hue')}
         data-tip={t('accent.hue')}
-        style:background={hueTrack()}
+        style:--track={hueTrack()}
         oninput={(e) => setOwnAccent({ hue: Number(e.currentTarget.value) })}
       />
       <input
@@ -91,7 +91,7 @@
         value={Math.round(accent.pick.level * 100)}
         aria-label={t('accent.level')}
         data-tip={t('accent.level')}
-        style:background={levelTrack(accent.pick.hue)}
+        style:--track={levelTrack(accent.pick.hue)}
         oninput={(e) => setOwnAccent({ level: Number(e.currentTarget.value) / 100 })}
       />
     </div>
@@ -157,11 +157,22 @@
     padding: 8px 0 0;
   }
 
+  /* The band under the pointer holds the hovered thumb (22.5px) and no more: stacked, the two
+     sliders' middles are 22px apart, and a taller band took the top of the next one's. The margins
+     give the rows the 8px line's height back (app.css, the range skin). The line is the track part,
+     its colours the script's (`--track`). */
   .accent-own input {
     width: 100%;
     min-width: 0;
+    height: 22px;
+    margin-top: -7px;
+    margin-bottom: -7px;
+  }
+
+  .accent-own input::-webkit-slider-runnable-track {
     height: 8px;
     border-radius: 4px;
+    background: var(--track);
   }
 
   .tight .accent-own input {

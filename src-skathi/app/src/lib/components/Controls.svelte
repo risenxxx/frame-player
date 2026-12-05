@@ -9,9 +9,11 @@
   import { tick } from 'svelte';
   import { rightFolds, sliderFolds } from '$lib/bar-fit';
   import { cast } from '$lib/cast.svelte';
+  import { deferWhileResizing, forgetDeferred } from '$lib/chrome.svelte';
   import { t } from '$lib/i18n.svelte';
   import { hintPair, withKey } from '$lib/keys.svelte';
   import { levelingHeard, toggleLeveling } from '$lib/leveling.svelte';
+  import { tryPause, tryingHabits } from '$lib/onboarding.svelte';
   import {
     VOLUME_SCALE,
     advance,
@@ -46,6 +48,13 @@
     $props();
 
   const hasFile = $derived(player.hasFile);
+  /// Play/pause. On onboarding's Habits step the button is live (Onboarding.svelte, `LIVE`) and is
+  /// the demo's own pause, as a click on the picture there: `cycle pause` behind the demo's back would
+  /// be a pause its way out of the step does not undo.
+  function playPause() {
+    if (tryingHabits()) tryPause();
+    else togglePause();
+  }
   /// Rounded once: the readout, the tooltip and the label are the same number
   /// and must not disagree by a unit at a rounding boundary. Zero while muted,
   /// as the icon beside it says: the level is kept, and comes back with the
@@ -177,6 +186,9 @@
     const center = centerEl;
     if (!row || !center) return;
     const measure = () => {
+      // The bar is away while the window is resized by hand, and every read
+      // below lays the page out again: once, at the release.
+      if (deferWhileResizing(measure)) return;
       avail = row.clientWidth;
       const centerBox = center.getBoundingClientRect();
       centerW = centerBox.width;
@@ -215,6 +227,7 @@
     return () => {
       observer.disconnect();
       restyled.disconnect();
+      forgetDeferred(measure);
     };
   });
 
@@ -416,6 +429,21 @@
     settleVolume();
   }
 
+  /// The row's bar: the engine moves its thumb on every pointer move, and the
+  /// page takes the value once a frame — the volume, its fill, its readout and
+  /// its tooltip are attributes the engine restyles the bar for, and a mouse
+  /// reports up to a thousand times a second (KNOWN-ISSUES 99).
+  let barPending: number | null = null;
+  function barInput(v: number) {
+    if (barPending === null)
+      requestAnimationFrame(() => {
+        const next = barPending;
+        barPending = null;
+        if (next !== null) setVolume(next);
+      });
+    barPending = v;
+  }
+
   /// The keys a range control answers to, one unit a press as the horizontal
   /// bar's `step`. Stopped here: the arrows are the player's volume and seek.
   function keyVolume(e: KeyboardEvent) {
@@ -511,7 +539,8 @@
   );
   /// Previous and next mean nothing with one file, and are not drawn: with the transport in the
   /// middle play stays in the middle either way (the column is centred), with it first the row closes
-  /// up behind play (`.controls.lone`, Overrides.svelte).
+  /// up behind play, whose triangle then moves onto the pause bars' edge (`.controls.lone svg.tri`,
+  /// Overrides.svelte).
   const lone = $derived(player.playlistCount <= 1);
 </script>
 
@@ -574,7 +603,7 @@
       disabled={!playback.can.volume}
       bind:this={barEl}
       value={volume}
-      oninput={(e) => setVolume(Number(e.currentTarget.value))}
+      oninput={(e) => barInput(Number(e.currentTarget.value))}
       onchange={(e) => e.currentTarget.blur()}
       style="--progress: {(volume / VOLUME_SCALE) * 100}%; --after: {VOLUME_BAR_AFTER}px"
       data-tip={t('osd.volume', { value: volume })}
@@ -591,6 +620,7 @@
       class:closing={!volOpen}
       role="presentation"
       data-tip={t('osd.volume', { value: volume })}
+      data-tip-drag
       onmouseenter={() => hoverVolume('popup', true)}
       onmouseleave={() => hoverVolume('popup', false)}
     >
@@ -688,9 +718,9 @@
     <svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
   </button>
   {/if}
-  <button class="play" data-tip={withKey(t('osc.play'), 'pause')} aria-label={t('osc.play')} disabled={!hasFile} onclick={togglePause}>
+  <button class="play" data-tip={withKey(t('osc.play'), 'pause')} aria-label={t('osc.play')} disabled={!hasFile} onclick={playPause}>
     {#if playback.paused}
-      <svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
+      <svg class="tri" viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg>
     {:else}
       <svg viewBox="0 0 24 24"><path fill="currentColor" d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
     {/if}
@@ -997,11 +1027,17 @@
     width: 28px;
   }
 
+  /* The box is the whole control under the pointer, thumb included (app.css, the range skin): the
+     row's height here, so the cursor and the hover are one from the button's top to its bottom. */
   .volumebar {
     width: 90px;
+    height: 34px;
     /* `--after` is the script's `VOLUME_BAR_AFTER`: the fit counts it. */
     margin: 0 var(--after, 6px) 0 2px;
-    /* White, as everything on the bar is: the shared skin (app.css) is the settings' own. */
+  }
+
+  /* White, as everything on the bar is: the shared skin (app.css) is the settings' own. */
+  .volumebar::-webkit-slider-runnable-track {
     background: linear-gradient(
       to right,
       #ffffff var(--progress, 0%),

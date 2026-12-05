@@ -24,6 +24,39 @@ pub fn wants_fullscreen(args: &[String]) -> bool {
     args.iter().skip(1).any(|a| is_fullscreen_flag(a))
 }
 
+/// What the player opens for a URL the system hands it (macOS: Finder, Open With, the Dock): the
+/// path of a `file:` URL, percent-decoded, and any other URL as it is, as a link on the command line
+/// would be. `None` for a `file:` URL that names no absolute path.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub fn opened_path(url: &str) -> Option<String> {
+    let Some(rest) = url.strip_prefix("file://") else {
+        return Some(url.to_string());
+    };
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let rest = rest.split(['?', '#']).next().unwrap_or(rest);
+    let bytes = rest.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let hex = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(h << 4 | l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    let path = String::from_utf8_lossy(&out).into_owned();
+    // A folder's URL ends in a slash; the player's paths do not.
+    Some(if path.len() > 1 { path.trim_end_matches('/').to_string() } else { path })
+}
+
 /// Frame Player 2's identifier, which names its data folder: version 1's is `app.frameplayer`, and the
 /// two must never share one. It is permanent: "beta" is a state of a version (`2.0.0-beta.N`), never part
 /// of a name, an identifier, a folder or a feed.
@@ -406,6 +439,16 @@ mod tests {
         }
         // The executable's own name is not an argument.
         assert!(!wants_fullscreen(&["-f".to_string()]));
+    }
+
+    #[test]
+    fn an_opened_url_is_a_path_or_stays_a_link() {
+        assert_eq!(opened_path("file:///Users/x/Movies/a%20film%20%E2%84%961.mkv").as_deref(), Some("/Users/x/Movies/a film \u{2116}1.mkv"));
+        assert_eq!(opened_path("file://localhost/tmp/b.mp4").as_deref(), Some("/tmp/b.mp4"));
+        assert_eq!(opened_path("file:///Volumes/Disk/Season%201/").as_deref(), Some("/Volumes/Disk/Season 1"));
+        assert_eq!(opened_path("file:///a%2").as_deref(), Some("/a%2"));
+        assert_eq!(opened_path("file://server/share/c.mkv"), None);
+        assert_eq!(opened_path("https://example.com/v.mp4").as_deref(), Some("https://example.com/v.mp4"));
     }
 
     /// Version 1's test, with its sample: the two versions compare hashes in one room.

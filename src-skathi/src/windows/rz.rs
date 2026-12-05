@@ -3,7 +3,9 @@
 //! - `FPUI_RZ_LOG=<file>`: one line per `WM_SIZING` (the rect the sizing loop asked for and the rect after
 //!   Skathi's aspect hold), per `WM_WINDOWPOSCHANGED`, per `<sk-layer>` placement and per video present while a
 //!   sizing loop runs (the chain's present count, its sync time and how DWM composed it: composed or a hardware
-//!   overlay plane). Times are QPC milliseconds. Lines are kept in memory and written when the loop ends, so the
+//!   overlay plane), with every window message of a millisecond or more (`msg`, sys.rs) and, for
+//!   `WM_WINDOWPOSCHANGING`, the engine's own part of it apart from the compositor wait (`engine-changing`: growing,
+//!   Skathi draws the page inside that message). Times are QPC milliseconds. Lines are kept in memory and written when the loop ends, so the
 //!   handlers being measured do no I/O (a write to a pipe inside `WM_WINDOWPOSCHANGED` measurably changed which
 //!   composition a commit landed in, REPORT 56).
 //! - `FPUI_RZ_NOASPECT=1`: `WM_SIZING` is not handed to Skathi, so its aspect hold (`handle_sizing`) never runs.
@@ -13,7 +15,10 @@
 //!   as `WM_SIZING` and applied with `SetWindowPos`, messages pumped until the next step, `steps` out and as many
 //!   back, `reps` times; `WM_EXITSIZEMOVE`. What `DefWindowProc`'s loop does with a real pointer, without moving
 //!   the pointer or sending any system input. Edges: `l`, `r`, `t`, `b`, `tl`, `tr`, `bl`, `br`, or `all` (each in
-//!   turn from the same rect). `first=in` runs the inward half first.
+//!   turn from the same rect). `first=in` runs the inward half first. A step that comes when the pointer would
+//!   already be further takes the pointer's place now and skips the ones between, as the system's loop does (its
+//!   mouse move is one message carrying where the pointer is when it is read, not a queue of every place it
+//!   passed); `coalesce=0` applies every place in turn, however far behind (the stand-in before KNOWN-ISSUES 88).
 //! - `FPUI_RZ_SYNC=0|1|2` and `FPUI_RZ_FILL=0` (mpv.rs): how the picture follows a sizing loop. 2, the default: the
 //!   host places it from the window's own messages, after waiting for the compositor's frame; 1: without the
 //!   wait; 0: with the page's frame, as before. `FPUI_RZ_FILL=0`: mpv's own rounding of the picture is kept.
@@ -109,34 +114,54 @@ pub const WM_RZ_CURSOR: u32 = WM_APP + 0x54;
 pub fn test_pointer(hwnd: isize, kind: i32, x: f64, y: f64, tag: String) {
     use windows::Win32::UI::HiDpi::GetDpiForWindow;
     use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE};
-    static ON: OnceLock<bool> = OnceLock::new();
-    if !*ON.get_or_init(|| std::env::var("FPUI_PTR_TEST").is_ok_and(|v| v == "1")) || hwnd == 0 {
+    // "1": each event posted and the cursor read back after it; "2": posted only, for a drive of thousands of
+    // moves (`vdrag` of the page's dev sequence), where three read-backs a move would load the page's thread.
+    static MODE: OnceLock<u8> = OnceLock::new();
+    let mode = *MODE.get_or_init(|| match std::env::var("FPUI_PTR_TEST").as_deref() {
+        Ok("1") => 1,
+        Ok("2") => 2,
+        _ => 0,
+    });
+    if mode == 0 || hwnd == 0 {
         return;
     }
     const MK_LBUTTON: usize = 1;
     const WM_MOUSELEAVE: u32 = 0x02A3;
+    if kind == 7 {
+        sweep(hwnd, &tag);
+        return;
+    }
     let names = ["move", "down", "up", "drag", "exit", "read", "dragup"];
     let Some(name) = names.get(kind as usize).copied() else { return };
+    // Posted here, on the caller's thread, so a burst of moves reaches the window in the order it was sent; posting
+    // from the read-back threads below let them race (measured: moves 9.8 8.5 7.2 5.9 4.6 read as 9 5 7 8 3 2).
+    // SAFETY: a message to our own window; reading its DPI.
+    unsafe {
+        let window = HWND(hwnd as *mut _);
+        let k = GetDpiForWindow(window) as f64 / 96.0;
+        let (px, py) = ((x * k).round() as i32, (y * k).round() as i32);
+        if kind != 5 {
+            *FED.lock().unwrap() = (kind != 4).then_some((px, py));
+        }
+        let (msg, keys) = match kind {
+            0 => (WM_MOUSEMOVE, 0),
+            1 => (WM_LBUTTONDOWN, MK_LBUTTON),
+            2 | 6 => (WM_LBUTTONUP, 0),
+            3 => (WM_MOUSEMOVE, MK_LBUTTON),
+            _ => (WM_MOUSELEAVE, 0),
+        };
+        let lparam = if msg == WM_MOUSELEAVE { LPARAM(0) } else { at(px, py) };
+        if kind != 5 {
+            let _ = PostMessageW(Some(window), msg, WPARAM(keys), lparam);
+        }
+    }
+    if mode == 2 {
+        return;
+    }
     std::thread::spawn(move || {
         let hwnd = HWND(hwnd as *mut _);
-        // SAFETY: messages to our own window; reading its DPI.
+        // SAFETY: messages to our own window.
         unsafe {
-            let k = GetDpiForWindow(hwnd) as f64 / 96.0;
-            let (px, py) = ((x * k).round() as i32, (y * k).round() as i32);
-            if kind != 5 {
-                *FED.lock().unwrap() = (kind != 4).then_some((px, py));
-            }
-            let (msg, keys) = match kind {
-                0 => (WM_MOUSEMOVE, 0),
-                1 => (WM_LBUTTONDOWN, MK_LBUTTON),
-                2 | 6 => (WM_LBUTTONUP, 0),
-                3 => (WM_MOUSEMOVE, MK_LBUTTON),
-                _ => (WM_MOUSELEAVE, 0),
-            };
-            let lparam = if msg == WM_MOUSELEAVE { LPARAM(0) } else { at(px, py) };
-            if kind != 5 {
-                let _ = PostMessageW(Some(hwnd), msg, WPARAM(keys), lparam);
-            }
             let mut waited = 0;
             for (i, at_ms) in [40u64, 150, 400].into_iter().enumerate() {
                 std::thread::sleep(Duration::from_millis(at_ms - waited));
@@ -149,6 +174,55 @@ pub fn test_pointer(hwnd: isize, kind: i32, x: f64, y: f64, tag: String) {
                 }
             }
         }
+    });
+}
+
+/// Kind 7 of `test_pointer`: a held button swept back and forth at a mouse's own rate, which the page's timers (a few
+/// ms apart at best) cannot give. `tag` is `x0:x1:y:sweep_ms:dur_ms:every_us` (CSS px of the window): from x0 to x1
+/// and back, `sweep_ms` each way, a move every `every_us` for `dur_ms`, on a thread of its own and its own clock
+/// (Skathi's, so the page can say where the pointer was at any moment from the `[ptr] sweep start` line's time),
+/// then released where it is. Each move is posted, none coalesced: a busier queue than a real mouse's, whose moves
+/// the system folds together until the window reads them.
+fn sweep(hwnd: isize, tag: &str) {
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows::Win32::UI::WindowsAndMessaging::{WM_LBUTTONUP, WM_MOUSEMOVE};
+    let p: Vec<f64> = tag.split(':').filter_map(|s| s.parse().ok()).collect();
+    let [x0, x1, y, sweep_ms, dur_ms, every_us] = p[..] else {
+        eprintln!("[ptr] sweep bad spec {tag}");
+        return;
+    };
+    std::thread::spawn(move || {
+        let window = HWND(hwnd as *mut _);
+        // SAFETY: reading our own window's DPI.
+        let k = unsafe { GetDpiForWindow(window) } as f64 / 96.0;
+        let start = Instant::now();
+        eprintln!("[ptr] sweep start t={:.3} {x0}:{x1}:{y}:{sweep_ms}:{dur_ms}:{every_us}", skathi::monotonic_ns() as f64 / 1e6);
+        let every = Duration::from_micros(every_us as u64);
+        let (mut n, mut x) = (0u32, x0);
+        loop {
+            let t = start.elapsed().as_secs_f64() * 1000.0;
+            if t >= dur_ms {
+                break;
+            }
+            let ph = (t / sweep_ms) % 2.0;
+            x = x0 + (x1 - x0) * if ph < 1.0 { ph } else { 2.0 - ph };
+            let (px, py) = ((x * k).round() as i32, (y * k).round() as i32);
+            *FED.lock().unwrap() = Some((px, py));
+            // SAFETY: a message to our own window.
+            unsafe {
+                let _ = PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(1), at(px, py));
+            }
+            n += 1;
+            if let Some(wait) = (every * n).checked_sub(start.elapsed()) {
+                std::thread::sleep(wait);
+            }
+        }
+        let (px, py) = ((x * k).round() as i32, (y * k).round() as i32);
+        // SAFETY: a message to our own window.
+        unsafe {
+            let _ = PostMessageW(Some(window), WM_LBUTTONUP, WPARAM(0), at(px, py));
+        }
+        eprintln!("[ptr] sweep end t={:.3} moves {n}", skathi::monotonic_ns() as f64 / 1e6);
     });
 }
 
@@ -335,11 +409,12 @@ struct Drive {
     at: f64,
     reps: i32,
     inward: bool,
+    coalesce: bool,
 }
 
 fn drive() -> Option<Drive> {
     let v = std::env::var("FPUI_RZ_DRIVE").ok()?;
-    let mut d = Drive { edge: "br".into(), steps: 45, ms: 16, dx: 8, dy: 5, jitter: 0, at: 3.0, reps: 2, inward: false };
+    let mut d = Drive { edge: "br".into(), steps: 45, ms: 16, dx: 8, dy: 5, jitter: 0, at: 3.0, reps: 2, inward: false, coalesce: true };
     for kv in v.split(',') {
         let Some((k, x)) = kv.split_once('=') else { continue };
         match k {
@@ -352,6 +427,7 @@ fn drive() -> Option<Drive> {
             "at" => d.at = x.parse().unwrap_or(d.at),
             "reps" => d.reps = x.parse().unwrap_or(d.reps),
             "first" => d.inward = x == "in",
+            "coalesce" => d.coalesce = x != "0",
             _ => {}
         }
     }
@@ -423,35 +499,52 @@ pub unsafe fn run_drive(hwnd: HWND) {
         // The pointer starts on the dragged edge or corner.
         let (mut cx, mut cy) = (if edge.0 < 0 { r0.left } else { r0.right }, if edge.1 < 0 { r0.top } else { r0.bottom });
         line(format!("{:.3} drive edge {name} start {} steps {} ms {} d {},{} jitter {}", ms(qpc()), r(&r0), d.steps, d.ms, d.dx, d.dy, d.jitter));
-        let _ = SendMessageW(hwnd, WM_ENTERSIZEMOVE, None, None);
-        let mut next = Instant::now();
-        let mut alive = true;
-        'edge: for _ in 0..d.reps {
-            // `first=in` starts with the inward half: a drag that only shrinks the window it found.
+        // Every place the pointer passes, one per `ms`: `reps` times out and back (`first=in`: back and out, a
+        // drag that only shrinks the window it found).
+        let mut places = Vec::new();
+        for _ in 0..d.reps {
             for dir in if d.inward { [-1, 1] } else { [1, -1] } {
                 for _ in 0..d.steps {
                     cx += if edge.0 != 0 { dir * d.dx.abs() * edge.0 + jit() } else { 0 };
                     cy += if edge.1 != 0 { dir * d.dy.abs() * edge.1 + jit() } else { 0 };
-                    let mut rc = r0;
-                    if edge.0 > 0 {
-                        rc.right = cx;
-                    } else if edge.0 < 0 {
-                        rc.left = cx;
-                    }
-                    if edge.1 > 0 {
-                        rc.bottom = cy;
-                    } else if edge.1 < 0 {
-                        rc.top = cy;
-                    }
-                    line(format!("{:.3} cursor {cx},{cy}", ms(qpc())));
-                    let _ = SendMessageW(hwnd, WM_SIZING, Some(WPARAM(wmsz as usize)), Some(LPARAM(&mut rc as *mut RECT as isize)));
-                    let _ = SetWindowPos(hwnd, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
-                    next += Duration::from_millis(d.ms);
-                    if !pump(next) {
-                        alive = false;
-                        break 'edge;
-                    }
+                    places.push((cx, cy));
                 }
+            }
+        }
+        let _ = SendMessageW(hwnd, WM_ENTERSIZEMOVE, None, None);
+        let start = Instant::now();
+        let mut alive = true;
+        let mut i = 0;
+        while i < places.len() {
+            // The place the pointer has reached by now (coalesced), or the next one in turn.
+            let due = (start.elapsed().as_millis() as u64 / d.ms.max(1)) as usize;
+            let skipped = if d.coalesce { due.min(places.len() - 1).saturating_sub(i) } else { 0 };
+            i += skipped;
+            let (cx, cy) = places[i];
+            i += 1;
+            if skipped > 0 {
+                line(format!("{:.3} skipped {skipped}", ms(qpc())));
+            }
+            let mut rc = r0;
+            if edge.0 > 0 {
+                rc.right = cx;
+            } else if edge.0 < 0 {
+                rc.left = cx;
+            }
+            if edge.1 > 0 {
+                rc.bottom = cy;
+            } else if edge.1 < 0 {
+                rc.top = cy;
+            }
+            line(format!("{:.3} cursor {cx},{cy}", ms(qpc())));
+            let _ = SendMessageW(hwnd, WM_SIZING, Some(WPARAM(wmsz as usize)), Some(LPARAM(&mut rc as *mut RECT as isize)));
+            let q0 = qpc();
+            let _ = SetWindowPos(hwnd, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER | SWP_NOACTIVATE);
+            line(format!("{:.3} swp {:.1} ms", ms(q0), ms(qpc() - q0)));
+            // Until the pointer reaches its next place.
+            if !pump(start + Duration::from_millis(d.ms * i as u64)) {
+                alive = false;
+                break;
             }
         }
         let _ = SendMessageW(hwnd, WM_EXITSIZEMOVE, None, None);

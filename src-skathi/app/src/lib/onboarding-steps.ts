@@ -48,3 +48,12 @@ export function panelKey(code: string, onControl: boolean): PanelKey {
   if (code === 'Enter' || code === 'NumpadEnter') return onControl ? null : 'primary';
   return code === 'Escape' ? 'skip' : null;
 }
+
+/**
+ * On the Habits step the play/pause key is tried on the sun, as a click is. Space on a panel
+ * control the keyboard is on (`onControl`) is that control's own, as Enter is (`panelKey`); the
+ * pause's other keys are not a control's and stay the pause's.
+ */
+export function habitsPauseKey(code: string, onControl: boolean): boolean {
+  return !(onControl && code === 'Space');
+}

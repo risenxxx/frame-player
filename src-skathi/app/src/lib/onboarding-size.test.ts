@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { onboardingHeight, openingFrame } from './onboarding-size';
 
 describe('onboardingHeight', () => {
-  it('is one height for every language where the face is ours', () => {
-    expect(new Set((['ru', 'en', 'zh'] as const).map((l) => onboardingHeight('macos', l, 2))).size).toBe(1);
-    expect(onboardingHeight('macos', 'ru', 2)).toBe(723);
-    expect(onboardingHeight('macos', 'ru', 1)).toBe(723);
+  it('is the tallest step of each language on macOS, whatever the scale', () => {
+    expect(onboardingHeight('macos', 'zh', 2)).toBe(723);
+    expect(onboardingHeight('macos', 'en', 2)).toBe(749);
+    expect(onboardingHeight('macos', 'ru', 2)).toBe(803);
+    expect(onboardingHeight('macos', 'ru', 1)).toBe(803);
   });
   it('is the scale of the display on Windows, and the tallest at one not measured', () => {
     for (const l of ['ru', 'en', 'zh'] as const) {

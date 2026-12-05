@@ -10,13 +10,15 @@
   /// — a magnet resolve — it reports the one thing it does know, which is how
   /// long it has been going.
   import { formatTime } from '$lib/format';
+  import Parts from './Parts.svelte';
 
   interface Props {
     /// The sentence under the title — what is being waited on right now.
     label: string;
     /// Why it is waiting: a torrent's peers and rate, or — while the room's own
     /// content is being opened — what this player is opening and why.
-    sub: string | null;
+    /// A list is the parts of a line, drawn with `Parts`.
+    sub: string | readonly string[] | null;
     /// When the wait began, for a wait with nothing to count but seconds. Zero
     /// for one that reports a figure of its own, where a clock adds nothing.
     since?: number;
@@ -69,7 +71,7 @@
       <!-- Why it is waiting, when the answer is a swarm. Without it a
            torrent stall is indistinguishable from a hung player. -->
       {#if sub}
-        <span class="loading-sub">{sub}</span>
+        <span class="loading-sub">{#if typeof sub === 'string'}{sub}{:else}<Parts line={sub} wrap />{/if}</span>
       {/if}
       {#if progress !== null}
         <span class="loading-bar"><span style="width: {Math.round(progress * 100)}%"></span></span>
@@ -128,7 +130,7 @@
     /* A librqbit error can be a sentence. Wrapping it inside the column keeps
        the wrapped lines aligned under the first, where a wrap at the box level
        would not be. */
-    max-width: min(420px, calc(100vw - 96px));
+    max-width: min(420px, calc(var(--win-w) - 96px));
   }
 
   .loading-title {

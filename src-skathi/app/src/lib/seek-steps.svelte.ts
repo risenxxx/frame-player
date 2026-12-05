@@ -22,7 +22,7 @@
  * give the key table a path to mpv, cast and the thumbnail service.
  */
 
-import type { SpeedWheelMod, WheelMode } from './wheel';
+import { DEFAULT_WHEEL_PREFS, cleanSens, type SpeedWheelMod, type WheelMode, type WheelPrefs } from './wheel';
 
 const PREFS_KEY = 'frameplayer.seek';
 
@@ -58,6 +58,12 @@ class SeekSteps {
   /// video (the speed control on the bar answers to a plain wheel). Alt by
   /// default: nothing else listens to it, on either platform.
   speedMod = $state<SpeedWheelMod>('alt');
+  /// Per axis: turned around on top of what the system says, and the rate in
+  /// percent. The vertical wheel and the horizontal one are separate devices —
+  /// a notched wheel and a free-spinning thumb wheel or a swipe — and want
+  /// neither the same rate nor, with a mouse utility in the way, the same
+  /// direction. See `WheelFeel` in wheel.ts.
+  wheelPrefs = $state<WheelPrefs>({ ...DEFAULT_WHEEL_PREFS });
 }
 
 export const seekSteps = new SeekSteps();
@@ -72,9 +78,19 @@ export function loadSeekSteps() {
       wheel?: string;
       wheelStep?: number;
       speedMod?: string;
+      wheelPrefs?: Partial<Record<keyof WheelPrefs, unknown>>;
     };
     const speedMod = SPEED_MODS.find((m) => m === saved.speedMod);
     if (speedMod) seekSteps.speedMod = speedMod;
+    const w = saved.wheelPrefs;
+    if (w && typeof w === 'object') {
+      seekSteps.wheelPrefs = {
+        reverseX: w.reverseX === true,
+        reverseY: w.reverseY === true,
+        sensX: cleanSens(w.sensX),
+        sensY: cleanSens(w.sensY),
+      };
+    }
     const short = cleanStep(Number(saved.short));
     const long = cleanStep(Number(saved.long));
     const wheel = WHEEL_MODES.find((m) => m === saved.wheel);
@@ -107,10 +123,18 @@ export function setSpeedMod(mod: SpeedWheelMod) {
   save();
 }
 
+export function setWheelPref<K extends keyof WheelPrefs>(key: K, value: WheelPrefs[K]) {
+  seekSteps.wheelPrefs = {
+    ...seekSteps.wheelPrefs,
+    [key]: typeof value === 'number' ? cleanSens(value) : value,
+  };
+  save();
+}
+
 function save() {
-  const { short, long, wheel, wheelStep, speedMod } = seekSteps;
+  const { short, long, wheel, wheelStep, speedMod, wheelPrefs } = seekSteps;
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ short, long, wheel, wheelStep, speedMod }));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ short, long, wheel, wheelStep, speedMod, wheelPrefs }));
   } catch {
     // not critical: the choice simply will not survive a restart
   }

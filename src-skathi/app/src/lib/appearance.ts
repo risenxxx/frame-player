@@ -91,9 +91,11 @@ const BAR_FOR_THEME: Record<Theme, BarStyle> = {
   minimal: 'minimal',
 };
 
+/// Above the bar on every bar (the owner, task 14: `near` was the panels' until then). Only picks
+/// are stored, so a viewer who never picked a place follows this to `above` too.
 const PREVIEW_FOR_BAR: Record<BarStyle, PreviewPlace> = {
-  glass: 'near',
-  matte: 'near',
+  glass: 'above',
+  matte: 'above',
   minimal: 'above',
 };
 

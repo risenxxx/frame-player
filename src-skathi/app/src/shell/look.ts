@@ -3,7 +3,7 @@
 // to the page (`appearance.svelte.ts`).
 import { mpv } from '$host/native';
 import { startAccent } from '$lib/accent.svelte';
-import { startDigits } from '$lib/digit-face.svelte';
+import { startFaces } from '$lib/face.svelte';
 import { demoAudioArg } from '$lib/demo-audio';
 
 import { chapterGapArg } from './chapter-gap';
@@ -20,8 +20,8 @@ export function glassMode(): string {
 export function applyLook(g: string): void {
   // The viewer's accent over the sheet's violet, so that the first frame is in it.
   startAccent();
-  // Whose digits stand in the text (Settings, Appearance), before the first frame too.
-  startDigits();
+  // The text's face and whose digits stand in it (Settings, Appearance), before the first frame too.
+  startFaces();
   // FPUI_GLASS_SEEK_RANGES=<fill|fill-always|edge|line>: how the seekbar on a panel draws what a
   // torrent has on disk (Overrides.svelte, `data-seek-ranges`; seek-ranges.ts). Unset is `fill`.
   document.documentElement.setAttribute('data-seek-ranges', seekRangesArg(mpv.glassEnv('FPUI_GLASS_SEEK_RANGES')));

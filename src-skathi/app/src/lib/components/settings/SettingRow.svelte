@@ -14,6 +14,9 @@
     /// What the label says when it is not the key's own text.
     label?: string;
     hint?: string;
+    /// A tooltip on the label (`data-tip`): what the control does that its
+    /// text does not say, such as a slider's double-click.
+    tip?: string;
     /// Has lost its meaning under the current settings: there, but dimmed.
     muted?: boolean;
     /// Its slider is being dragged and the sheet is see-through (`peek`).
@@ -33,12 +36,12 @@
   /// under it.
   const LONG = 170;
 
-  let { id, label, hint, muted = false, live = false, top = false, more, below, children }: Props = $props();
+  let { id, label, hint, tip, muted = false, live = false, top = false, more, below, children }: Props = $props();
 </script>
 
 <div class="srow" class:muted class:live class:top class:set-marked={mark.id === id} data-set={id}>
   <div class="srow-text" class:long={(hint?.length ?? 0) > LONG}>
-    <div class="srow-label">{label ?? t(id)}</div>
+    <div class="srow-label" data-tip={tip}>{label ?? t(id)}</div>
     {#if hint}<div class="srow-hint">{hint}</div>{/if}
     {@render more?.()}
   </div>

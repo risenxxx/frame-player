@@ -6,6 +6,7 @@
   "publishDevtools": false,
   "publicDir": "public",
   "textRendering": "optimized",
+  "singleInstance": true,
   "effects": {
     "prewarm": true
   },

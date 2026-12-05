@@ -1,11 +1,32 @@
 // Files on disk: what arrived from the system, what lies beside the file opened, the bin.
 import { call } from './calls';
+import { signal } from './events';
 import { mpv } from './native';
-import { neverReports, notYet } from './unavailable';
+import { notYet } from './unavailable';
 
-/** The files the system handed the process ("Open with", the command line), once: the list is emptied. */
+/**
+ * Files that arrived while the player runs. macOS: the host adds them to its own list (Finder, Open
+ * With and the Dock, through `on_open_urls`) and sends `open`. Windows: a second launch, which is
+ * how Explorer opens a file, is handed to the running instance (`"singleInstance"`) and arrives as
+ * Skathi's `appLaunch` `launch` event; its paths wait here. `connect.ts` feeds both in.
+ */
+const launched: string[] = [];
+export const fileArrived = signal<void>();
+
+/** A second launch handed to this one, with the files it names (already absolute and existing). */
+export function fileLaunched(paths: readonly string[]): void {
+  const files = paths.filter((p) => typeof p === 'string' && p.length > 0);
+  if (!files.length) return;
+  launched.push(...files);
+  fileArrived.emit();
+}
+
+/**
+ * The files the system handed the process ("Open with", the command line, and those that arrived
+ * while running), once: the list is emptied.
+ */
 export function takePendingFiles(): Promise<string[]> {
-  return call('files.takePending', () => mpv.takePendingFiles());
+  return call('files.takePending', () => [...mpv.takePendingFiles(), ...launched.splice(0)]);
 }
 
 /** Whether the command line asked for fullscreen (`-f`), once: the request is taken with the answer. */
@@ -13,14 +34,17 @@ export function takeFullscreenRequest(): Promise<boolean> {
   return call('files.takeFullscreenRequest', () => mpv.takeFullscreenRequest());
 }
 
-/** Feature `openFileSignal`: tells the host the page is ready for that signal. */
-export function openFileReady<R = void>(): Promise<R> {
-  return notYet('openFileSignal', 'files.openFileReady');
+/**
+ * Version 1's "the page listens now" for its file signal. Here nothing waits for it: a file that
+ * arrives before the page listens is in the list `takePendingFiles` reads at start.
+ */
+export function openFileReady(): Promise<void> {
+  return call('files.openFileReady', () => undefined);
 }
 
-/** Feature `openFileSignal`: a file arrived while running. */
-export function onOpenFile(_handler: () => void): () => void {
-  return neverReports('openFileSignal');
+/** A file arrived while running: the list is to be read again (`takePendingFiles`). */
+export function onOpenFile(handler: () => void): () => void {
+  return fileArrived.on(handler);
 }
 
 export function folderEntries(arg: { path: string }): Promise<string[]> {

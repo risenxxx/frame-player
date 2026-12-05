@@ -82,14 +82,20 @@ export const ROWS: readonly RowDef[] = [
   ...card('general', 'sec.chrome', [
     ['set.autohide', ['set.autohide_hint']],
     ['set.hide_delay', ['set.hide_delay_hint']],
+    ['set.fade', ['set.fade_hint', 'set.fade_off', 'set.fade_fast', 'set.fade_normal', 'set.fade_slow']],
+    ['set.fade_mini', ['set.fade_mini_hint']],
     ['set.cursor_hide', ['set.cursor_hide_hint']],
     ['set.pause_shows_bar', ['set.pause_shows_bar_hint']],
   ]),
   ...card('general', 'sec.pointer', [
-    ['set.video_click', ['set.video_click_hint', 'set.video_click_both', 'set.video_click_fullscreen', 'set.video_click_pause']],
+    ['set.video_click', ['set.video_click_hint', 'set.click_one', 'set.click_two', 'set.click_pause', 'set.click_fullscreen', 'set.click_none']],
     ['set.pinch', ['set.pinch_hint', 'set.pinch_resize', 'set.pinch_zoom'], 'mac'],
   ]),
-  ...card('general', 'sec.portable', [['set.handler', ['set.handler_hint'], 'handler']]),
+  ...card('general', 'sec.files', [
+    ['set.default_app', ['set.default_app_win_hint', 'ctx.make_default']],
+    ['set.default_app_audio', ['set.default_app_audio_hint'], 'mac'],
+    ['set.handler', ['set.handler_hint'], 'handler'],
+  ]),
 
   ...card('look', 'sec.onboarding', [['set.onboarding_again', ['set.onboarding_again_hint'], 'onboarding']]),
   ...card('look', 'sec.look', [
@@ -97,6 +103,8 @@ export const ROWS: readonly RowDef[] = [
     ['look.accent', ['accent.system', 'accent.own', 'accent.violet', 'accent.orange', 'accent.blue', 'accent.cyan', 'accent.emerald', 'accent.red', 'accent.fuchsia', 'accent.white'], 'panel'],
     ['look.bar', ['look.style_glass', 'look.style_matte', 'look.style_minimal'], 'panel'],
     ['look.preview', ['set.preview_place_hint'], 'panel'],
+    ['look.preview_text', ['look.preview_text_stacked', 'look.preview_text_row'], 'panel'],
+    ['look.drag_preview', [], 'panel'],
     ['look.transport', ['look.transport_centered', 'look.transport_left'], 'panel'],
     ['look.compact', [], 'panel'],
   ]),
@@ -104,7 +112,10 @@ export const ROWS: readonly RowDef[] = [
     ['set.seekbar_thickness', ['set.seekbar_thickness_hint']],
     ['set.time_left', ['set.time_left_hint']],
   ]),
-  ...card('look', 'sec.look_type', [['set.digits', ['set.digits_hint']]]),
+  ...card('look', 'sec.look_type', [
+    ['set.font', ['set.font_hint']],
+    ['set.digits', ['set.digits_hint', 'set.digits_auto']],
+  ]),
   ...card('look', 'sec.look_home', [
     ['set.home_layout', ['set.home_layout_hint', 'set.home_layout_center', 'set.home_layout_columns', 'set.home_layout_classic']],
   ]),
@@ -115,6 +126,10 @@ export const ROWS: readonly RowDef[] = [
     ['set.wheel', ['set.wheel_volume', 'set.wheel_seek']],
     ['set.wheel_step', ['set.wheel_step_hint']],
     ['set.speed_wheel', ['set.speed_wheel_hint']],
+    ['set.wheel_sens_y', ['set.wheel_sens_y_hint']],
+    ['set.wheel_sens_x', ['set.wheel_sens_x_hint']],
+    ['set.wheel_reverse_y', ['set.wheel_reverse_hint_mac', 'set.wheel_reverse_hint_win']],
+    ['set.wheel_reverse_x'],
     ['set.thumb_exact', ['set.thumb_exact_hint']],
   ]),
   ...card('playback', 'sec.queue', [
@@ -193,6 +208,7 @@ export const ROWS: readonly RowDef[] = [
   ...card('history', 'sec.history', [
     ['set.history', ['set.history_hint']],
     ['set.excluded', ['set.excluded_hint', 'set.excluded_add']],
+    ['set.link_posters', ['set.link_posters_hint']],
   ]),
   ...card('history', 'sec.clear', [
     ['set.clear_recent', ['set.clear_recent_hint', 'set.clear_recent_btn']],

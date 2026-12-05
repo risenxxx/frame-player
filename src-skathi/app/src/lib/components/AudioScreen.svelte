@@ -10,11 +10,13 @@
   import Blurred from '$lib/components/Blurred.svelte';
   import { audioScreen } from '$lib/audio-screen.svelte';
   import { player } from '$lib/player.svelte';
+  import Parts from './Parts.svelte';
 
   const byline = $derived(audioScreen.tags.artist);
   // The same separator the track menus put between a track's name and its
   // language: two facts about one thing, not a list.
-  const album = $derived([audioScreen.tags.album, audioScreen.tags.year].filter(Boolean).join(' · '));
+  const album = $derived([audioScreen.tags.album, audioScreen.tags.year]);
+  const hasAlbum = $derived(album.some(Boolean));
 </script>
 
 <div class="audio-screen" aria-hidden="true">
@@ -36,7 +38,7 @@
     <div class="audio-text">
       <div class="audio-title">{player.displayTitle}</div>
       {#if byline}<div class="audio-artist">{byline}</div>{/if}
-      {#if album}<div class="audio-album">{album}</div>{/if}
+      {#if hasAlbum}<div class="audio-album"><Parts line={album} /></div>{/if}
       {#key audioScreen.lyric}
         {#if audioScreen.lyric}<div class="audio-lyric">{audioScreen.lyric}</div>{/if}
       {/key}
@@ -54,6 +56,9 @@
     overflow: hidden;
     background: var(--base);
     pointer-events: none;
+    /* The screen's own box, asked by the `@container` rules below. Since the Skathi pin `9d8757e3` a container
+       query no longer costs every screen a whole restyle at each step of a live resize (it did on `06671c4e`,
+       KNOWN-ISSUES 89): measured the same or faster, and the same pictures, against the window-size version. */
     container-type: size;
   }
 

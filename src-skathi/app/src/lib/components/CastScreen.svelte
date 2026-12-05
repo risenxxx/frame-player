@@ -11,27 +11,22 @@
   import { t } from '$lib/i18n.svelte';
   import { cast, disconnectCast, castStateLabel } from '$lib/cast.svelte';
   import CastIcon from './CastIcon.svelte';
+  import Parts from './Parts.svelte';
 
   interface Props {
     /// What is playing, by the same name the title bar shows.
     title: string;
-    onclick: () => void;
+    onclick: (e: MouseEvent) => void;
     /// A double click still means fullscreen, and it has to cancel the pending
     /// single click before it reaches the television.
     ondblclick: () => void;
   }
 
   let { title, onclick, ondblclick }: Props = $props();
-  const stateLine = $derived(
-    [
-      cast.duration > 0
-        ? t('cast.position', { time: formatTime(cast.time), total: formatTime(cast.duration) })
-        : null,
-      castStateLabel(),
-    ]
-      .filter(Boolean)
-      .join(' · '),
-  );
+  const stateLine = $derived([
+    cast.duration > 0 ? t('cast.position', { time: formatTime(cast.time), total: formatTime(cast.duration) }) : null,
+    castStateLabel(),
+  ]);
 </script>
 
 <!-- The status card covers the video area, so without a handler of its own
@@ -45,7 +40,7 @@
   onclick={(e) => {
     if (e.target !== e.currentTarget && !(e.target as HTMLElement).closest('.castscreen-box'))
       return;
-    onclick();
+    onclick(e);
   }}
   ondblclick={() => {
     ondblclick();
@@ -57,9 +52,7 @@
       <span class="castscreen-name">{cast.deviceName ?? ''}</span>
     </span>
     <span class="castscreen-title">{title}</span>
-    <span class="castscreen-state">
-      {stateLine}
-    </span>
+    <span class="castscreen-state"><Parts line={stateLine} wrap center /></span>
     <button
       class="btn-fill castscreen-off"
       onclick={(e) => {
@@ -107,7 +100,7 @@
   }
 
   .castscreen-title {
-    max-width: min(720px, calc(100vw - 48px));
+    max-width: min(720px, calc(var(--win-w) - 48px));
     font-size: 30px;
     line-height: 1.15;
     font-weight: 600;
@@ -125,7 +118,7 @@
   }
 
   .castscreen-note {
-    max-width: min(440px, 80vw);
+    max-width: min(440px, calc(var(--win-w) * 0.8));
     color: var(--fg2);
     font-size: 13px;
     line-height: 18px;

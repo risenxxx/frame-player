@@ -11,64 +11,39 @@ import {
   fits,
   parseSaved,
   placeWindow,
-  sheetBottom,
   type Rect,
 } from './settings-place';
 
 const NEED = SETTINGS_NEED.min;
-/** The least player the sheet fits in, with the bar given way: the need and `Dialog`'s margins. */
+/** The least player the sheet fits in: the need and `Dialog`'s margins. */
 const LEAST = {
   w: NEED.width + 2 * SHEET_INSET.side,
   h: NEED.height + SHEET_INSET.top + SHEET_INSET.bottom,
 };
-/** A control bar as the glass theme lays it out. */
-const BAR = 122;
 const SCREEN: Rect = { x: 0, y: 33, width: 1728, height: 1013 };
-
-describe('sheetBottom', () => {
-  it('keeps the rule\'s own margin without a bar', () => {
-    expect(sheetBottom(900, 0)).toEqual({ bottom: 24, barAway: false });
-    expect(sheetBottom(200, 0)).toEqual({ bottom: 24, barAway: false });
-  });
-
-  it('stands the sheet over the bar while the window has the height for both', () => {
-    const tall = SHEET_INSET.top + BAR + 12 + NEED.height;
-    expect(sheetBottom(tall, BAR)).toEqual({ bottom: BAR + 12, barAway: false });
-  });
-
-  it('sends the bar away one pixel under that', () => {
-    const tall = SHEET_INSET.top + BAR + 12 + NEED.height;
-    expect(sheetBottom(tall - 1, BAR)).toEqual({ bottom: 24, barAway: true });
-  });
-
-  it('counts with the need it is given', () => {
-    expect(sheetBottom(500, BAR, { width: 100, height: 100 }).barAway).toBe(false);
-    expect(sheetBottom(500, BAR, { width: 100, height: 400 }).barAway).toBe(true);
-  });
-});
 
 describe('fits', () => {
   it('is the need against the box Dialog leaves', () => {
-    expect(fits(LEAST.w, LEAST.h, 24)).toBe(true);
-    expect(fits(LEAST.w - 1, LEAST.h, 24)).toBe(false);
-    expect(fits(LEAST.w, LEAST.h - 1, 24)).toBe(false);
+    expect(fits(LEAST.w, LEAST.h)).toBe(true);
+    expect(fits(LEAST.w - 1, LEAST.h)).toBe(false);
+    expect(fits(LEAST.w, LEAST.h - 1)).toBe(false);
   });
 
-  it('gives the bar its reach where the bar stays', () => {
-    expect(fits(1000, LEAST.h + BAR + 12 - 24, BAR + 12)).toBe(true);
-    expect(fits(1000, LEAST.h + BAR + 12 - 25, BAR + 12)).toBe(false);
+  it('keeps the window\'s own margin at the bottom, not the control bar\'s reach', () => {
+    expect(SHEET_INSET.bottom).toBe(24);
+    expect(LEAST.h).toBe(NEED.height + 52 + 24);
   });
 
   it('follows a need that changes: nothing of today\'s layout is written here', () => {
     const need = { width: 300, height: 200 };
-    expect(fits(348, 276, 24, need)).toBe(true);
-    expect(fits(347, 276, 24, need)).toBe(false);
-    expect(fits(2000, 1200, 24, { width: 2000, height: 100 })).toBe(false);
+    expect(fits(348, 276, need)).toBe(true);
+    expect(fits(347, 276, need)).toBe(false);
+    expect(fits(2000, 1200, { width: 2000, height: 100 })).toBe(false);
   });
 });
 
 describe('choosePlace', () => {
-  const base = { windowW: 1137, windowH: 640, barReach: BAR, mini: false, fullscreen: false, canWindow: true };
+  const base = { windowW: 1137, windowH: 640, mini: false, fullscreen: false, canWindow: true };
 
   it('keeps the sheet in a player with the room', () => {
     expect(choosePlace(base)).toBe('sheet');
@@ -106,9 +81,12 @@ describe('choosePlace', () => {
     expect(choosePlace({ ...base, fullscreen: true, forced: 'window' })).toBe('window');
   });
 
-  it('counts the start screen, which has no bar, by the same need', () => {
-    expect(choosePlace({ ...base, barReach: 0, windowW: LEAST.w, windowH: LEAST.h })).toBe('sheet');
-    expect(choosePlace({ ...base, barReach: 0, windowW: LEAST.w, windowH: LEAST.h - 1 })).toBe('window');
+  it('keeps the sheet in a player lower than the sheet over a control bar would have needed', () => {
+    // 52 + 122 (a glass bar) + 12 + 414 = 600: under that the sheet used to give the bar way. The
+    // bar is not counted any more, so 490 is enough, with a bar or without.
+    expect(choosePlace({ ...base, windowW: 1000, windowH: 599 })).toBe('sheet');
+    expect(choosePlace({ ...base, windowW: 1000, windowH: LEAST.h })).toBe('sheet');
+    expect(choosePlace({ ...base, windowW: 1000, windowH: LEAST.h - 1 })).toBe('window');
   });
 });
 

@@ -7,16 +7,22 @@
   /// report and hands them the pointer events. The invariant that matters here
   /// is that the knob reads `seek.value`, never `player.timePos`: while a
   /// gesture owns the position those two disagree on purpose.
+  import { deferWhileResizing, forgetDeferred } from '$lib/chrome.svelte';
+  import { observedSize } from '$lib/dom';
   import { formatTime, timeEm } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
   import { playback } from '$lib/playback.svelte';
-  import { THICKNESS_PX, barIsPanel, remainingSeconds, seekbarLook, timeReadout, toggleRemaining } from '$lib/seekbar.svelte';
-  import { chapterTitle, player, type Chapter } from '$lib/player.svelte';
+  import { THICKNESS_PX, barIsPanel, previewShown, remainingSeconds, seekbarLook, timeReadout, toggleRemaining } from '$lib/seekbar.svelte';
+  import { untrack } from 'svelte';
+  import { chrome } from '$lib/chrome.svelte';
+  import { chapterTitle, player, positionNow, type Chapter } from '$lib/player.svelte';
+  import { isIdeographic } from '$lib/ideographic';
+  import { step } from '$lib/step-engine.svelte';
   import { onSeekCancel, onSeekDown, onSeekMove, onSeekUp, seek } from '$lib/seek.svelte';
   import { thumbLoaded, thumbs, thumbsClosed } from '$lib/thumbs.svelte';
   import { crop } from '$lib/crop.svelte';
   import { positionBuffered, torrent } from '$lib/torrent.svelte';
-  import { cutSpan, pieceAt, pieceEdges, type Cut } from '$lib/seek-segments';
+  import { cutSpan, pieceAt, pieceEdges, readoutAside, type Cut } from '$lib/seek-segments';
 
   interface Props {
     /// What the bar measures against — mpv's duration once it has one, and the
@@ -50,15 +56,37 @@
   /// The preview stays in the document while it is closed, undisplayed: its
   /// frames are elements that have their pictures, and a popup made anew
   /// opened with an empty outlined frame until the first one decoded.
-  const previewOpen = $derived(seek.hoverTime !== null && hasFile && player.duration > 0);
+  ///
+  /// With the preview switched off for a drag (Settings → Appearance, `seekbarLook.dragPreview`) a press
+  /// closes it, in every place and in the mini player, and it opens again at the next hover move after the
+  /// release (`seek.held`). Closed, it is no box for the readouts to step aside from either.
+  const previewOpen = $derived(
+    previewShown(seek.hoverTime !== null && hasFile && player.duration > 0, seek.held, seekbarLook.dragPreview),
+  );
   $effect(() => {
     if (!previewOpen) thumbsClosed();
   });
 
   /// Where the preview sits against a bar that is a panel (`PREVIEW_PLACES`).
-  /// The mini player has one place: its bar has no room for a line of text and
-  /// a plate over it would cover most of a 237px window's picture.
-  const place = $derived(barIsPanel() ? (mini ? 'above' : seekbarLook.previewPlace) : null);
+  /// The mini player has a place of its own, whatever the bar: the frame low, by the
+  /// track, over one line of time and chapter (the owner, task 13: the three lines
+  /// of `above` stood over most of a 237px window's picture), and the precise
+  /// drag's hint at the top of the picture rather than in the popup.
+  const place = $derived(mini ? 'mini' : barIsPanel() ? seekbarLook.previewPlace : null);
+  /// The time and the chapter side by side rather than one over the other (Settings → Appearance,
+  /// `seekbarLook.previewText`). The mini player has its row anyway.
+  const textRow = $derived(!mini && seekbarLook.previewText === 'row');
+
+  /// A held bar takes the frame away (the picture is the frame) and the next hover brings it back.
+  /// `near` stands on a plate, which would jump between the two sizes: there the frame stays in the
+  /// document, `away`, and the plate's own stylesheet (Overrides.svelte) folds it down to the text and
+  /// opens it again; so it has a size of its own in px, which a transition can run between.
+  const frameAway = $derived(seek.thumbW === 0);
+  const frameKept = $derived(place === 'near');
+  const frameH = $derived.by(() => {
+    const [w, h] = thumbAspect.split('/').map(Number);
+    return w > 0 && h > 0 ? (seek.frameW * h) / w : (seek.frameW * 9) / 16;
+  });
 
   /// On a panel the chapter boundaries are gaps: the track is drawn as pieces
   /// with nothing between them, so the panel shows through whichever tone the
@@ -74,14 +102,22 @@
   let trackW = $state(0);
   $effect(() => {
     const el = trackEl;
-    if (!el || !pieced) return;
+    if (!el) return;
     const measure = () => {
       trackW = el.getBoundingClientRect().width;
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    // The entry's width, not the box read again; and none while the window is
+    // resized by hand, when the bar is away (`deferWhileResizing`).
+    const observer = new ResizeObserver((entries) => {
+      if (deferWhileResizing(measure)) return;
+      trackW = observedSize(entries[entries.length - 1]).width;
+    });
     observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      forgetDeferred(measure);
+    };
   });
   const edges = $derived(pieced ? pieceEdges(chapterMarks, trackW) : [0, 1]);
   /// Where each piece is. Its two edges are the boundaries themselves, and
@@ -98,7 +134,46 @@
       return { first, last, style: `left: ${left}; ${size}` };
     }),
   );
-  const played = $derived(barDuration > 0 ? Math.min(1, Math.max(0, seek.value / barDuration)) : 0);
+  /// Between mpv's reports the knob and the played part glide on the clock. mpv reports the position once
+  /// per video frame, 24 times a second for a film, and the bar drew each report as it came: on a 240 Hz
+  /// display the knob stood still for ten frames and then jumped two or three device pixels (measured).
+  /// Now it moves a device pixel at a time, when the clock says playback has reached the next one: a timer
+  /// set for that moment rather than a frame loop, so a two-hour film costs a restyle every few seconds
+  /// and nothing is drawn for a pixel nobody would see. Only while the bar is up, playing, and the
+  /// position is mpv's (no gesture, no frame step, not a television); never backwards by a pixel or two,
+  /// which a report a little behind the clock would otherwise do.
+  /// A report re-runs it at once, so a jump from the keyboard is drawn when mpv reports it, not when the
+  /// timer would have come.
+  let glide = $state<number | null>(null);
+  let shown = -1;
+  $effect(() => {
+    const w = trackW * (window.devicePixelRatio || 1);
+    // `scrubbing` and `settling` are not reactive; a gesture that holds them writes `seek.value`, which is.
+    const owned = seek.dragging || seek.scrubbing || seek.settling || step.on;
+    void [player.timePos, seek.value];
+    if (chrome.idle || chrome.oscAway || !hasFile || player.paused || player.eofReached || playback.remote || owned || barDuration <= 0 || w < 1) {
+      glide = null;
+      shown = -1;
+      return;
+    }
+    const rate = speed;
+    let timer = 0;
+    const next = () => {
+      const at = positionNow(0.25);
+      let px = Math.floor((at / barDuration) * w);
+      if (px < shown && shown - px <= 2) px = shown;
+      if (px !== shown) {
+        shown = px;
+        glide = Math.min(barDuration, Math.max(0, at));
+      }
+      const due = ((((px + 1) / w) * barDuration - at) / rate) * 1000;
+      timer = setTimeout(next, Math.min(250, Math.max(4, due))) as unknown as number;
+    };
+    untrack(next);
+    return () => clearTimeout(timer);
+  });
+  const shownValue = $derived(glide ?? seek.value);
+  const played = $derived(barDuration > 0 ? Math.min(1, Math.max(0, shownValue / barDuration)) : 0);
   /// The piece the playhead is in: the ones before it are played whole, and it
   /// alone has a played part of its own. A number that changes at a boundary,
   /// so a tick of playback restyles one element, not one per chapter.
@@ -124,24 +199,52 @@
   let totalEl = $state<HTMLElement | null>(null);
   /// The bar's own readouts step aside for a preview that comes down to their
   /// row: half a readout under a plate, or two times one over the other, is
-  /// worse than the one the pointer is asking about.
+  /// worse than the one the pointer is asking about. A readout steps aside only
+  /// where the preview's box, as it is drawn (a long chapter's title capped and
+  /// cut with an ellipsis), comes within `ASIDE_GAP_PX` of the readout's own box
+  /// (`previewCovers`), and comes back only `ASIDE_HOLD_PX` farther
+  /// (`readoutAside`): one rule for every place, every bar (the classic one too,
+  /// whose plate ran over the length unhidden) and both systems. It was 8px of
+  /// air, which hid a readout 6px clear of the text (measured, task 15).
+  ///
+  /// The preview's middle is the pointer's own place (`seek.hoverX`, written by
+  /// the handler before any of this), not read from the layout: a read made while
+  /// Skathi dispatches an input event may answer from the last painted frame
+  /// (best-practices, "Measure layout at the right time"), which put the box
+  /// where the previous move had left it. Its width and height, which no move
+  /// changes, come from the layout, and once more after the frame is painted, for
+  /// a box that has just opened or whose text has just changed.
   let hideTime = $state(false);
   let hideTotal = $state(false);
   $effect(() => {
     // Whatever moves or resizes the preview.
-    void [seek.hoverX, seek.thumbW, seek.hoverTime, hoverChapter];
-    if (!previewOpen || !tipEl || !textEl || place === null || place === 'above') {
+    void [seek.hoverX, seek.thumbW, seek.frameW, seek.hoverTime, hoverChapter, textRow];
+    const wrap = seek.wrapEl;
+    if (!previewOpen || !tipEl || !textEl || !wrap) {
       hideTime = hideTotal = false;
       return;
     }
-    // `near` covers the bar with its whole plate, `overlap` with its text only.
-    const box = (place === 'near' ? tipEl : textEl).getBoundingClientRect();
-    const under = (el: HTMLElement | null) => {
-      const r = el?.getBoundingClientRect();
-      return !!r && box.left < r.right + 8 && box.right > r.left - 8 && box.top < r.bottom && box.bottom > r.top;
+    const x = seek.hoverX;
+    const check = () => {
+      if (!tipEl || !textEl) return;
+      // `near` covers the bar with its whole plate, every other place with its text only (on its small
+      // plate where it has one, which is the text's own box). A plate whose frame is going away is
+      // measured as it will be: its text and the plate's 6px around it (the box of the plate itself is
+      // still folding).
+      const plate = place === 'near' && !frameAway;
+      const r = (plate ? tipEl : textEl).getBoundingClientRect();
+      const pad = place === 'near' && !plate ? 6 : 0;
+      const mid = wrap.getBoundingClientRect().left + x;
+      // With a memory (`readoutAside`): the text's width changes with its digits, and near an end of the
+      // bar, where its middle is clamped, one threshold put a readout aside and back at every other move.
+      const under = (was: boolean, el: HTMLElement | null) =>
+        !!el && readoutAside(was, mid, r.width + 2 * pad, r.top - pad, r.bottom + pad, el.getBoundingClientRect());
+      hideTime = under(untrack(() => hideTime), timeEl);
+      hideTotal = under(untrack(() => hideTotal), totalEl);
     };
-    hideTime = under(timeEl);
-    hideTotal = under(totalEl);
+    check();
+    const frame = requestAnimationFrame(check);
+    return () => cancelAnimationFrame(frame);
   });
 
   /// The readouts' width is the length's own, so that on the compact bar, where they stand beside the
@@ -169,11 +272,13 @@
         class="hovertip"
         class:closed={!previewOpen}
         class:held={seek.dragging}
+        class:nochap={!hoverChapter}
+        class:row={textRow}
         data-place={place}
         bind:this={tipEl}
-        style="left: {seek.hoverX}px; --thumb-w: {seek.thumbW}px"
+        style="{place === 'mini' ? `transform: translateX(${seek.hoverX - trackW / 2}px)` : `left: ${seek.hoverX}px`}; --thumb-w: {seek.frameW}px"
       >
-        {#if hasThumbs && seek.thumbW > 0}
+        {#if hasThumbs && (!frameAway || frameKept)}
         <!-- The box keeps the VIDEO's aspect, not a hardcoded 16:9. mpv
              reports `dwidth`/`dheight` — the size with the aspect already
              applied — as soon as a file opens, so this is exact and needs no
@@ -194,6 +299,9 @@
           class="thumbwrap"
           class:loading={thumbs.loading && previewable}
           class:fresh={previewable && !!thumbs.src && !thumbs.base}
+          class:away={frameAway}
+          style:width={frameKept && !frameAway ? `${seek.frameW}px` : null}
+          style:height={frameKept && !frameAway ? `${frameH}px` : null}
         >
           {#if previewable && thumbs.src}
             <!-- One element per frame this hover has shown, keyed by the frame:
@@ -235,11 +343,8 @@
           <div class="tiptext" bind:this={textEl}>
             <span>{formatTime(seek.hoverTime)}</span>
             {#if hoverChapter}
-              <span class="hover-chapter">{chapterTitle(hoverChapter)}</span>
-            {/if}
-            {#if seek.dragging}
-              <!-- Held: no frame (the picture is it), and the way to a finer drag (precise-seek.ts). -->
-              <span class="hover-hint" class:on={seek.precise}>{t('seek.precise_hint')}</span>
+              {@const title = chapterTitle(hoverChapter)}
+              <span class="hover-chapter" class:ideo={isIdeographic(title)}>{title}</span>
             {/if}
           </div>
         {/if}
@@ -532,19 +637,62 @@
   }
 
   /* Straight over the picture (the classic bar, and `above` on a panel) the two lines stand on a small
-     plate: a shadow alone left them weak on white. The frame's own width is the widest it may be. */
+     plate: a shadow alone left them weak on white. The frame's own width is the widest it may be.
+     The text stands at one distance from the plate's four edges as the eye measures it: from the
+     digits' tops, from the last line's baseline, from the glyphs' sides, 9px each at 2x (it was 5.5
+     above, 7 below and 8.5 at the sides; the owner, task 15). The lines' heights are said, because
+     the distances are counted from them and a line's height is what differs between systems.
+     The mini player's one line has its own (Overrides.svelte). */
   .hovertip:not([data-place='near']):not([data-place='overlap']) .tiptext {
     gap: 2px;
     max-width: var(--thumb-w, 184px);
-    padding: 2px 8px 3px;
-    border-radius: 7px;
+    padding: 6px 8.5px 5.5px;
+    border-radius: 8px;
     background: rgba(16, 16, 22, 0.72);
+    line-height: 16px;
     text-shadow: none;
   }
 
   .hovertip:not([data-place='near']):not([data-place='overlap']) .hover-chapter {
     max-width: 100%;
     margin-top: 0;
+    line-height: 15px;
+  }
+
+  /* One row (`textRow`, a setting): the time and the chapter's title side by side, as the mini player
+     has them, on the same baselines; the time whole and the title cut where the frame's width ends. */
+  .hovertip.row .tiptext {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    max-width: var(--thumb-w, 184px);
+  }
+
+  .hovertip.row .tiptext > span:first-child {
+    flex: none;
+  }
+
+  .hovertip.row .hover-chapter {
+    min-width: 0;
+    margin-top: 0;
+  }
+
+  /* An ideographic title (Han, kana, Hangul: `isIdeographic`) on the time's middle instead. It has no
+     alphabetic baseline: its em box hangs below it, so on the 13px digits' baseline a 12px title stood
+     3px (device) below them and its middle 1.4px lower, in every face (task 31); centred, the two middles
+     meet. A Latin or Cyrillic title stays on the baseline, which it shares to 0.3px; its middle is lower
+     by the 1px of size between the two, as any smaller text's on a shared baseline is. */
+  .hovertip.row .hover-chapter.ideo {
+    align-self: center;
+  }
+
+  /* The classic bar (the minimal theme) draws one row with no plate: the line is low, over the bar's
+     own darkening, as its time readouts are, and takes their shadow. */
+  .hovertip.row:not([data-place]) .tiptext {
+    padding: 0;
+    border-radius: 0;
+    background: none;
+    text-shadow: var(--ui-shadow);
   }
 
   /* A readout the preview has come down over (`hideTime`). Its box stays. */
@@ -556,24 +704,22 @@
     position: relative;
   }
 
-  /* Capped at the thumbnail width on purpose: seek.hoverX is clamped assuming the
-     tip is exactly that wide, so a long chapter title would push the whole
-     popup past the window edge. */
-  /* While the bar is held the popup is the time and this line, as wide as they need. */
-  .hovertip.held .tiptext,
-  .hovertip.held:not([data-place='near']):not([data-place='overlap']) .tiptext {
-    max-width: none;
+  /* Capped at the frame's width on purpose, the frame shown or not (`seek.frameW`): seek.hoverX is
+     clamped by the popup's width, so a long chapter title would push the whole popup past the window
+     edge; and a held bar's popup, which has no frame, keeps the width it had and will have, so the
+     text does not change its width as the bar is let go. The mini player's one line is the
+     exception: held, the time and the title as far as the bar's width allows, 6px in from each end.
+     Its box is the bar's whole width moved by the pointer's offset from the middle (`style` above),
+     not a box at the pointer: an absolute box at `left: x` is as wide as the bar is to the right of
+     x at most, so the title was cut at half the bar in the middle and at a few letters near the end,
+     and the clamp, which reads that cut width, let it stay there (the owner, beta.74). */
+  .hovertip[data-place='mini'] {
+    left: 0;
+    right: 0;
   }
 
-  .hover-hint {
-    color: #d6d6de;
-    font-size: 12px;
-    white-space: nowrap;
-  }
-
-  /* Above the bar: the drag is the precise one. */
-  .hover-hint.on {
-    color: #ffffff;
+  .hovertip.held[data-place='mini'] .tiptext {
+    max-width: calc(100% - 12px);
   }
 
   .hover-chapter {

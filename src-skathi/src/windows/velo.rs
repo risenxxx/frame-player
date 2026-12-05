@@ -11,6 +11,8 @@
 //!   when the feed has one and the base package is on disk), handed to Velopack's updater to apply
 //!   after this process exits (silent, with a restart), and the window is closed the ordinary way so
 //!   that mpv shuts down before the files are swapped. Without the variable nothing is checked.
+//! - The install and update hooks register the player's file types and the uninstall hook takes
+//!   them back (shell.rs).
 //! - [`set_window`]: in an installed copy the window's first title is "Frame Player 2 <version>".
 //!   The interface sets its own title afterwards.
 
@@ -20,7 +22,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use velopack::sources::{FileSource, HttpSource};
 use velopack::{UpdateCheck, UpdateManager, VelopackApp};
 
-use crate::commands;
+use crate::{commands, shell};
 
 static HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -88,10 +90,22 @@ pub fn startup() {
         }
     }
     VelopackApp::build()
-        .on_after_install_fast_callback(|v| log(&format!("hook after-install {v}")))
+        .on_after_install_fast_callback(|v| {
+            log(&format!("hook after-install {v}"));
+            register_types();
+        })
         .on_before_update_fast_callback(|v| log(&format!("hook before-update (obsolete) {v}")))
-        .on_after_update_fast_callback(|v| log(&format!("hook after-update {v}")))
-        .on_before_uninstall_fast_callback(|v| log(&format!("hook before-uninstall {v}")))
+        .on_after_update_fast_callback(|v| {
+            log(&format!("hook after-update {v}"));
+            register_types();
+        })
+        .on_before_uninstall_fast_callback(|v| {
+            log(&format!("hook before-uninstall {v}"));
+            match shell::exe() {
+                Ok(exe) => shell::unregister(&exe),
+                Err(e) => log(&format!("file types: {e}")),
+            }
+        })
         .on_first_run(|v| log(&format!("first run {v}")))
         .on_restarted(|v| log(&format!("restarted after update {v}")))
         .run();
@@ -108,6 +122,15 @@ pub fn startup() {
                 log(&format!("update failed: {e}"));
             }
         });
+    }
+}
+
+/// The file types (shell.rs), written by the install and update hooks for the executable they run
+/// as, which is the installed one.
+fn register_types() {
+    match shell::exe().and_then(|exe| shell::register(&exe)) {
+        Ok(()) => log("file types registered"),
+        Err(e) => log(&format!("file types: {e}")),
     }
 }
 

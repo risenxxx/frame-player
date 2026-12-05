@@ -21,8 +21,10 @@ struct MpvModule {
 
 /// The events are the same on both platforms, so the page can listen to all of them: `band`,
 /// `fullscreen` and `topbar` are macOS' (never sent here), `overlay` is Windows', `resizing` both (here from sys.rs's
-/// subclass). An event the page subscribes to and the module lacks stops the app at start.
-#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value))]
+/// subclass). `open` is macOS' too: a file that arrives here while running comes through Skathi's
+/// `appLaunch` (a second launch handed to this one). An event the page subscribes to and the module
+/// lacks stops the app at start.
+#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value))]
 impl MpvModule {
     /// The plugin's `init`: options in order, then `[name, format]` pairs to observe.
     pub fn init(&self, options: Vec<(String, Value)>, observed: Vec<(String, String)>) -> Result<(), String> {
@@ -278,7 +280,7 @@ impl MpvModule {
         sys::pointer_refresh(self.core.window.load(std::sync::atomic::Ordering::Relaxed));
     }
 
-    /// `FPUI_PTR_TEST=1` (rz.rs `test_pointer`): a pointer event at that point of the window (CSS px), posted to
+    /// `FPUI_PTR_TEST=1` or `2` (rz.rs `test_pointer`): a pointer event at that point of the window (CSS px), posted to
     /// the window as the system posts one, and the cursor the window then takes logged (`[ptr]`).
     pub fn test_pointer(&self, kind: i32, x: f64, y: f64, tag: String) {
         crate::rz::test_pointer(self.core.window.load(std::sync::atomic::Ordering::Relaxed), kind, x, y, tag);
@@ -389,6 +391,24 @@ impl MpvModule {
         self.core.sk_visual.lock().unwrap().queue.wanted(on)
     }
 
+    /// The mini player's way in or out, its change of shape and the fit to a picture's shape, the frame animated
+    /// by the host with the picture held and the page covered (morph.rs; KNOWN-ISSUES 83). CSS px of the virtual
+    /// screen, the outer frame; `corner` puts it in the bottom right corner of the work area of the window's
+    /// monitor, `pad` in. The frame it goes to, or null where the host does not do it (the page's old path).
+    #[allow(clippy::too_many_arguments)]
+    pub fn mini_morph(&self, x: f64, y: f64, w: f64, h: f64, corner: bool, pad: f64, ms: f64, grow: bool) -> Value {
+        if self.core.route != mpv::Route::SkLayer {
+            return Value::Null;
+        }
+        let hwnd = self.core.window.load(std::sync::atomic::Ordering::Relaxed);
+        crate::morph::start(&self.core.sk_visual, hwnd, x, y, w, h, corner, pad, ms, grow)
+    }
+
+    /// A way of `mini_morph` runs.
+    pub fn mini_morph_busy(&self) -> bool {
+        crate::morph::busy()
+    }
+
     /// The state the window is heading to while a request runs or waits, `null` when idle (`is_fullscreen`).
     /// A menu in windows of its own goes see-through while a picture slider is dragged: the system
     /// material behind each of the engine's popups, shown or hidden (sys.rs). The page's thread.
@@ -460,6 +480,47 @@ impl MpvModule {
         thumbs::poster_capture(id, path, positions)
     }
 
+    /// Where mpv is to write the frame a link's poster is made from (emptied first).
+    pub fn poster_frame_path(&self) -> String {
+        thumbs::poster_frame_path()
+    }
+
+    /// Waits for mpv's frame, scales it and files it under `id`.
+    #[task]
+    pub fn poster_from_frame(&self, id: String, source: String) -> Result<bool, String> {
+        thumbs::poster_from_frame(id, source)
+    }
+
+    /// Waits (up to 5 s) for mpv to finish writing the frame.
+    #[task]
+    pub fn poster_frame_ready(&self) -> bool {
+        thumbs::poster_frame_ready()
+    }
+
+    /// Frames of captures that filed nothing, and of a run that ended mid-way.
+    #[task]
+    pub fn sweep_poster_frames(&self) {
+        thumbs::sweep_poster_frames()
+    }
+
+    pub fn discard_poster_frame(&self) {
+        thumbs::discard_poster_frame()
+    }
+
+    pub fn forget_poster(&self, id: String) {
+        thumbs::forget_poster(id)
+    }
+
+    #[task]
+    pub fn purge_link_posters(&self) -> f64 {
+        thumbs::purge_link_posters() as f64
+    }
+
+    #[task]
+    pub fn prune_posters(&self, keep: Vec<String>) -> f64 {
+        thumbs::prune_posters(keep) as f64
+    }
+
     /// `null` when there are no bars worth removing.
     #[task]
     pub fn crop_detect(&self, path: String, positions: Option<Vec<f64>>) -> Result<Value, String> {
@@ -507,6 +568,8 @@ pub fn main() {
     // Velopack's hooks (install, update, uninstall) run and exit here, before anything else.
     velo::startup();
     crate::rz::start_note("main");
+    // An installed copy whose file types were never registered, or by an older scheme (shell.rs).
+    crate::shell::refresh();
     // `frameplayer --thumb-selftest OUT_DIR FILE…`: the thumbnail commands on real files, no window.
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--thumb-selftest") {
@@ -545,6 +608,13 @@ pub fn main() {
         .exact_frame_feedback(std::env::var("FPUI_EXACT_FEEDBACK").is_ok_and(|v| v == "1"))
         .payload_file(commands::payload_file())
         .data_dir(commands::data_dir())
+        // One instance (`"singleInstance"` of sk.config.json): a second launch, a file opened from
+        // Explorer while the player runs among them, hands its arguments to the running one and
+        // exits; they reach the page as `appLaunch`'s `launch` event (host/files.ts).
+        // Installed copies only: a development build shares the instance key (the data folder's
+        // name) with an installed one, so a test run would hand its file to the viewer's player.
+        // SK_SINGLE_INSTANCE=0 lets a second installed copy run.
+        .desktop_launch(commands::installed())
         .module("mpv", module)
         .module("cast", crate::cast_module::CastModule)
         .on_display_change({
@@ -602,6 +672,9 @@ pub fn main() {
                     // A live resize: the video's box follows the window's own messages (mpv.rs `size_loop`).
                     let sk = core.sk_visual.clone();
                     sys::on_window_sizing(Box::new(move || sk.lock().unwrap().size_moving()));
+                    // A size change in one step (the mini player's way in and out): the same, by the host (`size_jump`).
+                    let sk = core.sk_visual.clone();
+                    sys::on_window_jump(Box::new(move |hwnd| unsafe { sk.lock().unwrap().size_jump(hwnd) }));
                     let sk = core.sk_visual.clone();
                     sys::on_size_loop(Box::new(move |hwnd, on| unsafe { sk.lock().unwrap().size_loop(hwnd, on) }));
                     if std::env::var("FPUI_RESIZING").is_ok_and(|v| v == "0") {
@@ -615,6 +688,11 @@ pub fn main() {
     // Windows: Skathi runs on a thread of its own, and this one waits for the window to close.
     let ui = match builder.spawn() {
         Ok(ui) => ui,
+        // Handed to the running instance (0), or it did not answer (2): no window here.
+        Err(skathi::Error::LaunchExit(code)) => {
+            velo::log(&format!("launch handed to the running instance, exit {code}"));
+            std::process::exit(code);
+        }
         Err(e) => {
             eprintln!("{e}");
             velo::log(&format!("start failed: {e}"));

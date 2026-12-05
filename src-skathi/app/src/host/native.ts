@@ -9,7 +9,7 @@ import * as nativeMpv from 'native:mpv';
 
 import { fake } from './mpv-fake';
 
-export { app, appFiles, appShell, appWindow } from 'skathi:app';
+export { app, appFiles, appLaunch, appShell, appWindow } from 'skathi:app';
 export { runtime } from 'skathi:runtime';
 
 // Only a host built with the skathi crate has the modules: on a stock workload (no embedder) the
@@ -32,14 +32,32 @@ export interface OptionalCalls {
   pointerRefresh(): void;
   /** macOS: the demo's backdrop is laid out in the window, in units of `unit` CSS px (0: not). */
   fsLaidOut(unit: number): void;
+  /** macOS: the picture may follow the window by itself through a live resize (a film), or keeps the page's place (the mini player). */
+  pictureFollows(on: boolean): void;
   /** macOS: the system material behind every menu window of the engine's, shown or hidden. */
   popupMaterial(shown: boolean): void;
   /** macOS: "Settings…" with Cmd+comma in the app's menu, titled in this language; false while there is no menu bar. */
   appMenu(lang: string): boolean;
+  /**
+   * The mini player's way in or out, the frame animated with the picture held (the host's morph.rs). CSS px, `y`
+   * down from the primary screen's top (Windows: of the virtual screen, the outer frame); `corner`: the bottom right
+   * corner of the window's screen, `pad` in. The frame it goes to, or null.
+   */
+  miniMorph(x: number, y: number, w: number, h: number, corner: boolean, pad: number, ms: number, grow: boolean): { x: number; y: number; width: number; height: number } | null;
+  /** A way of `miniMorph` runs. */
+  miniMorphBusy(): boolean;
+  /**
+   * macOS: the frame of the window the picture is in (CSS px, `y` down from the primary screen's top) and its
+   * screen's scale, or null. `appWindow.getBounds()` answers the window whose frame is being committed, which in
+   * a click on a menu's row is the menu's own window.
+   */
+  windowFrame(): { x: number; y: number; width: number; height: number; scale: number } | null;
   /** macOS: whether the host itself takes a plain pinch for the window's size. */
   pinchMode(resize: boolean): boolean;
   /** macOS: the page's own window (the settings') brought to the front (`front`) or hung on the window the player has now (`rehang`). */
   ownWindow(what: 'front' | 'rehang'): boolean;
+  /** macOS: the keyboard across the mini player's way: `begin` notes whether the app has it, `end` gives it to the window the player is in now. */
+  playerKeys(what: 'begin' | 'end'): boolean;
   fsQueued(): boolean;
   fsTarget(): boolean | null;
   fsRequest(on: boolean, actual: boolean): 'enter' | 'exit' | 'queued' | 'none';
@@ -51,6 +69,12 @@ export interface OptionalCalls {
   fsSpaceSetting(): boolean;
   fsSpace(on: boolean): void;
   fsOwnsSize(): boolean;
+  /** macOS: how many of the player's video and audio types open in it now (default_app.rs). */
+  defaultAppState(): Promise<unknown>;
+  /** macOS: the player becomes the default for its video types, and its audio types with `audio`. */
+  defaultAppSet(audio: boolean): Promise<unknown>;
+  /** macOS: each type the player took goes back to the application it had before. */
+  defaultAppRestore(): Promise<unknown>;
 }
 export const optional = mpv as unknown as Partial<OptionalCalls>;
 

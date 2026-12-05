@@ -9,6 +9,7 @@
   import { tick, untrack } from 'svelte';
 
   import Dialog from '$lib/components/Dialog.svelte';
+  import Parts from '$lib/components/Parts.svelte';
   import {
     catalog,
     chooseSeason,
@@ -28,6 +29,7 @@
     type Release,
   } from '$lib/catalog.svelte';
   import { joinList, t } from '$lib/i18n.svelte';
+  import { parts } from '$lib/parts';
   import { fmtSize } from '$lib/units';
 
   interface Props {
@@ -76,15 +78,15 @@
 
   /// The head of a title's page reads "2024 · Фантастика, боевик · 2 ч 09 мин",
   /// with whatever is missing simply absent — a row of separators around empty
-  /// strings is worse than a shorter line.
-  const pickedMeta = $derived.by(() => {
+  /// strings is worse than a shorter line. `Parts` leaves out what is missing.
+  const pickedMeta = $derived.by((): string[] => {
     const p = catalog.picked;
-    if (!p) return '';
-    const parts: string[] = [];
-    if (p.year) parts.push(String(p.year));
-    if (p.genres.length) parts.push(joinList(p.genres.slice(0, 3)));
-    if (p.runtime) parts.push(t('catalog.runtime', { minutes: p.runtime }));
-    return parts.join(' · ');
+    if (!p) return [];
+    return parts(
+      p.year || null,
+      p.genres.length ? joinList(p.genres.slice(0, 3)) : null,
+      p.runtime ? t('catalog.runtime', { minutes: p.runtime }) : null,
+    );
   });
 
   /// A release's dub list, capped. A rip carrying twelve voice-overs would
@@ -220,8 +222,8 @@
         {#if p.original_title && p.original_title !== p.title}
           <div class="cat-original">{p.original_title}</div>
         {/if}
-        {#if pickedMeta}
-          <div class="cat-meta">{pickedMeta}</div>
+        {#if pickedMeta.length}
+          <div class="cat-meta"><Parts line={pickedMeta} wrap /></div>
         {/if}
         {#if p.overview}
           <p class="cat-overview">{p.overview}</p>

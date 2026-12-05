@@ -246,7 +246,9 @@ struct LiquidPlus : IEffect
             float nearMax = 0.0;
             float farMax = 0.0;
 
-            [unroll] for (int k = 0; k < 16; k++)
+            // `[loop]` here and below, not `[unroll]`: only the HLSL differs (Metal and WGSL are the same text), and
+            // FXC builds the loops in 659 ms where unrolled took 1586, on the bar's first frame (KNOWN-ISSUES 100).
+            [loop] for (int k = 0; k < 16; k++)
             {
                 float t = k * 0.392699 + 0.19635;
                 float rr = (k % 2 == 0) ? r0 : r0 * 0.5;
@@ -298,7 +300,7 @@ struct LiquidPlus : IEffect
         {
             float mean = 0.0;
             float top = 0.0;
-            [unroll] for (int q = 0; q < 9; q++)
+            [loop] for (int q = 0; q < 9; q++)
             {
                 float2 f = float2((q % 3) * 0.35 + 0.15, (q / 3) * 0.35 + 0.15);
                 float v = lum(soft(input, f * input.size));
@@ -320,7 +322,7 @@ struct LiquidPlus : IEffect
         if (r > 0.0)
         {
             float4 ring = c * 0.2;
-            [unroll] for (int i = 0; i < 8; i++)
+            [loop] for (int i = 0; i < 8; i++)
             {
                 float t = i * 0.785398 + 0.3927;
                 float2 d = float2(cos(t), sin(t));

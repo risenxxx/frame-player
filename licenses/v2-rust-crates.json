@@ -2014,13 +2014,13 @@
   },
   {
     "name": "redjs",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/redjs"
   },
   {
     "name": "redjs-macros",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/redjs"
   },
@@ -2302,209 +2302,209 @@
   },
   {
     "name": "sk-app",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-clipboard",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-css",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-desktop",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-editor",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-effects",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-elements",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-ffi",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-locale",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-payload",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-permissions",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-resample",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-runtime",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-storage",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-tree",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "sk-windows",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi",
     "platforms": "Windows"
   },
   {
     "name": "skathi",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },
   {
     "name": "skathi-gpui",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-apple",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui",
     "platforms": "macOS"
   },
   {
     "name": "skathi-gpui-collections",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-derive-refineable",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-http-client",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-macos",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui",
     "platforms": "macOS"
   },
   {
     "name": "skathi-gpui-macros",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-platform",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-refineable",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-scheduler",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-shared-string",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-sum-tree",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-util",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-windows",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui",
     "platforms": "Windows"
   },
   {
     "name": "skathi-gpui-ztracing",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-gpui-ztracing-macro",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi-gpui"
   },
   {
     "name": "skathi-macros",
-    "version": "0.10.0",
+    "version": "0.11.0",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/argon-chat/skathi"
   },

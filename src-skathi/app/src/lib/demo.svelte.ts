@@ -92,6 +92,8 @@ class Demo {
   get sound(): boolean {
     return this.on && this.heard;
   }
+  /// Paused by the viewer trying a click on the Habits step (`pauseDemo`), apart from the park.
+  paused = $state(false);
 }
 
 export const demo = new Demo();
@@ -222,7 +224,19 @@ export function demoGainNow(): number {
 export async function parkDemo(on: boolean) {
   if (!demo.on || parked === on) return;
   parked = on;
-  await command('set', ['pause', on ? 'yes' : 'no']).catch(() => {});
+  await command('set', ['pause', on || demo.paused ? 'yes' : 'no']).catch(() => {});
+}
+
+/**
+ * The viewer's pause of the demo, from a click tried on the Habits step: the sun and its sound stop
+ * where they are (mpv's pause of the source, as a film's), and go on when it is undone. Undone on every
+ * way out of that step (Onboarding.svelte's step change, `finishOnboarding`, `yieldToFile`); a park
+ * while it holds leaves it paused on the way back.
+ */
+export async function pauseDemo(on: boolean) {
+  if (!demo.on || demo.paused === on) return;
+  demo.paused = on;
+  await command('set', ['pause', on || parked ? 'yes' : 'no']).catch(() => {});
 }
 
 async function dropGain() {
@@ -275,6 +289,7 @@ export async function startDemo(shader: string, opts = '', audioFile: string | n
   demo.on = true;
   demo.heard = false;
   parked = false;
+  demo.paused = false;
   origin = DEMO.position;
   mpvAt = 0;
   try {
@@ -329,8 +344,9 @@ export async function restoreShaders() {
   await command('set', ['glsl-shader-opts', was.opts]).catch(() => {});
   // The demo's gain and its own pause go the same way, for the same reason.
   await dropGain();
-  if (parked) {
+  if (parked || demo.paused) {
     parked = false;
+    demo.paused = false;
     await command('set', ['pause', 'no']).catch(() => {});
   }
   withSound = false;

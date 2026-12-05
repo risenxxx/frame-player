@@ -195,7 +195,7 @@ function queueRowShift(index: number): number {
     z-index: 1;
     transition: none;
     background: var(--card-hi);
-    border-radius: var(--row-r);
+    border-radius: calc(var(--r2) - 5px);
   }
 
   /* The whole row is what is dragged; this says that it can be. */
@@ -210,6 +210,6 @@ function queueRowShift(index: number): number {
      these are release names, and the panel grows with them until the window
      says no. */
   .menu.queue {
-    max-width: min(520px, calc(100vw - 48px));
+    max-width: min(520px, calc(var(--win-w) - 48px));
   }
 </style>

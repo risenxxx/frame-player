@@ -141,9 +141,9 @@
     /* Over the picture, not over the glass: the shadow the bar's own text does without. */
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7), 0 0 6px rgba(0, 0, 0, 0.45);
   }
-  /* That is `above`, one of three places (seekbar.svelte.ts `PREVIEW_PLACES`, a setting).
+  /* That is `above`, the default, one of three places (seekbar.svelte.ts `PREVIEW_PLACES`, a setting).
      The rule for all of them: the bar's top edge never runs through a line of text.
-     `near`, the default: the preview down by the track, 8px clear of the hovered knob (the seekbar's
+     `near`: the preview down by the track, 8px clear of the hovered knob (the seekbar's
      6px band, half the track, the knob's 11.5px), which puts it across the bar's edge, so it stands
      on a plate of its own: a dark matte panel, a blur of what is behind it under a dark tint.
      The blur is what keeps the bar's edge out of the text: a see-through fill alone showed the edge
@@ -153,14 +153,27 @@
      (SeekBar.svelte). */
   :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='near']) {
     bottom: 29px;
-    padding: 5px 5px 6px;
-    gap: 5px;
+    padding: 5px;
+    gap: 0;
     border-radius: 13px;
     background: rgba(20, 20, 26, 0.72);
     backdrop-filter: blur(16px);
     border: 1px solid rgba(255, 255, 255, 0.16);
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
     text-shadow: none;
+  }
+  /* The text on the plate stands at one distance from its edges, as the eye measures it (the digits'
+     tops, the last baseline, the glyphs' sides: 9px at 2x, as `above`'s plate, SeekBar.svelte; it was
+     6.5 at the sides and 11 below once a held bar folded the plate to its text, the owner, task 15).
+     The sides are the text's own, so the frame keeps the plate's 5px; the title is capped by the
+     frame's width less them, or a long one would widen the plate past the frame. */
+  :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='near'] .tiptext) {
+    padding: 0 3px;
+    line-height: 16px;
+  }
+  :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='near'] .hover-chapter) {
+    max-width: calc(var(--thumb-w, 184px) - 6px);
+    line-height: 15px;
   }
   /* On the plate the frame needs neither its white outline nor a shadow of its own. */
   :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='near'] .thumb) {
@@ -171,13 +184,48 @@
   :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='near'] .thumb.floor) {
     border-color: transparent;
   }
+  /* A held bar takes the frame away and the next hover brings it back (SeekBar.svelte, `away`): the
+     plate folds down to its time and chapter and opens again, rather than jumping between the two
+     sizes. The frame's box goes to nothing in px (its size at rest is written in px for this; a
+     percentage would not be interpolated, KNOWN-ISSUES 54), and the 5px under it with it (a margin
+     of its own rather than the plate's gap, which a box of nothing would still keep), the frame inside
+     keeps its size, centred and clipped, and fades. Only `away` changes the frame's opacity, so a
+     frame arriving at a hover is not faded in. */
+  :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='near'] .thumbwrap) {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    margin-bottom: 5px;
+    border-radius: 8px;
+    transition:
+      width 0.2s ease,
+      height 0.2s ease,
+      margin-bottom 0.2s ease;
+  }
+  :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='near'] .thumbwrap.away) {
+    width: 0;
+    height: 0;
+    margin-bottom: 0;
+  }
+  :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='near'] .thumbwrap .thumb) {
+    flex: none;
+    transition: opacity 0.2s ease;
+  }
+  :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='near'] .thumbwrap.away .thumb) {
+    opacity: 0;
+  }
   /* `overlap`: the frame rests on the bar's top edge and the text is under that edge, inside the
      bar, straight on its glass: the edge runs between the frame and the text. From the edge down:
      the bar's 1px rim, 2px, the time's line (15px), 1px, the chapter's (14px), and 2.5px to a
      hovered knob (34.5px in all between the rim and the knob; the lines' heights are said, since
-     30px of text is what fits). The text's box is those 30px whether or not there is a chapter;
-     alone, the time keeps its place under the frame, as the frame's caption: on the row of the
-     bar's own readouts it read as one of them.
+     30px of text is what fits). Where there is no chapter under the pointer (a film without
+     chapters, or the stretch before a first chapter that starts late) the text is the time's line
+     alone and the whole preview sits that much lower, the time over the knob (the owner, task 14:
+     no empty row; it had kept the 30px, the time under the frame as its caption). A film whose
+     first chapter starts late jumps there as the pointer crosses it, unanimated: it is rare.
      The popup's bottom is counted from the edge as `above`'s is. A readout the text reaches steps
      aside (SeekBar.svelte). */
   :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='overlap']) {
@@ -193,10 +241,19 @@
        than over the picture. */
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
   }
+  /* No chapter, or the time and the chapter in one row (a setting): one line, and the preview a line
+     lower, as without a chapter. */
+  :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='overlap'].nochap .tiptext),
+  :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='overlap'].row .tiptext) {
+    height: 15px;
+  }
   :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='overlap'] .hover-chapter) {
     margin-top: 0;
     line-height: 14px;
     color: rgba(255, 255, 255, 0.86);
+  }
+  :global(html[data-glass][data-bar^='v1'] .osc .hovertip[data-place='overlap'].row .hover-chapter) {
+    line-height: 15px;
   }
   /* The seekbar's parts, straight on the glass: no underlay and no outline (both were tried and
      looked wrong). The played part is white, as the knob is; the unplayed track is a translucent
@@ -346,15 +403,16 @@
      on a panel, which left the speaker 4.75px and the fullscreen corners 6.6px inside the seekbar's
      ends (measured). The ink's place in each glyph's 24-unit box, from its path:
        the speaker, 3 units in:  (42 - 22) / 2 + 22 * 3 / 24 = 12.75
-       previous,    6 units in:  (42 - 22) / 2 + 22 * 6 / 24 = 15.5   (the first button when the transport is left)
        fullscreen,  5 units in:  (42 - 26) / 2 + 26 * 5 / 24 = 13.4
+       previous,    6 units in:  (28 - 22) / 2 + 22 * 6 / 24 = 8.5    (the transport first: its own boxes, below)
+       pause,       6 units in:  (32 - 32) / 2 + 32 * 6 / 24 = 8      (one file: play is first)
      taken to a whole pixel, so that every glyph in the row stays on the pixels it was drawn on at 1x. */
   :global(html[data-glass][data-bar^='v1'] .osc) {
     --hang-l: 13px;
     --hang-r: 13px;
   }
   :global(html[data-glass][data-bar^='v1'][data-transport='left'] .osc) {
-    --hang-l: 15px;
+    --hang-l: 8px;
   }
   :global(html[data-glass][data-bar^='v1'] .osc .controls) {
     margin: 6px calc(0px - var(--hang-r)) 0 calc(0px - var(--hang-l));
@@ -394,13 +452,42 @@
     display: flex;
     align-items: center;
     /* The classic bar's row reaches 11px past the padding for the speaker's ink; previous, first
-       here, has its ink 13px inside its box (8 of box, 5 of path). A panel's rule above outranks this. */
-    margin-left: -13px;
+       here, has its ink 8px inside its box ((26 - 20) / 2 + 20 * 6 / 24), and so has the pause
+       glyph when play is first (one file: (32 - 32) / 2 + 32 * 6 / 24). A panel's rule above
+       outranks this. */
+    margin-left: -8px;
   }
-  /* One file: no previous, so play is first, its ink 18px inside its 46px box on every bar ((46 - 32)
-     / 2 + 32 * 8 / 24 = 17.7). As specific as a panel's margin rule above, and after it. */
-  :global(html[data-transport='left'] .osc .controls.lone) {
-    margin-left: -18px;
+  /* The transport first is one group with the volume after it, and keeps the volume's rhythm: its
+     glyphs stand as far apart as the speaker from the slider (18.5px on the classic bar, 20.75 on a
+     panel, ink to ink). In the middle of the row they stood 35 to 45px apart, the width of three
+     boxes built to be pressed alone (36 or 42, play 46), which beside the volume read as three
+     buttons that happen to be neighbours (the owner, 2026-12-04). So here each box is its glyph
+     and a little: previous and next 26 (28 on a panel, whose glyphs are 22), play 32, its glyph's
+     own width; 2px between them (3 on a panel). The middle transport keeps its boxes. */
+  :global(html[data-transport='left'] .osc .controls .cl-center) {
+    gap: 2px;
+  }
+  :global(html[data-transport='left'] .osc .controls .cl-center button) {
+    width: 26px;
+  }
+  :global(html[data-transport='left'] .osc .controls .cl-center button.play) {
+    width: 32px;
+  }
+  :global(html[data-glass][data-bar^='v1'][data-transport='left'] .osc .controls .cl-center) {
+    gap: 3px;
+  }
+  :global(html[data-glass][data-bar^='v1'][data-transport='left'] .osc .controls .cl-center button) {
+    width: 28px;
+  }
+  :global(html[data-glass][data-bar^='v1'][data-transport='left'] .osc .controls .cl-center button.play) {
+    width: 32px;
+  }
+  /* One file: play is first, and its two glyphs do not start at one place (the pause bars 6 units
+     in, the triangle 8, which centres it by eye). The row is placed for the pause bars; the
+     triangle is drawn 32 * 2 / 24 px further left, so neither stands past the seekbar's end (the
+     pause bars did, by 3px) nor short of it. */
+  :global(html[data-transport='left'] .osc .controls.lone button.play svg.tri) {
+    transform: translateX(-2.667px);
   }
   :global(html[data-transport='left'] .osc .controls .cl-center) {
     order: 1;
@@ -690,6 +777,59 @@
   }
   :global(html .player.mini .osc.pip .seekknob) {
     display: none;
+  }
+  /* The played part is the track's height in every state, and with no knob over its end that end is
+     rounded as the track's are (the owner, task 13: it stayed 6px under an 8px track, square). The
+     pieces' outer ends are the track's own, a pill. */
+  :global(html .player.mini .osc.pip .seekfill),
+  :global(html[data-glass][data-bar^='v1'] .player.mini .osc.pip .seekfill) {
+    top: 0;
+    bottom: 0;
+    height: auto;
+    border-radius: calc(var(--track-h) / 2);
+  }
+  :global(html .player.mini .osc.pip .seekpiece:not(.first) .seekfill),
+  :global(html[data-glass][data-bar^='v1'] .player.mini .osc.pip .seekpiece:not(.first) .seekfill) {
+    border-top-left-radius: var(--seek-gap-r, 1px);
+    border-bottom-left-radius: var(--seek-gap-r, 1px);
+  }
+  :global(html .player.mini .osc.pip .seekpiece.first),
+  :global(html[data-glass][data-bar^='v1'] .player.mini .osc.pip .seekpiece.first) {
+    border-top-left-radius: calc(var(--track-h) / 2);
+    border-bottom-left-radius: calc(var(--track-h) / 2);
+  }
+  :global(html .player.mini .osc.pip .seekpiece.last),
+  :global(html[data-glass][data-bar^='v1'] .player.mini .osc.pip .seekpiece.last) {
+    border-top-right-radius: calc(var(--track-h) / 2);
+    border-bottom-right-radius: calc(var(--track-h) / 2);
+  }
+  /* The hover preview, compact (SeekBar.svelte, `data-place='mini'`): the frame low, 4px over the
+     grown track (the preview's box is the seekbar's, measured: `100%` lands on the track's top), and under it one line, the time and the chapter, on the small plate; the readout it comes
+     over steps aside. Over the play button in the picture's middle while the pointer is on the bar
+     (MiniButton.svelte's z-index is 20). */
+  :global(html .player.mini .osc.pip:hover) {
+    z-index: 21;
+  }
+  :global(html .player.mini .osc.pip .hovertip[data-place='mini']),
+  :global(html[data-glass][data-bar^='v1'] .player.mini .osc.pip .hovertip[data-place='mini']) {
+    bottom: 100%;
+    gap: 3px;
+  }
+  :global(html .player.mini .osc.pip .hovertip[data-place='mini'] .tiptext) {
+    flex-direction: row;
+    gap: 5px;
+    padding: 1px 6px 2px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    line-height: 15px;
+  }
+  :global(html .player.mini .osc.pip .hovertip[data-place='mini'] .tiptext > span:first-child) {
+    flex: none;
+  }
+  :global(html .player.mini .osc.pip .hovertip[data-place='mini'] .hover-chapter) {
+    min-width: 0;
+    font-size: 11.5px;
+    line-height: 15px;
   }
   :global(html .player.mini .osc.pip .seekrow .time),
   :global(html[data-glass][data-bar^='v1'] .player.mini .osc.pip .seekrow .time) {

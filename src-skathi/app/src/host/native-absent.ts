@@ -10,6 +10,8 @@ export const appShell = {
   openExternal: (_url: string): Promise<void> => Promise.resolve(),
   showItemInFolder: (_path: string): Promise<void> => Promise.resolve(),
 };
+/** `skathi:app`'s `appLaunch`: a test dispatches a `launch` event on it. */
+export const appLaunch = new EventTarget();
 /** `skathi:runtime`. */
 export const runtime = { version: '0.0.0' };
 /**

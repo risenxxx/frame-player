@@ -103,6 +103,8 @@ static REFIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 /// its aspect (black around it), until `thaw`. Main thread.
 pub fn freeze(target: Option<(u32, u32)>, fill: bool) {
     let Some(c) = CHILD.get() else { return };
+    // A transition's own mask and size from here (a live resize does not overlap one: live_resize.rs).
+    LIVE.store(false, Ordering::Relaxed);
     HELD.store(WANT.load(Ordering::Relaxed), Ordering::Relaxed);
     FROZEN.store(true, Ordering::Relaxed);
     unfollow();
@@ -140,6 +142,159 @@ pub fn freeze(target: Option<(u32, u32)>, fill: bool) {
         }
     }
     eprintln!("[fpui fs] t={:.0}ms freeze at {:?}", ms(), wanted_size(&c.layer));
+}
+
+/// The page says the picture may follow the window by itself through a live resize: a film, not the mini
+/// player (`picture_follows`). On by default; the demo's laid-out picture is `FILLS`, decided here.
+static MAY_FOLLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// A live resize is being followed: the view is sized by AppKit with the window (`live_follow`).
+static LIVE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The page's word on `MAY_FOLLOW` (app.rs `picture_follows`). Any thread.
+pub fn set_may_follow(on: bool) {
+    MAY_FOLLOW.store(on, Ordering::Relaxed);
+}
+
+/// A live resize by the pointer or by a pinch begins or ends (live_resize.rs, pinch.rs). With a film that
+/// fills the window, the video's view gets an autoresizing mask for the length of it, as `freeze` gives one
+/// to a fullscreen transition: AppKit sizes it in the window's own step, so the picture can never trail the
+/// window, nor leave a strip of it unpainted; the drawable is asked for from the same step once the view is
+/// 1 % off it (`live_frame_changed`). Skathi's placement, which comes a page frame later, only keeps the
+/// layer's other properties meanwhile. A laid-out picture (onboarding's) and the mini player keep the
+/// placement's path: the page decides where their picture stands. Main thread.
+pub fn live_follow(on: bool) {
+    let Some(c) = CHILD.get() else { return };
+    let v = c.view as *mut AnyObject;
+    unsafe {
+        if !on {
+            if !LIVE.swap(false, Ordering::Relaxed) {
+                return;
+            }
+            let _: () = msg_send![v, setAutoresizingMask: 0usize];
+            live_frame_changed();
+            if vlog() || log_on() {
+                eprintln!("[fpui layer] t={:.0}ms live resize: placement again", ms());
+            }
+            return;
+        }
+        if FILLS.load(Ordering::Relaxed) || FROZEN.load(Ordering::Relaxed) || REFIT.load(Ordering::Relaxed) || !MAY_FOLLOW.load(Ordering::Relaxed) {
+            return;
+        }
+        // FPUI_LIVE_FOLLOW=0: the placement's path through a live resize too, as before, for measuring against.
+        if std::env::var("FPUI_LIVE_FOLLOW").is_ok_and(|v| v == "0") {
+            return;
+        }
+        let sup: *mut AnyObject = msg_send![v, superview];
+        let hidden: bool = msg_send![v, isHidden];
+        if sup.is_null() || hidden {
+            return;
+        }
+        // Only a picture that is the whole window: what the page placed anywhere else stays placed.
+        let f: CGRect = msg_send![v, frame];
+        let b: CGRect = msg_send![sup, bounds];
+        let whole = f.origin.x.abs() < 0.5 && f.origin.y.abs() < 0.5 && (f.size.width - b.size.width).abs() < 0.5 && (f.size.height - b.size.height).abs() < 0.5;
+        if !whole {
+            return;
+        }
+        watch_frame(v);
+        LIVE.store(true, Ordering::Relaxed);
+        let _: () = msg_send![v, setAutoresizingMask: 2usize | 16usize]; // width | height sizable
+    }
+    if vlog() || log_on() {
+        eprintln!("[fpui layer] t={:.0}ms live resize: the view follows the window", ms());
+    }
+}
+
+/// The view's frame changed while a live resize is followed: the drawable is asked for at its size in the
+/// window's step, once the view is more than [`slack`] off the drawable's size in either direction, and at
+/// exactly its size when the steps stop for [`SETTLE_MS`] (the drag held still) and at the end. A drawable of
+/// a new size is new IOSurfaces the window server registers (`CAImageQueueCommit`) while the step's own
+/// commit and the page's next drawable wait on the same server; asked for at every step, that made the first
+/// steps of a resize of a playing film late (KNOWN-ISSUES 97). Main thread.
+fn live_frame_changed() {
+    let Some(c) = CHILD.get() else { return };
+    let (pw, ph) = view_px(c);
+    if pw == 0 || ph == 0 {
+        return;
+    }
+    let want = pw << 32 | ph;
+    if LIVE.load(Ordering::Relaxed) {
+        let gen = SETTLE.fetch_add(1, Ordering::Relaxed) + 1;
+        let have = WANT.load(Ordering::Relaxed);
+        let (hw, hh) = (((have >> 32) as f64).max(1.0), ((have & 0xffff_ffff) as f64).max(1.0));
+        let off = (pw as f64 / hw - 1.0).abs().max((ph as f64 / hh - 1.0).abs());
+        if off <= slack() {
+            unsafe { fp_after_ms(SETTLE_MS, settle, gen) };
+            return;
+        }
+    }
+    if WANT.swap(want, Ordering::Relaxed) != want {
+        if vlog() || log_on() {
+            eprintln!("[fpui layer] t={:.0}ms live resize: view {pw}x{ph}", ms());
+        }
+        kick();
+    }
+}
+
+/// The video view's size in device pixels. Main thread.
+fn view_px(c: &Child) -> (u64, u64) {
+    let f: CGRect = unsafe { msg_send![c.view as *mut AnyObject, frame] };
+    let s = scale();
+    ((f.size.width * s).round().max(0.0) as u64, (f.size.height * s).round().max(0.0) as u64)
+}
+
+/// How far a followed view may be from its drawable before a step asks for a new one: 1 %, so the picture
+/// is scaled by at most that much (a step trailed by its drawable already was, KNOWN-ISSUES 75); 0.5 % kept
+/// the late steps. `FPUI_FOLLOW_QUANT=<percent>`; 0 asks at every step, as before.
+fn slack() -> f64 {
+    static Q: OnceLock<f64> = OnceLock::new();
+    *Q.get_or_init(|| std::env::var("FPUI_FOLLOW_QUANT").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0).max(0.0) / 100.0)
+}
+
+/// After so long without a step, the drawable is asked for at the view's exact size.
+const SETTLE_MS: f64 = 100.0;
+/// Counts the followed steps: a settle is for the last of them only.
+static SETTLE: AtomicU64 = AtomicU64::new(0);
+
+/// `SETTLE_MS` after a step that kept the drawable's size. Main thread.
+extern "C" fn settle(gen: u64) {
+    if SETTLE.load(Ordering::Relaxed) != gen || !LIVE.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(c) = CHILD.get() else { return };
+    let (pw, ph) = view_px(c);
+    let want = pw << 32 | ph;
+    if pw > 0 && ph > 0 && WANT.swap(want, Ordering::Relaxed) != want {
+        kick();
+    }
+}
+
+extern "C" {
+    /// backdrop.m: `f(arg)` on the main queue in `ms`.
+    fn fp_after_ms(ms: f64, f: extern "C" fn(u64), arg: u64);
+}
+
+/// NSViewFrameDidChangeNotification of the video's view, observed once. Main thread.
+unsafe fn watch_frame(v: *mut AnyObject) {
+    static WATCHED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if WATCHED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {
+        static NSViewFrameDidChangeNotification: *mut AnyObject;
+    }
+    let _: () = msg_send![v, setPostsFrameChangedNotifications: true];
+    let block = block2::RcBlock::new(|_: std::ptr::NonNull<AnyObject>| {
+        if LIVE.load(Ordering::Relaxed) {
+            live_frame_changed();
+        }
+    });
+    let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
+    let token: *mut AnyObject = msg_send![center, addObserverForName: NSViewFrameDidChangeNotification, object: v,
+        queue: std::ptr::null_mut::<AnyObject>(), usingBlock: &*block];
+    // Kept for the life of the app.
+    let _: *mut AnyObject = msg_send![token, retain];
 }
 
 /// The page's views (Skathi's `GPUI…` siblings of the video's view) hidden for a fullscreen transition, and
@@ -343,6 +498,42 @@ fn sized_ready(cb: &ProtocolObject<dyn MTLCommandBuffer>, drawable: *mut c_void)
     unsafe { fp_resize_ready(drawable) };
 }
 
+/// `FPUI_FOLLOW_LOG=1` (KNOWN-ISSUES 97): at each of the window's steps (pinch.m's frame line), the video
+/// view's frame against its superview's bounds and the drawable size asked for; with `[follow] present` and
+/// `shown` (bench.m), when each video drawable was presented and reached the screen, and its size.
+fn follow_log() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("FPUI_FOLLOW_LOG").is_ok_and(|v| v == "1"))
+}
+
+extern "C" {
+    fn fp_follow_watch(drawable: *mut c_void);
+}
+
+/// pinch.m, at each frame the window takes (`FPUI_PINCH_LOG`). Main thread.
+#[unsafe(no_mangle)]
+pub extern "C" fn fp_follow_step() {
+    if !follow_log() {
+        return;
+    }
+    let Some(c) = CHILD.get() else { return };
+    unsafe {
+        let v = c.view as *mut AnyObject;
+        let sup: *mut AnyObject = msg_send![v, superview];
+        if sup.is_null() {
+            return;
+        }
+        let f: CGRect = msg_send![v, frame];
+        let b: CGRect = msg_send![sup, bounds];
+        let w = WANT.load(Ordering::Relaxed);
+        eprintln!(
+            "[follow] step t={:.2} bounds {:.0}x{:.0} view {:.0},{:.0} {:.0}x{:.0} want {}x{} live {}",
+            ms(), b.size.width, b.size.height, f.origin.x, f.origin.y, f.size.width, f.size.height, w >> 32, w & 0xffff_ffff,
+            LIVE.load(Ordering::Relaxed) as u8
+        );
+    }
+}
+
 /// Quitting (quit.rs): the picture goes with the window, whatever mpv still draws. Main thread.
 pub fn hide() {
     let Some(c) = CHILD.get() else { return };
@@ -383,6 +574,13 @@ pub static KICK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 pub fn get() -> Option<&'static Child> {
     CHILD.get()
+}
+
+/// The window the video's view is in now: the player's, or Skathi's panel that takes its content while the
+/// window floats (morph.rs). Null before the first attach. Main thread.
+pub fn window() -> *mut AnyObject {
+    let Some(c) = CHILD.get() else { return std::ptr::null_mut() };
+    unsafe { msg_send![c.view as *mut AnyObject, window] }
 }
 
 /// The layer's scale (device px per CSS px), from its placement or its window (f64 bits).
@@ -536,6 +734,21 @@ impl skathi::Layer for VideoLayer {
         if FROZEN.load(Ordering::Relaxed) {
             let (pw, ph) = (p.bounds[2].round().max(0.0) as u64, p.bounds[3].round().max(0.0) as u64);
             HELD.store(pw << 32 | ph, Ordering::Relaxed);
+            return;
+        }
+        // Through a live resize the view follows the window (`live_follow`): the placement, a page frame
+        // behind it, keeps the layer's other properties only.
+        if LIVE.load(Ordering::Relaxed) {
+            let s = p.scale.max(0.01) as f64;
+            SCALE.store(s.to_bits(), Ordering::Relaxed);
+            unsafe {
+                CATransaction::begin();
+                CATransaction::setDisableActions(true);
+                let _: () = msg_send![v, setHidden: false];
+                c.layer.setContentsScale(s);
+                c.layer.setOpacity(p.opacity);
+                CATransaction::commit();
+            }
             return;
         }
         unsafe {
@@ -713,6 +926,9 @@ pub fn drawable_iosurface(d: &ProtocolObject<dyn CAMetalDrawable>) -> *mut c_voi
 /// GPU: wait for `value` on `event` (mpv's release), then present `drawable`.
 pub fn present_after(c: &Child, drawable: &ProtocolObject<dyn CAMetalDrawable>, event: *mut c_void, value: u64) -> bool {
     unsafe {
+        if follow_log() {
+            fp_follow_watch(drawable as *const _ as *mut c_void);
+        }
         let Some(cb) = c.queue.commandBuffer() else { return false };
         let _: () = msg_send![&*cb, encodeWaitForEvent: event as *mut AnyObject, value: value];
         let tex = drawable.texture();

@@ -18,13 +18,14 @@ import { installSeekbarDriversMac } from '../dev/seekbar-macos';
 import { installSeekbarDriversWindows } from '../dev/seekbar-windows';
 import { installSeq } from '../dev/seq';
 import { installSettingsDrive } from '../dev/settings-drive';
-import { installStartLog } from '../dev/start-log';
+import { installGlassWarmupSwitch, installStartLog } from '../dev/start-log';
 import { installThumbLog } from '../dev/thumb-log';
 import { OSD_PROPERTIES } from './glass-content';
 import { applyLook, glassMode } from './look';
 import { installStartBase, installStartCover } from './start-cover';
 // A leaf (no imports): the chrome reads it, so importing the chrome itself here would be a cycle.
 import { windowTransition } from '$lib/window-transition';
+import { startWindowSize } from '$lib/window-size';
 
 // mpv's events, Now Playing's commands, the green button, the title bar at the top edge, a live resize.
 connectHostEvents();
@@ -49,6 +50,8 @@ try {
 } catch {
   /* a host without the call */
 }
+// The window's size for the stylesheets, before the first paint and outside the block below (lib/window-size.ts).
+startWindowSize();
 // One block: a host without one of the calls a step makes ends the steps there, as it always has.
 try {
   const g = glassMode();
@@ -61,6 +64,7 @@ try {
   installStartBase();
   installStartCover();
   installStartLog();
+  installGlassWarmupSwitch();
   installSeq();
   installSettingsDrive();
   installMenuDrive();

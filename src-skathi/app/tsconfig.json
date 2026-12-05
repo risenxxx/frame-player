@@ -36,5 +36,5 @@
   ],
   // The tests that read files through node:fs; vitest runs them, the type check leaves them alone
   // (see "types" above).
-  "exclude": ["src/shell/sun-shaders.test.ts", "src/lib/notices.test.ts", "src/lib/accent-css.test.ts", "src/lib/digit-face.test.ts"]
+  "exclude": ["src/shell/sun-shaders.test.ts", "src/lib/notices.test.ts", "src/lib/accent-css.test.ts", "src/lib/face.test.ts", "src/lib/viewport-units.test.ts"]
 }

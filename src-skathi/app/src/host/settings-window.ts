@@ -3,7 +3,7 @@
 // state, and a key pressed in it reaches the page's own handlers). The settings open in one when the
 // player is too small for their sheet (`lib/settings-place.ts`).
 //
-// What Skathi's guide says of such a window and this layer relies on: CSS (`@media`, `100vw`,
+// What Skathi's guide says of such a window and this layer relies on: CSS (`@media`, viewport units,
 // `position: fixed`) answers for the window that paints the element; `window.innerWidth`,
 // `matchMedia()`, `appWindow` and the `blur` and `focus` of `window` stay the player's.
 import { SkWindow } from '@skathi-native/runtime/svelte';

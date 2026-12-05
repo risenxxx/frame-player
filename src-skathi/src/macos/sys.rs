@@ -226,15 +226,6 @@ pub fn double_click_ms() -> u32 {
     if secs.is_finite() && secs > 0.0 { (secs * 1000.0).round() as u32 } else { 500 }
 }
 
-extern "C" {
-    fn fpui_clicks_install();
-}
-
-/// A mouse-up after a drag keeps a click count of 1, so Skathi does not take it for a cancelled press and
-/// put a dragged slider back (clicks.m). Main thread, once.
-pub fn keep_drag_releases() {
-    on_main(Duration::ZERO, || unsafe { fpui_clicks_install() });
-}
 
 extern "C" {
     fn fpui_ptr_feed(kind: std::ffi::c_int, x: f64, y: f64, tag: *const std::ffi::c_char);

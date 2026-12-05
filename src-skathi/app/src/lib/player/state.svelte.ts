@@ -19,6 +19,9 @@ export interface Track {
   /// Subtitles only: the track shown in the second slot (`secondary-sid`).
   secondary: boolean;
   label: string;
+  /// The label's facts — a title, a language — drawn apart (`Parts`) where the track is listed;
+  /// `label` is them joined as text. Absent on a track made by hand (tests).
+  parts?: string[];
   /// Raw fields, kept alongside the label because they are what identifies
   /// "the same track" in a DIFFERENT file — see TrackDesc.
   lang: string | null;

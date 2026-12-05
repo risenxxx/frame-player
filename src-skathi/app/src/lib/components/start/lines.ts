@@ -2,6 +2,7 @@
 import { formatTime } from '$lib/format';
 import { t } from '$lib/i18n.svelte';
 import { episodeCode, type RecentGroup, type RecentItem } from '$lib/recents';
+import { plainLine } from '$lib/parts';
 import { parseTorrentUrl } from '$lib/source';
 import { rememberedTorrent } from '$lib/torrent.svelte';
 
@@ -11,10 +12,10 @@ export function timeLeft(item: Pick<RecentItem, 'pos' | 'dur'>): string {
   return item.dur > 0 ? t('start.remaining', { time: formatTime(item.dur - item.pos) }) : formatTime(item.pos);
 }
 
-/** `S01E04 · 29:40 left`. */
-export function leftLine(group: RecentGroup): string {
+/** `S01E04`, `29:40 left`: the parts of the line, drawn with a separator between them (`Parts`). */
+export function leftLine(group: RecentGroup): string[] {
   const left = timeLeft(group.head);
-  return group.episode ? `${episodeCode(group.episode)} · ${left}` : left;
+  return group.episode ? [episodeCode(group.episode), left] : [left];
 }
 
 /**
@@ -34,5 +35,6 @@ export function cardTip(item: RecentItem): string {
     // as it is
   }
   const known = rememberedTorrent(ref.infoHash);
-  return known?.name ? `${known.name} · ${file}` : file;
+  // A tooltip is drawn as text: the separator is a character here.
+  return plainLine([known?.name, file]);
 }

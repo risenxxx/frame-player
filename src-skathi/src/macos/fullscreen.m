@@ -140,6 +140,8 @@ static BOOL fp_layer_mode(void) {
 
 static NSView *fp_video_view(NSWindow *w) {
     NSView *content = w.contentView;
+    // None in the mini player: the page is in a panel of its own then, and an array literal with nil throws.
+    if (!content) return nil;
     for (NSView *sup in @[ content.superview ?: content, content ])
         for (NSView *v in sup.subviews)
             if ([v.layer isKindOfClass:[CAMetalLayer class]] && ![NSStringFromClass([v class]) hasPrefix:@"GPUI"]) return v;
@@ -345,6 +347,7 @@ static void fp_will(BOOL entering) {
 }
 
 extern double fp_now_ms(void);
+extern void fp_live_resize_test_drag(int on);
 static void fp_fs_event(const char *what) {
     if (getenv("FPUI_FS_LOG")) fprintf(stderr, "[fpui fs] %s t=%.1f\n", what, fp_now_ms());
 }
@@ -932,6 +935,81 @@ int fpui_own_window(int what) {
     return 1;
 }
 
+// ---- The keyboard across the mini player's way in and out (`fpui_player_keys`).
+// The mini player is Skathi's panel, which is nonactivating: a click on it while another application is active
+// gives it the keyboard and leaves that application the active one. Skathi's swap back to the player's own
+// window hands the key status over (`makeKeyWindow`), but an ordinary window of an inactive application gets no
+// keys from the window server, so after the way out by the key, the corner button or the menu the next keys
+// went to the other application (the owner, beta.74). 1, as a way begins: whether this application has the
+// keyboard (one of its windows key: the panel, a menu's window), whether it is the active one, and whether the
+// viewer has just (1 s) pressed a key or a button in a window of ours, the press that started the way. 2, once
+// the way's swap has landed: the window the player is in now is made key; and when the application was
+// active or that press started the way, it is ordered front and the application is active again (the swap
+// from the panel had taken it away). A way started by anything else while another application is active (a
+// media key that ends the last file, the file closing) takes nothing from that application. A settings window
+// of ours that has the keyboard keeps it. FPUI_PLAYER_KEYS=0 leaves all of it out, for measuring against; a test
+// run (`SK_WINDOW_FOCUS=never`, windows that never take the focus) has it only with FPUI_PLAYER_KEYS=1.
+static BOOL g_keys_had, g_keys_front;
+// When the viewer last pressed a key or a button in a window of ours, on the media clock (a local monitor:
+// what AppKit hands to `-[NSApplication sendEvent:]`). The press on the mini player's panel that starts a way
+// may have come while another application stayed the active one, and nothing of ours is key then.
+static CFTimeInterval g_keys_input;
+static void fp_keys_watch(void) {
+    static id monitor;
+    if (monitor) return;
+    NSEventMask mask = NSEventMaskKeyDown | NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp;
+    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:^NSEvent *(NSEvent *e) {
+      if (e.window) g_keys_input = CACurrentMediaTime();
+      return e;
+    }];
+}
+static NSString *fp_keys_name(NSWindow *w) {
+    if (!w) return @"none";
+    return [NSString stringWithFormat:@"%ld %@%@%@", (long)w.windowNumber, NSStringFromClass(w.class), w == g_window ? @" (player)" : @"", w.visible ? @"" : @" (hidden)"];
+}
+static void fp_keys_note(const char *what) {
+    if (!getenv("FPUI_FS_LOG")) return;
+    NSWindow *k = NSApp.keyWindow;
+    fprintf(stderr, "[fpui keys] %s t=%.1f active %d key %s player-now %s first-responder %s\n", what, fp_now_ms(), NSApp.isActive,
+            fp_keys_name(k).UTF8String, fp_keys_name(fp_player_now()).UTF8String, k ? NSStringFromClass(k.firstResponder.class).UTF8String : "-");
+}
+int fpui_player_keys(int what) {
+    // A test run's windows never take the focus (`SK_WINDOW_FOCUS=never`): there a way gives nothing unless
+    // the run asks for it (`FPUI_PLAYER_KEYS=1`), so a posted click does not take the screen from the viewer.
+    const char *off = getenv("FPUI_PLAYER_KEYS"), *focus = getenv("SK_WINDOW_FOCUS");
+    BOOL skip = off ? !strcmp(off, "0") : focus && !strcmp(focus, "never");
+    if (what == 1) {
+        BOOL pressed = g_keys_input > 0 && CACurrentMediaTime() - g_keys_input < 1.0;
+        g_keys_front = NSApp.isActive || pressed;
+        g_keys_had = g_keys_front || NSApp.keyWindow != nil;
+        fp_keys_note(!g_keys_had ? "begin (had not)" : NSApp.isActive ? "begin (active)" : pressed ? "begin (a press in our window)" : "begin (a window of ours key, no press)");
+        return g_keys_had;
+    }
+    if (what != 2) return 0;
+    BOOL had = g_keys_had, front = g_keys_front;
+    g_keys_had = g_keys_front = NO;
+    NSWindow *now = fp_player_now();
+    if (!had || skip || !now.visible) {
+        fp_keys_note(!had ? "end (left alone)" : skip ? "end (left alone: a test run, or FPUI_PLAYER_KEYS=0)" : "end (left alone: no window)");
+        return 0;
+    }
+    NSWindow *k = NSApp.keyWindow;
+    BOOL own = k && k != now && k.visible && (k.styleMask & NSWindowStyleMaskTitled) && [NSStringFromClass(k.class) hasSuffix:@"GPUIWindow"];
+    BOOL panel = (now.styleMask & NSWindowStyleMaskNonactivatingPanel) != 0;
+    if (front && !NSApp.isActive && !panel) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+        // `activate` (macOS 14) is a request the system may turn down; the viewer's own key or click in our
+        // window has just started this, which is what the older call stands for.
+        [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
+    }
+    if (own) fp_keys_note("end (settings keep it)");
+    else if (front) [now makeKeyAndOrderFront:nil], fp_keys_note("end (player's window key and front)");
+    else [now makeKeyWindow], fp_keys_note("end (player's window key, the application left in the background)");
+    return 1;
+}
+
 // Test step `wins`: every window of the app, by class and number, never by title.
 static void fp_wins_note(void) {
     for (NSWindow *w in NSApp.windows) {
@@ -941,9 +1019,11 @@ static void fp_wins_note(void) {
     }
 }
 
+static NSRunningApplication *g_test_front;
 static void fp_test(void) {
     const char *e = getenv("FPUI_FS_TEST");
     if (!e) return;
+    g_test_front = NSWorkspace.sharedWorkspace.frontmostApplication;
     for (NSString *item in [@(e) componentsSeparatedByString:@","]) {
         NSArray<NSString *> *p = [item componentsSeparatedByString:@"@"];
         if (p.count != 2) continue;
@@ -979,6 +1059,37 @@ static void fp_test(void) {
           // player's; `move2:<dx>:<dy>`: it moved; `size2:<w>:<h>`: its content resized; `close2`: its close button; `cmdw`: the menu's Close Window, which Cmd+W performs, sent
           // down the responder chain as the key equivalent sends it.
           else if ([what isEqual:@"wins"]) fp_wins_note();
+          // `keys`: who has the keyboard (the active state, the key window, its first responder). `pkey:<code>`:
+          // a key press (macOS virtual key code, down and up) posted to the application's own queue, where
+          // AppKit hands it to the key window as it hands a real one; with no key window it goes nowhere,
+          // and the line says so.
+          else if ([what isEqual:@"keys"]) fp_keys_note("test");
+          // `panelkey`: the player's window made key without activating the application, which is what the
+          // window server does with a click on the mini player's panel (nonactivating) while another
+          // application is the active one. A click posted to our own queue activates the application instead.
+          // `yield`: the application that was the active one when the run started is made the active one again
+          // (`deact` alone does not take it from an application that has just activated itself).
+          else if ([what isEqual:@"yield"]) {
+              NSRunningApplication *other = g_test_front;
+              if (other && ![other isEqual:NSRunningApplication.currentApplication]) {
+                  if (@available(macOS 14.0, *)) [NSApp yieldActivationToApplication:other];
+                  [other activateWithOptions:0];
+              } else [NSApp deactivate];
+              dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ fp_keys_note("yield"); });
+          }
+          else if ([what isEqual:@"panelkey"]) [fp_player_now() makeKeyWindow], fp_keys_note("panelkey");
+          else if ([what hasPrefix:@"pkey:"]) {
+              NSWindow *k = NSApp.keyWindow;
+              unsigned short code = (unsigned short)[what substringFromIndex:5].intValue;
+              fp_keys_note("pkey");
+              for (int up = 0; up < 2 && k; up++) {
+                  NSEvent *ev = [NSEvent keyEventWithType:up ? NSEventTypeKeyUp : NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                                                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:k.windowNumber context:nil
+                                               characters:@"p" charactersIgnoringModifiers:@"p" isARepeat:NO keyCode:code];
+                  [NSApp postEvent:ev atStart:NO];
+              }
+              if (!k) fprintf(stderr, "[fpui keys] pkey t=%.1f: no key window, the press goes nowhere\n", fp_now_ms());
+          }
           else if ([what isEqual:@"key2"]) [fp_other_window() makeKeyAndOrderFront:nil];
           else if ([what isEqual:@"key1"]) [g_window makeKeyAndOrderFront:nil];
           // `move2:dx:dy`: that window moved by so much, as a drag of its title bar leaves it.
@@ -1012,7 +1123,9 @@ static void fp_test(void) {
           // their pace only, from the main queue. `live`: as near to a drag as a process gets without an event:
           // between AppKit's own start and end of a live resize (private, looked up by name; plain where they
           // are not there), the steps from a run loop held in the event tracking mode, as the drag's own loop
-          // holds it, so whatever does not run in that mode does not run here either.
+          // holds it, so whatever does not run in that mode does not run here either. `drag`: `live`, and the
+          // host takes it for a drag of an edge (live_resize.rs, which otherwise wants the press that began it,
+          // and a step has none): the page hears `resizing`, as from the pointer.
           else if ([what hasPrefix:@"sweep:"]) {
               NSArray<NSString *> *f = [what componentsSeparatedByString:@":"];
               if (f.count >= 4 && !fp_is_full()) {
@@ -1020,7 +1133,8 @@ static void fp_test(void) {
                   NSSize to = NSMakeSize(f[1].doubleValue, f[2].doubleValue);
                   double len = MAX(f[3].doubleValue, 1) / 1000, hz = f.count > 4 ? MAX(f[4].doubleValue, 1) : 120;
                   SEL begin = NSSelectorFromString(@"_startLiveResize"), end = NSSelectorFromString(@"_endLiveResize");
-                  BOOL live = f.count > 5 && [f[5] isEqual:@"live"] && [g_window respondsToSelector:begin] && [g_window respondsToSelector:end];
+                  BOOL drag = f.count > 5 && [f[5] isEqual:@"drag"];
+                  BOOL live = f.count > 5 && ([f[5] isEqual:@"live"] || drag) && [g_window respondsToSelector:begin] && [g_window respondsToSelector:end];
                   CFTimeInterval t0 = CACurrentMediaTime();
                   BOOL (^step)(void) = ^BOOL {
                     double k = MIN((CACurrentMediaTime() - t0) / len, 1);
@@ -1041,7 +1155,9 @@ static void fp_test(void) {
                         __block BOOL done = NO;
                         #pragma clang diagnostic push
                         #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+                        if (drag) fp_live_resize_test_drag(1);
                         [g_window performSelector:begin];
+                        if (drag) fp_live_resize_test_drag(0);
                         NSTimer *timer = [NSTimer timerWithTimeInterval:1 / hz repeats:YES block:^(NSTimer *t) { if (step()) [t invalidate], done = YES; }];
                         [NSRunLoop.currentRunLoop addTimer:timer forMode:NSEventTrackingRunLoopMode];
                         while (!done && [NSRunLoop.currentRunLoop runMode:NSEventTrackingRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.05]]) {}
@@ -1115,6 +1231,7 @@ void fpui_fs_install(void *nswindow, void (*request)(void), void (*step)(void), 
     g_custom = custom;
     g_window = window;
     g_want = fp_is_full();
+    fp_keys_watch();
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
     // FPUI_FS_LOG: the transition's notifications on the native clock (child.rs `ms`), to line frame
     // logs up with them.

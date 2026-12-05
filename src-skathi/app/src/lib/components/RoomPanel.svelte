@@ -14,6 +14,7 @@
   import RoomEntry from '$lib/components/RoomEntry.svelte';
   import ScrollFade from '$lib/components/ScrollFade.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
+  import Parts from '$lib/components/Parts.svelte';
   import { bars } from '$lib/bars.svelte';
   import { chrome } from '$lib/chrome.svelte';
   import { blockContextMenu } from '$lib/dom';
@@ -24,6 +25,7 @@
   import { openFileDialog } from '$lib/open.svelte';
   import { showOsd } from '$lib/osd.svelte';
   import { overlays } from '$lib/overlays.svelte';
+  import { parts, plainLine } from '$lib/parts';
   import { player } from '$lib/player.svelte';
   import { roomFit } from '$lib/room-fit';
   import { retryOpen, sync } from '$lib/sync/apply.svelte';
@@ -100,13 +102,11 @@
     return { title: content.title, note: '' };
   });
 
-  const fileMeta = $derived.by(() => {
+  /// Its length and size: the parts of a line (`Parts`), none when the length is not known.
+  const fileMeta = $derived.by((): string[] => {
     const c = wire.timeline.content;
-    if (c?.kind !== 'file') return '';
-    if (!c.duration) return '';
-    return c.size
-      ? t('sync.local_meta', { duration: formatTime(c.duration), size: fmtSize(c.size) })
-      : formatTime(c.duration);
+    if (c?.kind !== 'file' || !c.duration) return [];
+    return parts(formatTime(c.duration), c.size ? fmtSize(c.size) : null);
   });
 
   const otherFile = $derived(
@@ -152,14 +152,17 @@
     return m.id === wire.me ? wire.link : parseLink(m.link);
   }
 
-  function lineOf(m: Member, word: LinkWord | null): string {
-    if (!word) return m.ready && !m.reason ? t('sync.ready') : '';
+  /// A member's second line, as its parts (`Parts`): none, the readiness, or the link and our ping.
+  function lineOf(m: Member, word: LinkWord | null): string[] {
+    if (!word) return m.ready && !m.reason ? [t('sync.ready')] : [];
     const text = t(`sync.link_${word.replace('-', '_')}` as 'sync.link_good');
-    return m.id === wire.me && wire.net ? t('sync.link_ping', { link: text, rtt: wire.net.rtt }) : text;
+    return m.id === wire.me && wire.net ? [text, t('sync.ping', { rtt: wire.net.rtt })] : [text];
   }
 
-  function tipOf(m: Member, line: string): string {
-    return m.id === wire.me && wire.net ? `${line}\n${t('sync.link_rtt', wire.net)}` : line;
+  /// A tooltip is drawn as text: the line's separator is a character there.
+  function tipOf(m: Member, line: string[]): string {
+    const text = plainLine(line);
+    return m.id === wire.me && wire.net ? `${text}\n${t('sync.link_rtt', wire.net)}` : text;
   }
 
   const TAGS = {
@@ -240,7 +243,7 @@
               <Glyph name="film" size={18} />
               <div class="note-text">
                 <b>{t('sync.local_note')}</b>
-                {#if fileMeta}<span>{fileMeta}</span>{/if}
+                {#if fileMeta.length}<Parts line={fileMeta} wrap />{/if}
                 <div class="note-acts">
                   <button class="btn-fill room-sm" onclick={() => void openFileDialog()}>{t('start.open')}</button>
                 </div>
@@ -320,13 +323,13 @@
                   {#if initialOf(member.name)}{initialOf(member.name)}{:else}<Glyph name="people" size={18} />{/if}
                   <span class="who-dot {state.dot}"></span>
                 </span>
-                <span class="who-text" data-tip={line ? tipOf(member, line) : undefined}>
+                <span class="who-text" data-tip={line.length ? tipOf(member, line) : undefined}>
                   <span class="who-top">
                     <span class="who-name">{member.name || t('sync.anon')}</span>
                     {#if member.id === wire.host}<span class="tag">{t('sync.host_badge')}</span>{/if}
                     {#if member.id === wire.me}<span class="tag">{t('sync.you')}</span>{/if}
                   </span>
-                  {#if line}<span class="room-sub">{line}</span>{/if}
+                  {#if line.length}<span class="room-sub"><Parts {line} wrap /></span>{/if}
                 </span>
                 {#if state.tag}
                   <span class="tag {state.tag === 'failed' || state.tag === 'unopenable' ? 'bad' : 'wait'}">

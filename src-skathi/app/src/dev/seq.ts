@@ -40,6 +40,9 @@ export function installSeq(): void {
             }
           }
           else if (act === 'show') { c.chrome.tuning = false; c.pokeUi(); }
+          // focus: the window's `focus` event, as the system sends it when the window becomes key (a launch from
+          // the system), for a run whose window never takes the focus (SK_WINDOW_FOCUS=never).
+          else if (act === 'focus') window.dispatchEvent(new Event('focus'));
           else if (act === 'hold') { c.chrome.tuning = false; document.documentElement.setAttribute('data-glass-shown', ''); c.pokeUi(); }
           else if (act === 'hide') { document.documentElement.removeAttribute('data-glass-shown'); c.chrome.tuning = true; }
           else if (act === 'pause') void import('$host/mpv').then((p) => p.command('set', ['pause', 'yes']));
@@ -48,8 +51,11 @@ export function installSeq(): void {
             const [w, h] = act.slice(5).split('x').map(Number);
             appWindow.setBounds({ ...appWindow.getBounds(), width: w, height: h });
           }
+          // zoom / unzoom: the window maximized (zoomed on a Mac) and back, as the title bar's double-click does.
+          else if (act === 'zoom') appWindow.maximize();
+          else if (act === 'unzoom') appWindow.unmaximize();
           // at:<x>,<y>: the window's top-left corner there (CSS px of the screen); room: the window against what
-          // onboarding's panel needs (its scrolling part's content against its box) and against the screen.
+          // onboarding's panel needs (its scrolling part's content against its box) and against the screen, and each step's height (the one shown starred).
           else if (act.startsWith('at:')) {
             const [x, y] = act.slice(3).split(',').map(Number);
             appWindow.setBounds({ ...appWindow.getBounds(), x, y });
@@ -57,7 +63,7 @@ export function installSeq(): void {
           else if (act === 'room') {
             const b = appWindow.getBounds(), body = document.querySelector('.onb-body'), panel = document.querySelector('.onb-panel')?.getBoundingClientRect();
             const sc = window.screen as Screen & { availLeft?: number; availTop?: number };
-            console.log(`[glass] room t=${Math.round(Number(at))} window ${b.x},${b.y} ${b.width}x${b.height} inner ${window.innerWidth}x${window.innerHeight} avail ${sc.availLeft ?? '?'},${sc.availTop ?? '?'} ${sc.availWidth}x${sc.availHeight} body ${body ? `${body.clientHeight}/${body.scrollHeight}` : '-'} panel ${panel ? `${Math.round(panel.top)}..${Math.round(panel.bottom)}` : '-'} osc-top ${Math.round(document.querySelector('.osc')?.getBoundingClientRect().top ?? -1)} fs ${appWindow.isFullscreen()} lang ${document.documentElement.lang}`);
+            console.log(`[glass] room t=${Math.round(Number(at))} window ${b.x},${b.y} ${b.width}x${b.height} inner ${window.innerWidth}x${window.innerHeight} avail ${sc.availLeft ?? '?'},${sc.availTop ?? '?'} ${sc.availWidth}x${sc.availHeight} body ${body ? `${body.clientHeight}/${body.scrollHeight}` : '-'} panel ${panel ? `${Math.round(panel.top)}..${Math.round(panel.bottom)}` : '-'} osc-top ${Math.round(document.querySelector('.osc')?.getBoundingClientRect().top ?? -1)} fs ${appWindow.isFullscreen()} lang ${document.documentElement.lang} steps ${[...document.querySelectorAll('.onb-step, .onb-ghost')].map((el) => `${el.classList.contains('onb-step') ? '*' : ''}${(el as HTMLElement).getBoundingClientRect().height.toFixed(1)}`).join('/')}`);
           }
           else if (act.startsWith('seek:')) void import('$host/mpv').then(async (p) => {
             await p.command('set', ['pause', 'yes']);
@@ -102,6 +108,10 @@ export function installSeq(): void {
             }
           }
           else if (act.startsWith('place:')) void import('$lib/seekbar.svelte').then((m) => m.setPreviewPlace(act.slice(6) as never));
+          // ptext:<stacked|row>: the preview's time and chapter one over the other or side by side.
+          else if (act.startsWith('ptext:')) void import('$lib/seekbar.svelte').then((m) => m.setPreviewText(act.slice(6) as never));
+          // dragprev:<on|off>: the preview while the seekbar is held (Settings → Appearance).
+          else if (act.startsWith('dragprev:')) void import('$lib/seekbar.svelte').then((m) => m.setDragPreview(act.slice(9) === 'on'));
           // onb:<start|finish|next|prev|preview, or a step's name>: onboarding as the settings' action, its buttons and a touch
           // of the preview's choice drive it; settings:<tab> opens the settings sheet on that tab
           // (no tab closes it); state: what is stored and shown, for checking that a demo left nothing.
@@ -147,23 +157,218 @@ export function installSeq(): void {
             };
             requestAnimationFrame(tick);
           }
+          // wheellog:<ms>: for so long, every wheel event the window gets (its deltas, Shift, and WebKit's
+          // `webkitDirectionInvertedFromDevice` as the engine handed it: true, false or absent), then one line
+          // of the volume, the position and the speed before and after, for a swipe fed by `hptr:swipe…`.
+          else if (act.startsWith('wheellog:')) void import('$host/mpv').then(async (p) => {
+            const ms = Number(act.slice(9));
+            const props = () => Promise.all(['volume', 'time-pos', 'speed'].map((k) => p.getProperty(k, 'double').then((v) => v ?? NaN, () => NaN)));
+            const before = await props();
+            const seen: string[] = [];
+            const on = (e: WheelEvent) => {
+              const flag = (e as WheelEvent & { webkitDirectionInvertedFromDevice?: unknown }).webkitDirectionInvertedFromDevice;
+              seen.push(`${e.deltaX.toFixed(0)}/${e.deltaY.toFixed(0)}${e.shiftKey ? 'S' : ''}/${flag === undefined ? '-' : flag ? 'inv' : 'raw'}`);
+            };
+            window.addEventListener('wheel', on, { capture: true, passive: true });
+            setTimeout(async () => {
+              window.removeEventListener('wheel', on, { capture: true });
+              const after = await props();
+              const flags = [...new Set(seen.map((s) => s.split('/')[2]))].join(',');
+              console.log(`[glass] wheellog t=${Math.round(Number(at))} ${seen.length} events, flag ${flags || '-'}; volume ${before[0].toFixed(1)} -> ${after[0].toFixed(1)}, pos ${before[1].toFixed(2)} -> ${after[1].toFixed(2)}, speed ${before[2].toFixed(2)} -> ${after[2].toFixed(2)}`);
+              console.log(`[glass] wheelrows ${seen.join(' ')}`);
+            }, ms);
+          });
+          // knoblog:<ms>: per page frame for so long, the frame's interval, the seekbar knob's left edge (device
+          // px) and how many `time-pos` reports came since the frame before; one summary line and one line of
+          // frames (`interval/knob-step/reports`), so a knob that stands still for frames and then jumps shows.
+          else if (act.startsWith('knoblog:')) void import('$lib/player.svelte').then(({ player }) => {
+            const ms = Number(act.slice(8));
+            const dpr = window.devicePixelRatio || 1;
+            const rows: [number, number, number][] = [];
+            let reports = 0, lastPos = player.timePos;
+            const watch = setInterval(() => { if (player.timePos !== lastPos) { reports++; lastPos = player.timePos; } }, 1);
+            const knob = () => (document.querySelector('.seekknob')?.getBoundingClientRect().left ?? NaN) * dpr;
+            let t = performance.now(), x = knob();
+            const t0 = t;
+            const tick = (now: number) => {
+              const nx = knob();
+              rows.push([now - t, nx - x, reports]);
+              reports = 0; t = now; x = nx;
+              if (now - t0 < ms) requestAnimationFrame(tick);
+              else {
+                clearInterval(watch);
+                const iv = rows.map((r) => r[0]).sort((a, b) => a - b);
+                const q = (p: number) => iv[Math.min(iv.length - 1, Math.floor(p * iv.length))].toFixed(1);
+                const still = rows.filter((r) => Math.abs(r[1]) < 0.01).length;
+                const steps = rows.map((r) => Math.abs(r[1])).filter((d) => d >= 0.01).sort((a, b) => a - b);
+                const sq = (p: number) => (steps.length ? steps[Math.min(steps.length - 1, Math.floor(p * steps.length))].toFixed(2) : '-');
+                console.log(`[glass] knoblog t=${Math.round(Number(at))} ${rows.length} frames in ${ms} ms, interval p50 ${q(0.5)} p95 ${q(0.95)} max ${q(1)}; knob still ${still}, moved ${steps.length} (step p50 ${sq(0.5)} p95 ${sq(0.95)} max ${sq(1)} dev px); reports ${rows.reduce((s, r) => s + r[2], 0)}`);
+                console.log(`[glass] knobrows ${rows.map((r) => `${r[0].toFixed(1)}/${r[1].toFixed(2)}/${r[2]}`).join(' ')}`);
+              }
+            };
+            requestAnimationFrame(tick);
+          });
+          // tiplog:<ms>: per frame for so long, the seek preview's text as drawn and the two time readouts, when any
+          // of them changed: `ms:text-left+width@top/frame-width [text] time:<on|aside> total:<on|aside> x=<hoverX>`
+          // (CSS px of the window), so a readout or a line that blinks shows as a change undone a frame later.
+          else if (act.startsWith('tiplog:')) void import('$lib/seek.svelte').then(({ seek }) => {
+            const rows: string[] = [];
+            const t0 = performance.now();
+            let last = '';
+            const tick = () => {
+              const tip = document.querySelector('.osc .hovertip:not(.closed)');
+              const text = tip?.querySelector('.tiptext') as HTMLElement | null;
+              const r = text?.getBoundingClientRect();
+              const img = tip?.querySelector('.thumbwrap');
+              const iw = img ? Math.round(img.getBoundingClientRect().width) : 0;
+              const [time, total] = [...document.querySelectorAll('.osc .seekrow > .time')];
+              const vis = (el?: Element) => (!el ? '-' : el.classList.contains('aside') ? 'aside' : 'on');
+              const now = r
+                ? `${r.left.toFixed(1)}+${r.width.toFixed(1)}@${r.top.toFixed(1)}/${iw} [${text?.textContent?.trim()}] time:${vis(time)} total:${vis(total)} x=${seek.hoverX.toFixed(1)}`
+                : `closed time:${vis(time)} total:${vis(total)}`;
+              if (now !== last) rows.push(`${(performance.now() - t0).toFixed(0)}:${now}`);
+              last = now;
+              if (performance.now() - t0 < Number(act.slice(7))) requestAnimationFrame(tick);
+              else console.log(`[glass] tiplog t=${Math.round(Number(at))} ${rows.length} changes: ${rows.join(' | ')}`);
+            };
+            requestAnimationFrame(tick);
+          });
+          // barlog:<ms>: per frame for so long, the control bar's box as bars.svelte.ts measures it (offsetTop,
+          // offsetHeight, its offset parent's height, innerHeight) and `--bar-reach`, when any of them changed.
+          else if (act.startsWith('barlog:')) {
+            const el = document.querySelector('.osc') as HTMLElement | null;
+            const rows: string[] = [];
+            const t0 = performance.now();
+            let last = '';
+            const tick = () => {
+              const p = el?.offsetParent as HTMLElement | null;
+              const cs = el ? getComputedStyle(el) : null;
+              const now = `${el?.offsetTop}/${el?.offsetHeight}/${p?.clientHeight ?? document.documentElement.clientHeight}/${window.innerHeight}/${getComputedStyle(document.documentElement).getPropertyValue('--bar-reach').trim()}/b=${cs?.bottom}/l=${cs?.left}/r=${cs?.right}/w=${el?.offsetWidth}/x=${el?.offsetLeft}`;
+              if (now !== last) rows.push(`${(performance.now() - t0).toFixed(0)}:${now}`);
+              last = now;
+              if (performance.now() - t0 < Number(act.slice(7))) requestAnimationFrame(tick);
+              else console.log(`[glass] barlog t=${Math.round(Number(at))} top/height/parent-or-root/inner/reach/... ${rows.slice(0, 60).join(' ')}`);
+            };
+            requestAnimationFrame(tick);
+          }
+          // oplog:<ms>:<selector>: for so long, that element's computed opacity at every page frame where it changed,
+          // with `--chrome-fade` (the fade's length as the page wrote it): a fade measured in process.
+          else if (act.startsWith('oplog:')) {
+            const [ms, ...sel] = act.slice(6).split(':');
+            const rows: string[] = [];
+            const t0 = performance.now();
+            let last = '';
+            const tick = () => {
+              const el = document.querySelector(sel.join(':'));
+              const now = el ? Number(getComputedStyle(el).opacity).toFixed(2) : '-';
+              if (now !== last) rows.push(`${(performance.now() - t0).toFixed(0)}:${now}`);
+              last = now;
+              if (performance.now() - t0 < Number(ms)) requestAnimationFrame(tick);
+              else console.log(`[glass] oplog t=${Math.round(Number(at))} ${sel.join(':')} fade=${getComputedStyle(document.documentElement).getPropertyValue('--chrome-fade').trim() || '-'} ${rows.join(' ')}`);
+            };
+            requestAnimationFrame(tick);
+          }
+          // mutlog:<ms>: for so long, every change the page makes to the document (an attribute by element and name,
+          // children added or removed), counted; the 20 commonest in one line. What restyles the page, as far as
+          // script does it.
+          else if (act.startsWith('mutlog:')) {
+            const counts = new Map<string, number>();
+            const roots: string[] = [];
+            const name = (n: Node) => {
+              const el = n as Element;
+              const cls = (el.className || '').toString().split(' ').filter((c) => c && !c.startsWith('svelte-') && !c.startsWith('s-')).slice(0, 2).join('.');
+              return `${el.tagName?.toLowerCase() ?? '#text'}${cls ? '.' + cls : ''}`;
+            };
+            const mo = new MutationObserver((list) => {
+              for (const m of list) {
+                const k = m.type === 'attributes' ? `${name(m.target)}[${m.attributeName}]` : m.type === 'childList' ? `${name(m.target)}>children` : `${name(m.target.parentNode as Node)}>text`;
+                counts.set(k, (counts.get(k) ?? 0) + 1);
+                if (m.target === document.documentElement && m.attributeName === 'style' && roots.length < 8) roots.push(`${m.oldValue ?? ''} -> ${document.documentElement.getAttribute('style')}`.replace(/--(accent|on-accent)[^;]*;\s*/g, ''));
+              }
+            });
+            mo.observe(document.documentElement, { attributes: true, attributeOldValue: true, childList: true, subtree: true, characterData: true });
+            setTimeout(() => {
+              mo.disconnect();
+              const top = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 20);
+              console.log(`[glass] mutlog t=${Math.round(Number(at))} ${[...counts.values()].reduce((s, v) => s + v, 0)} changes: ${top.map(([k, v]) => `${k} ${v}`).join(', ')}${roots.length ? ' | root: ' + roots.join(' || ') : ''}`);
+            }, Number(act.slice(7)));
+          }
           // rowr:<selector>: the corner the menu rows that match are given (`--row-r`, app.css) and the menu's own.
           else if (act.startsWith('rowr:')) document.querySelectorAll(act.slice(5)).forEach((el, i) => {
             if (i > 1) return;
             const cs = getComputedStyle(el);
-            console.log(`[glass] rowr ${act.slice(5)} #${i} --row-r=${cs.getPropertyValue('--row-r').trim() || '-'} --menu-r=${cs.getPropertyValue('--menu-r').trim() || '-'} --menu-inset=${cs.getPropertyValue('--menu-inset').trim() || '-'} radius=${cs.borderTopLeftRadius || '-'}`);
+            console.log(`[glass] rowr ${act.slice(5)} #${i} --row-r=${cs.getPropertyValue('--row-r').trim() || '-'} --menu-r=${cs.getPropertyValue('--menu-r').trim() || '-'} --menu-inset=${cs.getPropertyValue('--menu-inset').trim() || '-'} radius=${cs.borderTopLeftRadius || '-'} end=${el.getAttribute('data-end') ?? '-'}`);
           });
-          // digits:<onest|inter|golos|rubik>: whose digits, as the setting sets it (live).
-          else if (act.startsWith('digits:')) void import('$lib/digit-face.svelte').then((m) => m.setDigits(act.slice(7) as never));
+          // digits:<auto|onest|inter|golos|rubik>: whose digits, as the setting sets it (live).
+          else if (act.startsWith('digits:')) void import('$lib/face.svelte').then((m) => m.setDigits(act.slice(7) as never));
+          // font:<onest|inter|golos|rubik>: the text's face, as the setting sets it (live).
+          else if (act.startsWith('font:')) void import('$lib/face.svelte').then((m) => m.setFace(act.slice(5) as never));
           // fonts: every declared face and its status, and whose digits the root asks for.
           else if (act === 'fonts') {
             const list: string[] = [];
             (document as Document & { fonts?: FontFaceSet }).fonts?.forEach((f) => list.push(`${f.family}/${f.weight}:${f.status}`));
-            console.log(`[glass] fonts digits=${document.documentElement.getAttribute('data-digits') ?? '-'} body=${getComputedStyle(document.body).fontFamily} ${list.join(' ')}`);
+            console.log(`[glass] fonts font=${document.documentElement.getAttribute('data-font') ?? '-'} digits=${document.documentElement.getAttribute('data-digits') ?? '-'} root=${getComputedStyle(document.documentElement).fontFamily} body=${getComputedStyle(document.body).fontFamily} ${list.join(' ')}`);
           }
+          // facecheck: each of the four faces chosen in turn, as text and as digits, and the width a line of
+          // text and a line of digits are laid out at under it (a probe in the page's own tree, which takes the
+          // root's stack); then the choice as it was. `ok` when the four widths differ in both: a face that is
+          // not drawn lays the text out at Onest's width (beta.73's report). Takes ~1 s.
+          // faceplate / faceplate:digits / faceplate:off: a plate at the top left with the faces' telling glyphs at 32px in the page's own
+          // stack (Inter's 1 and 4, Rubik's round 0 and 3, the Cyrillic д and л), for a capture of what the choice draws.
+          else if (act.startsWith('faceplate')) {
+            document.getElementById('fp-faceplate')?.remove();
+            if (act !== 'faceplate:off') {
+              const el = document.createElement('div');
+              el.id = 'fp-faceplate';
+              el.textContent = act === 'faceplate:digits' ? '0:03 1:47 1234 5689' : '0:03 1:47 1234 Шрифт дл Rag';
+              el.setAttribute('style', 'position:fixed;left:0;top:0;z-index:99999;padding:10px 14px;background:#141416;color:#fff;font-size:32px;font-weight:400;line-height:44px;white-space:nowrap');
+              (document.querySelector('.sk-ui') ?? document.documentElement).appendChild(el);
+            }
+          }
+          else if (act === 'facecheck') void import('$lib/face.svelte').then(async (m) => {
+            const [face0, digits0] = [m.typeface.face, m.typeface.digits];
+            const host = document.querySelector('.sk-ui') ?? document.documentElement;
+            const probe = (text: string) => {
+              const el = document.createElement('span');
+              el.textContent = text;
+              el.setAttribute('style', 'position:fixed;left:0;top:0;visibility:hidden;white-space:nowrap;font-size:20px;font-weight:400');
+              host.appendChild(el);
+              return el;
+            };
+            const text = probe('Шрифт всего текста interface');
+            const digits = probe('0123456789'.repeat(4));
+            const frames = (n: number) => new Promise<void>((r) => { const f = (k: number) => (k ? requestAnimationFrame(() => f(k - 1)) : r()); f(n); });
+            const rows: string[] = [];
+            const tw = new Set<string>();
+            const dw = new Set<string>();
+            for (const f of ['onest', 'inter', 'golos', 'rubik'] as const) {
+              m.setFace(f);
+              m.setDigits('auto');
+              await frames(6);
+              const a = text.getBoundingClientRect().width.toFixed(1);
+              m.setFace('onest');
+              m.setDigits(f);
+              await frames(6);
+              const d = digits.getBoundingClientRect().width.toFixed(1);
+              tw.add(a);
+              dw.add(d);
+              rows.push(`${f} text=${a} digits=${d}`);
+            }
+            m.setFace(face0);
+            m.setDigits(digits0);
+            text.remove();
+            digits.remove();
+            console.log(`[glass] facecheck ${tw.size === 4 && dw.size === 4 ? 'ok' : 'FAIL'} ${rows.join(' | ')}`);
+          });
           // open:<link|catalog>: the link dialog or the catalog, as their buttons open them.
           else if (act === 'open:link') void import('$lib/open.svelte').then((m) => m.openLinkDialog());
           else if (act === 'open:catalog') void import('$lib/catalog.svelte').then((m) => m.openCatalog());
+          // reveal:<data-set id>: that settings row scrolled to the middle of its page, as the search leads to it.
+          else if (act.startsWith('reveal:')) {
+            const el = document.querySelector<HTMLElement>(`[data-set="${act.slice(7)}"]`);
+            el?.scrollIntoView({ block: 'center' });
+            console.log(`[glass] reveal ${act.slice(7)} ${el ? 'found' : 'none'}`);
+          }
           else if (act.startsWith('settings:')) void import('$lib/overlays.svelte').then((m) => {
             if (act.slice(9)) m.openSettings(act.slice(9));
             else m.closeSettings();
@@ -224,16 +429,30 @@ export function installSeq(): void {
             const top = document.elementFromPoint(x, y);
             console.log(`[glass] ptr ${type} ${where} at ${Math.round(x)},${Math.round(y)} target ${target?.className || target?.tagName} cursor ${top ? getComputedStyle(top).cursor : '-'} hover ${sk.seek.hoverTime === null ? '-' : sk.seek.hoverTime.toFixed(1)} tip ${tr ? `${Math.round(tr.left)},${Math.round(tr.top)} ${Math.round(tr.width)}x${Math.round(tr.height)}` : '-'} img ${img ? `${img.naturalWidth}x${img.naturalHeight} shown ${Math.round(img.getBoundingClientRect().width)}` : '-'} text [${txt}] paused ${pl.player.paused} pos ${pl.player.timePos.toFixed(1)} seekvalue ${sk.seek.value.toFixed(1)} dragging ${sk.seek.dragging} vol ${pl.player.volume} mute ${pl.player.muted} fs ${ch.chrome.fullscreen} menus ${ov.overlays.ctxAt ? 'ctx' : ''}${document.querySelector('.menu') ? 'menu' : ''}- drags ${calls['window.startDragging'] ?? 0} prevented ${ev.defaultPrevented}`);
           })();
-          // hptr:<move|down|up|drag|exit|read>:<where>: that pointer event through the HOST's own event path
+          // hptr:<move|down|up|drag|exit|read|rdown|rup>:<where>: that pointer event through the HOST's own event path
           // (`swipe`, `swipe2`, `swipeback`, `swipe0`, `swipe0up`, `swipetail`, `swipeup`: a trackpad's sideways swipe there, ptrtest.m `fp_wheel_feed`)
           // (FPUI_PTR_TEST=1, ptrtest.m), so the engine's hit test, hover and cursor all see it; the cursor
           // the window takes is the host's `[ptr]` line. <where> as for `ptr:`. The line here is what the
           // page says of the same point, for comparing.
           else if (act.startsWith('hptr:')) {
             const [, type, ...rest] = act.split(':');
-            const where = rest.join(':');
+            // `popup:` before <where>: the posted kinds go to the menu's own window, and <where> is read there.
+            const popup = rest[0] === 'popup';
+            const where = rest.slice(popup ? 1 : 0).join(':');
             let x = 0, y = 0;
-            if (where.startsWith('seek=')) {
+            if (where.startsWith('at=')) {
+              // at=<x>:<y> in CSS px of the window; `w-3`, `h+2` count from its far edges.
+              const v = (t: string, far: number) => (t.startsWith('w') || t.startsWith('h') ? far + Number(t.slice(1)) : Number(t));
+              const [ax, ay] = where.slice(3).split(':');
+              x = v(ax, innerWidth); y = v(ay, innerHeight);
+            } else if (where.startsWith('elt=')) {
+              // elt=<selector>=<text>: the middle of the first of those elements whose text has <text> in it.
+              const k = where.indexOf('=', 4);
+              const el = [...document.querySelectorAll(where.slice(4, k))].find((e) => (e.textContent ?? '').includes(where.slice(k + 1)));
+              const r = el?.getBoundingClientRect();
+              if (r) { x = r.left + r.width / 2; y = r.top + r.height / 2; }
+              console.log(`[glass] hptr elt ${where} ${r ? `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}` : 'none'}`);
+            } else if (where.startsWith('seek=')) {
               const r = document.querySelector('.seekwrap')?.getBoundingClientRect();
               if (r) { x = r.left + r.width * Number(where.slice(5)); y = r.top + r.height / 2; }
             } else if (where.startsWith('el=')) {
@@ -247,7 +466,7 @@ export function installSeq(): void {
             // `read` sends nothing: the cursor the window would take now, for a pointer that has not moved while
             // the page changed under it. The Windows host's only (the macOS feed knows the first five).
             if (type === 'read' && !IS_WINDOWS) return;
-            (mpv as unknown as { testPointer?: (k: number, x: number, y: number, tag: string) => void }).testPointer?.(['move', 'down', 'up', 'drag', 'exit', 'read', 'dragup', 'swipe', 'swipe2', 'swipeback', 'swipe0', 'swipe0up', 'swipetail', 'swipeup'].indexOf(type), x, y, where);
+            (mpv as unknown as { testPointer?: (k: number, x: number, y: number, tag: string) => void }).testPointer?.(['move', 'down', 'up', 'drag', 'exit', 'read', 'dragup', 'swipe', 'swipe2', 'swipeback', 'swipe0', 'swipe0up', 'swipetail', 'swipeup', 'rdown', 'rup', 'pdown', 'pup', 'prdown', 'prup', 'rects', 'edge'].indexOf(type), x, y, popup ? `popup:${where}` : where);
           }
           // hsweep[:hover]: the host's pointer (as `hptr`) over the picture, the seekbar, the time readout
           // and every control of the bar in turn: a move, and unless `hover` a press and a release, 380 ms
@@ -304,6 +523,20 @@ export function installSeq(): void {
           // chromelog:<ms>: for that long, a line whenever the interface's state changes, looked at once a
           // frame: fullscreen as the page has it, the bars hushed / idle / raised, the transition's mask, and
           // the opacity the control bar and the title bar are drawn at (the native clock, as the host's lines).
+          // ftlog:<ms>: for so long, every page frame that came more than 12 ms after the one before it, with its
+          // offset from the step: what a change of the interface costs in frames.
+          else if (act.startsWith('ftlog:')) {
+            const t0 = performance.now();
+            let prev = t0;
+            const long: string[] = [];
+            const tick = (now: number) => {
+              if (now - prev > 12) long.push(`${(now - prev).toFixed(1)}@${(prev - t0).toFixed(0)}`);
+              prev = now;
+              if (now - t0 < Number(act.slice(6))) requestAnimationFrame(tick);
+              else console.log(`[glass] ftlog t=${Math.round(Number(at))} ${long.join(' ') || 'none'}`);
+            };
+            requestAnimationFrame(tick);
+          }
           else if (act.startsWith('chromelog:')) {
             const until = performance.now() + Number(act.slice(10));
             let last = '';
@@ -385,6 +618,11 @@ export function installSeq(): void {
           // click:<selector>: a click on that element, as the page's own handler takes one.
           // kdrag:<a>:<b>:<ms>[:<hz>[:<lift>]]: the seekbar dragged by the host's pointer, measured (seek-drag.ts).
           else if (act.startsWith('kdrag:')) void import('./seek-drag').then((m) => m.kdrag(act.slice(6)));
+          // vdrag:<bar|pop>:<s>:<min>:<max>:<sweep>[:leave]: the volume slider dragged back and forth by the host's
+          // pointer, every value it shows logged against the pointer and mpv's events (vol-drag.ts).
+          else if (act.startsWith('vdrag:')) void import('./vol-drag').then((m) => m.vdrag(act.slice(6)));
+          // hdrag:<s>:<sweep>:<every_us>: the row's volume slider swept by the host's own pointer thread at a mouse's rate (vol-drag.ts).
+          else if (act.startsWith('hdrag:')) void import('./vol-drag').then((m) => m.hdrag(act.slice(6)));
           // evlog:<selector>: from now on a line for every input, change and pointer press or release on an
           // element matching it (a slider's value as the page reads it), and the value a frame later.
           else if (act.startsWith('evlog:')) {
@@ -488,6 +726,8 @@ export function installSeq(): void {
           });
           else if (act === 'home:posters') console.log(`[glass] home posters ${[...document.querySelectorAll('.overlay.start .still')].map((e) => { const i = e.querySelector('img'); return i ? `${i.naturalWidth}x${i.naturalHeight}` : '-'; }).join(' ')}`);
           else if (act === 'mini') void import('$lib/window-prefs.svelte').then((w) => w.toggleMini());
+          // crop:<none|auto|2.39|1.85|4:3>: the picture's crop, as the menu sets it.
+          else if (act.startsWith('crop:')) void import('$lib/crop.svelte').then((m) => m.setCrop(act.slice(5) as never));
           // cmd:<name>|<arg>|...: an mpv command as the page sends one (`|` between the parts, since a path
           // and a filter graph have colons; `;` stands for a comma, which ends an action here).
           else if (act.startsWith('cmd:')) void import('$host/mpv').then((p) => {
@@ -505,6 +745,34 @@ export function installSeq(): void {
           else if (act.startsWith('osd:')) void import('$lib/osd.svelte').then((m) => m.showOsd(act.slice(4), { progress: 0.7, sticky: true }));
           else if (act.startsWith('menu:')) void import('$lib/overlays.svelte').then((m) => m.toggleMenu(act.slice(5) as never));
           else if (act.startsWith('tip:')) document.querySelector(act.slice(4))?.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+          // enter:<selector> / leave:<selector>: the pointer coming onto or off that element, as its own handlers hear
+          // it, at any display scale (the host's fed pointer is placed with the display's real one); into:<selector>:
+          // the element scrolled into the middle of its box.
+          else if (act.startsWith('enter:') || act.startsWith('leave:')) document.querySelector(act.slice(6))?.dispatchEvent(new PointerEvent(act.startsWith('enter:') ? 'pointerenter' : 'pointerleave', { pointerType: 'mouse' }));
+          else if (act.startsWith('into:')) document.querySelector(act.slice(5))?.scrollIntoView({ block: 'center' });
+          // textprobe: a plate of sample lines over everything (the interface's faces, sizes and colours), the same
+          // markup as the web page a browser is given to draw them, for comparing the two rasterizers.
+          else if (act === 'textprobe') {
+            const plate = document.createElement('div');
+            plate.id = 'fp-textprobe';
+            plate.style.cssText = 'position:fixed;left:0;top:0;z-index:99999;padding:12px;background:#141416;width:520px;font-family:Onest,"Segoe UI Variable","Microsoft YaHei UI",sans-serif';
+            const LINES: [number, number, string, string][] = [
+              [12, 400, '#a1a1aa', 'Kept on this computer only. 0123456789'],
+              [12.5, 400, '#f4f4f5', 'Click on the picture: pause and fullscreen'],
+              [13, 400, '#f4f4f5', 'Нажатие на картинку: пауза и полный экран'],
+              [14, 500, '#f4f4f5', 'Mouse wheel · Home screen · Auto-play'],
+              [16, 600, '#ffffff', 'Two columns 18:52 / 52:10'],
+              [20, 700, '#ffffff', 'Frame Player 2 Habits'],
+              [13, 400, '#f4f4f5', '点击画面：暂停和全屏 鼠标滚轮'],
+            ];
+            for (const [size, weight, color, text] of LINES) {
+              const line = document.createElement('div');
+              line.style.cssText = `font-size:${size}px;font-weight:${weight};color:${color};line-height:${Math.round(size * 1.6)}px;white-space:nowrap`;
+              line.textContent = text;
+              plate.appendChild(line);
+            }
+            document.body.appendChild(plate);
+          }
           else if (act.startsWith('ctx:')) {
             const [fx, fy] = act.slice(4).split(':').map(Number);
             document.querySelector('.player')?.dispatchEvent(new MouseEvent('contextmenu', { clientX: window.innerWidth * fx, clientY: window.innerHeight * fy, bubbles: true, cancelable: true }));

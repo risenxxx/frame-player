@@ -20,9 +20,11 @@ import { mainWindow, onScrollPhase, onWindowResizing } from '$host/window';
 import { command, destroy } from '$host/mpv';
 import { runMenuAction, syncAppMenu } from './app-menu';
 import { playerHooks } from './bridge.svelte';
-import { chrome, enterFullscreen, fullscreenPending, pokeUi, scheduleVeilRelease } from './chrome.svelte';
+import { chrome, enterFullscreen, fullscreenPending, pokeUi, scheduleVeilRelease, setResizing } from './chrome.svelte';
+import { holdBarsForStart } from './curtain.svelte';
 import { home } from './home.svelte';
 import { flushPosition, loadHistoryPrefs, loadRecent, maybeRecordPosition } from './history.svelte';
+import { sweepLinkPosterFrames, tickLinkPoster } from './link-poster';
 import { locale, onLocale } from './i18n.svelte';
 import { refreshLeveling } from './leveling.svelte';
 import {
@@ -52,6 +54,7 @@ import {
   USE_STEP_ENGINE,
 } from './step-engine.svelte';
 import { initDeepLinks } from './sync/link.svelte';
+import { refreshDefaultApp } from './default-app.svelte';
 import { loadThumbPrefs } from './thumbs.svelte';
 import { clearTitleTimer } from './title.svelte';
 import { settingsHaveKey } from './settings-place.svelte';
@@ -116,6 +119,8 @@ export async function boot() {
   // Whether the verbose log is on: `FP_CAST_DEBUG` may have turned it on
   // before the window existed, and the console ring follows it.
   void syncDebugLog();
+  // macOS: whether the player is the default for its video types yet (the context menu's item).
+  void refreshDefaultApp();
   // "Open with" file and the post-update resume: both are learned BEFORE the
   // window is shown — if a file is on its way, the start screen must not
   // flash in front of the video (a black background holds until it loads).
@@ -146,6 +151,8 @@ export async function boot() {
   // reason as the file above: the start screen must not flash in front of it.
   const onboard = !initial.length && !resumeRaw && onboardingDue(false);
   if (onboard) startScreen.showEmpty = false;
+  // On a Mac the bars wait for the demo's picture, before the window is shown (the cover does it on Windows).
+  if (onboard && IS_MAC) holdBarsForStart();
 
   // Geometry strictly before show(): restoring an already visible window
   // reads as a jump. Anything off-screen is caught by window_guard.
@@ -226,13 +233,17 @@ export async function boot() {
 
   // Position bookkeeping rides the same timer as the resync: it needs fresh
   // mirrors, and one interval is easier to reason about than two.
+  sweepLinkPosterFrames();
   const resyncTimer = setInterval(() => {
     // Not while a seek gesture runs: its 34 reads each wait for mpv's core on
     // the page's thread, and a core busy with the gesture's seeks held the page
     // 22 to 77 ms at once, a hitch of the knob a second (KNOWN-ISSUES 66). The
     // gesture owns the position meanwhile; the next tick after it resyncs.
     if (seek.dragging || seek.scrubbing) return;
-    void resyncState().then(() => maybeRecordPosition());
+    void resyncState().then(() => {
+      maybeRecordPosition();
+      tickLinkPoster();
+    });
   }, 1000);
   unlisteners.push(() => clearInterval(resyncTimer));
 
@@ -410,7 +421,8 @@ export async function boot() {
   // Trackpad scroll gesture phase (macOS only, see macos_chrome.rs).
   unlisteners.push(
     onWindowResizing((on) => {
-      chrome.resizing = on;
+      // The measurements put off for the resize run here, before the bars come back.
+      setResizing(on);
       // Letting go of the edge counts as a mouse move, which the web view did
       // not see one of for the whole of the drag: the bars come back, and
       // from there the "hide the controls" setting has them again — its

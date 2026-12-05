@@ -94,10 +94,20 @@ class Seek {
   precise = $state(false);
   hoverTime = $state<number | null>(null);
   hoverX = $state(0);
+  /// A press has held the bar since the pointer last moved over it without one: set by the press, cleared
+  /// by the next hover move after the release. With the preview switched off for a drag
+  /// (`seekbarLook.dragPreview`) the preview stays away for as long as this is set, so a release does not
+  /// bring it back under a pointer that has not moved.
+  held = $state(false);
   /// The hover preview's width, outline included: 184px wherever the window has
   /// room, less in a mini player too small to hold that, and 0 when there is no
   /// room for a frame at all. See `onSeekHover`.
   thumbW = $state(PREVIEW_MAX_W);
+  /// The width the frame has, or would have if it were shown: `thumbW` before
+  /// a held bar takes the frame away. The popup's text is capped by it in every
+  /// state, so the time and the chapter keep one width through a drag and its
+  /// release, and a frame that leaves (or comes back) keeps its size meanwhile.
+  frameW = $state(PREVIEW_MAX_W);
   wrapEl = $state<HTMLElement | null>(null);
 
   /// Holds the knob at the released position until the final seek lands.
@@ -214,6 +224,7 @@ export function onSeekDown(e: PointerEvent) {
   if (hooks.stepMode()) hooks.cancelStep();
   (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   seek.dragging = true;
+  seek.held = true;
   seek.precise = false;
   seekMoved = false;
   dragShownAt = null;
@@ -437,6 +448,7 @@ export function onSeekHover(e: MouseEvent, at?: number) {
   const frac = at !== undefined ? at / player.duration : Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
   const x = rect.left + frac * rect.width;
   seek.hoverTime = frac * player.duration;
+  if (!seek.dragging) seek.held = false;
   // The frame shrinks when the window cannot hold it — in practice, a mini
   // player dragged small, where the full-size one ran off the top edge.
   if (player.videoW > 0 && player.videoH > 0) previewAspect = player.videoW / player.videoH;
@@ -454,17 +466,23 @@ export function onSeekHover(e: MouseEvent, at?: number) {
       aspect: previewAspect,
     });
     // While the bar is held there is no frame in the popup: the picture is the frame.
+    seek.frameW = width;
     seek.thumbW = width >= PREVIEW_MIN_W && !seek.dragging ? width : 0;
     // Clamped by half the popup's width, which depends on whether it carries a
     // thumbnail: keeping the frame's margin for a bare timestamp would stop it
-    // following the cursor well before either end of the bar.
-    const half = thumbs.available && seek.thumbW > 0 ? Math.max(seek.thumbW / 2, 30) : 30;
+    // following the cursor well before either end of the bar. Without a frame
+    // the popup is its text, which a chapter's title makes as wide as the
+    // frame would be: the text's own box, as last laid out.
+    const text = tip?.querySelector('.tiptext')?.getBoundingClientRect().width ?? 0;
+    const half = thumbs.available && seek.thumbW > 0 ? Math.max(seek.thumbW / 2, 30) : Math.max(30, text / 2 + 6);
     seek.hoverX = Math.min(rect.width - half, Math.max(half, x - rect.left));
   };
   // A closed popup is in the document and has no box.
   const tip = wrap.querySelector('.hovertip:not(.closed)');
   fit(tip);
-  if (!tip) {
+  // Again once laid out: the first hover has had no popup to ask, and a held
+  // bar's text may have changed its width (another chapter).
+  if (!tip || seek.thumbW === 0) {
     void tick().then(() => {
       const now = wrap.querySelector('.hovertip:not(.closed)');
       if (now) fit(now);

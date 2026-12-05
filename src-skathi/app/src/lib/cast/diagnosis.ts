@@ -3,6 +3,7 @@
 import { castDiagnose } from '$host/cast';
 
 import { t } from '../i18n.svelte';
+import { plainLine } from '../parts';
 import type { DlnaDevice, TvDevice } from './state.svelte';
 
 export interface CheckLine {
@@ -59,9 +60,7 @@ export function diagnosisText(device: TvDevice, lines: CheckLine[]): string {
   const head = [
     `Frame Player — device check`,
     `${device.name}${device.model && device.model !== device.name ? ` (${device.model})` : ''}`,
-    `${device.ip} · transports: ${[device.cast && 'Chromecast', device.dlna && 'DLNA']
-      .filter(Boolean)
-      .join(', ')}`,
+    plainLine([device.ip, `transports: ${[device.cast && 'Chromecast', device.dlna && 'DLNA'].filter(Boolean).join(', ')}`]),
     '',
   ];
   return [

@@ -227,14 +227,51 @@ textarea {
   font-display: swap;
 }
 
-/* The digits of another face in Onest's text, the viewer's choice (Settings, Appearance, "Digits";
-   `lib/digit-face.svelte.ts`): the ten digits alone, each face its own family first in the stack, and
-   `unicode-range` so every other character is Onest's. Loaded explicitly when chosen, as Onest is
-   (`loadDeclaredFonts`). OFL faces, subset by scripts/make-digits.sh. Default: none, Onest's own. */
+/* The other text faces the viewer may choose (Settings, Appearance, "Type"; `lib/face.svelte.ts`),
+   each one file as Onest is, brought to Onest's x-height, line box and weight in the file itself
+   (scripts/make-faces.py; Skathi reads no `size-adjust`). The weight range is the file's own,
+   relabelled so that a CSS weight draws as heavy as Onest's: Rubik's 500 is its 422, for one.
+   Loaded explicitly when chosen, as Onest is (`loadDeclaredFonts`). OFL faces. */
+@font-face {
+  font-family: 'FP Inter';
+  src: url('/fonts/inter.woff2') format('woff2');
+  font-weight: 248 778;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'FP Golos';
+  src: url('/fonts/golos.woff2') format('woff2');
+  font-weight: 400 827;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'FP Rubik';
+  src: url('/fonts/rubik.woff2') format('woff2');
+  font-weight: 242 973;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* A face's ten digits alone, first in the stack when the digits are another face's than the text's
+   (`--face-digits`): `unicode-range` so every other character is the text face's. Default: none, the
+   text face's own ("auto"). */
+@font-face {
+  font-family: 'FP Digits Onest';
+  src: url('/fonts/digits-onest.woff2') format('woff2');
+  font-weight: 300 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0030-0039;
+}
+
 @font-face {
   font-family: 'FP Digits Inter';
   src: url('/fonts/digits-inter.woff2') format('woff2');
-  font-weight: 300 700;
+  font-weight: 248 778;
   font-style: normal;
   font-display: swap;
   unicode-range: U+0030-0039;
@@ -243,7 +280,7 @@ textarea {
 @font-face {
   font-family: 'FP Digits Golos';
   src: url('/fonts/digits-golos.woff2') format('woff2');
-  font-weight: 400 700;
+  font-weight: 400 827;
   font-style: normal;
   font-display: swap;
   unicode-range: U+0030-0039;
@@ -252,69 +289,20 @@ textarea {
 @font-face {
   font-family: 'FP Digits Rubik';
   src: url('/fonts/digits-rubik.woff2') format('woff2');
-  font-weight: 300 700;
+  font-weight: 242 973;
   font-style: normal;
   font-display: swap;
   unicode-range: U+0030-0039;
 }
 
-/* Every place that names the page's stack names it again with the chosen digits in front: the root
-   and `body` (the page is mounted under the root, not under `body`: a rule on `body` alone reached
-   nothing, measured), the settings' own window (`.set-win`), the menu in windows of its own
-   (`.popmenu`); in
-   Chinese with "Han Punctuation" before them, as the stacks there have it. */
-html[data-digits='inter'],
-html[data-digits='inter'] body,
-html[data-digits='inter'] .set-win,
-html[data-digits='inter'] .popmenu {
-  font-family:
-    'FP Digits Inter', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
-}
-
-html[data-lang='zh'][data-digits='inter'],
-html[data-lang='zh'][data-digits='inter'] body,
-html[data-lang='zh'][data-digits='inter'] .set-win,
-html[data-lang='zh'][data-digits='inter'] .popmenu {
-  font-family:
-    'Han Punctuation', 'FP Digits Inter', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
-}
-
-html[data-digits='golos'],
-html[data-digits='golos'] body,
-html[data-digits='golos'] .set-win,
-html[data-digits='golos'] .popmenu {
-  font-family:
-    'FP Digits Golos', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
-}
-
-html[data-lang='zh'][data-digits='golos'],
-html[data-lang='zh'][data-digits='golos'] body,
-html[data-lang='zh'][data-digits='golos'] .set-win,
-html[data-lang='zh'][data-digits='golos'] .popmenu {
-  font-family:
-    'Han Punctuation', 'FP Digits Golos', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
-}
-
-html[data-digits='rubik'],
-html[data-digits='rubik'] body,
-html[data-digits='rubik'] .set-win,
-html[data-digits='rubik'] .popmenu {
-  font-family:
-    'FP Digits Rubik', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
-}
-
-html[data-lang='zh'][data-digits='rubik'],
-html[data-lang='zh'][data-digits='rubik'] body,
-html[data-lang='zh'][data-digits='rubik'] .set-win,
-html[data-lang='zh'][data-digits='rubik'] .popmenu {
-  font-family:
-    'Han Punctuation', 'FP Digits Rubik', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
-    'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+/* Every place that names the page's stack begins it with the two families of the choice, which
+   `lib/face.svelte.ts` writes on the root (Onest and Onest until it does): the root and `body` here
+   (the page is mounted under the root, not under `body`: a rule on `body` alone reached nothing,
+   measured), the settings' own window (`.set-win`, SettingsHost) and the menu in windows of its own
+   (`.popmenu`, PopupContextMenu). */
+:root {
+  --face: 'Onest';
+  --face-digits: 'Onest';
 }
 
 /* Chinese quotation marks and the ellipsis, from the system's Chinese face.
@@ -343,10 +331,12 @@ html[data-lang='zh'][data-digits='rubik'] .popmenu {
 
 /* The page's stack (+page.svelte) with that family in front. Here rather than
    beside it because css-orphans cannot tie a compound `:global()` to markup;
-   the selector outweighs the page's plain `body`, so load order does not matter. */
-html:lang(zh) body {
+   the selector outweighs the page's plain `body`, so load order does not matter. Said with
+   `data-lang`, since Skathi drops `:lang()`. */
+html[data-lang='zh'],
+html[data-lang='zh'] body {
   font-family:
-    'Han Punctuation', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
+    'Han Punctuation', var(--face-digits), var(--face), 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
     'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
 }
 
@@ -1113,7 +1103,7 @@ html[data-theme='minimal'] .set-panel {
      never fired: the panel kept growing instead.
      So: grow with the content, stop before the window edge. The viewport term
      is what makes the mini player work, where 520px does not exist. */
-  max-width: min(520px, calc(100vw - 48px));
+  max-width: min(520px, calc(var(--win-w) - 48px));
   /* 300px was written for a full-sized window; in the mini player the whole
      player is shorter than that, and the panel would run off the top edge.
      The subtrahend is the bar's top edge (`--bar-reach`, bars.svelte.ts) plus
@@ -1124,7 +1114,7 @@ html[data-theme='minimal'] .set-panel {
      fades at the ends of the list are drawn only while the panel stands at its
      full height, and not once the window is what cuts it short. */
   --menu-cap: 300px;
-  max-height: min(var(--menu-cap), calc(100vh - var(--bar-reach, 98px) - 44px));
+  max-height: min(var(--menu-cap), calc(var(--win-h) - var(--bar-reach, 98px) - 44px));
   /* The panel is the surface and nothing else: what scrolls is the list inside
      it (`MenuBody`), and the 6px around the rows went in there with them. Two
      boxes rather than one because the list's edges fade under a mask, and a
@@ -1155,14 +1145,26 @@ html[data-theme='minimal'] .set-panel {
    `box-sizing` declarations this project accumulated sat on something that
    was NOT a button. Measured before and after the reset, this row and the
    `.hint` at its right edge do not move by a pixel. */
-/* A menu's rows are concentric with its corner: a row's radius is the menu's outer one less what
-   stands between the row and the outer edge (the border and the padding). The one place it is
-   counted, per kind of menu (the owner, beta.67, note 30):
+/* A menu's end rows are concentric with its corner (the owner, beta.67 note 30, and task 13: only the
+   ends): every row keeps the rows' own radius, and the row against the menu's top gets on its top
+   corners the menu's outer radius less what stands between the row and the outer edge (the border
+   and the padding), the row against the bottom on its bottom ones (`data-end`, written by
+   `lib/menu-ends.ts`). The one place that radius is counted, per kind of menu:
    - `.menu`, over the control bar: the plate's 1px border and the list's 6px (`MenuBody`);
    - `.ctxmenu` (inside the window) and `.cardmenu` (the home's "…"): 1px and 5px;
    - `.popmenu`, the context menu in windows of its own: no border and 5px, and the corner is the window
-     server's, not ours: its curve takes 34 device px against the 22 of our 13px plate (measured beside
-     the menu inside the window), so it is taken as 20px;
+     server's, not ours, so it is one per system. macOS: measured on a popup over an empty background
+     (macOS 26, 2x, task 13), a circle of 31.75 device px fits its edge to 0.19 px on average, so 16px;
+     the 34 device px of the earlier estimate was the curve's antialiased reach, and 20px drew the rows'
+     ends oval. Windows (`.win`): a level is a window of its own since beta.72 and its corner is DWM's
+     round one (Skathi's `corner` "round", DWMWCP_ROUND); measured at 150 % from the area each corner
+     cuts from the window's rectangle, 12.0-12.5 device px on the four corners of a level and of a
+     submenu, so 8px (the system's 8px, scaled), and the ends' 11px stood out of it. There every row
+     takes that 3px on all four corners (the owner, beta.74: end rows of 3px beside middle ones of 8px
+     looked like two shapes). A larger corner for the level, which would let every row keep 8px, is out
+     of reach: DWM rounds a window by 8px, 4px or not at all, and a shape of our own is either a window
+     region (a stair-stepped edge, and DWM then draws neither its corner nor its shadow) or a
+     transparent window with a plate of ours, which the acrylic behind it is not clipped to;
    - `.speedplate`, the speed's menu: 10px, 1px and 5px.
    A theme with small corners does not go under 3px. */
 .menu {
@@ -1177,8 +1179,12 @@ html[data-theme='minimal'] .set-panel {
 }
 
 .popmenu {
-  --menu-r: 20px;
+  --menu-r: 16px;
   --menu-inset: 5px;
+}
+
+.popmenu.win {
+  --menu-r: 8px;
 }
 
 .speedplate {
@@ -1194,13 +1200,30 @@ html[data-theme='minimal'] .set-panel {
   --row-r: max(3px, calc(var(--menu-r) - var(--menu-inset)));
 }
 
+html:root :is(.menu-item, .adj-row, .speedrow)[data-end='top'],
+html:root :is(.menu-item, .adj-row, .speedrow)[data-end='both'] {
+  border-top-left-radius: var(--row-r);
+  border-top-right-radius: var(--row-r);
+}
+
+html:root :is(.menu-item, .adj-row, .speedrow)[data-end='bottom'],
+html:root :is(.menu-item, .adj-row, .speedrow)[data-end='both'] {
+  border-bottom-left-radius: var(--row-r);
+  border-bottom-right-radius: var(--row-r);
+}
+
+/* Windows, the context menu's windows: one radius for every row, the ends' (above). */
+html:root .popmenu.win :is(.menu-item, .adj-row) {
+  border-radius: var(--row-r);
+}
+
 .menu-item {
   display: block;
   width: 100%;
   text-align: left;
   background: transparent;
   border: none;
-  border-radius: var(--row-r, calc(var(--r2) - 5px));
+  border-radius: calc(var(--r2) - 5px);
   color: var(--fg);
   font-size: 13.5px;
   padding: 8px 11px;
@@ -1481,10 +1504,28 @@ html[data-theme='minimal'] .set-panel {
    took its sliders with it, nothing flagged that the rule had been left behind;
    the sliders simply reverted to the platform's own and looked stock. The
    detector in scripts/css-orphans.mjs now reads element and attribute selectors
-   too. */
+   too.
+
+   One control under the pointer: the box is the hit band, the line is the track. Skathi hit-tests
+   the input's own box and nothing that overhangs it, so with the line as the box (4px) the cursor
+   and the hover were the line's alone and the thumb, 14px across, answered with the plain arrow
+   on 5px above and below it (the owner, 2026-12-04). The box is 18px, the hovered thumb (17.5) and
+   a little; the margins give the 14px back, so every row lays out as it did around a 4px box. The
+   line is `::-webkit-slider-runnable-track`, which Skathi keeps centred in the box whatever its
+   height; a skin of its own (the bar's volume, the picture's bipolar fill, the accent's hue and
+   level) restyles the part, not the input. */
 input[type='range'] {
   appearance: none;
   -webkit-appearance: none;
+  height: 18px;
+  margin-top: -7px;
+  margin-bottom: -7px;
+  background: none;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 2px;
   background: linear-gradient(
@@ -1492,14 +1533,13 @@ input[type='range'] {
     var(--control-on) var(--progress, 0%),
     var(--fill-hi) var(--progress, 0%)
   );
-  outline: none;
-  cursor: pointer;
 }
 
-/* Drawn like the rest of the controls' rings; the skin above takes the browser's off. */
+/* Drawn like the rest of the controls' rings; the skin above takes the browser's off. Around the
+   hit band, which holds the hovered thumb. */
 input[type='range']:focus-visible {
   outline: 2px solid var(--accent-hi);
-  outline-offset: 6px;
+  outline-offset: 2px;
 }
 
 input[type='range']::-webkit-slider-thumb {
@@ -1528,7 +1568,7 @@ input[type='range']:disabled {
    there to the value, whichever side that is on (`bipolarFill`). Two
    components draw it: the context menu's picture panel and the settings
    sheet. */
-input[type='range'].bipolar {
+input[type='range'].bipolar::-webkit-slider-runnable-track {
   background: linear-gradient(
     to right,
     var(--fill-hi) var(--lo, 50%),

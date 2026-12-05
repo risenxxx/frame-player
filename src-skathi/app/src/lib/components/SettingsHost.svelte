@@ -68,6 +68,11 @@
   let visible = $state(true);
   /// The window's content as it last reported it, CSS px.
   let size = { width: 0, height: 0 };
+  /// This window's own viewport (CSS px), for the stylesheets of what is drawn
+  /// in it: `--win-w` and `--win-h` on the root are the player's
+  /// (lib/window-size.ts).
+  let winW = $state(0);
+  let winH = $state(0);
   let screens: Awaited<ReturnType<typeof displays>> = [];
   let last = '';
   /// Where the window's content stood the last time it was looked at with the
@@ -259,6 +264,9 @@
       alwaysOnTop={onTop}
       backdrop="none"
       class="set-win"
+      style={winW > 0 && winH > 0 ? `--win-w: ${winW}px; --win-h: ${winH}px` : undefined}
+      bind:width={winW}
+      bind:height={winH}
       bind:el={root}
       onopen={() => {
         opened = true;
@@ -308,7 +316,7 @@
     /* What the page's `html` and `body` say and a window of its own does not
        take from them (+page.svelte, app.css). */
     font-family:
-      'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
+      var(--face-digits), var(--face), 'Segoe UI Variable', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
       'Microsoft YaHei', system-ui, sans-serif;
     user-select: none;
     -webkit-user-select: none;
@@ -316,7 +324,7 @@
 
   :global(html[data-lang='zh'] .set-win) {
     font-family:
-      'Han Punctuation', 'Onest', 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
+      'Han Punctuation', var(--face-digits), var(--face), 'Segoe UI Variable', 'Segoe UI', 'PingFang SC',
       'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
   }
 
@@ -355,6 +363,6 @@
   }
 
   :global(.set-win > .settings-backdrop.plain > .settings) {
-    max-height: calc(100vh - 48px);
+    max-height: calc(var(--win-h) - 48px);
   }
 </style>

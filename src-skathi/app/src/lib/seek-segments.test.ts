@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MIN_PIECE_PX, cutSpan, pieceAt, pieceEdges } from './seek-segments';
+import { ASIDE_GAP_PX, ASIDE_HOLD_PX, MIN_PIECE_PX, chapterIndexAt, cutSpan, pieceAt, pieceEdges, previewCovers, readoutAside } from './seek-segments';
 
 describe('pieceEdges', () => {
   it('is one piece without chapters, and before the track has a width', () => {
@@ -72,5 +72,84 @@ describe('cutSpan', () => {
       [1, 0, 100, false, false],
       [2, 0, 100, false, true],
     ]);
+  });
+});
+
+describe('chapterIndexAt', () => {
+  it('finds the chapter a position is in, its start included', () => {
+    expect(chapterIndexAt([0, 6, 14], 0)).toBe(0);
+    expect(chapterIndexAt([0, 6, 14], 5.99)).toBe(0);
+    expect(chapterIndexAt([0, 6, 14], 6)).toBe(1);
+    expect(chapterIndexAt([0, 6, 14], 20)).toBe(2);
+  });
+
+  it('has no chapter before a first one that starts late', () => {
+    expect(chapterIndexAt([8, 14], 0)).toBe(-1);
+    expect(chapterIndexAt([8, 14], 7.9)).toBe(-1);
+    expect(chapterIndexAt([8, 14], 8)).toBe(0);
+  });
+
+  it('takes a first chapter a moment past the start as covering it', () => {
+    expect(chapterIndexAt([0.042, 6], 0)).toBe(0);
+    expect(chapterIndexAt([1, 6], 0.5)).toBe(0);
+  });
+
+  it('has none without chapters', () => {
+    expect(chapterIndexAt([], 3)).toBe(-1);
+  });
+});
+
+describe('previewCovers', () => {
+  // A time readout at the bar's left end, 50px wide, on the line from 10 to 27.
+  const time = { left: 0, right: 50, top: 10, bottom: 27 };
+  it('covers a readout it overlaps, or comes within the gap of', () => {
+    expect(previewCovers(100, 120, 8, 30, time)).toBe(true); // 40..160
+    expect(previewCovers(100, 2 * (100 - 50 - ASIDE_GAP_PX) + 1, 8, 30, time)).toBe(true);
+  });
+  it('leaves a readout the box stays clear of by more than the gap', () => {
+    expect(previewCovers(100, 2 * (100 - 50 - ASIDE_GAP_PX), 8, 30, time)).toBe(false);
+    expect(previewCovers(100, 60, 8, 30, time)).toBe(false); // 70..130
+  });
+  it('leaves a readout on another line', () => {
+    expect(previewCovers(60, 120, -40, 10, time)).toBe(false); // above it, touching
+    expect(previewCovers(60, 120, 27, 40, time)).toBe(false); // below it
+  });
+  it('covers nothing before it has a width, or a readout without one', () => {
+    expect(previewCovers(20, 0, 8, 30, time)).toBe(false);
+    expect(previewCovers(20, 100, 8, 30, { left: 0, right: 0, top: 10, bottom: 27 })).toBe(false);
+  });
+});
+
+describe('readoutAside', () => {
+  // The mini player's left end, measured on beta.76: the readout's right edge at 56, the preview's middle
+  // clamped at 103, and its text 81 to 89px wide as the digits change under a hover stepped toward the end.
+  const time = { left: 18, right: 56, top: 190, bottom: 205 };
+  const widths = [83, 85, 87, 87, 88, 84, 84, 85, 81, 88, 88, 89, 88, 85];
+  it('goes aside once and stays, where one threshold went back and forth', () => {
+    let flat = false, held = false, flatFlips = 0, heldFlips = 0;
+    for (const w of widths) {
+      const f = previewCovers(103, w, 190, 205, time);
+      const h = readoutAside(held, 103, w, 190, 205, time);
+      if (f !== flat) flatFlips++;
+      if (h !== held) heldFlips++;
+      flat = f;
+      held = h;
+    }
+    expect(flatFlips).toBeGreaterThan(2);
+    expect(heldFlips).toBe(1);
+    expect(held).toBe(true);
+  });
+  it('comes back once the preview is clear by the hold as well as the gap', () => {
+    const clear = 2 * (103 - 56 - ASIDE_GAP_PX - ASIDE_HOLD_PX);
+    expect(readoutAside(true, 103, clear + 1, 190, 205, time)).toBe(true);
+    expect(readoutAside(true, 103, clear, 190, 205, time)).toBe(false);
+  });
+  it('goes aside at the gap alone, as before', () => {
+    const near = 2 * (103 - 56 - ASIDE_GAP_PX);
+    expect(readoutAside(false, 103, near, 190, 205, time)).toBe(false);
+    expect(readoutAside(false, 103, near + 1, 190, 205, time)).toBe(true);
+  });
+  it('comes back at once when the preview leaves the line', () => {
+    expect(readoutAside(true, 103, 120, 160, 186, time)).toBe(false);
   });
 });

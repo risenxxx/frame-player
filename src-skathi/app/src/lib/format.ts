@@ -1,4 +1,6 @@
-/** Pure formatting and path helpers. No state, no imports, no side effects. */
+/** Pure formatting and path helpers. No state, no side effects, nothing imported but another pure helper. */
+
+import { plainLine } from './parts';
 
 /** `1:02:03` / `2:03` — hours only when there are any. */
 export function formatTime(seconds: number): string {
@@ -167,7 +169,8 @@ export function readableLink(src: string): string {
     const hash = /xt=urn:btih:([0-9a-z]+)/i.exec(s)?.[1];
     const dn = /[?&]dn=([^&]*)/i.exec(s)?.[1];
     const name = dn ? decodeMaybe(dn.replace(/\+/g, ' ')).trim() : '';
-    return [name, hash && `btih:${hash.toLowerCase()}`].filter(Boolean).join(' · ') || s;
+    // A tooltip, drawn as text: the separator is a character.
+    return plainLine([name, hash && `btih:${hash.toLowerCase()}`]) || s;
   }
   return decodeMaybe(s);
 }

@@ -30,6 +30,7 @@ extern FPPinched fpui_pinch_frame(FPFrame start, double scale, double min_w, dou
 extern double fp_now_ms(void);
 extern void *fpui_fs_window(void);
 extern int fpui_fs_owns_size(void);
+extern void fp_follow_step(void);
 
 // How far from the edges of the screen's visible area a pinch stops, in points (version 1's PINCH_MARGIN): at
 // the visible frame itself the window is at AppKit's zoomed frame, which reads as maximized.
@@ -247,6 +248,7 @@ void fpui_pinch_install(void (*report)(int), int native) {
           if (NSEqualRects(f, last)) return;
           last = f;
           fprintf(stderr, "[fpui pinch] frame t=%.2f %.2f,%.2f %.2fx%.2f\n", fp_now_ms(), f.origin.x, f.origin.y, f.size.width, f.size.height);
+          fp_follow_step();
         };
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidResizeNotification object:nil queue:nil usingBlock:frame];
         [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidMoveNotification object:nil queue:nil usingBlock:frame];

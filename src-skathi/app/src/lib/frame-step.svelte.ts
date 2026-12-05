@@ -161,13 +161,18 @@ async function fps(): Promise<number | null> {
  * → 34.433 → 34.450 — can arrive as no event at all. Measured in the app: the
  * step forward waited out its whole timeout. So the event only wakes this up,
  * and a fresh read decides.
+ *
+ * True when it moved. `gaveUp`, read after each look, ends the wait early
+ * with false: nothing is going to move it any more.
  */
-async function waitMovedFrom(before: number | null, ms: number) {
+async function waitMovedFrom(before: number | null, ms: number, gaveUp?: () => boolean): Promise<boolean> {
   for (let waited = 0; waited < ms; waited += POLL_MS) {
     await waitTimePosChange(POLL_MS);
     const now = await fresh('time-pos');
-    if (now !== null && now !== before) return;
+    if (now !== null && now !== before) return true;
+    if (gaveUp?.()) return false;
   }
+  return false;
 }
 
 function probe(path: string, pos: number): Promise<GopProbe | null> {
@@ -264,6 +269,7 @@ export async function frameStepBy(delta: number) {
     : undefined;
   try {
     if (restoring) await restoring;
+    await seekLanded();
     backRun = delta > 0 ? 0 : backRun + 1;
     if (delta > 0) await stepForward();
     else await stepBack(f);
@@ -282,15 +288,40 @@ export async function frameStepBy(delta: number) {
   }
 }
 
+/// A seek still running (an arrow key's, a click's) when the step is pressed lands first. mpv's
+/// `frame-step` unpauses for one frame, and the running seek swallows that frame: the picture
+/// stayed where it was, mpv was left playing, and the step's wait for a new position held the keys
+/// for seconds (measured on macOS: a step 230 ms after an arrow key's seek, in 1 press of 3).
+/// The waiter goes in before the read, so a seek that lands in between still releases it.
+async function seekLanded() {
+  const settled = waitPlaybackSettled(STEP_TIMEOUT_MS);
+  if ((await getProperty('seeking', 'flag').catch(() => false)) === true) await settled;
+}
+
 async function stepForward() {
   // mpv parks on the last frame (`keep-open=always`); there is nothing after it
   // and a step would only wait out the timeout.
   if (player.eofReached && !frameStep.reverse) return;
   if (frameStep.reverse || leaving) await leaveReverse(true);
   const before = await fresh('time-pos');
-  // `mute`: the step plays one frame, and with it a frame's worth of sound.
-  await command('frame-step', [1, 'mute']).catch(() => {});
-  await waitMovedFrom(before, STEP_TIMEOUT_MS);
+  // A seek that mpv starts after the one `seekLanded` waited for swallows the
+  // frame the same way, and nothing after it moves the position: the decoder
+  // given back by an arrow key's seek after steps back (`restoreHardware`)
+  // queues its exact seek, and on Windows it runs once the arrow's has landed
+  // (measured: every such step lost, and the keys held for the whole timeout).
+  // A step is not a seek, so a `playback-restart` with the position where it
+  // was is that seek: the step goes out once more.
+  for (let tries = 0; tries < 2; tries++) {
+    let landed = false;
+    // Longer than the wait below, so that only a restart can set it in time.
+    void waitPlaybackSettled(2 * STEP_TIMEOUT_MS).then(() => {
+      landed = true;
+    });
+    // `mute`: the step plays one frame, and with it a frame's worth of sound.
+    await command('frame-step', [1, 'mute']).catch(() => {});
+    if (await waitMovedFrom(before, STEP_TIMEOUT_MS, () => landed)) return;
+    if (!landed) return;
+  }
 }
 
 async function stepBack(f: FileState) {

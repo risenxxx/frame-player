@@ -32,7 +32,9 @@
   /// (`head`): opening a submenu is exactly what the two do differently.
   import type { Snippet } from 'svelte';
   import Glyph, { type GlyphName } from '$lib/components/start/Glyph.svelte';
-  import { openUrl, revealItemInDir } from '$host/app';
+  import { revealItemInDir } from '$host/app';
+  import { canSetDefault, defaultApp, makeDefault, openDefaultAppsSettings } from '$lib/default-app.svelte';
+  import { showOsd } from '$lib/osd.svelte';
 
   import { t } from '$lib/i18n.svelte';
   import { wire } from '$lib/sync/wire.svelte';
@@ -161,15 +163,27 @@
   <button role={role} class="menu-item marked" onclick={() => { close(); actions.openAbout(); }}>
     <Glyph name="info" /><span class="label">{t('ctx.about')}</span>
   </button>
-  <!-- Windows only: ms-settings: is a Windows scheme, and on macOS this
-       item silently did nothing. macOS has no single-link equivalent (the
-       default app is chosen in a specific file's Get Info panel). -->
+  <!-- Windows: no program may set a default there, so this opens Settings on
+       the player's own page of Default apps. macOS: the player takes its video
+       types itself (audio is the settings' choice), and the item is gone once
+       they are all its own. -->
   {#if !IS_MAC}
     <button role={role}
       class="menu-item marked"
-      onclick={() => { close(); void openUrl('ms-settings:defaultapps'); }}
+      onclick={() => { close(); void openDefaultAppsSettings(); }}
     >
       <Glyph name="external" /><span class="label">{t('ctx.default_apps')}</span>
+    </button>
+  {:else if canSetDefault() && !defaultApp.state?.allVideo}
+    <button role={role}
+      class="menu-item marked"
+      disabled={defaultApp.busy}
+      onclick={() => {
+        close();
+        void makeDefault(false).then((ok) => showOsd(t(ok ? 'osd.default_app_done' : 'osd.default_app_failed')));
+      }}
+    >
+      <Glyph name="film" /><span class="label">{t('ctx.make_default')}</span>
     </button>
   {/if}
 {:else if part === 'file'}
@@ -522,7 +536,7 @@
     gap: 10px;
     padding: 5px 6px;
     margin: 0 -6px;
-    border-radius: var(--row-r, 8px);
+    border-radius: 8px;
     transition: opacity 0.15s ease, background-color 0.15s ease;
   }
 

@@ -2,8 +2,9 @@
 // (`shell/start.ts`), in two parts that keep the order the registrations have always had.
 import { menuActions } from './app';
 import { signal } from './events';
+import { fileArrived, fileLaunched } from './files';
 import { mpvEvents, type MpvEvent } from './mpv';
-import { mpv } from './native';
+import { appLaunch, mpv } from './native';
 import { remoteCommands, type RemoteCommand } from './now-playing';
 import { systemAccentChanged } from './system';
 import { windowResizing } from './window';
@@ -33,6 +34,14 @@ export function connectHostEvents(): void {
   mpv.on('resizing', (p) => windowResizing.emit(!!p?.on));
   // The system's accent colour (accent.rs on either system).
   mpv.on('accent', (p) => systemAccentChanged.emit(String(p?.color ?? '')));
+  // macOS: files from Finder, Open With or the Dock while running, in the host's list (app.rs).
+  mpv.on('open', () => fileArrived.emit());
+  // Windows: a second launch handed to this instance (`"singleInstance"`), a file from Explorer
+  // among them. macOS sends none: the host takes the system's files itself (above).
+  appLaunch?.addEventListener('launch', (e) => {
+    const launch = e as Event & { paths?: readonly string[] };
+    fileLaunched(launch.paths ?? []);
+  });
 }
 
 export function connectOverlayEvents(): void {

@@ -20,6 +20,36 @@
   const width = $derived(low ? (innerWidth < 1000 ? 300 : 380) : 360);
   const GAP = 12;
 
+  /// The pictures' lengths, CSS pixels at 1x: in the settings and, at about two thirds, in onboarding.
+  /// Each is drawn as whole device pixels (`snap`): at 125 % or 175 % a 1px line or a 5px bar falls
+  /// between pixels, and on Windows the hairlines of these pictures came and went with the pixel they
+  /// landed on.
+  const NORMAL = {
+    'pic-h': 76, 'pad-top': 12, 'classic-top': 7, 'classic-gap': 8, 'name-gap': 5, 'col-pad-y': 10, 'col-pad-x': 8,
+    'word-w': 34, 'word-h': 5, r: 2, 'ways-gap': 4, 'way-w': 14, 'way-h': 5, 'col-way-h': 6, 'lists-gap': 6,
+    'center-below': 8, 'center-left': 8, 'col-lists-top': 12, 'col-lists-left': 10, 'rail-gap': 5, 'still-w': 34,
+    'still-h': 20, 'classic-still-w': 26, 'classic-still-h': 16, 'torrent-w': 30, 'torrent-h': 11,
+    'classic-torrent-w': 37, border: 1.5, hair: 1,
+  };
+  const LOW: typeof NORMAL = {
+    'pic-h': 46, 'pad-top': 7, 'classic-top': 5, 'classic-gap': 5, 'name-gap': 5, 'col-pad-y': 7, 'col-pad-x': 6,
+    'word-w': 26, 'word-h': 4, r: 2, 'ways-gap': 3, 'way-w': 10, 'way-h': 4, 'col-way-h': 4, 'lists-gap': 4,
+    'center-below': 5, 'center-left': 6, 'col-lists-top': 7, 'col-lists-left': 7, 'rail-gap': 3, 'still-w': 22,
+    'still-h': 13, 'classic-still-w': 18, 'classic-still-h': 10, 'torrent-w': 20, 'torrent-h': 7,
+    'classic-torrent-w': 26, border: 1.5, hair: 1,
+  };
+  /// The display's scale, again when the window moves to another display (a resize is reported then).
+  let dpr = $state(window.devicePixelRatio || 1);
+  const snap = (n: number) => Math.max(1, Math.round(n * dpr)) / dpr;
+  /// The row of cards' width: the column picture's divider stands at a third of a card, on a whole pixel.
+  let rowW = $state(0);
+  const vars = $derived(
+    [
+      ...Object.entries(low ? LOW : NORMAL).map(([name, n]) => `--hl-${name}: ${snap(n)}px`),
+      `--hl-col-w: ${snap(((rowW - 2 * 8) / 3) * 0.34)}px`,
+    ].join('; '),
+  );
+
   let shown = $state<HomeLayout | null>(null);
   let closing = $state(false);
   let place = $state({ left: 0, top: 0, arrow: 0, side: 'below' as 'below' | 'above' | 'beside' });
@@ -51,6 +81,9 @@
     { set: (f, ms) => setTimeout(f, ms) as unknown as number, clear: (id) => clearTimeout(id) },
   );
 
+  /// A place on a whole device pixel, so the picture inside the plate starts on one.
+  const onPixel = (v: number) => Math.round(v * dpr) / dpr;
+
   /// Beside onboarding's panel (to its left, at the card's height), or under the card pointed at in the
   /// settings (over it where there is no room below), inside the window by 8px.
   function placeIt() {
@@ -61,12 +94,12 @@
     const panel = low ? card.closest('.onb-panel')?.getBoundingClientRect() : null;
     if (panel) {
       const top = Math.max(8, Math.min(innerHeight - h - 8, r.top + r.height / 2 - h / 2));
-      place = { left: panel.left - GAP - width, top, arrow: r.top + r.height / 2 - top, side: 'beside' };
+      place = { left: onPixel(panel.left - GAP - width), top: onPixel(top), arrow: r.top + r.height / 2 - onPixel(top), side: 'beside' };
       return;
     }
     const left = Math.max(8, Math.min(innerWidth - width - 8, r.left + r.width / 2 - width / 2));
     const below = r.bottom + GAP + h <= innerHeight - 8;
-    place = { left, top: below ? r.bottom + GAP : r.top - GAP - h, arrow: r.left + r.width / 2 - left, side: below ? 'below' : 'above' };
+    place = { left: onPixel(left), top: onPixel(below ? r.bottom + GAP : r.top - GAP - h), arrow: r.left + r.width / 2 - onPixel(left), side: below ? 'below' : 'above' };
   }
 
   /// The picture stands at the document's root: inside the sheet or onboarding's panel, both of which
@@ -99,7 +132,9 @@
   });
 </script>
 
-<div class="hl-cards" class:low role="group" aria-label={t('set.home_layout')}>
+<svelte:window onresize={() => (dpr = window.devicePixelRatio || 1)} />
+
+<div class="hl-cards" class:low role="group" aria-label={t('set.home_layout')} style={vars} bind:clientWidth={rowW}>
   {#each HOME_LAYOUTS as v (v)}
     <button
       class="hl-card"
@@ -246,7 +281,7 @@
     min-width: 0;
     display: block;
     padding: 0;
-    border: 1.5px solid var(--line);
+    border: var(--hl-border) solid var(--line);
     border-radius: var(--r1);
     background: var(--card);
     overflow: hidden;
@@ -263,7 +298,7 @@
 
   .hl-pic {
     display: flex;
-    height: 76px;
+    height: var(--hl-pic-h);
     overflow: hidden;
     background: var(--base);
   }
@@ -273,41 +308,41 @@
     flex-direction: column;
     align-items: center;
     justify-content: space-between;
-    padding-top: 12px;
+    padding-top: var(--hl-pad-top);
   }
 
   .hl-pic.classic {
     justify-content: flex-start;
-    gap: 8px;
-    padding-top: 7px;
+    gap: var(--hl-classic-gap);
+    padding-top: var(--hl-classic-top);
   }
 
   .hl-name {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 5px;
+    gap: var(--hl-name-gap);
   }
 
   .hl-pic.columns .hl-name {
     flex: none;
     align-items: stretch;
-    width: 34%;
-    padding: 10px 8px;
-    border-right: 1px solid var(--line);
+    width: var(--hl-col-w);
+    padding: var(--hl-col-pad-y) var(--hl-col-pad-x);
+    border-right: var(--hl-hair) solid var(--line);
   }
 
   .hl-word {
     display: block;
-    width: 34px;
-    height: 5px;
-    border-radius: 2px;
+    width: var(--hl-word-w);
+    height: var(--hl-word-h);
+    border-radius: var(--hl-r);
     background: var(--fg);
   }
 
   .hl-ways {
     display: flex;
-    gap: 4px;
+    gap: var(--hl-ways-gap);
   }
 
   .hl-pic.columns .hl-ways {
@@ -316,15 +351,15 @@
 
   .hl-way {
     display: block;
-    width: 14px;
-    height: 5px;
-    border-radius: 2px;
+    width: var(--hl-way-w);
+    height: var(--hl-way-h);
+    border-radius: var(--hl-r);
     background: var(--fill-hi);
   }
 
   .hl-pic.columns .hl-way {
     width: 100%;
-    height: 6px;
+    height: var(--hl-col-way-h);
   }
 
   .hl-way.on {
@@ -334,17 +369,18 @@
   .hl-lists {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--hl-lists-gap);
   }
 
   .hl-pic.center .hl-lists {
     width: 100%;
-    padding: 0 0 8px 8px;
+    padding: 0 0 var(--hl-center-below) var(--hl-center-left);
   }
 
   .hl-pic.columns .hl-lists {
-    width: 66%;
-    padding: 12px 0 0 10px;
+    flex: 1;
+    min-width: 0;
+    padding: var(--hl-col-lists-top) 0 0 var(--hl-col-lists-left);
   }
 
   .hl-pic.classic .hl-lists {
@@ -354,34 +390,34 @@
 
   .hl-rail {
     display: flex;
-    gap: 5px;
+    gap: var(--hl-rail-gap);
   }
 
   .hl-still {
     display: block;
     flex: none;
-    width: 34px;
-    height: 20px;
-    border-radius: 2px;
+    width: var(--hl-still-w);
+    height: var(--hl-still-h);
+    border-radius: var(--hl-r);
     background: var(--fill-hi);
   }
 
   .hl-pic.classic .hl-still {
-    width: 26px;
-    height: 16px;
+    width: var(--hl-classic-still-w);
+    height: var(--hl-classic-still-h);
   }
 
   .hl-torrent {
     display: block;
     flex: none;
-    width: 30px;
-    height: 11px;
-    border-radius: 2px;
+    width: var(--hl-torrent-w);
+    height: var(--hl-torrent-h);
+    border-radius: var(--hl-r);
     background: var(--fill);
   }
 
   .hl-pic.classic .hl-torrent {
-    width: 37px;
+    width: var(--hl-classic-torrent-w);
   }
 
   .hl-label {
@@ -393,79 +429,7 @@
     text-align: center;
   }
 
-  /* Low: the same pictures at about two thirds, and the label as onboarding's other cards have it. */
-  .hl-cards.low .hl-pic {
-    height: 46px;
-  }
-
-  .hl-cards.low .hl-pic.center {
-    padding-top: 7px;
-  }
-
-  .hl-cards.low .hl-pic.classic {
-    gap: 5px;
-    padding-top: 5px;
-  }
-
-  .hl-cards.low .hl-pic.center .hl-lists {
-    padding: 0 0 5px 6px;
-  }
-
-  .hl-cards.low .hl-pic.columns .hl-name {
-    padding: 7px 6px;
-  }
-
-  .hl-cards.low .hl-pic.columns .hl-lists {
-    padding: 7px 0 0 7px;
-    gap: 4px;
-  }
-
-  .hl-cards.low .hl-word {
-    width: 26px;
-    height: 4px;
-  }
-
-  .hl-cards.low .hl-ways {
-    gap: 3px;
-  }
-
-  .hl-cards.low .hl-way {
-    width: 10px;
-    height: 4px;
-  }
-
-  .hl-cards.low .hl-pic.columns .hl-way {
-    width: 100%;
-    height: 4px;
-  }
-
-  .hl-cards.low .hl-lists {
-    gap: 4px;
-  }
-
-  .hl-cards.low .hl-rail {
-    gap: 3px;
-  }
-
-  .hl-cards.low .hl-still {
-    width: 22px;
-    height: 13px;
-  }
-
-  .hl-cards.low .hl-pic.classic .hl-still {
-    width: 18px;
-    height: 10px;
-  }
-
-  .hl-cards.low .hl-torrent {
-    width: 20px;
-    height: 7px;
-  }
-
-  .hl-cards.low .hl-pic.classic .hl-torrent {
-    width: 26px;
-  }
-
+  /* Low: the same pictures at about two thirds (the LOW lengths), and the label as onboarding's other cards have it. */
   .hl-cards.low .hl-label {
     padding: 4px 2px 5px;
     color: var(--fg2);

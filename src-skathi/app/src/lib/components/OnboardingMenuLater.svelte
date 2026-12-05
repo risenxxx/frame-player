@@ -63,7 +63,7 @@
   .onb-later {
     position: fixed;
     z-index: 90;
-    max-width: calc(100vw - 16px);
+    max-width: calc(var(--win-w) - 16px);
     padding: 5px;
     border: 1px solid var(--plate-line);
     border-radius: var(--r2);

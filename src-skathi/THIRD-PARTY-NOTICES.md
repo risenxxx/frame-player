@@ -149,10 +149,10 @@ Notes on individual components:
 - **dlfcn-win32** — Linked statically into libmpv-2.dll on Windows.
 - **xxHash** — Linked statically into libmpv-2.dll on Windows, as part of libplacebo.
 - **nv-codec-headers** — Linked statically into libmpv-2.dll on Windows: the loader FFmpeg and mpv use to reach NVIDIA's driver at run time (no NVIDIA code ships).
-- **Onest** — The interface typeface, shipped as one woff2 in src-skathi/fonts/ (subset of the upstream variable font by src-skathi/scripts/make-font.sh) so the player carries its own copy and renders identically offline. Not a library, hence no `libs`. The OFL requires the copyright notice and licence to travel with the font, which is what this entry is for.
-- **Inter** — Its ten digits only, which the viewer may put in Onest's place (Settings, Appearance, "Digits"): src-skathi/fonts/digits-inter.woff2, a subset of the upstream variable font by src-skathi/scripts/make-digits.sh. Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font.
-- **Golos Text** — Its ten digits only, which the viewer may put in Onest's place (Settings, Appearance, "Digits"): src-skathi/fonts/digits-golos.woff2, a subset of the upstream variable font by src-skathi/scripts/make-digits.sh. Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font.
-- **Rubik** — Its ten digits only, which the viewer may put in Onest's place (Settings, Appearance, "Digits"): src-skathi/fonts/digits-rubik.woff2, a subset of the upstream variable font by src-skathi/scripts/make-digits.sh. Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font.
+- **Onest** — The interface typeface, shipped as one woff2 in src-skathi/fonts/ (subset of the upstream variable font by src-skathi/scripts/make-font.sh), and its ten digits alone in src-skathi/fonts/digits-onest.woff2 for another face's text (src-skathi/scripts/make-faces.py, renamed "FP Digits Onest") so the player carries its own copy and renders identically offline. Not a library, hence no `libs`. The OFL requires the copyright notice and licence to travel with the font, which is what this entry is for.
+- **Inter** — A text face the viewer may choose for the interface, and its digits for Onest's text (Settings, Appearance, "Type"): src-skathi/fonts/inter.woff2 (Latin and Cyrillic) and src-skathi/fonts/digits-inter.woff2 (the ten digits), from the upstream variable font by src-skathi/scripts/make-faces.py, which rescales its em to Onest's x-height, gives it Onest's line metrics, relabels its weight axis and renames it "FP Inter" (the licence reserves no font name). Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font.
+- **Golos Text** — A text face the viewer may choose for the interface, and its digits for Onest's text (Settings, Appearance, "Type"): src-skathi/fonts/golos.woff2 (Latin and Cyrillic) and src-skathi/fonts/digits-golos.woff2 (the ten digits), from the upstream variable font by src-skathi/scripts/make-faces.py, which rescales its em to Onest's x-height, gives it Onest's line metrics, relabels its weight axis and renames it "FP Golos" (the licence reserves no font name). Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font.
+- **Rubik** — A text face the viewer may choose for the interface, and its digits for Onest's text (Settings, Appearance, "Type"): src-skathi/fonts/rubik.woff2 (Latin and Cyrillic) and src-skathi/fonts/digits-rubik.woff2 (the ten digits), from the upstream variable font by src-skathi/scripts/make-faces.py, which rescales its em to Onest's x-height, gives it Onest's line metrics, relabels its weight axis and renames it "FP Rubik" (the licence reserves no font name). Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font.
 - **ArtCNN** — The "video" upscaler (src-skathi/app/src/lib/upscale.svelte.ts): GLSL/ArtCNN_C4F16_DS.glsl, shipped verbatim as src-skathi/shaders/ArtCNN_C4F16_DS.glsl from commit 0837e5326e710f49e2ab0a8d995da0708047442e. A shader mpv compiles at run time rather than a library, hence no `libs`; its own copy of the MIT notice is at the top of the file.
 - **Anime4K** — The "anime" and "strong" upscalers (src-skathi/app/src/lib/upscale.svelte.ts): glsl/Upscale/Anime4K_Upscale_CNN_x2_M.glsl and glsl/Upscale/Anime4K_Upscale_GAN_x2_M.glsl, shipped verbatim under the same names in src-skathi/shaders/ from commit 7684e9586f8dcc738af08a1cdceb024cc184f426. Shaders rather than libraries, hence no `libs`; each carries its own copy of the MIT notice at the top.
 
@@ -501,8 +501,8 @@ user's machine.
 | rayon | 1.12.0 | MIT OR Apache-2.0 |
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 |
 | read-fonts | 0.41.0 | MIT OR Apache-2.0 |
-| redjs | 0.10.0 | MIT OR Apache-2.0 |
-| redjs-macros | 0.10.0 | MIT OR Apache-2.0 |
+| redjs | 0.11.0 | MIT OR Apache-2.0 |
+| redjs-macros | 0.11.0 | MIT OR Apache-2.0 |
 | regex | 1.13.2 | MIT OR Apache-2.0 |
 | regex-automata | 0.4.19 | MIT OR Apache-2.0 |
 | regex-syntax | 0.8.12 | MIT OR Apache-2.0 |
@@ -548,40 +548,40 @@ user's machine.
 | simdutf8 | 0.1.5 | MIT OR Apache-2.0 |
 | simplecss | 0.2.2 | Apache-2.0 OR MIT |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 |
-| sk-app | 0.10.0 | MIT OR Apache-2.0 |
-| sk-clipboard | 0.10.0 | MIT OR Apache-2.0 |
-| sk-css | 0.10.0 | MIT OR Apache-2.0 |
-| sk-desktop | 0.10.0 | MIT OR Apache-2.0 |
-| sk-editor | 0.10.0 | MIT OR Apache-2.0 |
-| sk-effects | 0.10.0 | MIT OR Apache-2.0 |
-| sk-elements | 0.10.0 | MIT OR Apache-2.0 |
-| sk-ffi | 0.10.0 | MIT OR Apache-2.0 |
-| sk-locale | 0.10.0 | MIT OR Apache-2.0 |
-| sk-payload | 0.10.0 | MIT OR Apache-2.0 |
-| sk-permissions | 0.10.0 | MIT OR Apache-2.0 |
-| sk-resample | 0.10.0 | MIT OR Apache-2.0 |
-| sk-runtime | 0.10.0 | MIT OR Apache-2.0 |
-| sk-storage | 0.10.0 | MIT OR Apache-2.0 |
-| sk-tree | 0.10.0 | MIT OR Apache-2.0 |
-| sk-windows (Windows only) | 0.10.0 | MIT OR Apache-2.0 |
-| skathi | 0.10.0 | MIT OR Apache-2.0 |
-| skathi-gpui | 0.10.0 | Apache-2.0 |
-| skathi-gpui-apple (macOS only) | 0.10.0 | Apache-2.0 |
-| skathi-gpui-collections | 0.10.0 | Apache-2.0 |
-| skathi-gpui-derive-refineable | 0.10.0 | Apache-2.0 |
-| skathi-gpui-http-client | 0.10.0 | Apache-2.0 |
-| skathi-gpui-macos (macOS only) | 0.10.0 | Apache-2.0 |
-| skathi-gpui-macros | 0.10.0 | Apache-2.0 |
-| skathi-gpui-platform | 0.10.0 | Apache-2.0 |
-| skathi-gpui-refineable | 0.10.0 | Apache-2.0 |
-| skathi-gpui-scheduler | 0.10.0 | Apache-2.0 |
-| skathi-gpui-shared-string | 0.10.0 | Apache-2.0 |
-| skathi-gpui-sum-tree | 0.10.0 | Apache-2.0 |
-| skathi-gpui-util | 0.10.0 | Apache-2.0 |
-| skathi-gpui-windows (Windows only) | 0.10.0 | Apache-2.0 |
-| skathi-gpui-ztracing | 0.10.0 | Apache-2.0 |
-| skathi-gpui-ztracing-macro | 0.10.0 | Apache-2.0 |
-| skathi-macros | 0.10.0 | MIT OR Apache-2.0 |
+| sk-app | 0.11.0 | MIT OR Apache-2.0 |
+| sk-clipboard | 0.11.0 | MIT OR Apache-2.0 |
+| sk-css | 0.11.0 | MIT OR Apache-2.0 |
+| sk-desktop | 0.11.0 | MIT OR Apache-2.0 |
+| sk-editor | 0.11.0 | MIT OR Apache-2.0 |
+| sk-effects | 0.11.0 | MIT OR Apache-2.0 |
+| sk-elements | 0.11.0 | MIT OR Apache-2.0 |
+| sk-ffi | 0.11.0 | MIT OR Apache-2.0 |
+| sk-locale | 0.11.0 | MIT OR Apache-2.0 |
+| sk-payload | 0.11.0 | MIT OR Apache-2.0 |
+| sk-permissions | 0.11.0 | MIT OR Apache-2.0 |
+| sk-resample | 0.11.0 | MIT OR Apache-2.0 |
+| sk-runtime | 0.11.0 | MIT OR Apache-2.0 |
+| sk-storage | 0.11.0 | MIT OR Apache-2.0 |
+| sk-tree | 0.11.0 | MIT OR Apache-2.0 |
+| sk-windows (Windows only) | 0.11.0 | MIT OR Apache-2.0 |
+| skathi | 0.11.0 | MIT OR Apache-2.0 |
+| skathi-gpui | 0.11.0 | Apache-2.0 |
+| skathi-gpui-apple (macOS only) | 0.11.0 | Apache-2.0 |
+| skathi-gpui-collections | 0.11.0 | Apache-2.0 |
+| skathi-gpui-derive-refineable | 0.11.0 | Apache-2.0 |
+| skathi-gpui-http-client | 0.11.0 | Apache-2.0 |
+| skathi-gpui-macos (macOS only) | 0.11.0 | Apache-2.0 |
+| skathi-gpui-macros | 0.11.0 | Apache-2.0 |
+| skathi-gpui-platform | 0.11.0 | Apache-2.0 |
+| skathi-gpui-refineable | 0.11.0 | Apache-2.0 |
+| skathi-gpui-scheduler | 0.11.0 | Apache-2.0 |
+| skathi-gpui-shared-string | 0.11.0 | Apache-2.0 |
+| skathi-gpui-sum-tree | 0.11.0 | Apache-2.0 |
+| skathi-gpui-util | 0.11.0 | Apache-2.0 |
+| skathi-gpui-windows (Windows only) | 0.11.0 | Apache-2.0 |
+| skathi-gpui-ztracing | 0.11.0 | Apache-2.0 |
+| skathi-gpui-ztracing-macro | 0.11.0 | Apache-2.0 |
+| skathi-macros | 0.11.0 | MIT OR Apache-2.0 |
 | skathi-taffy | 0.16.1 | MIT |
 | skrifa | 0.44.0 | MIT OR Apache-2.0 |
 | slab | 0.4.12 | MIT |
@@ -747,7 +747,7 @@ Bundled into the interface (`app.skpk`).
 
 | Package | Version | License |
 |---|---|---|
-| @skathi-native/runtime | 0.10.0 | MIT OR Apache-2.0 |
+| @skathi-native/runtime | 0.11.0 | MIT OR Apache-2.0 |
 | svelte | 5.59.0 | MIT |
 
 ---

@@ -343,7 +343,7 @@
       "url": "https://fonts.google.com/specimen/Onest",
       "source": "https://github.com/simpals/onest",
       "libs": [],
-      "note": "The interface typeface, shipped as one woff2 in src-skathi/fonts/ (subset of the upstream variable font by src-skathi/scripts/make-font.sh) so the player carries its own copy and renders identically offline. Not a library, hence no `libs`. The OFL requires the copyright notice and licence to travel with the font, which is what this entry is for."
+      "note": "The interface typeface, shipped as one woff2 in src-skathi/fonts/ (subset of the upstream variable font by src-skathi/scripts/make-font.sh), and its ten digits alone in src-skathi/fonts/digits-onest.woff2 for another face's text (src-skathi/scripts/make-faces.py, renamed \"FP Digits Onest\") so the player carries its own copy and renders identically offline. Not a library, hence no `libs`. The OFL requires the copyright notice and licence to travel with the font, which is what this entry is for."
     },
     {
       "id": "inter",
@@ -353,7 +353,7 @@
       "url": "https://fonts.google.com/specimen/Inter",
       "source": "https://github.com/rsms/inter",
       "libs": [],
-      "note": "Its ten digits only, which the viewer may put in Onest's place (Settings, Appearance, \"Digits\"): src-skathi/fonts/digits-inter.woff2, a subset of the upstream variable font by src-skathi/scripts/make-digits.sh. Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font."
+      "note": "A text face the viewer may choose for the interface, and its digits for Onest's text (Settings, Appearance, \"Type\"): src-skathi/fonts/inter.woff2 (Latin and Cyrillic) and src-skathi/fonts/digits-inter.woff2 (the ten digits), from the upstream variable font by src-skathi/scripts/make-faces.py, which rescales its em to Onest's x-height, gives it Onest's line metrics, relabels its weight axis and renames it \"FP Inter\" (the licence reserves no font name). Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font."
     },
     {
       "id": "golos-text",
@@ -363,11 +363,11 @@
       "url": "https://fonts.google.com/specimen/Golos+Text",
       "source": "https://github.com/googlefonts/golos-text",
       "libs": [],
-      "note": "Its ten digits only, which the viewer may put in Onest's place (Settings, Appearance, \"Digits\"): src-skathi/fonts/digits-golos.woff2, a subset of the upstream variable font by src-skathi/scripts/make-digits.sh. Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font."
+      "note": "A text face the viewer may choose for the interface, and its digits for Onest's text (Settings, Appearance, \"Type\"): src-skathi/fonts/golos.woff2 (Latin and Cyrillic) and src-skathi/fonts/digits-golos.woff2 (the ten digits), from the upstream variable font by src-skathi/scripts/make-faces.py, which rescales its em to Onest's x-height, gives it Onest's line metrics, relabels its weight axis and renames it \"FP Golos\" (the licence reserves no font name). Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font."
     },
     {
       "from": "rubik",
-      "note": "Its ten digits only, which the viewer may put in Onest's place (Settings, Appearance, \"Digits\"): src-skathi/fonts/digits-rubik.woff2, a subset of the upstream variable font by src-skathi/scripts/make-digits.sh. Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font."
+      "note": "A text face the viewer may choose for the interface, and its digits for Onest's text (Settings, Appearance, \"Type\"): src-skathi/fonts/rubik.woff2 (Latin and Cyrillic) and src-skathi/fonts/digits-rubik.woff2 (the ten digits), from the upstream variable font by src-skathi/scripts/make-faces.py, which rescales its em to Onest's x-height, gives it Onest's line metrics, relabels its weight axis and renames it \"FP Rubik\" (the licence reserves no font name). Not a library, hence no `libs`; the OFL requires the copyright notice and licence to travel with the font."
     },
     {
       "from": "artcnn",

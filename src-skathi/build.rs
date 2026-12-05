@@ -30,6 +30,12 @@ fn macos() {
     // Fullscreen's one path and its custom transition (fullscreen.rs).
     println!("cargo:rerun-if-changed=src/macos/fullscreen.m");
     cc::Build::new().file("src/macos/fullscreen.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_fullscreen");
+    // The mini player's way in and out, animated (morph.rs).
+    println!("cargo:rerun-if-changed=src/macos/morph.m");
+    cc::Build::new().file("src/macos/morph.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_morph");
+    // The mini player's resize cursor while another application is active (edges.m).
+    println!("cargo:rerun-if-changed=src/macos/edges.m");
+    cc::Build::new().file("src/macos/edges.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_edges");
     // Quitting stops playback first (quit.rs).
     // FPUI_GLASS=mpv (prototype): the blurred copy under the control bar (glass.rs).
     println!("cargo:rerun-if-changed=src/macos/glass.m");
@@ -45,9 +51,6 @@ fn macos() {
     println!("cargo:rerun-if-changed=src/macos/pinch.m");
     cc::Build::new().file("src/macos/pinch.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_pinch");
     // FPUI_PTR_TEST=1: the pointer fed in process and the window's cursor read back (ptrtest.m).
-    // A mouse-up after a drag keeps its click count (clicks.m): Skathi reads 0 as a cancelled press.
-    println!("cargo:rerun-if-changed=src/macos/clicks.m");
-    cc::Build::new().file("src/macos/clicks.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_clicks");
     println!("cargo:rerun-if-changed=src/macos/ptrtest.m");
     cc::Build::new().file("src/macos/ptrtest.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_ptrtest");
     // AirPlay: the player, the route picker over the cast button, the detector (macos/airplay.rs).
@@ -58,6 +61,10 @@ fn macos() {
     }
     println!("cargo:rerun-if-changed=src/macos/app_menu.m");
     cc::Build::new().file("src/macos/app_menu.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_app_menu");
+    // The default app for the player's file types (default_app.rs).
+    println!("cargo:rerun-if-changed=src/macos/default_app.m");
+    cc::Build::new().file("src/macos/default_app.m").flag("-fobjc-arc").compile("fp_default_app");
+    println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
     println!("cargo:rerun-if-changed=src/macos/quit.m");
     cc::Build::new().file("src/macos/quit.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_quit");
     // The overlay's un-premultiply pass (Metal compute between mpv's release and Skathi's copy).

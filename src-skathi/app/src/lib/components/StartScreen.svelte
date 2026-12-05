@@ -12,9 +12,10 @@
   /// file) is the history's own.
   import { onDestroy, tick, untrack } from 'svelte';
 
-  import { revealItemInDir } from '$host/app';
+  import { getVersion, revealItemInDir } from '$host/app';
   import { open as pickPath } from '$host/dialogs';
 
+  import { isBeta } from '$lib/app-name';
   import { withFileDialog } from '$lib/chrome.svelte';
   import { keepFocusInView } from '$lib/dom';
   import {
@@ -29,6 +30,7 @@
   import { endSearch, home, resetHome, setHomeTab } from '$lib/home.svelte';
   import { t } from '$lib/i18n.svelte';
   import { showOsd } from '$lib/osd.svelte';
+  import { onboardingOffered, startOnboarding } from '$lib/onboarding.svelte';
   import { IS_MAC } from '$lib/platform';
   import { answers, groupRecents, groupTitle, homeOrder, ofTorrent, pinnedFirst, searchGroups, searchWords, type RecentGroup } from '$lib/recents';
   import { isLocalFile } from '$lib/source';
@@ -98,6 +100,15 @@
     onDeleteTorrent,
     onDeleteWatched,
   }: Props = $props();
+
+  /// A beta build (its version's tag, `isBeta`) has a way back into onboarding beside the settings, for
+  /// whoever tests it; a release keeps it in Settings, Appearance only. Not drawn where the host cannot draw
+  /// the demo.
+  let beta = $state(false);
+  void getVersion().then(
+    (v) => (beta = isBeta(v)),
+    () => {},
+  );
 
   // ---- What stands where ----
 
@@ -284,7 +295,7 @@
 />
 
 {#snippet nameBlock(left: boolean)}
-  <NameBlock {left} size={size.size} low={size.low} {first} {onOpenFile} {onOpenLink} {onOpenCatalog} {onOpenRoom} {onOpenSettings} />
+  <NameBlock {left} size={size.size} low={size.low} {first} {onOpenFile} {onOpenLink} {onOpenCatalog} {onOpenRoom} {onOpenSettings} onOnboarding={beta && onboardingOffered() ? () => void startOnboarding() : null} />
 {/snippet}
 
 {#snippet offNote()}
@@ -857,7 +868,7 @@
     display: flex;
     align-items: center;
     gap: 14px;
-    max-width: calc(100vw - 40px);
+    max-width: calc(var(--win-w) - 40px);
     padding: 8px 8px 8px 16px;
     border: 1px solid var(--plate-line);
     border-radius: var(--r2);

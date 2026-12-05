@@ -1,3 +1,5 @@
+import type { Attachment } from 'svelte/attachments';
+
 /// Small DOM predicates shared between the page and the dialog shell.
 ///
 /// These live outside a component because both sides need the same answer and
@@ -59,4 +61,27 @@ export function holdSlider(e: PointerEvent, onEnd: () => void) {
 /// view: Skathi moves the focus and leaves the box where it was.
 export function keepFocusInView(e: FocusEvent) {
   if (e.target !== e.currentTarget) (e.target as HTMLElement).scrollIntoView({ block: 'nearest' });
+}
+
+/// A `ResizeObserver` entry's border box, the size `getBoundingClientRect`
+/// and `offsetWidth` give for an element without a transform — read from the
+/// entry, so the callback does not lay the page out again to answer it
+/// (`deferWhileResizing` in chrome.svelte.ts). `contentRect` is the fallback
+/// for an engine without `borderBoxSize` (Skathi gives the border box in both).
+export function observedSize(e: ResizeObserverEntry): { width: number; height: number } {
+  const box = e.borderBoxSize?.[0];
+  return box ? { width: box.inlineSize, height: box.blockSize } : { width: e.contentRect.width, height: e.contentRect.height };
+}
+
+/// `bind:offsetHeight` without its read: Svelte's binding asks the element for
+/// `offsetHeight` at every report of its observer, which lays the page out
+/// again inside the frame being drawn, at every step of a window resize. This
+/// takes the height from the report itself (rounded, as `offsetHeight` is).
+export function borderHeight(set: (px: number) => void): Attachment<HTMLElement> {
+  return (el) => {
+    set(el.offsetHeight);
+    const observer = new ResizeObserver((entries) => set(Math.round(observedSize(entries[entries.length - 1]).height)));
+    observer.observe(el);
+    return () => observer.disconnect();
+  };
 }

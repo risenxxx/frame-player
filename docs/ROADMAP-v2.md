@@ -1,0 +1,634 @@
+# Roadmap: version 2
+
+What version 2 is, what has been decided for it, and the work it is meant to
+carry. [ROADMAP.md](ROADMAP.md) remains the roadmap of the player that ships
+today. This file covers the move to a native interface and the features that
+only make sense once that move is made.
+
+Items are numbered **V2-n**. The numbers are stable for the same reason as in
+`ROADMAP.md`: comments and documents refer to them. Each item says where it
+stands:
+
+- **decided**: settled, and the work starts from it;
+- **planned**: wanted, with the shape known;
+- **to measure**: depends on a number nobody has yet;
+- **considered**: an idea, not a commitment.
+
+The measure is the same as for version 1: **value ÷ effort against what a
+viewer actually does**. A theme or a glass panel earns its place by being what
+a viewer looks at for hours, not by being on another player's feature list.
+
+## What version 2 is
+
+The interface moves from a transparent web view over a native video window
+([architecture.md](architecture.md)) to [Skathi](https://github.com/argon-chat/skathi).
+Skathi draws the interface itself from TypeScript, HTML and CSS, and takes the
+video as a GPU texture through its `<sk-surface>` element.
+
+The video then stops being a hole in the page and becomes part of the scene.
+Several limits of version 1 go away with that, including the one behind V2-5:
+in version 1 the interface cannot blur or refract the video, because the web
+view has nothing underneath it to read (see the comment on `.osd` in
+`Osd.svelte`).
+
+## Decided
+
+### V2-1. Skathi, with mpv rendering into a shared texture (decided)
+
+The renderer is gpu-next through the render API on both platforms: D3D11 on
+Windows, and a Vulkan render API of our own on macOS. The reasons, the
+measurements and the synchronisation rules are in
+[native-frames.md](native-frames.md), "Decided for version 2". This file does
+not repeat them. Decided there since: on macOS the window takes its drawables
+through `NextDrawable`. Whether the picture reaches the screen through
+`<sk-surface>` or Skathi's `<sk-layer>` is still open there, and so is the
+lighter mpv render set (recommended, not decided). How version 2 ships first,
+as a beta beside version 1, is [v2-beta-release.md](v2-beta-release.md).
+
+### V2-2. Installing and updating through Velopack (decided)
+
+Velopack replaces the Tauri updater and the NSIS installer. Skathi leaves this
+part to the application ("your exe is yours to package, sign and update", its
+embedding guide), so leaving Tauri means rebuilding it in any case. V2-9
+depends on Velopack only for a first-run signal, and does not rely even on that
+(see there). Today's chain is in [distribution.md](distribution.md). What
+follows was read in Velopack's source (November 2026) unless it says measured.
+
+**What it retires.** `update.rs`, `pack-windows-update.ps1` and
+`installer-hooks.nsh`, about 1 900 lines. With them go the rules that exist only
+because of the in-place swap: the `*.fp-old` rename, "an update may not add a
+path", and the NSIS fallback whose code never returns. Velopack replaces the
+installation's `current/` directory as a whole and deals with locked files
+itself. `webview2.rs` goes with Tauri, since Skathi draws with its own
+renderer.
+
+**What it gives.** Delta packages (up to 10 deltas by default before it falls
+back to a full package), channels, an update downloaded in the background and
+applied on exit or on "Restart", and a portable zip, built by the same
+`vpk pack`, that updates itself. The Rust SDK (the `velopack` crate) is called
+from our own `main`, which is where Skathi's embedding puts us anyway.
+
+**What the installer looks like (Windows).** There is no wizard. `Setup.exe`
+shows a borderless, topmost, DPI-aware window with our image, then starts the
+player. The image is a PNG or an animated GIF; alpha is honoured, so the window
+can take the logo's shape. A 12 px progress bar in a colour we choose runs
+along its bottom edge. Without an image Setup falls back to a plain system
+progress dialog, so the image is not optional. Whatever a wizard would ask
+belongs to V2-9.
+
+**No folder choice.** Setup installs to `%LocalAppData%\<id>` and has no
+directory page. `--installto <dir>` (with `--silent`) exists only on the
+command line, for scripted deployment. That is deliberate: a folder the user
+can write is what lets updates apply without elevation. Version 1's NSIS wizard
+has a directory page, so this is a loss for whoever used it. **The answer is
+the portable zip as a second, equal download**, which is what "my own folder"
+usually means (`.portable` and `.data/` keep working). A bootstrapper of our
+own with a folder picker was rejected:
+
+- it is a second executable to sign and maintain;
+- its progress could only be faked, because a silent Setup reports none;
+- a folder outside the user's reach (`Program Files`) would break silent
+  updates.
+
+**macOS.** `vpk pack` puts `UpdateMac` inside `Contents/MacOS`, and Velopack
+treats every `.app` as portable. A bundle dragged out of the disk image
+therefore updates itself. The `dmgbuild` disk image stays the first download,
+and Velopack's `.pkg` (skipped with `--noInst`) is not needed. A `.pkg` would
+also need a Developer ID **Installer** certificate on top of the Application
+one. For signing:
+
+- `--signDisableDeep` signs only `UpdateMac` and the bundle. That fits today's
+  chain, where `macos-sign.sh` signs the libraries first.
+- Notarisation goes through a `notarytool` keychain profile
+  (`--notaryProfile`), so CI has to store the existing API key in a profile
+  first.
+
+Still to run: an update of a bundle in `/Applications` from a standard
+(non-admin) account.
+
+**The update key.** Velopack checks each downloaded package's size, then its
+SHA-256 from the release feed, falling back to SHA-1 only when the feed has no
+SHA-256 (`manager.rs` in the 1.2.161 crate). It fetches the feed over HTTPS and
+verifies no signature.
+Today's Tauri updater checks a minisign signature, so moving as-is is a step
+down: whoever controls the bucket or the CDN would control every installed
+player. Version 2 signs the feed with an ed25519 key and verifies it before
+Velopack reads it. The private key is a CI secret **and** has an encrypted
+offline backup. Today's key exists only as a CI secret, and losing it would
+strand every installed player; version 2 does not repeat that. The same key
+signs the version 1 beta offer and the beta's status file
+([v2-beta-release.md](v2-beta-release.md)).
+
+**Windows signing** is unchanged and still missing. Setup is unsigned, so
+SmartScreen says "Unknown publisher" however good the splash looks. The
+candidates:
+
+- SignPath Foundation: free for open-source projects, signs from CI;
+- Azure Artifact Signing: not available to individuals in every country.
+
+`vpk pack` signs Setup, `Update.exe` and our binaries through a signing
+command we give it.
+
+**Moving version 1 installations.** The last Tauri release is a bridge. It runs
+one staged, restartable cutover with a journal, described step by step in
+[v2-beta-release.md](v2-beta-release.md), "The cutover". The order matters,
+because version 1's uninstaller deletes `.portable`, can unregister the shell
+handler, and removes `.data` when its "delete app data" box is set
+(`installer-hooks.nsh`, `NSIS_HOOK_PREUNINSTALL`):
+
+- preflight: classify the copy, validate the target, and download and verify
+  (SHA-256 from signed metadata) both version 2 and version 1's own installer,
+  for rollback;
+- move `.data`, `.portable` and any user files out of the uninstaller's reach;
+- retire NSIS **before** anything is installed in its place. A default
+  installation goes to Velopack's `%LocalAppData%\FramePlayer`, and a copy in a
+  folder the viewer chose goes to a sibling `FramePlayer` on the same drive,
+  so NSIS's folder is never reused. A portable copy is reinstalled in its own
+  folder, which is empty by then;
+- install version 2 and put the moved files back;
+- move the file associations only after version 2 has started and confirmed
+  its data;
+- settings move through V2-3's migration, run from Skathi's `prepare_data_dir`.
+
+**Distribution.** A winget manifest from CI (`wingetcreate`). The Homebrew tap
+stays as it is.
+
+**Not done:**
+
+- **A second update channel for the interface alone.** Skathi allows replacing
+  `app.skpk` beside the executable, but Velopack's deltas already make an
+  interface-only release small, and two channels would mean two version
+  numbers.
+- **MSIX and the Store**, for the reason in
+  [distribution.md](distribution.md): a packaged application's file system is
+  virtualised.
+
+## Foundation
+
+These carry no feature a viewer would name, but V2-5 to V2-9 are built on them.
+They are cheapest done first, while there is little code to convert.
+
+### V2-3. Settings in layers (planned)
+
+Every setting resolves through three layers:
+
+```
+built-in default  <  preset (V2-7)  <  the viewer's own choice
+```
+
+Each setting also knows which layer its value came from. The hotkeys already
+work this way: `keys.svelte.ts` stores only the viewer's overrides on top of
+the defaults. Version 2 extends that to every setting. It gives four things:
+
+- "reset this setting";
+- "changed from the preset" marks in the settings sheet;
+- switching a preset that keeps the viewer's own changes;
+- a migration from version 1 that keeps only what the viewer actually changed.
+
+**Storage must not be the web view's `localStorage`.** That limit is already
+the "Durable storage beyond the webview" item in `ROADMAP.md`, and Skathi
+removes the reason it existed. Settings go to a file owned by the application,
+in a format with a version field, so V2-9 and future migrations have something
+to read.
+
+### V2-4. Design tokens from the first component (planned)
+
+Version 1 has **614 colour literals in 53 files** and almost no custom
+properties. A theme cannot be added to that without touching every surface. So
+version 2 starts with tokens:
+
+- **Colour**: surfaces, text levels, accent, danger, the seek bar's parts.
+- **Material**: per surface: solid, frost or glass (V2-5).
+- **Shape**: radii, with `corner-shape: squircle` where Skathi supports it.
+- **Elevation and motion**: shadows, durations, easings.
+
+Skathi supports what this needs: `var()`, `@property`, `@media`,
+`prefers-color-scheme` and `light-dark()`, all updating live. A gate in the
+spirit of `css-orphans` should reject a colour literal outside the token
+files. Otherwise the 614 come back one at a time.
+
+## Appearance
+
+### V2-5. Themes: Classic and Glass (planned)
+
+Two built-in themes on the same components. A theme is a set of token values
+plus a material per surface. It is not a second layout.
+
+- **Classic**: today's look, refined. The refinements are still to be listed:
+  version 1's "frost" is density plus shadow, a stand-in for a blur it could
+  not have. Classic can now use a real one.
+- **Glass**: Liquid Glass-style panels (V2-6). It is the macOS default
+  **only if** V2-6's measurements allow it; Classic is the default everywhere
+  else.
+- **An accent colour** chosen by the viewer, in both themes.
+
+Light variants and themes written by viewers are under "Considered".
+
+### V2-6. The glass material (to measure)
+
+What Skathi offers, read in its source (0.4.x, November 2026):
+
+- **Frost through plain CSS.** `backdrop-filter: blur()` works; `saturate()`
+  and the other filter functions do not. There are gradients, `box-shadow` with
+  `inset`, and continuous corners. That is enough for a frosted panel.
+- **Refraction through a shader.** Skathi's `--shading` property applies an
+  effect written in Slang, compiled to Metal, HLSL and WGSL. An effect marked
+  `[SkBackdrop]` can sample the backdrop anywhere in the window
+  (`backdropAt(uv)`), and it gets the signed distance to the element's rounded
+  rectangle, whose gradient is the rim's normal.
+- **A working starting point.** Skathi's Showcase template has a `lens.slang`
+  described as "liquid glass": refraction at the rim, slight magnification in
+  the middle, chromatic dispersion, a specular highlight. Skathi's devtools
+  tune it live.
+- **The backdrop should include the video.** `<sk-surface>` is drawn into the
+  same frame, before the panels, and the backdrop is a snapshot of that frame.
+  This was read in the code and **has not been run**.
+- **It is an imitation, not the system material.** Skathi has no
+  `NSGlassEffectView`. Its only native window material on macOS is a
+  behind-window `NSVisualEffectView`. How the glass behaves is ours to tune,
+  not Apple's.
+
+**The cost is the open question.** A frame with any backdrop effect is rendered
+into an intermediate texture and copied to the drawable. A `--shading` backdrop
+effect snapshots **the whole window**, not the region under the element. With
+video underneath, that happens on every video frame while the panels are
+shown, which can mean 4K at 120 Hz on a laptop. The controls hide during
+playback and the glass then costs nothing, so the expensive case is exactly
+the one a viewer is interacting with.
+
+**Before Glass can be a default, measure** on both platforms, with a panel using
+`lens.slang` over a playing `<sk-surface>`:
+
+1. that the glass refracts the video at all;
+2. GPU time per frame, panels shown against hidden;
+3. cadence, by the method in [native-frames.md](native-frames.md), "Frame
+   pacing", at 1080p24 and 2160p at the display's full refresh rate;
+4. power on battery on macOS;
+5. HDR content behind the glass. Backdrop values above 1.0 (scRGB or EDR)
+   would make the glass glow, so the shader has to tone-map what it samples.
+
+**Decision rule:** if cadence with the panels shown matches cadence without
+them, Glass is the default on macOS 26 and later. Otherwise the default is
+frost, and Glass stays an option.
+
+**Ask Skathi** for a region-limited snapshot for `--shading` backdrop effects.
+`backdrop-filter` already snapshots only the blurred rectangles plus the blur's
+reach.
+
+**Always:**
+
+- the system's "Reduce transparency" (macOS) and "Transparency effects"
+  (Windows) switch Glass and frost to solid;
+- text on glass gets a tint driven by the backdrop's luminance, because a white
+  label over a bright sky is unreadable whatever the refraction looks like.
+
+**Open: glass and video out of step on macOS (to measure).** With the video
+as an `<sk-layer>` and the glass sampling it, scrubbing on macOS still
+occasionally shows the glass one frame off the picture under it; it was seen,
+not measured, and is not critical. On Windows the video's present now waits
+until the page has taken the same frame, and the same mismatch was not seen
+there. Before porting that wait to macOS, measure it frame by frame while
+scrubbing across scene cuts: how often the glass and the picture differ, by
+how many frames, and what the wait would cost in latency during normal
+playback. The same runs should cover the occasional artefacts seen in the
+glass on macOS around pausing, fullscreen transitions and resizing, which
+were seen but not yet captured.
+
+### V2-11. The control bar's buttons, chosen by the viewer (planned)
+
+Two parts. The first is useful on its own and ships first.
+
+**Where each button lives.** Every button of the right-hand cluster (loop,
+queue, chapters, audio, subtitles, cast), and speed and levelling on the left,
+gets one of three places:
+
+- **on the bar**, as today;
+- **under the gear**: the panel the cluster already folds into in a narrow
+  window. With at least one button placed there the gear stands on the bar at
+  any width, where it stands today: just left of fullscreen;
+- **hidden**: on neither. The key, the context menu and the app menu still reach
+  the action; hiding a button never unbinds it. An action with no other way in
+  must get one before its button may be hidden.
+
+Play, the volume button, fullscreen and the gear itself cannot be hidden.
+Previous and next can.
+
+A choice is about a button and a condition is about a file, and both apply: a
+chapters button "on the bar" is still absent when the film has none. The gear is
+shown when a button it holds is available for this file, so it never opens onto
+an empty panel. A state that has to be seen is not lost with its button: while
+casting the cast button is on the bar wherever it was placed, and a tag of a
+button under the gear (a track that fell back) moves to the gear.
+
+The narrow-window fold stays and works on what is left: `rightFolds` counts the
+buttons really on the bar, with the gear's own width when it is standing there
+anyway. Folding adds to the gear's panel, in one order: the viewer's.
+
+**Order (to try).** Drag and drop, in an editing mode (below) and never during
+ordinary playback, where a drag seeks and moves the window. Buttons move within their cluster and between the left and the right
+one; the same drag takes a button to the gear's tray or to the hidden tray, so
+the two parts are one editor. Each button also has a keyboard way to move it,
+and there is one "reset the bar". Before this is built: whether moving between
+clusters survives each controls layout (centred, left, one row), because the
+bar's arithmetic relies on which side a button is on. If it does not, order
+within a cluster is enough.
+
+**The editing mode, and its place in onboarding (to research).** The picture to
+start from: the buttons begin to shake slightly, which says they can be dragged.
+Beside fullscreen a half-active gear appears with a counter. Buttons are dropped
+into it; pointing at it opens the list of what it holds, and they are dragged
+back out of that list. The bar edited is the real one, since onboarding already
+uses the real interface as its preview; while the mode is on, its buttons do
+nothing else, and the seekbar and window dragging are off.
+
+Two ways in, to be compared as working prototypes:
+
+- a **step of its own** in onboarding (V2-9), after the controls layout;
+- a **"customize the buttons" button** on the appearance step, which enters the
+  mode and returns to the same step. The Appearance tab in settings needs this
+  button either way, so the mode is the same one in both places.
+
+A step costs every new viewer a decision about buttons they have not used yet;
+a button can go unnoticed. That is the question the prototypes answer. Also to
+find out:
+
+- **every button must be there to be moved**: onboarding has no film, so queue,
+  chapters and audio would be absent. **Decided:** the missing ones appear only
+  once the mode is entered, by its button, and go again on the way out; the rest
+  of onboarding shows the bar as it is. The mode says which of them appear only
+  for some files. To find out: how they come in without the bar jumping;
+- **where "hidden" goes**: the gear is one target, hiding needs a second one or
+  an action in the gear's list;
+- **the drag itself in Skathi**: what its pointer capture and hit testing give,
+  neighbours making room, and the list staying open while a button is dragged
+  out of it or over the gear;
+- **the shake**: what it costs per frame over video and glass, and what replaces
+  it under reduced motion (a static outline or a drag handle);
+- **without a mouse**: opening the list by hover alone does not work from the
+  keyboard or by touch, so a click and a key open it too;
+- **a narrow window**: the mode needs room for every button; whether it stops
+  folding, scrolls, or asks for a wider window;
+- **the way out**: done, cancel, reset, what Esc does, and undo for one move;
+- **after changing the layout or theme** in a later step, or going back: the
+  arrangement stays.
+
+**How it is stored.** Through V2-3, as differences from the layout's own order
+and not as a full list, so that a button added by a later version appears at its
+default place for a viewer who has rearranged the rest. An unknown button in a
+stored list is ignored.
+
+The controls layout, linked with the theme in onboarding, stays a separate
+choice: it says where the groups stand, this says what is in them. Changing the
+layout keeps the viewer's buttons. A preset (V2-7) does not touch either.
+
+### The start screen's layout (decided 2026-12-02)
+
+The viewer chooses one of three in Appearance: **centre and rail** (the
+default: the name with its announcement badge and the ways in above, one panel
+at the bottom with two tabs, Continue watching and Torrents), **two columns**
+(recents as one rail, the name's column at the top) and **as in version 1**.
+Torrents are rectangular cards in all three, with room for a poster.
+
+Planned, not in the first version: a setting for which tab of the bottom panel
+opens. The last one chosen is remembered from the start; the setting offers
+"the last one", "always Continue watching" and "always Torrents".
+
+### Posters on torrent cards (decided 2026-12-02)
+
+A torrent card shows the first of these that exists, and keeps it on disk once
+found:
+
+1. the catalog's poster, when the torrent was opened from the catalog, fetched
+   once at that moment;
+2. an image inside the torrent itself (`poster.jpg`, `cover.jpg`, `folder.jpg`
+   and the like), downloaded alone, with nothing sent anywhere;
+3. a lookup of the title and year parsed from the torrent's name in the
+   metadata service, once per torrent: only while the catalog is on, and behind
+   a switch of its own beside the catalog's ("Look up posters for torrents"),
+   whose hint says that the name is sent, as a catalog search sends it;
+4. a frame of the video, then the film glyph.
+
+Built with the torrents' port to version 2's host.
+
+### Live resize at the display's rate everywhere (waiting on Skathi, 2026-12-03)
+
+Since beta.72 a live resize keeps up on both systems for a film and the home screen (macOS ~90-99 window steps a
+second, Windows ~63 visible steps a second with a film). Onboarding is still slower (~22 steps a second on
+Windows): what remains is Skathi's. A size change restyles the whole tree (argon-chat/skathi#230 and its
+comment with the Windows numbers), the swap chain is resized on every step (#237), and offscreen targets are
+re-created on every step (#238); the hovered-window query on macOS is #229. The owner's decision: wait for those
+fixes rather than work around them, then move the pin and measure again (KNOWN-ISSUES 72 and 75 have the
+harness and the numbers). Done when onboarding resizes as smoothly as a film. On a Mac at Skathi `06671c4e`
+(KNOWN-ISSUES 89): 52-66 steps a second after two fixes of ours (no container query in the page, onboarding's
+measuring copies away during a drag), against 28 before and a film's 115; the rest is the full restyle at every
+step (#230). The pin `44b05b55` (2026-12-04) keeps the size-only shortcut when container rules are loaded but no
+element is a query container (c83fdfb5) and restyles per element a style that sized a container unit by the viewport
+(ebb10996), and on Windows keeps the page at its scale through a drag (entry 92's fix): to be measured again on both
+systems. Measured on a Mac on the pin `9d8757e3` (2026-12-04, in process, a drag of an edge out and back, 3 s each):
+a film 108.6-118.6 steps a second, the home screen 118.7-119.3, a pinch 102-103, onboarding 46-61; with
+AudioScreen's container query back onboarding went 49-61 against 46-56 without it and the audio screen stayed at
+the display's rate, so the query is back (KNOWN-ISSUES 89). Windows: not measured yet.
+
+### The submenu aim as an option of Skathi's menu (done, 2026-12-04)
+
+Skathi's context menu keeps the open submenu while the pointer rests on a neighbouring row on its way there, and
+that is its intended behaviour (argon-chat/skathi#239: documented, tested, a different policy "can be evaluated as a
+UX proposal"). The player wants the submenu to follow the row the pointer is on as soon as it stops heading for the
+open one. It did so on its own side (`lib/menu-aim.ts`, answered through the engine's aim hook, KNOWN-ISSUES 87),
+then ported that aim to Skathi as an option of `SkContextMenu` (argon-chat/skathi#252, `aim: "wedge" | "motion" |
+"none"`, the wedge the default). **Done** with the pin `9d8757e3` (2026-12-04): the page's menu asks for `motion`
+(`host/popup-menu.ts`) and `lib/menu-aim.ts` and its hook are gone; its test cases live on as Skathi's own
+(`context_menu/aim.rs`). Measured in process on a Mac: the nine glides of entry 87 switch within 1 ms of the page's
+own aim, sweeps with a submenu out run more moves with a lower frame time. Left, for Skathi: a flick off a trigger the
+pointer rested on is still given to the row it crosses, because a move onto a new row reaches the menu twice at one
+point (`mouseover`, then `mousemove`) and the second reads as a pointer that stopped (KNOWN-ISSUES 87); the page's own
+aim did the same. The pin `44b05b55` brought two of the menu's other fixes, checked on screen in process on
+2026-12-04 (KNOWN-ISSUES 87, 93): sibling submenus on macOS swap in one frame, never at the old size (#247), and a
+submenu stands against the level's outer edge rather than its row (#249, argon-chat/skathi#243).
+
+### The composition swap chain's scale through a live resize, in Skathi (planned, 2026-12-03)
+
+Since the pin `06671c4e` a window resized by hand on Windows shows its page magnified and cut by the edge until the
+release (KNOWN-ISSUES 92): Skathi's D3D12 renderer keeps swap-chain capacity and sets a smaller source size, and a
+composition swap chain stretches that source over the whole buffer. The fix is two calls in Skathi's GPUI
+(`SetMatrixTransform` with the inverse scale, the identity after an exact resize), measured against this player and
+covered by Skathi's D3D12 live-resize test; branches are on the owner's forks of skathi and skathi-gpui. Merged as
+argon-chat/skathi-gpui#11 (in Skathi master through #251, 2026-12-03). The pin is there since 2026-12-04
+(`44b05b55`). Left: run the onboarding resize check of entry 92 again on the Windows PC.
+
+### V2-12. Previews and posters through a preview core of mpv (planned, required for version 2, 2026-12-04)
+
+The owner's decision: version 2 ships with this. Today the seekbar's previews, the exact frame under a resting
+cursor and the home screen's posters are decoded by our own FFmpeg session (`src-skathi/src/thumbs.rs`, version 1's
+`thumb_service.rs` without Tauri): software decoding, colour rebuilt in `color.rs` (Dolby Vision profile 5 only
+approximated, since libavcodec does not apply the RPU), every HDR frame tone-mapped into an SDR JPEG, no preview at
+all for network sources, and a torrent read a second time. The design is in
+[native-frames.md](native-frames.md), "What the render API makes possible"; this item makes it a commitment.
+
+**The model.** A second libmpv core in the same process, for as long as a file is open, always paused: no audio, no
+window, low priority, its own demuxer and decoder, its own render context (`mpv_render_context`) on the **same GPU
+device** as playback (the host's D3D11 device on Windows; the Vulkan render API on macOS — on the OpenGL interim path
+there is no gpu-next for it), with **playback's colour options** passed to it. A hover seeks it and renders one frame
+into a small texture of its own, which goes to a Skathi surface as a texture. Not thumbfast's model (a second mpv
+process over IPC writing 8-bit BGRA files), and no libmpv patch (`mpv-patches.md` §6, a second decoder inside libmpv,
+is the one that conflicts most with upstream).
+
+**What it must give:**
+- colour identical to playback by construction, Dolby Vision included;
+- **HDR previews in an HDR window**: the texture stays in playback's HDR format (PQ/BT.2020 into the layer formats of
+  KNOWN-ISSUES 25 on macOS, HDR10 on Windows), never an SDR JPEG; SDR windows get playback's own tone mapping;
+- hardware decoding for the exact frame under a resting cursor (today up to 1.3 s on 4K HEVC 10-bit, 1.9 s on 4K60
+  VP9);
+- previews for network sources (links, ytdl): one request per resting cursor; no background storyboard for a stream;
+- the home screen's poster from the **last frame playback presented**, read back when the file closes (before the
+  producer releases that texture), for every source including streams and torrents with holes; today's
+  `poster_usable` check in front of it (credits, black), the storyboard frame as fallback, the existing posters kept.
+
+**Rules it must keep:**
+- playback first: the preview core never takes the hardware decoder session playback needs; where the GPU limits
+  sessions, it falls back to software decoding, then to today's FFmpeg path;
+- torrents: the preview core reads only pieces already downloaded (the buffer map), never asks the swarm for a piece
+  for a preview;
+- the background budget of [rules/thumbnails.md](rules/thumbnails.md) (capped threads, duty cycle, QoS, suspended
+  while casting, slower on battery) for anything it does unasked;
+- the private-file rules of today's previews (`thumbs::is_private`), and the disk cache's place and limits.
+
+**Order.**
+1. Measure: a second core's GPU memory and start-up (integrated GPU too), hardware decoder session limits, its seek on
+   long GOPs, the read-back of a presented 4K frame.
+2. The preview core for the exact frame under a resting cursor, HDR included; the storyboard stays on `thumbs.rs`.
+3. The poster from the last presented frame.
+4. Previews for network sources through the preview core.
+5. Only if step 1's numbers favour it: the storyboard through the preview core too (a GPU read-back per cell for the
+   disk cache), and then `color.rs` and the preview half of `thumbs.rs` go.
+
+Done when a hover over an HDR film in an HDR window shows an HDR frame in playback's colour, a resting cursor gets its
+exact frame at hardware speed, a link has previews, and every card on the home screen has a poster.
+
+## Presets
+
+### V2-7. Presets: "close to VLC", "close to mpv", … (planned)
+
+A viewer coming from another player chooses a preset: once on first run
+(V2-9), and at any time later in the settings. The preset sets the defaults
+that player's users are used to. It is the second layer of V2-3, so the
+viewer's own changes stay on top and survive switching presets.
+
+**Prior art, and why we choose VS Code's model.**
+
+- **IINA** ships its key sets as read-only `.conf` files: IINA, mpv, VLC and
+  two Movist sets. Editing one means duplicating it first, and the copy no
+  longer tracks the original.
+- **VS Code** keeps one active keymap and stores the user's changes as a list
+  of differences on top of it. "Changed from the preset" then means "has an
+  override", and switching keymaps keeps the changes.
+
+We follow VS Code.
+
+**A preset is more than keys.** What makes a player feel familiar:
+
+- the wheel: volume or seeking;
+- a single click on the picture: pause (MPC-HC, YouTube, probably PotPlayer)
+  or nothing (mpv, VLC);
+- seek and volume steps;
+- maximum volume: mpv 130 %, VLC 125 %, IINA 100 %;
+- resume position, playing the folder's next file, what happens at the end of
+  a file;
+- screenshot format.
+
+**Platforms:**
+
+| Preset | Windows | macOS | Notes |
+|---|---|---|---|
+| Frame Player | ✓ | ✓ | The built-in defaults; also what a version 1 viewer is migrated to |
+| mpv | ✓ | ✓ | mpv binds no Cmd keys, so the app menu's Cmd shortcuts stay as they are |
+| VLC | ✓ | ✓ | Two variants: VLC's own macOS defaults use Cmd chords and different keys for tracks and subtitle delay |
+| YouTube | ✓ | ✓ | J/K/L, number keys seek to 0–90 % |
+| MPC-HC / MPC-BE | ✓ | – | Ctrl and Alt chords; Ctrl+arrows collide with Mission Control on macOS |
+| PotPlayer | ✓ | – | No official key list, see below |
+| IINA, QuickTime | – | ✓ | Cmd chords would collide with MPC-style Ctrl bindings on Windows |
+
+**Rules:**
+
+- **Name them "close to …".** None of those players has exactly our set of
+  actions. IINA's VLC set says the same in its header.
+- **Keep physical keys.** mpv binds characters (`<`, `>`, `{`, `}`, `#`);
+  we bind `e.code`. A preset translates them to Shift plus the US-layout
+  physical key, the same convention as our key badges.
+- **Our own actions.** An action the source player lacks keeps our default key
+  if the preset leaves it free, and is otherwise unbound. It is never silently
+  dropped from the editor.
+- **Sources of truth:** mpv's `etc/input.conf`; VLC's `libvlc-module.c`
+  (3.0.x); MPC-HC's `AppSettings.cpp`; IINA's `iina/config/*.conf`; YouTube's
+  and Apple's help pages. **PotPlayer has no official list**, and the
+  secondary sources disagree, for example on the speed-reset key. Check its
+  preset against the program itself before shipping it.
+
+### V2-8. Importing another player's configuration (considered)
+
+The VS Code analogue is "Migrate Keyboard Shortcuts from…". Read the viewer's
+actual mpv `input.conf` / `mpv.conf`, or VLC's `vlcrc` hotkeys, and turn it
+into overrides on top of the matching preset. Worth it only after V2-7 exists,
+and only for the formats whose meaning is unambiguous.
+
+## First run
+
+### V2-9. The welcome screen (planned)
+
+Shown once after installation, and again in a shorter form after a version
+that adds a step.
+
+**What triggers it.** An "onboarding done, version N" field in the settings
+file (V2-3). Velopack's first-run hook only makes the screen appear immediately
+after setup. It cannot be the trigger:
+
+- a portable copy never runs an installer;
+- a macOS copy dragged out of a disk image has no installer either;
+- a version 1 viewer upgrading has run an installer before.
+
+**Steps** (each skippable, each repeated in the settings sheet):
+
+1. language;
+2. theme, previewed live on a video frame (V2-5); arranging the control bar's
+   buttons from here or as a step of its own is being researched (V2-11);
+3. preset (V2-7);
+4. file types: the player in Default apps on Windows, the handlers on macOS;
+5. what leaves this machine (the catalog, the install count), stated before
+   any of it happens.
+
+**A version 1 viewer** keeps their settings (V2-3 migration) and the
+"Frame Player" preset. They see what is new and the theme choice, not the whole
+setup again.
+
+## Parity with version 1
+
+### V2-10. Casting: connecting and playing (planned)
+
+Discovery is ported: Google Cast and DLNA devices on the network are listed in
+the cast menu. Connecting to a device, the LAN media server that feeds it, the
+cast session and the remote-control rules (`docs/rules/casting.md`) are not:
+picking a device is refused with a message. Porting them means the host side of
+`src-tauri/src/{cast,dlna}/`, `airplay*.rs` and the LAN server, behind the same
+page code version 1 uses. On Windows the server needs inbound connections, and a
+newly run executable can get **Block** firewall rules for the Public profile, so
+the installer or first run has to ask for an allow rule the way version 1's does.
+
+## Open questions
+
+- What exactly does "refined" Classic change?
+- Is a light variant worth it for a video player, where the content sets the
+  room's brightness?
+- Should a preset ever change layout (where the controls sit), or only
+  behaviour? The answer so far is behaviour only.
+- Does a Velopack update of a bundle in `/Applications` work from a standard
+  (non-admin) account, where that folder is not writable? (V2-2)
+
+## Considered
+
+- **Themes written by viewers**: a token file in a versioned format, import and
+  export. It needs V2-4's token names to be stable first, because they become
+  a public format.
+- **A light variant** of each theme, through `light-dark()`.
+- **Choosing the default theme by OS version**: Glass only where the system
+  itself is Liquid Glass (macOS 26+). This is the current plan in V2-5; listed
+  here in case the system look moves on again.

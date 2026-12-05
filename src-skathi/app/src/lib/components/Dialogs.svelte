@@ -49,8 +49,7 @@
   import { backToStart } from '$lib/start-screen.svelte';
   import { subs } from '$lib/subs.svelte';
   import { answerVpnAsk, net, torrentPositions, watchedFiles } from '$lib/torrent.svelte';
-  import { popupMenuOver } from '$lib/popup-menu.svelte';
-  import { mini, windowPrefs } from '$lib/window-prefs.svelte';
+  import { popupMenu } from '$lib/popup-menu.svelte';
 
   /// What the context menu cannot do by itself, for whichever of the two menus shows it.
   const ctxActions: MenuActions = {
@@ -71,8 +70,8 @@
 
 {#if overlays.ctxAt}
   <!-- In windows of its own where that is switched on and the host can (popup-menu.svelte.ts);
-       inside the player's window otherwise, and over a floating player on Windows. The same rows either way (ContextRows). -->
-  {#if popupMenuOver(mini.on || windowPrefs.alwaysOnTop)}
+       inside the player's window otherwise. The same rows either way (ContextRows). -->
+  {#if popupMenu.on}
     <PopupContextMenu at={overlays.ctxAt} fullscreen={chrome.fullscreen} close={() => (overlays.ctxAt = null)} actions={ctxActions} />
   {:else}
     <ContextMenu at={overlays.ctxAt} fullscreen={chrome.fullscreen} close={() => (overlays.ctxAt = null)} actions={ctxActions} />

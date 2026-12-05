@@ -306,9 +306,10 @@ class Opening {
    * Whether the swarm is empty or simply slow is the difference between "this is
    * broken" and "give it ten seconds", and it is the only thing that makes
    * waiting bearable — so the peer count and the rate go under the label
-   * whenever they are what the viewer is waiting on.
+   * whenever they are what the viewer is waiting on. Those two are the parts
+   * of a line (`Parts`); every other answer is one sentence.
    */
-  torrentLabel = $derived.by(() => {
+  torrentLabel = $derived.by((): string | string[] | null => {
     const s = torrent.status;
     if (!s || s.state === 'gone') return null;
     if (s.state === 'error') return s.error ?? t('torrent.error');
@@ -323,7 +324,7 @@ class Opening {
     if (s.peers === 0) {
       return s.peers_seen > 0 ? t('torrent.connecting') : t('torrent.no_peers');
     }
-    return t('torrent.rate', { peers: s.peers, speed: fmtSpeed(s.down_bps) });
+    return [t('torrent.rate_peers', { peers: s.peers }), fmtSpeed(s.down_bps)];
   });
 }
 

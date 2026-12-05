@@ -199,9 +199,10 @@ export function castStateLabel(): string {
           : t('cast.state_playing');
 }
 
-export function deviceSummary(device: TvDevice): string {
+/// A row's second line, as the parts of it (`Parts`): most answers are one.
+export function deviceSummary(device: TvDevice): string[] {
   const path = cast.plan?.src ?? player.filePath;
-  if (!deviceIsVideoCapable(device)) return t('cast.sum_audio_only');
+  if (!deviceIsVideoCapable(device)) return [t('cast.sum_audio_only')];
   // **A row must not pass judgement on what it does not know yet.** SSDP is
   // still sweeping for the first seconds, so a device whose DLNA half has not
   // arrived is not a device without DLNA — and for a torrent still downloading
@@ -214,7 +215,7 @@ export function deviceSummary(device: TvDevice): string {
   // caution costing honesty in the other direction.
   if (cast.dlnaSweeping && !device.dlna) {
     const settled = !cast.plan?.streaming && cast.plan?.verdict.kind === 'direct';
-    if (!settled) return t('cast.sum_checking');
+    if (!settled) return [t('cast.sum_checking')];
   }
   // A torrent that is still downloading has one path and one refusal, and the
   // row must not offer the prepare its verdict would otherwise claim.
@@ -224,14 +225,14 @@ export function deviceSummary(device: TvDevice): string {
     // A Chromecast can stream one too, but only a file that needs no repacking
     // — the verdict is already computed for this file, so no second probe.
     const castTakes = !!device.cast && cast.plan.verdict.kind === 'direct';
-    return dlnaTakes || castTakes ? t('cast.sum_stream') : t('cast.sum_stream_wait');
+    return dlnaTakes || castTakes ? [t('cast.sum_stream'), t('cast.sum_stream_as_is')] : [t('cast.sum_stream_wait')];
   }
   const transport = transportFor(device, path);
   if (transport === 'dlna') {
-    return dlnaTakesFile(device, path) ? t('cast.sum_direct') : t('cast.sum_dlna_unlisted');
+    return dlnaTakesFile(device, path) ? [t('cast.sum_direct')] : [t('cast.sum_dlna_unlisted')];
   }
   const verdict = cast.plan?.verdict;
-  if (verdict?.kind === 'refuse') return t('cast.sum_refuse');
-  if (castMode() === 'hls') return t('cast.sum_hls');
-  return verdict?.kind === 'prepare' ? t('cast.sum_prepare') : t('cast.sum_direct');
+  if (verdict?.kind === 'refuse') return [t('cast.sum_refuse')];
+  if (castMode() === 'hls') return [t('cast.sum_hls'), t('cast.sum_hls_sound')];
+  return verdict?.kind === 'prepare' ? [t('cast.sum_prepare')] : [t('cast.sum_direct')];
 }

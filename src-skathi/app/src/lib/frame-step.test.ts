@@ -20,6 +20,11 @@ const FRAME = 1 / 60;
 let hold: Promise<void> | null = null;
 /// When the next command is released, whether the position moved.
 let heldMoves = true;
+/// While set, `playback-restart` waits for it: a seek still running.
+let seekGate: Promise<void> | null = null;
+/// How many of the next `frame-step`s a seek of mpv's own swallows: the frame
+/// is not played and the position stays (the seek's restart is `seekGate`'s).
+let swallowSteps = 0;
 
 vi.mock('$host/mpv', async (orig) => ({
   ...(await orig<typeof import('$host/mpv')>()),
@@ -32,6 +37,10 @@ vi.mock('$host/mpv', async (orig) => ({
       clock += backStepMs;
       props['time-pos'] = pos - FRAME;
     } else if (name === 'frame-step') {
+      if (swallowSteps > 0) {
+        swallowSteps--;
+        return;
+      }
       const back = props['play-direction'] === 'backward';
       props['time-pos'] = back ? (nextLanding ?? pos - FRAME) : pos + FRAME;
       nextLanding = null;
@@ -82,7 +91,7 @@ const player = {
 vi.mock('./player.svelte', () => ({
   player,
   isNetworkSource: (p: string | null) => !!p && /^https?:/.test(p),
-  waitPlaybackSettled: async () => {},
+  waitPlaybackSettled: () => seekGate ?? Promise.resolve(),
   waitTimePosChange: async () => {},
 }));
 
@@ -116,6 +125,8 @@ beforeEach(() => {
   nextLanding = null;
   hold = null;
   heldMoves = true;
+  seekGate = null;
+  swallowSteps = 0;
   torrentState.buffered = [];
   frameStep.enabled = true;
   player.paused = true;
@@ -409,5 +420,63 @@ describe('leaving a session', () => {
     open('/films/next.webm');
     expect(frameStep.reverse).toBe(false);
     expect(frameStepBeforeSeek()).toBeNull();
+  });
+});
+
+describe('a step pressed while a seek is still running', () => {
+  it('waits for the seek to land before it steps', async () => {
+    open('/films/short-gop.mp4', 'no');
+    props.seeking = true as unknown as number;
+    let land!: () => void;
+    seekGate = new Promise((r) => (land = r));
+    const step = frameStepBy(1);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(sent).not.toContain('cmd frame-step 1 mute');
+    props.seeking = false as unknown as number;
+    land();
+    await step;
+    expect(sent).toContain('cmd frame-step 1 mute');
+    expect(props['time-pos']).toBeCloseTo(34.5 + FRAME);
+  });
+
+  it('does not wait when nothing is seeking', async () => {
+    open('/films/short-gop.mp4', 'no');
+    props.seeking = false as unknown as number;
+    seekGate = new Promise(() => {});
+    await frameStepBy(1);
+    expect(sent).toContain('cmd frame-step 1 mute');
+  });
+});
+
+describe('a step swallowed by a seek mpv starts after the one it waited for', () => {
+  const steps = () => sent.filter((s) => s === 'cmd frame-step 1 mute').length;
+
+  it('steps once more when that seek lands with the position where it was', async () => {
+    open('/films/short-gop.mp4', 'no');
+    props.seeking = false as unknown as number;
+    swallowSteps = 1;
+    await frameStepBy(1);
+    expect(steps()).toBe(2);
+    expect(props['time-pos']).toBeCloseTo(34.5 + FRAME);
+  });
+
+  it('steps again only once, and gives the keys back', async () => {
+    open('/films/short-gop.mp4', 'no');
+    props.seeking = false as unknown as number;
+    swallowSteps = 2;
+    await frameStepBy(1);
+    expect(steps()).toBe(2);
+    await frameStepBy(1);
+    expect(steps()).toBe(3);
+    expect(props['time-pos']).toBeCloseTo(34.5 + FRAME);
+  });
+
+  it('does not step again when no seek landed', async () => {
+    open('/films/short-gop.mp4', 'no');
+    props.seeking = false as unknown as number;
+    seekGate = new Promise(() => {});
+    swallowSteps = 1;
+    await frameStepBy(1);
+    expect(steps()).toBe(1);
   });
 });

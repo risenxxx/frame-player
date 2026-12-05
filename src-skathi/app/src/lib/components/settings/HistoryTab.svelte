@@ -7,8 +7,10 @@
     clearHistory,
     clearRecent,
     history,
+    linkPostersOn,
     removeExcludedFolder,
     toggleHistory,
+    toggleLinkPosters,
   } from '$lib/history.svelte';
   import { DEFAULT_RELAY, relayUrl, setRelayUrl } from '$lib/sync/wire.svelte';
   import SetField from '$lib/components/settings/SetField.svelte';
@@ -88,6 +90,17 @@
       </div>
     {/snippet}
   </SettingRow>
+
+  <!-- Muted with the history, like the exclusions above: with nothing
+       written there is no card to put a frame on. -->
+  <SwitchRow
+    id="set.link_posters"
+    hint={t('set.link_posters_hint')}
+    on={linkPostersOn()}
+    muted={!history.prefs.enabled}
+    disabled={!history.prefs.enabled}
+    onclick={() => void toggleLinkPosters()}
+  />
 </div>
 
 <div class="set-group">{t('sec.clear')}</div>

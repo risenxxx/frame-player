@@ -49,7 +49,8 @@ export function installStartCover(): void {
   //
   // Only a start that is going to open onboarding: no file given to the process, and onboarding not finished or
   // always on (onboarding.svelte.ts decides; this reads the same things before the page has run). A film opened
-  // from the system and the start screen have no cover and no extra element, and start as they did.
+  // from the system and the start screen have no cover; a film has the same element once its picture has settled
+  // in the window, with the bars held for it (chrome.svelte.ts `warmupEffect`).
   // FPUI_GLASS_START_COVER=0: none.
   const presents = (): number => {
     try {

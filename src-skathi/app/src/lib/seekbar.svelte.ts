@@ -10,8 +10,10 @@
  */
 
 import { PREVIEW_PLACES, type PreviewPlace } from './appearance';
+import { loadDragPreview, previewShown } from './drag-preview';
 import { appearance, setAppearance } from './appearance.svelte';
-import { chapterAt, player } from './player.svelte';
+import { player } from './player.svelte';
+import { chapterIndexAt } from './seek-segments';
 import { resume } from './resume.svelte';
 import { seek } from './seek.svelte';
 import { thumbs } from './thumbs.svelte';
@@ -64,8 +66,13 @@ class SeekbarMarks {
   /// URL could tell you.
   hasThumbs = $derived(thumbs.available);
 
+  /// The chapter under the pointer, and none before the first chapter's start when that is later
+  /// than the film's (`chapterIndexAt`): `chapterAt` gives the first chapter there, which would title
+  /// a stretch the film leaves untitled.
   hoverChapter = $derived(
-    seek.hoverTime !== null && player.hasChapters ? chapterAt(seek.hoverTime) : null,
+    seek.hoverTime !== null && player.hasChapters
+      ? (player.chapters[chapterIndexAt(player.chapters.map((c) => c.time), seek.hoverTime)] ?? null)
+      : null,
   );
 }
 
@@ -146,6 +153,44 @@ function loadThickness(): SeekbarThickness {
   }
 }
 
+// ---- How the hover preview's text stands ---------------------------------------
+
+const PREVIEW_TEXT_KEY = 'frameplayer.previewText';
+
+/// The time and the chapter's title under the preview's frame: `stacked`, the
+/// title on a line under the time; `row`, the two side by side on one line, as
+/// the mini player always has them. Not one of the linked choices of the look
+/// (`appearance.ts`): it follows nothing and nothing follows it, and it holds in
+/// every place and on every bar. The mini player keeps its own row whatever
+/// this says. `row` until the viewer picks (the owner, 2026-12-03).
+export const PREVIEW_TEXTS = ['stacked', 'row'] as const;
+export type PreviewText = (typeof PREVIEW_TEXTS)[number];
+
+function loadPreviewText(): PreviewText {
+  try {
+    const v = localStorage.getItem(PREVIEW_TEXT_KEY);
+    return PREVIEW_TEXTS.find((t) => t === v) ?? 'row';
+  } catch {
+    return 'row';
+  }
+}
+
+// ---- The preview while the bar is held ----------------------------------------
+
+const DRAG_PREVIEW_KEY = 'frameplayer.dragPreview';
+
+/// Whether the hover preview stays up while the knob is dragged: `drag-preview.ts` (the pure part, the
+/// stored value's reading and when the preview is drawn), here the key, the state and its setter.
+export { loadDragPreview, previewShown };
+
+function readDragPreview(): boolean {
+  try {
+    return loadDragPreview(localStorage.getItem(DRAG_PREVIEW_KEY));
+  } catch {
+    return true;
+  }
+}
+
 // ---- Where the hover preview sits ---------------------------------------------
 
 /// Where the hover preview (the frame, the time, the chapter's title) sits
@@ -169,6 +214,8 @@ export function barIsPanel(): boolean {
 
 class SeekbarLook {
   thickness = $state<SeekbarThickness>(loadThickness());
+  previewText = $state<PreviewText>(loadPreviewText());
+  dragPreview = $state(readDragPreview());
   /// The place in force.
   get previewPlace(): PreviewPlace {
     return appearance.look.preview;
@@ -190,3 +237,20 @@ export function setSeekbarThickness(v: SeekbarThickness) {
   }
 }
 
+export function setPreviewText(v: PreviewText) {
+  seekbarLook.previewText = v;
+  try {
+    localStorage.setItem(PREVIEW_TEXT_KEY, v);
+  } catch {
+    // the choice simply will not survive a restart
+  }
+}
+
+export function setDragPreview(v: boolean) {
+  seekbarLook.dragPreview = v;
+  try {
+    localStorage.setItem(DRAG_PREVIEW_KEY, v ? '1' : '0');
+  } catch {
+    // the choice simply will not survive a restart
+  }
+}

@@ -2,9 +2,11 @@
   /// The transient popup: icon and value, never a progress bar of its own
   /// beyond the thin one a volume or speed change carries.
   import { t } from '$lib/i18n.svelte';
+  import type { OsdState } from '$lib/osd.svelte';
+  import Parts from './Parts.svelte';
 
   interface Props {
-    state: { text: string; sub?: string; progress?: number };
+    state: OsdState;
     /// Sized for a full window; in a 420px one it would be a third of the
     /// frame, so it scales and moves up — there is no title bar to clear there.
     mini: boolean;
@@ -17,7 +19,7 @@
 </script>
 
 <div class="osd afloat" class:mini class:line class:with-bar={state.progress !== undefined}>
-  <span class="osd-text">{state.text}</span>
+  <span class="osd-text">{#if typeof state.text === 'string'}{state.text}{:else}<Parts line={state.text} />{/if}</span>
   {#if state.progress !== undefined}
     <div class="osd-bar"><div class="osd-bar-fill" style="width: {state.progress * 100}%"></div></div>
   {/if}
@@ -148,7 +150,7 @@
     /* Past the window's buttons on macOS. */
     left: 84px;
     min-width: 0;
-    max-width: calc(100vw - 168px);
+    max-width: calc(var(--win-w) - 168px);
     padding: 5px 12px;
     overflow: hidden;
   }

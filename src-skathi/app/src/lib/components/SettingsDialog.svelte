@@ -53,7 +53,6 @@
   import { t } from '$lib/i18n.svelte';
   import { ACTIONS, actionLabel, actionMatches, chordLabel, chordsOf, type ActionId } from '$lib/keys.svelte';
   import { appearance } from '$lib/appearance.svelte';
-  import { bars } from '$lib/bars.svelte';
   import { catalog } from '$lib/catalog.svelte';
   import { onboardingOffered } from '$lib/onboarding.svelte';
   import { IS_MAC } from '$lib/platform';
@@ -62,7 +61,7 @@
   import { player } from '$lib/player.svelte';
   import { chrome } from '$lib/chrome.svelte';
   import { overlays } from '$lib/overlays.svelte';
-  import { SHEET_INSET, sheetBottom } from '$lib/settings-place';
+  import { SHEET_INSET } from '$lib/settings-place';
   import { settingsAt } from '$lib/settings-place.svelte';
   import { torrentPrefs, type Encryption, type Route } from '$lib/torrent.svelte';
   import { showOsd } from '$lib/osd.svelte';
@@ -255,15 +254,16 @@
   const frameW = $derived(apart && settingsAt.width ? settingsAt.width + 2 * SHEET_INSET.side : windowW);
   const narrow = $derived(frameW < NARROW);
 
-  /// The sheet stands over the control bar rather than on it. In a window too
-  /// low for the sheet's least height above the bar, the bar is what gives way
-  /// (`sheetBottom`, which the choice of the settings' place counts with too).
-  const under = $derived(sheetBottom(bars.windowPx, apart ? 0 : bars.reach));
-  const over = $derived(under.barAway);
-  const bottom = $derived(under.bottom);
-
+  /// The sheet takes the window down to the backdrop's own margin, and the
+  /// control bar is away while it is up (`chrome.oscAway`): the backdrop
+  /// covers the bar anyway, so a sheet stood over it only lost height to a
+  /// strip of bar nobody could press. The sheet's box is the same whether the
+  /// bar was shown or hidden when it opened, and a setting that changes the
+  /// bar's layout (a face, a theme, a bar style) neither moves the sheet nor
+  /// brings the bar up behind it. Not in a window of their own: the player's
+  /// bar is the player's there.
   $effect(() => {
-    chrome.oscAway = over;
+    chrome.oscAway = !apart;
     return () => {
       chrome.oscAway = false;
     };
@@ -406,7 +406,7 @@
   </div>
 {/snippet}
 
-<Dialog title={t('set.title')} variant="split" peek={!!peeking} {bottom} {onclose}>
+<Dialog title={t('set.title')} variant="split" peek={!!peeking} {onclose}>
   <div class="set-nav" class:icons={narrow}>
     {#if !narrow}{@render search()}{/if}
     <!-- The menu's keys are the arrows, and an arrow opens the section it lands
@@ -664,10 +664,10 @@
   }
 
   /* A low window: the groups are told apart by a line and the whole menu is
-     still in view without scrolling. Under 690 and not 640: with the control
-     bar under the sheet, a window of 641 to 689 left the menu with its titles
-     30px short of its box (measured, `setwin:audit`). */
-  @media (max-height: 689px) {
+     still in view without scrolling. 640, the sheet down to the window's own
+     margin (it was 690 while the sheet stood over the control bar, 110px
+     less of it; `setwin:audit` measures it). */
+  @media (max-height: 640px) {
     .set-menu-title {
       height: 1px;
       padding: 0;

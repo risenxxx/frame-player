@@ -72,6 +72,14 @@ declare module 'native:mpv' {
   export function posterFrameWide(path: string, pos: number): Promise<Uint8Array>;
   export function posterSaved(id: string): Uint8Array;
   export function posterCapture(id: string, path: string, positions: number[]): Promise<boolean>;
+  export function posterFramePath(): string;
+  export function posterFromFrame(id: string, source: string): Promise<boolean>;
+  export function posterFrameReady(): Promise<boolean>;
+  export function sweepPosterFrames(): Promise<void>;
+  export function discardPosterFrame(): void;
+  export function forgetPoster(id: string): void;
+  export function purgeLinkPosters(): Promise<number>;
+  export function prunePosters(keep: string[]): Promise<number>;
   export function cropDetect(path: string, positions: number[] | null): Promise<{ x: number; y: number; w: number; h: number } | null>;
   export function containerTitles(paths: string[]): Promise<(string | null)[]>;
   export function on(event: 'event', handler: (event: { event: string } & Record<string, Value>) => void): () => void;
@@ -87,6 +95,8 @@ declare module 'native:mpv' {
   export function on(event: 'topbar', handler: (payload: { on?: boolean }) => void): () => void;
   /** macOS: a live resize by the pointer began (`on`) or ended. */
   export function on(event: 'resizing', handler: (payload: { on?: boolean }) => void): () => void;
+  /** macOS: files arrived from the system while running; `takePendingFiles` has them. */
+  export function on(event: 'open', handler: (payload: unknown) => void): () => void;
   /** The system's accent colour changed. */
   export function on(event: 'accent', handler: (payload: { color?: string }) => void): () => void;
   /** macOS, FPUI_OVL_BAND=auto: the fraction of the height the overlay band should take. */

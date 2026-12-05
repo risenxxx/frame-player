@@ -98,6 +98,15 @@ unsafe fn laid_out_hold(window: Id) -> Option<(u32, u32)> {
 
 static TRANSITION: AtomicBool = AtomicBool::new(false);
 static RESIZING: AtomicBool = AtomicBool::new(false);
+/// A live resize started in process by the test step `sweep:…:drag` (fullscreen.m), which has no event: it
+/// counts as one a press began, so the page hears it as it hears a drag of an edge.
+static TEST_DRAG: AtomicBool = AtomicBool::new(false);
+
+/// fullscreen.m: the next live resizes are the test step's stand-in for a drag (until called with 0).
+#[no_mangle]
+pub extern "C" fn fp_live_resize_test_drag(on: i32) {
+    TEST_DRAG.store(on != 0, Ordering::Relaxed);
+}
 /// The window's content size in device pixels before fullscreen (w << 32 | h).
 static WINDOWED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -127,6 +136,10 @@ pub fn watch(report: Report) {
                 let window: Id = msg_send![note.as_ptr(), object];
                 let mask: usize = msg_send![window, styleMask];
                 if mask & RESIZABLE == 0 || TRANSITION.load(Ordering::Relaxed) {
+                    return;
+                }
+                if TEST_DRAG.load(Ordering::Relaxed) {
+                    say(true);
                     return;
                 }
                 // The press that began it is the event being handled as this is sent.

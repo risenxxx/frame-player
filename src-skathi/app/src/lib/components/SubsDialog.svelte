@@ -6,6 +6,7 @@
   /// menu removes a downloaded subtitle, and the page opens this panel.
   import { tick } from 'svelte';
   import Dialog from '$lib/components/Dialog.svelte';
+  import Parts from '$lib/components/Parts.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
   import { t } from '$lib/i18n.svelte';
   import { openUrl } from '$host/app';
@@ -143,7 +144,7 @@
                      the series and the number are what identify it. -->
                 {#if hit.parent && hit.season !== null && hit.episode !== null}
                   <span class="subs-movie">
-                    {hit.parent} · S{hit.season}E{hit.episode}
+                    <Parts line={[hit.parent, `S${hit.season}E${hit.episode}`]} />
                   </span>
                 {:else if hit.movie}
                   <span class="subs-movie">{hit.movie}{hit.year ? ` (${hit.year})` : ''}</span>
@@ -273,8 +274,13 @@
   {#snippet footer()}
     <span class="dlg-note">
       {#if subs.quota && subs.quota.remaining !== null}
-        {t('subs.quota', { count: subs.quota.remaining })}
-        {#if subs.quota.reset}· {t('subs.quota_reset', { time: subs.quota.reset })}{/if}
+        <Parts
+          line={[
+            t('subs.quota', { count: subs.quota.remaining }),
+            subs.quota.reset ? t('subs.quota_reset', { time: subs.quota.reset }) : null,
+          ]}
+          wrap
+        />
       {:else if !subs.account?.signed_in}
         {t('subs.sign_in_hint')}
       {/if}

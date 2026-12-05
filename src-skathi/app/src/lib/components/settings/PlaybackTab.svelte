@@ -16,15 +16,19 @@
     setSeekStep,
     setSpeedMod,
     setWheelMode,
+    setWheelPref,
     type StepKind,
   } from '$lib/seek-steps.svelte';
   import SettingRow from '$lib/components/settings/SettingRow.svelte';
   import SwitchRow from '$lib/components/settings/SwitchRow.svelte';
   import { setExactThumbs, thumbs } from '$lib/thumbs.svelte';
+  import { WHEEL_SENS_STEPS, wheelSensIndex, type WheelPrefs } from '$lib/wheel';
 
   function seekStepOf(kind: StepKind): number {
     return kind === 'short' ? seekSteps.short : kind === 'long' ? seekSteps.long : seekSteps.wheelStep;
   }
+
+  const SENS_LAST = WHEEL_SENS_STEPS.length - 1;
 </script>
 
 <!-- The pills are the common answers; the field beside them takes any other
@@ -61,6 +65,40 @@
       <span>{t('set.seek_unit')}</span>
     </label>
   </div>
+{/snippet}
+
+<!-- A slider, not pills: the right rate is "a bit less than that", and a
+     free-spinning thumb wheel wants a value no pill would offer. The stops are
+     uneven (`WHEEL_SENS_STEPS`), dense below 100 where it matters; the slider
+     stands on their index. Double-click is back to 100, as on the picture
+     sliders, and the label's tip says so, as the context menu's do. -->
+{#snippet sensSlider(k: 'sensY' | 'sensX')}
+  {@const pct = seekSteps.wheelPrefs[k]}
+  {@const idx = wheelSensIndex(pct)}
+  <div class="slider-row">
+    <input
+      type="range"
+      class="set-slider"
+      min="0"
+      max={SENS_LAST}
+      step="1"
+      value={idx}
+      aria-label={t(k === 'sensY' ? 'set.wheel_sens_y' : 'set.wheel_sens_x')}
+      aria-valuetext="{pct}%"
+      style="--progress: {(idx / SENS_LAST) * 100}%"
+      oninput={(e) => setWheelPref(k, WHEEL_SENS_STEPS[+e.currentTarget.value])}
+      onchange={(e) => e.currentTarget.blur()}
+      ondblclick={() => setWheelPref(k, 100)}
+    />
+    <span class="slider-value">{pct}%</span>
+  </div>
+{/snippet}
+
+{#snippet reverse(k: keyof Pick<WheelPrefs, 'reverseY' | 'reverseX'>)}
+  {@const on = seekSteps.wheelPrefs[k]}
+  <button class="switch" class:on role="switch" aria-checked={on} aria-label={t(k === 'reverseY' ? 'set.wheel_reverse_y' : 'set.wheel_reverse_x')} onclick={() => setWheelPref(k, !on)}>
+    <span class="switch-knob"></span>
+  </button>
 {/snippet}
 
 <div class="set-group">{t('sec.seek')}</div>
@@ -109,6 +147,25 @@
         </button>
       {/each}
     </div>
+  </SettingRow>
+
+  <!-- Per axis rather than per device: the page cannot tell a thumb wheel from
+       a trackpad's sideways swipe. The reverse hint goes under the first of the
+       two switches; where the direction comes from is the same for both. -->
+  <SettingRow id="set.wheel_sens_y" hint={t('set.wheel_sens_y_hint')} tip={t('adj.slider_tip')}>
+    {@render sensSlider('sensY')}
+  </SettingRow>
+
+  <SettingRow id="set.wheel_sens_x" hint={t('set.wheel_sens_x_hint')} tip={t('adj.slider_tip')}>
+    {@render sensSlider('sensX')}
+  </SettingRow>
+
+  <SettingRow id="set.wheel_reverse_y" hint={t(IS_MAC ? 'set.wheel_reverse_hint_mac' : 'set.wheel_reverse_hint_win')}>
+    {@render reverse('reverseY')}
+  </SettingRow>
+
+  <SettingRow id="set.wheel_reverse_x">
+    {@render reverse('reverseX')}
   </SettingRow>
 
   <SwitchRow

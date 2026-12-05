@@ -344,7 +344,25 @@ unsafe fn border_press(hwnd: HWND, wparam: windows::Win32::Foundation::WPARAM, l
     }
 }
 
+/// `FPUI_RZ_LOG` (rz.rs): inside a sizing loop, every message of the window that took a millisecond or more, with
+/// what it took (the engine's own handling included), so a step's time can be put on the message that spent it.
 unsafe extern "system" fn resizing_proc(hwnd: HWND, msg: u32, wparam: windows::Win32::Foundation::WPARAM, lparam: windows::Win32::Foundation::LPARAM, _id: usize, _data: usize) -> windows::Win32::Foundation::LRESULT {
+    if !crate::rz::log_on() || !crate::rz::SIZING.load(std::sync::atomic::Ordering::Relaxed) {
+        let r = resizing_proc_body(hwnd, msg, wparam, lparam, _id, _data);
+        crate::pace::message_done();
+        return r;
+    }
+    let t0 = crate::rz::qpc();
+    let r = resizing_proc_body(hwnd, msg, wparam, lparam, _id, _data);
+    crate::pace::message_done();
+    let took = crate::rz::ms(crate::rz::qpc() - t0);
+    if took >= 1.0 {
+        crate::rz::line(format!("{:.3} msg {msg:#06x} {took:.1} ms", crate::rz::ms(t0)));
+    }
+    r
+}
+
+unsafe fn resizing_proc_body(hwnd: HWND, msg: u32, wparam: windows::Win32::Foundation::WPARAM, lparam: windows::Win32::Foundation::LPARAM, _id: usize, _data: usize) -> windows::Win32::Foundation::LRESULT {
     use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
     const WM_MOUSELEAVE: u32 = 0x02A3;
     // `FPUI_NC_DRIVE`'s `grid` is pressing (rz.rs `nc_grid`): what the press starts is noted, and the system's own
@@ -466,6 +484,7 @@ unsafe extern "system" fn resizing_proc(hwnd: HWND, msg: u32, wparam: windows::W
         }
         WM_SIZING => {
             say_resizing(true);
+            crate::pace::step_begins();
             // SAFETY: WM_SIZING's lparam is the RECT being dragged, valid for the message.
             let rect = unsafe { &mut *(lparam.0 as *mut windows::Win32::Foundation::RECT) };
             let before = *rect;
@@ -501,6 +520,7 @@ unsafe extern "system" fn resizing_proc(hwnd: HWND, msg: u32, wparam: windows::W
         }
         WM_EXITSIZEMOVE => {
             say_resizing(false);
+            crate::pace::in_loop(false);
             if let Some(f) = SIZE_LOOP.get() {
                 f(hwnd.0 as isize, false);
             }
@@ -511,6 +531,7 @@ unsafe extern "system" fn resizing_proc(hwnd: HWND, msg: u32, wparam: windows::W
         // A sizing (or moving) loop begins: the video's box follows the window by itself until it ends (mpv.rs
         // `size_loop`).
         windows::Win32::UI::WindowsAndMessaging::WM_ENTERSIZEMOVE => {
+            crate::pace::in_loop(true);
             if let Some(f) = SIZE_LOOP.get() {
                 f(hwnd.0 as isize, true);
             }
@@ -537,6 +558,16 @@ unsafe extern "system" fn resizing_proc(hwnd: HWND, msg: u32, wparam: windows::W
             pos("in");
             // SAFETY: as above; this thread's own message, nobody else holds the structure.
             hold_hidden_rect(hwnd, unsafe { &mut *(lparam.0 as *mut WINDOWPOS) });
+            // A size change that is not a step of the host's way gives the way up (morph.rs).
+            // SAFETY: as above; an out parameter, the window's own handle.
+            unsafe {
+                let p = &*(lparam.0 as *const WINDOWPOS);
+                let mut rc = windows::Win32::Foundation::RECT::default();
+                let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc);
+                if !p.flags.contains(SWP_NOSIZE) && (p.cx, p.cy) != (rc.right - rc.left, rc.bottom - rc.top) {
+                    crate::morph::foreign_size_change();
+                }
+            }
             // SAFETY: as above.
             let flags = unsafe { (*(lparam.0 as *const WINDOWPOS)).flags };
             let transition = !(flags.contains(SWP_NOMOVE) && flags.contains(SWP_NOSIZE)) && WINDOW_MOVING.get().is_some_and(|f| f());
@@ -546,7 +577,16 @@ unsafe extern "system" fn resizing_proc(hwnd: HWND, msg: u32, wparam: windows::W
                 crate::rz::fs(|| "flushed".into());
             }
             // SAFETY: handed on unchanged.
+            let engine_at = crate::rz::qpc();
             let r = unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) };
+            // FPUI_RZ_LOG: what the engine took of this message (growing, it draws the page here), apart from
+            // the compositor wait below, which the `msg` line counts together with it.
+            if crate::rz::log_on() && crate::rz::SIZING.load(std::sync::atomic::Ordering::Relaxed) {
+                let took = crate::rz::ms(crate::rz::qpc() - engine_at);
+                if took >= 1.0 {
+                    crate::rz::line(format!("{:.3} engine-changing {took:.1} ms", crate::rz::ms(engine_at)));
+                }
+            }
             pos("out");
             // The way out of fullscreen: the picture's place in the restored window is committed here, before
             // the system applies the rect (`fs_landing`, mpv.rs), with where the window's corner is going.
@@ -561,6 +601,10 @@ unsafe extern "system" fn resizing_proc(hwnd: HWND, msg: u32, wparam: windows::W
             // page at the new size here, which takes longer than a frame may), so that the rect, applied when
             // this returns, and the video's box, committed in WM_WINDOWPOSCHANGED, start a compositor frame
             // together (`size_moving`, mpv.rs). Only when the size does change: a moved window needs nothing.
+            // Outside a sizing loop, a size change in one step (the mini player's way in and out, a maximize, a fit)
+            // does the same when the host is to place the video's box itself (`size_jump`, mpv.rs).
+            // In a sizing loop the wait goes on to the refresh that opens the step's slot, so the steps reach the
+            // screen evenly at a display faster than a step (pace.rs, KNOWN-ISSUES 88).
             // SAFETY: as above; an out parameter, the window's own handle.
             let resized = unsafe {
                 let p = &*(lparam.0 as *const WINDOWPOS);
@@ -568,7 +612,14 @@ unsafe extern "system" fn resizing_proc(hwnd: HWND, msg: u32, wparam: windows::W
                 let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(hwnd, &mut rc);
                 !p.flags.contains(SWP_NOSIZE) && (p.cx, p.cy) != (rc.right - rc.left, rc.bottom - rc.top)
             };
-            if resized && WINDOW_SIZING.get().is_some_and(|f| f()) {
+            let step = resized && WINDOW_SIZING.get().is_some_and(|f| f());
+            let wait = step || (resized && WINDOW_JUMP.get().is_some_and(|f| f(hwnd.0 as isize)));
+            if step && crate::pace::on() {
+                let note = crate::pace::wait();
+                if crate::rz::log_on() {
+                    crate::rz::line(format!("{:.3} flushed{note}", crate::rz::ms(crate::rz::qpc())));
+                }
+            } else if wait {
                 // SAFETY: no arguments; returns when the compositor has finished a frame.
                 let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
                 if crate::rz::log_on() {
@@ -576,6 +627,14 @@ unsafe extern "system" fn resizing_proc(hwnd: HWND, msg: u32, wparam: windows::W
                 }
             }
             return r;
+        }
+        // A way of the host's (morph.rs): the engine is told of the window's size once, at the end, so the page is
+        // not laid out at every step. A minimize still goes through.
+        windows::Win32::UI::WindowsAndMessaging::WM_SIZE
+            if crate::morph::WITHHELD.load(std::sync::atomic::Ordering::Relaxed) && wparam.0 != windows::Win32::UI::WindowsAndMessaging::SIZE_MINIMIZED as usize =>
+        {
+            crate::rz::fs(|| format!("size withheld {}x{}", lparam.0 & 0xffff, (lparam.0 >> 16) & 0xffff));
+            return windows::Win32::Foundation::LRESULT(0);
         }
         windows::Win32::UI::WindowsAndMessaging::WM_STYLECHANGED
         | windows::Win32::UI::WindowsAndMessaging::WM_NCCALCSIZE
@@ -629,6 +688,16 @@ unsafe extern "system" fn resizing_proc(hwnd: HWND, msg: u32, wparam: windows::W
                 // SAFETY: WM_WINDOWPOSCHANGED's lparam is a WINDOWPOS, valid for the message.
                 let p = unsafe { &*(lparam.0 as *const windows::Win32::UI::WindowsAndMessaging::WINDOWPOS) };
                 crate::rz::pos_changed(&windows::Win32::Foundation::RECT { left: p.x, top: p.y, right: p.x + p.cx, bottom: p.y + p.cy });
+            }
+            // A paced step: the engine hears of the size (WM_SIZE, sent from the default handling), then draws
+            // the page at it now, in the step, whatever order the loop takes its messages in (pace.rs).
+            if crate::pace::stepped() {
+                // SAFETY: handed on unchanged; then our own window redrawn on its own thread.
+                unsafe {
+                    let r = DefSubclassProc(hwnd, msg, wparam, lparam);
+                    crate::pace::paint(hwnd);
+                    return r;
+                }
             }
         }
         WM_NCDESTROY => {
@@ -755,6 +824,16 @@ static WINDOW_SIZING: std::sync::OnceLock<WindowMoving> = std::sync::OnceLock::n
 
 pub fn on_window_sizing(f: WindowMoving) {
     let _ = WINDOW_SIZING.set(f);
+}
+
+/// Called on the window's thread in `WM_WINDOWPOSCHANGING` when a size change is about to be applied and no sizing
+/// loop of ours has it, with the window: whether to let the compositor's frame end first (set once, before the
+/// subclass).
+pub type WindowJump = Box<dyn Fn(isize) -> bool + Send + Sync>;
+static WINDOW_JUMP: std::sync::OnceLock<WindowJump> = std::sync::OnceLock::new();
+
+pub fn on_window_jump(f: WindowJump) {
+    let _ = WINDOW_JUMP.set(f);
 }
 
 /// Called on the window's thread when a sizing or moving loop begins (`true`) and ends, with the window (set

@@ -68,10 +68,14 @@ function setVar(name: string, px: number | null) {
 function measureEffect() {
   $effect(() => {
     const el = bars.oscEl;
-    const measure = () => {
-      const windowPx = window.innerHeight;
-      bars.windowPx = windowPx;
+    // Re-run (and so measure) when a live resize ends.
+    const resizing = chrome.resizing;
+    const size = () => {
+      bars.windowPx = window.innerHeight;
       bars.windowW = window.innerWidth;
+    };
+    const measure = () => {
+      size();
       if (!el) {
         bars.reach = 0;
         bars.insetX = 0;
@@ -80,22 +84,46 @@ function measureEffect() {
       // `offsetTop`, not the bounding rect: the bar is translated 10px down
       // while it is hidden, and the laid-out box is where it stands once
       // shown. Its offset parent is the page's root, which is the window.
-      bars.reach = Math.max(0, windowPx - el.offsetTop);
-      bars.insetX = Math.max(0, el.offsetLeft, window.innerWidth - el.offsetLeft - el.offsetWidth);
+      //
+      // Not while the window is being resized by hand: the bar steps aside
+      // then (`chrome.resizing`), and the two numbers do not belong to the same
+      // moment — the observers saw the old height with the new layout and the
+      // reverse, so the difference swung between 117 and 121 at every step of
+      // a drag (Windows, 1.5x, measured). Each swing was a new `--bar-reach`
+      // on the root, which restyles the whole page, several times per step: the
+      // drag went by jerks. It is measured once the resize ends. Otherwise, a
+      // pixel of difference is not news: both numbers are rounded to a whole
+      // pixel on their own.
+      if (resizing) return;
+      const reach = Math.max(0, window.innerHeight - el.offsetTop);
+      const insetX = Math.max(0, el.offsetLeft, window.innerWidth - el.offsetLeft - el.offsetWidth);
+      if (Math.abs(reach - bars.reach) > 1) bars.reach = reach;
+      if (Math.abs(insetX - bars.insetX) > 1) bars.insetX = insetX;
     };
     measure();
-    window.addEventListener('resize', measure);
+    window.addEventListener('resize', size);
     // The bar's box changes with the mode rather than with the window — the
     // mini player gives it less padding — so it is observed rather than
-    // assumed.
+    // assumed; the root's box, so a change of the window is read once it has
+    // been laid out.
     const resized = new ResizeObserver(measure);
     if (el) resized.observe(el);
+    resized.observe(document.documentElement);
     // A theme or a layout is an attribute on the root, and may move the bar
-    // without resizing it (a different distance from the bottom edge alone).
-    const restyled = new MutationObserver(measure);
+    // without resizing it (a different distance from the bottom edge alone):
+    // read at the next frame, after the layout for it. Not the root's `style`,
+    // which is where the numbers measured here (and the accent's colours) are
+    // written: measuring again on its own write is a loop.
+    let frame = 0;
+    const restyled = new MutationObserver((list) => {
+      if (!list.some((m) => m.attributeName !== 'style')) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
     restyled.observe(document.documentElement, { attributes: true });
     return () => {
-      window.removeEventListener('resize', measure);
+      window.removeEventListener('resize', size);
+      cancelAnimationFrame(frame);
       resized.disconnect();
       restyled.disconnect();
     };

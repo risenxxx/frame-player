@@ -23,6 +23,8 @@ import { mainWindow } from '$host/window';
 import { getProperty } from '$host/mpv';
 import { IS_MAC } from '$host/platform';
 
+import { showOsd } from './osd.svelte';
+import { showTime } from './playback.svelte';
 import { appearance } from './appearance.svelte';
 import {
   DEMO,
@@ -34,15 +36,17 @@ import {
   demoSeek,
   isDemoSource,
   parkDemo,
+  pauseDemo,
   restoreShaders,
   startDemo,
   stopDemo,
 } from './demo.svelte';
 import { AMBIENCE_FILE } from './demo-audio';
 import { DEMO_FRAME } from './demo-frame';
-import { locale } from './i18n.svelte';
+import { locale, t } from './i18n.svelte';
 import { onboardingHeight } from './onboarding-size';
 import { moveStep, stepsFor, type OnboardingStep } from './onboarding-steps';
+import { canSetDefault, defaultApp, makeDefault } from './default-app.svelte';
 import { overlays } from './overlays.svelte';
 import { loadChapters, player, resyncState } from './player.svelte';
 import { onSeekHover, seek } from './seek.svelte';
@@ -78,6 +82,9 @@ class Onboarding {
   /// A right click while onboarding is up: where the menu that says the real one comes later stands
   /// (Onboarding.svelte), or nothing.
   menuAt = $state<{ x: number; y: number } | null>(null);
+  /// macOS, the last step's switch: the player takes its video types when the last step's button
+  /// is pressed (`nextStep`), never earlier and never by skipping.
+  takeVideos = $state(true);
 
   get step(): OnboardingStep {
     return this.steps[this.index];
@@ -194,13 +201,18 @@ export function holdPreview(on: boolean, forMs = 0) {
 /**
  * The pointer over the demo's seekbar, as the shield reports it: the preview
  * follows it, as over a film's. Nothing else of a hover happens: the bar
- * itself never sees the pointer, so nothing can be pressed.
+ * itself never sees the pointer, so nothing can be pressed. `pressed`: the
+ * shield holds a press on the bar (`scrubDemo`), which is a drag to the
+ * preview as a film's press is (`seek.held`), so the switch for the preview
+ * while dragging does here what it does over a film; the next move without a
+ * press clears it, as there.
  */
-export function hoverPreview(clientX: number) {
+export function hoverPreview(clientX: number, pressed = false) {
   if (!onboarding.active) return;
   hovering = true;
   document.documentElement.setAttribute('data-seek-hover', '');
   previewAt(clientX);
+  if (pressed) seek.held = true;
 }
 
 /// The pointer left the seekbar: the preview goes, or goes back to where a
@@ -226,12 +238,42 @@ export function scrubDemo(clientX: number) {
   player.chapterIndex = demoChapterAt(player.timePos);
 }
 
+/// The Habits step is up: the picture behind the panel obeys the click and the wheel as chosen there,
+/// so they can be tried at once (Onboarding.svelte, `onDemoWheel`).
+export function tryingHabits(): boolean {
+  return onboarding.active && demo.on && onboarding.step === 'habits';
+}
+
+/// A pause tried on the Habits step does not outlive it: called whenever the step changes, by any
+/// way (Onboarding.svelte's effect; the buttons, the keys and the test driver alike).
+export function leftHabits() {
+  if (onboarding.step !== 'habits') void pauseDemo(false);
+}
+
+/// A click tried on the picture that pauses: the demo's own pause, and the OSD a film's would show.
+export function tryPause() {
+  if (!tryingHabits()) return;
+  const on = !demo.paused;
+  void pauseDemo(on);
+  showOsd(t(on ? 'osd.paused' : 'osd.playing'));
+}
+
+/// A wheel tried on the picture that seeks: the demo's playhead moves by so much, as the seekbar's
+/// drag moves it (`scrubDemo`), and the OSD says where it is, as over a film (`showTime`).
+export function tryScrub(by: number) {
+  if (!tryingHabits()) return;
+  player.timePos = demoSeek(player.timePos + by);
+  player.chapterIndex = demoChapterAt(player.timePos);
+  showTime();
+}
+
 function dropPreview() {
   clearTimeout(holdTimer);
   hovering = false;
   document.documentElement.removeAttribute('data-seek-hover');
   onboarding.previewHeld = false;
   seek.hoverTime = null;
+  seek.held = false;
   unstageThumbs();
 }
 
@@ -399,9 +441,16 @@ function goTo(index: number) {
   if (onboarding.previewHeld) holdPreview(false);
 }
 
+/** The last step offers the switch: macOS, an installed copy, and a video type still not the player's. */
+export function offersDefaultApp(): boolean {
+  return canSetDefault() && !defaultApp.state?.allVideo;
+}
+
 export function nextStep() {
-  if (onboarding.last) void finishOnboarding();
-  else goTo(moveStep(onboarding.steps, onboarding.index, 1));
+  if (onboarding.last) {
+    if (onboarding.takeVideos && offersDefaultApp()) void makeDefault(false);
+    void finishOnboarding();
+  } else goTo(moveStep(onboarding.steps, onboarding.index, 1));
 }
 
 export function prevStep() {

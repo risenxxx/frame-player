@@ -202,6 +202,21 @@ export function curtainFileStarted() {
   armCap();
 }
 
+/**
+ * A start that opens onboarding, on a Mac: the bars wait for the demo's first picture from the page's first
+ * frame, as they wait for a film's over no picture (`bare`). Without it they were drawn at once, over a
+ * window with nothing in it yet, went the moment the demo's source was asked for (that load lowers the
+ * curtain over no picture, which is `bare`), and faded back with the sun: up, gone and back in the first
+ * second (measured: up at 266-284 ms, away at 771-888, in again from 1362). The demo's load takes the hold
+ * over (`lower`), and the lift after its first picture ends it; `CAP_MS` ends it if no load ever comes.
+ * Windows has the start's cover (shell/start-cover.ts) over all of this, and does not call it.
+ */
+export function holdBarsForStart() {
+  curtain.bare = true;
+  clearTimeout(bareTimer);
+  bareTimer = setTimeout(() => (curtain.bare = false), CAP_MS);
+}
+
 /// The file is open. From here a settled picture is the new one.
 export function curtainFileLoaded() {
   if (!curtain.on) return;

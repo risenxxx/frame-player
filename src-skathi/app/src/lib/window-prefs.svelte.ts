@@ -8,11 +8,16 @@
  * an already visible window reads as a jump.
  */
 
+import { DEFAULT_CLICKS, readClicks, type VideoClicks } from './video-click';
 import { primaryButtonDown } from '$host/input';
-import { syncWindowMenu, windowFloatOverFullscreen, windowFrameGlide, windowPinchMode, windowShapeLock } from '$host/window';
+import { popupClosedAgo } from '$host/popup-menu';
+import { syncWindowMenu, windowFloatOverFullscreen, windowFrameGlide, windowMorph, windowPinchMode, windowPlayerKeys, windowShapeLock } from '$host/window';
 import { LogicalSize, PhysicalPosition, PhysicalSize } from '$host/window';
 import { currentMonitor, mainWindow, type MainWindow } from '$host/window';
+import { fsOwnsSize, transitionSettled } from '$host/fullscreen';
+import { MINI_MIN_H, MINI_MIN_W, fitFrame, insideArea, miniAtShape, miniSize, toLogical, toPhysical, type Frame as MiniFrame } from './mini-geometry';
 
+import { DEFAULT_CHROME_FADE, DEFAULT_MINI_FADE, readFade, type ChromeFade } from './chrome-fade';
 import { parseRect } from './crop-geometry';
 import { t } from './i18n.svelte';
 import { latest, type Attempt } from './latest';
@@ -112,19 +117,6 @@ export type CursorHide = 'controls' | 'always' | 'never';
 export const CURSOR_HIDE_CHOICES: CursorHide[] = ['controls', 'always', 'never'];
 
 /**
- * What a click on the picture does.
- *
- * - `both` — the default: a click pauses, a double click goes fullscreen. The
- *   two are told apart without waiting (see `onVideoClick`), and the price of
- *   that is a pause that blinks under a double click.
- * - `fullscreen` — only the double click means anything; pausing is left to
- *   Space and the controls. Asked for by a viewer whose double clicks kept
- *   landing as pauses, and the honest answer to anyone who finds the blink
- *   under a double click too much.
- * - `pause` — only the click means anything; fullscreen is left to its key and
- *   its button.
- */
-/**
  * What the window does when a picture arrives, as the viewer chooses it: left
  * as it is, given the picture's shape at its own area, or given the picture's
  * own size. One choice rather than two switches because the fourth
@@ -135,9 +127,6 @@ export const CURSOR_HIDE_CHOICES: CursorHide[] = ['controls', 'always', 'never']
 export type WindowFit = 'free' | 'shape' | 'size';
 export const WINDOW_FIT_CHOICES: WindowFit[] = ['free', 'shape', 'size'];
 
-export type VideoClick = 'both' | 'fullscreen' | 'pause';
-/// Shown in this order (onboarding, Settings): both, pause, nothing (`fullscreen` is "nothing" on a single click).
-export const VIDEO_CLICK_CHOICES: VideoClick[] = ['both', 'pause', 'fullscreen'];
 
 class WindowPrefs {
   /// Remember the geometry between runs. Off by default while restore is buggy.
@@ -160,12 +149,15 @@ class WindowPrefs {
   autoHide = $state<AutoHide>('always');
   /// How long the pointer rests before they do — see `HideDelay`.
   hideDelay = $state<HideDelay>(1200);
+  /// How fast they fade, in the window and in the mini player — see `ChromeFade`.
+  fade = $state<ChromeFade>(DEFAULT_CHROME_FADE);
+  miniFade = $state<ChromeFade>(DEFAULT_MINI_FADE);
   /// When the cursor hides — see `CursorHide`.
   cursorHide = $state<CursorHide>('controls');
   /// What a trackpad pinch does (macOS) — see `PinchAction` in window-fit.
   pinch = $state<PinchAction>('resize');
-  /// What a click on the picture does — see `VideoClick`.
-  videoClick = $state<VideoClick>('both');
+  /// What a click and a double click on the picture do (`video-click.ts`).
+  clicks = $state<VideoClicks>({ ...DEFAULT_CLICKS });
   /// Windows: whether going in and out of fullscreen goes through black (the
   /// veil and the shutter in chrome.svelte.ts). Off trades the dark for what
   /// it hides — a stretched frame and the controls jumping for a moment — for
@@ -182,6 +174,8 @@ class WindowPrefs {
   /// who pauses to look at the frame wants nothing put over it.
   pauseShowsBar = $state(true);
   geometry = $state<{ x: number; y: number; w: number; h: number } | null>(null);
+  /// The mini player's own size when it was last left, CSS px (`miniSize` opens it at that area).
+  miniSize = $state<{ w: number; h: number } | null>(null);
 }
 
 export const windowPrefs = new WindowPrefs();
@@ -193,22 +187,11 @@ export const windowPrefs = new WindowPrefs();
 // the chrome out of the way is the same thing by another route, and every part
 // of it — geometry, always-on-top, hiding the bars — already exists here.
 
-/// Logical width of the mini window. Height follows the video's aspect.
-const MINI_WIDTH = 420;
-
-/// The minimum the window may be dragged down to *while mini*, logical pixels.
-/// Below this the seek row stops being usable.
-const MINI_MIN_W = 240;
-const MINI_MIN_H = 135;
-
-/// Where the geometry came from, to put it back on the way out: the frame (`x`, `y`, `w`, `h`, what
-/// `outerPosition` and `outerSize` read) and the content inside it (`inner`). Also the flag the rest of
-/// the app reads: mini is a *mode*, and several things have to stand down while it is on.
+/// Where the geometry came from, to put it back on the way out: the frame (what `outerPosition` and
+/// `outerSize` read) and the content inside it (`inner`), in CSS px (`mini-geometry.ts`: a mini player
+/// moved to a display of another scale came back elsewhere when they were kept in physical pixels).
 let beforeMini: {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+  frame: MiniFrame;
   inner: Size;
   onTop: boolean;
 } | null = null;
@@ -217,6 +200,24 @@ class MiniState {
   on = $state(false);
 }
 export const mini = new MiniState();
+
+/**
+ * What the interface does while the window changes into the mini player and back. The chrome fills
+ * these in (chrome.svelte.ts), which imports this module and not the other way round. `entering` and
+ * `leaving` come before the window moves (`entering` before `mini.on` flips, in the turn the frame is
+ * asked for); `left` with the full layout, in the turn its frame is asked for; `settled` once the
+ * window has its frame, either way.
+ */
+export const miniUi = {
+  entering: () => {},
+  leaving: () => {},
+  left: () => {},
+  settled: () => {},
+};
+
+/// A way in or out of the mini player is running, until it ends: what it sets is not a viewer's move
+/// (no snap to an edge).
+let miniSwitch: Promise<void> | null = null;
 
 /**
  * Float over *other applications'* fullscreen spaces (macOS only).
@@ -244,115 +245,305 @@ async function floatOverFullscreen(on: boolean) {
 /**
  * Shrink to a corner, or come back.
  *
- * The minimum window size has to be lifted first: `minWidth`/`minHeight` in
- * tauri.conf are 480×320, and a request below that is silently clamped — the
- * window would simply not shrink, with nothing to say why. It is put back on
- * the way out, so an ordinary window still cannot be dragged into uselessness.
+ * Both ways are the same four steps (the owner, beta.71: the corner button, the menu and the key each
+ * left the mini player differently on a Mac, through a mini-sized window at another place):
  *
- * The whole geometry half runs *before* `mini.on` flips, and a failure leaves
- * the mode off. Flipping first meant a rejected window call — one missing
- * capability was enough — showed the mini chrome on a window that had not
- * moved or resized at all: the mode appeared to do nothing but shuffle the
- * controls, which is worse than not entering it.
+ * 1. The limits that would refit the window go first, at the size it has: the picture's shape let go
+ *    (`windowShapeLock` 0), and on the way in the minimum lowered to the mini player's. Skathi fits a
+ *    window to a limit at the size it has when the limit changes (KNOWN-ISSUES 76), and a size asked for
+ *    is fitted to the limits standing then.
+ * 2. The frame, in one call (`windowFrameGlide`, no animation), and in the same turn the layout of the
+ *    mode it lands in (`mini.on`): the first page frame at the new size is that mode's (KNOWN-ISSUES 78:
+ *    the mini player's controls were laid out over the whole window on the way in, and once on the way
+ *    out). It used to be `setSize` and `setPosition`, two steps a host may show apart.
+ * 3. Only once the window has that frame, the level and the Spaces (`setAlwaysOnTop`,
+ *    `floatOverFullscreen`). On a Mac they swap the window for a panel of Skathi's and back, which takes
+ *    the frame the other one has at that moment: done first, the way out put the full window in at the
+ *    mini player's size, where AppKit is free to move it (a mini player partly off the screen came back
+ *    on it, at another place), and then grew it. From the context menu the other way round, the swap
+ *    first (`POPUP_GONE_MS` says why).
+ * 4. The window's own minimum, and the picture's shape held again (the shape's effect, which waits for
+ *    the way to end: `leaving`).
+ *
+ * The geometry runs before anything a failure could leave behind: a rejected window call leaves the
+ * mode as it was, or (on the way out) leaves it anyway, a full window being better than a stuck mini one.
  */
 export async function toggleMini() {
+  // A second press while one way runs is the same press: it waits for that way, and does not start the other.
+  if (miniSwitch) return miniSwitch;
   const win = mainWindow;
   // Whatever a snap in flight was aiming at, this supersedes it.
   glideSeq++;
+  clearTimeout(snapTimer);
   // The minimum is about to be written from here, whichever way this goes.
   holding = '';
-  if (mini.on) {
-    const back = beforeMini;
-    try {
-      // First, so the awaited window calls below act as a barrier: they travel
-      // the same main-thread queue, so by the time they resolve the window can
-      // be made fullscreen again — which `toggleFullscreen` does immediately
-      // after leaving mini.
-      await floatOverFullscreen(false);
-      // Logical, as the config states it. This read `PhysicalSize` once, which
-      // on a Retina screen is half of it: one visit to the mini player left an
-      // ordinary window that could be dragged down to 240×160.
-      await win.setMinSize(new LogicalSize(MIN_WINDOW_W, MIN_WINDOW_H));
-      if (back) {
-        // The frame it left, as one change, the way every fit moves the window. It used to be
-        // `setSize` with the frame's size, which is the content's: on Windows the frame is larger
-        // by the invisible resize border, and every way back grew the window by it (22x12 physical
-        // px at 150 %). The content's size is no exact way back either: it is read in whole CSS
-        // pixels, and a window a fit left at 1316.67 came back 1 px narrower. Only where the frame
-        // cannot be set is the content's size what is left.
-        const landed = await windowFrameGlide({ x: back.x, y: back.y, width: back.w, height: back.h, ms: 0 }).catch(
-          () => false,
-        );
-        if (!landed) {
-          await win.setSize(new PhysicalSize(back.inner.w, back.inner.h));
-          await win.setPosition(new PhysicalPosition(back.x, back.y));
-        }
-        await win.setAlwaysOnTop(back.onTop);
-      }
-    } catch (e) {
-      // Leave the mode anyway: being stuck in mini chrome is worse than a
-      // window that kept the small size and can be resized by hand.
-      console.warn('leaving mini failed:', e);
-    }
-    beforeMini = null;
-    mini.on = false;
-    return;
-  }
+  // Whether this application has the keyboard (or the viewer's press started this), read before anything
+  // moves; given to the window the player ends in once the way's swap has landed (`windowPlayerKeys`, macOS).
+  const keys = windowPlayerKeys('begin');
+  const way = mini.on ? leaveMini(win) : enterMini(win);
+  const over = (keys ? way.then(swapLanded).then(() => void windowPlayerKeys('end')) : way).finally(() => {
+    miniSwitch = null;
+    if (leaving === over) leaving = null;
+  });
+  miniSwitch = over;
+  leaving = over;
+  return over;
+}
 
+/// How long a menu's window is still being taken away after it closes (`popupClosedAgo`). Until it is,
+/// the window it belonged to shows no change of its own frame (macOS, measured: the screen stood still
+/// for 400 ms after "Mini player" in the menu, the frame long since set), while a window ordered in
+/// shows at once. So a way in or out started from the menu swaps the window first (Skathi's panel, or
+/// back) and sets the frame on the one ordered in, which is how both ways went before.
+const POPUP_GONE_MS = 600;
+
+/// Until the window has the size `to` (physical px, the frame's, within 2), up to 30 frames, and one frame
+/// more for the page's first frame at that size to be presented. Read from the page's viewport: the
+/// window's bounds answer the size asked for at once, before the host has given it to the window (the
+/// level and the Spaces then went to a window still at the old size, measured), and the viewport has it
+/// only once the window does. `chrome` is what the frame has outside the viewport (Windows: the invisible
+/// border), measured before the change.
+async function frameLanded(win: MainWindow, to: { w: number; h: number }, chrome: { w: number; h: number }) {
+  const frame = () => new Promise((r) => requestAnimationFrame(r));
+  for (let i = 0; i < 30; i++) {
+    const now = await win.innerSize();
+    if (Math.abs(now.width + chrome.w - to.w) <= 2 && Math.abs(now.height + chrome.h - to.h) <= 2) break;
+    await frame();
+  }
+  await frame();
+}
+
+/// Two page frames: Skathi swaps its panel in or out at its next commit, not in the call, and a way animated
+/// meanwhile went on in the window the page had just left (measured: the picture black for the whole way).
+async function swapLanded() {
+  for (let i = 0; i < 2; i++) await new Promise((r) => requestAnimationFrame(r));
+}
+
+/// How long the window takes to go into the corner and back where the host animates it (`windowMorph`):
+/// as long as the fullscreen transition's own steps feel, short enough not to stand between the viewer and
+/// the film. None for a viewer who asked the system for less motion.
+const MINI_MORPH_MS = 220;
+
+/// What the frame has outside the page's viewport, from two reads before the change: Windows' invisible border.
+/// Nothing on a Mac, where the window has no title bar and the viewport is the page's painted root, which can
+/// lag a change of the window's size: a lagging one read as a negative border and moved the corner by it.
+function chromeOf(outer: PhysicalSize, inner: PhysicalSize): { w: number; h: number } {
+  return IS_MAC ? { w: 0, h: 0 } : { w: outer.width - inner.width, h: outer.height - inner.height };
+}
+
+/**
+ * The frame the way out goes to, at the picture's shape when that is held and changed in the mini player (a
+ * crop, the next file): the frame kept had the shape before, and the window went back to it with bars and
+ * was then fitted over 240 ms (task 15). The same area as the shape's fit would keep (`fitToShape`), around
+ * the frame's centre, inside the work area; marked as fitted, so the shape's effect has nothing to do after.
+ * Physical px.
+ */
+function backAtShape(back: MiniFrame, dpr: number, area: Rect | null): MiniFrame {
+  const shape = windowPrefs.fitToVideo && !windowPrefs.videoSize ? currentShape() : null;
+  if (!shape || fitKey(shape) === fittedFor) return back;
+  const pad = SCREEN_PADDING * dpr;
+  const room = area ? { w: area.w - pad * 2, h: area.h - pad * 2 } : null;
+  const untouched = lastFit !== null && Math.abs(back.w - lastFit.w) <= 2 && Math.abs(back.h - lastFit.h) <= 2;
+  const wanted = untouched && lastFit ? lastFit.area : back.w * back.h;
+  const fit = fitWindow({ shape, area: wanted, min: { w: MIN_WINDOW_W * dpr, h: MIN_WINDOW_H * dpr }, room });
+  const to = placeAround({ x: back.x, y: back.y, w: back.w, h: back.h }, { w: fit.w, h: fit.h }, area, pad);
+  lastFit = { w: fit.w, h: fit.h, area: wanted };
+  fittedFor = fitKey(shape);
+  return to;
+}
+
+async function leaveMini(win: MainWindow) {
+  const back = beforeMini;
+  miniUi.leaving();
+  try {
+    const [dpr, now, outer] = await Promise.all([win.scaleFactor(), win.innerSize(), win.outerSize()]);
+    const chrome = chromeOf(outer, now);
+    // The mini player's own size, for the next time (its area: `miniSize`). The content's size, which is
+    // what it opens at: on Windows the outer one has the invisible border too, and the mini player came
+    // back 14x8 px larger every time.
+    windowPrefs.miniSize = { w: now.width / dpr, h: now.height / dpr };
+    saveWindowPrefs();
+    if (back) {
+      // The frame it left, as one change: the content's size is no exact way back (it is read in whole
+      // CSS pixels, and a window a fit left at 1316.67 came back 1 px narrower), nor is the frame's size
+      // set as the content's (Windows: larger by the invisible border, 22x12 px at 150 % every time).
+      // Whole on the screen it comes back to (`fitFrame`): a frame that would stand past an edge is moved in.
+      const mon = await currentMonitor().catch(() => null);
+      const wa = mon?.workArea;
+      const area = wa ? { x: wa.position.x, y: wa.position.y, w: wa.size.width, h: wa.size.height } : null;
+      const kept = toPhysical(back.frame, dpr);
+      const to = backAtShape(area ? fitFrame(kept, area) : kept, dpr, area);
+      const fromMenu = popupClosedAgo() < POPUP_GONE_MS;
+      await windowShapeLock({ width: 0, height: 0 });
+      if (fromMenu) {
+        await fromPanel(win, back.onTop);
+        await swapLanded();
+      }
+      const out = () => {
+        beforeMini = null;
+        mini.on = false;
+        miniUi.left();
+      };
+      // The window grows from the corner to its frame, the picture held and the page hidden meanwhile
+      // (`windowMorph`); the full layout is laid out out of sight and shown with the frame it is for.
+      const morphed = await windowMorph({
+        x: to.x, y: to.y, width: to.w, height: to.h, ms: calm() ? 0 : MINI_MORPH_MS, grow: true, started: out,
+      }).catch(() => null);
+      if (morphed) {
+        await frameLanded(win, { w: morphed.width, h: morphed.height }, chrome);
+      } else {
+        const landed = await windowFrameGlide({ x: to.x, y: to.y, width: to.w, height: to.h, ms: 0 }).catch(() => false);
+        out();
+        if (!landed) {
+          await win.setSize(new PhysicalSize(Math.round(back.inner.w * dpr), Math.round(back.inner.h * dpr)));
+          await win.setPosition(new PhysicalPosition(to.x, to.y));
+        }
+        await frameLanded(win, to, chrome);
+      }
+      // The panel goes once the window has its frame (step 3 above).
+      if (!fromMenu) await fromPanel(win, back.onTop);
+    } else {
+      mini.on = false;
+      miniUi.left();
+      await floatOverFullscreen(false);
+    }
+    // Logical, as the config states it. This read `PhysicalSize` once, which on a Retina screen is
+    // half of it: one visit to the mini player left an ordinary window that could be dragged down
+    // to 240×160.
+    await win.setMinSize(new LogicalSize(MIN_WINDOW_W, MIN_WINDOW_H));
+  } catch (e) {
+    // Leave the mode anyway: being stuck in mini chrome is worse than a
+    // window that kept the small size and can be resized by hand.
+    console.warn('leaving mini failed:', e);
+    mini.on = false;
+    miniUi.left();
+  }
+  beforeMini = null;
+  miniUi.settled();
+}
+
+/// Off other apps' Spaces, then the level the window had: the first is what swaps the panel back.
+async function fromPanel(win: MainWindow, onTop: boolean) {
+  await floatOverFullscreen(false);
+  await win.setAlwaysOnTop(onTop);
+}
+
+/// Always on top, then over other apps' Spaces: floating is what puts the window on top at all, the
+/// collection behavior only decides which Spaces it may appear on.
+async function toPanel(win: MainWindow) {
+  await win.setAlwaysOnTop(true);
+  await floatOverFullscreen(true);
+}
+
+async function enterMini(win: MainWindow) {
+  miniUi.entering();
   try {
     // Leaving fullscreen first: the two are the same control in opposite
     // directions, and a fullscreen window that "shrinks" stays fullscreen.
-    if (await win.isFullscreen()) await win.setFullscreen(false);
-
-    const pos = await win.outerPosition();
-    const size = await win.outerSize();
-    const inner = await win.innerSize();
-    const dpr = await win.scaleFactor();
-    const aspect =
-      player.videoW > 0 && player.videoH > 0 ? player.videoW / player.videoH : 16 / 9;
-    const w = Math.round(MINI_WIDTH * dpr);
-    const h = Math.round((MINI_WIDTH / aspect) * dpr);
-
-    await win.setMinSize(new LogicalSize(MINI_MIN_W, MINI_MIN_H));
-    await win.setSize(new PhysicalSize(w, h));
-
-    // Bottom-right of the work area, which already excludes the Dock and the
-    // taskbar — the corner a small window is expected to go to.
-    const mon = await currentMonitor();
-    if (mon?.workArea) {
-      const pad = Math.round(SCREEN_PADDING * dpr);
-      const area = mon.workArea;
-      await win.setPosition(
-        new PhysicalPosition(
-          area.position.x + area.size.width - w - pad,
-          area.position.y + area.size.height - h - pad,
-        ),
-      );
+    // The frame kept is the window's own, read once the way out of fullscreen is over: read at once, it
+    // was the screen's, and the way back from the mini player left a window the size of the screen.
+    if (await win.isFullscreen()) {
+      await win.setFullscreen(false);
+      await windowOwnAgain(win);
     }
-    await win.setAlwaysOnTop(true);
-    // After the level: floating is what puts the window on top at all, the
-    // collection behavior only decides which spaces it may appear on.
-    await floatOverFullscreen(true);
 
+    const [pos, size, inner, dpr, mon] = await Promise.all([
+      win.outerPosition(),
+      win.outerSize(),
+      win.innerSize(),
+      win.scaleFactor(),
+      currentMonitor(),
+    ]);
+    const shape = currentShape();
+    const aspect =
+      shape && shape.w > 0 && shape.h > 0
+        ? shape.w / shape.h
+        : player.videoW > 0 && player.videoH > 0
+          ? player.videoW / player.videoH
+          : 16 / 9;
+    const work = mon?.workArea
+      ? { w: mon.workArea.size.width / dpr, h: mon.workArea.size.height / dpr }
+      : { w: Infinity, h: Infinity };
+    const box = miniSize(windowPrefs.miniSize, aspect, work);
+    // At the picture's shape exactly when it is held there, so that holding it again in the mini player
+    // finds nothing to fit: a pixel of rounding grew the window after it landed, and the snap then
+    // nudged it to the edge's gutter.
+    const w = Math.round(box.w * dpr);
+    const h = windowPrefs.fitToVideo && shape ? Math.round((box.w / aspect) * dpr) : Math.round(box.h * dpr);
+    // `w` and `h` are the content's, as the mini player's size is kept; the frame asked for has what is
+    // outside the content too (Windows: the invisible border; nothing on a Mac).
+    const chrome = chromeOf(size, inner);
+    // Bottom-right of the work area, which already excludes the Dock and the
+    // taskbar — the corner a small window is expected to go to. Counted by the frame, as the edge snap
+    // counts it (`snapMiniToEdges`): counted by the content, the Windows frame landed its invisible border's
+    // width right of and below that place (22x11 px at 150 %), and the snap's glide took it the rest of the
+    // way over 190 ms (measured on beta.71: every way in).
+    const pad = Math.round(SCREEN_PADDING * dpr);
+    const area = mon?.workArea;
+    const x = area ? area.position.x + area.size.width - w - chrome.w - pad : pos.x;
+    const y = area ? area.position.y + area.size.height - h - chrome.h - pad : pos.y;
+
+    // From the context menu, the panel first (`POPUP_GONE_MS`).
+    const fromMenu = popupClosedAgo() < POPUP_GONE_MS;
+    await windowShapeLock({ width: 0, height: 0 });
+    await win.setMinSize(new LogicalSize(MINI_MIN_W, MINI_MIN_H));
+    if (fromMenu) {
+      await toPanel(win);
+      await swapLanded();
+    }
     beforeMini = {
-      x: pos.x,
-      y: pos.y,
-      w: size.width,
-      h: size.height,
-      inner: { w: inner.width, h: inner.height },
+      frame: toLogical({ x: pos.x, y: pos.y, w: size.width, h: size.height }, dpr),
+      inner: { w: inner.width / dpr, h: inner.height / dpr },
       onTop: windowPrefs.alwaysOnTop,
     };
-    mini.on = true;
+    // The window shrinks into the corner of the screen it is on, which the host finds in its own
+    // coordinates (`corner`), the picture held and the page hidden meanwhile (`windowMorph`).
+    const morphed = await windowMorph({
+      x, y, width: w + chrome.w, height: h + chrome.h, ms: calm() ? 0 : MINI_MORPH_MS, corner: true, pad: SCREEN_PADDING,
+      started: () => {
+        mini.on = true;
+      },
+    }).catch(() => null);
+    if (morphed) {
+      await frameLanded(win, { w: morphed.width, h: morphed.height }, chrome);
+    } else {
+      const landed = await windowFrameGlide({ x, y, width: w + chrome.w, height: h + chrome.h, ms: 0 }).catch(() => false);
+      mini.on = true;
+      if (!landed) {
+        await win.setSize(new PhysicalSize(w, h));
+        await win.setPosition(new PhysicalPosition(x, y));
+      }
+      await frameLanded(win, { w: w + chrome.w, h: h + chrome.h }, chrome);
+      // Whole inside the work area, whatever the frame call made of it (task 15: a mini player landed with
+      // three quarters of it past the screen's edge on a Mac, put right only by the snap after a drag).
+      await keepMiniInside(win);
+    }
+    if (!fromMenu) await toPanel(win);
   } catch (e) {
     console.warn('entering mini failed:', e);
-    // Undo the one thing that may already have landed, so an ordinary window
-    // is not left resizable down to nothing.
-    try {
-      await win.setMinSize(new LogicalSize(MIN_WINDOW_W, MIN_WINDOW_H));
-    } catch {
-      // nothing further to do
+    if (!mini.on) {
+      // Undo the one thing that may already have landed, so an ordinary window
+      // is not left resizable down to nothing.
+      try {
+        await win.setMinSize(new LogicalSize(MIN_WINDOW_W, MIN_WINDOW_H));
+      } catch {
+        // nothing further to do
+      }
+      miniUi.left();
     }
   }
+  miniUi.settled();
+}
+
+/// The mini player moved whole into the work area of its screen, at once, if any of it is past an edge.
+async function keepMiniInside(win: MainWindow) {
+  const [mon, pos, size] = await Promise.all([currentMonitor().catch(() => null), win.outerPosition(), win.outerSize()]);
+  const wa = mon?.workArea;
+  if (!wa) return;
+  const area = { x: wa.position.x, y: wa.position.y, w: wa.size.width, h: wa.size.height };
+  const to = insideArea({ x: pos.x, y: pos.y, w: size.width, h: size.height }, area);
+  if (to.x === pos.x && to.y === pos.y && to.w === size.width && to.h === size.height) return;
+  await windowFrameGlide({ x: to.x, y: to.y, width: to.w, height: to.h, ms: 0 }).catch(() => false);
 }
 
 /// How close to a resting place the window has to be dragged, in logical
@@ -414,7 +605,7 @@ async function glideTo(win: MainWindow, fromX: number, fromY: number, x: number,
 
 /// Called for every move event; the work happens once the window has been let go.
 export function scheduleMiniSnap() {
-  if (!mini.on || !windowPrefs.snapMini) return;
+  if (!mini.on || !windowPrefs.snapMini || miniSwitch) return;
   clearTimeout(snapTimer);
   snapTimer = setTimeout(() => void snapOnRelease(), SNAP_POLL_MS);
 }
@@ -441,7 +632,9 @@ async function snapOnRelease() {
  * the height it was put at.
  */
 async function snapMiniToEdges() {
-  if (!mini.on || !windowPrefs.snapMini) return;
+  // Not while a way in or out moves the window: a snap that fired then took the full-size window for
+  // the mini player and pulled it to an edge.
+  if (!mini.on || !windowPrefs.snapMini || miniSwitch) return;
   try {
     const win = mainWindow;
     const mon = await currentMonitor();
@@ -482,6 +675,15 @@ async function snapMiniToEdges() {
   }
 }
 
+/// Until the window is its own again after a way out of fullscreen (the host's transition over, the
+/// window no longer fullscreen), or 3 s.
+async function windowOwnAgain(win: MainWindow) {
+  await transitionSettled();
+  for (let i = 0; i < 180 && ((await win.isFullscreen()) || fsOwnsSize()); i++) {
+    await new Promise((r) => requestAnimationFrame(r));
+  }
+}
+
 /// Leave mini if it is on — used when the player goes back to the start screen,
 /// where a corner-sized window with nothing playing is a trap: the button that
 /// leaves it is drawn over the video.
@@ -508,18 +710,21 @@ export function loadWindowPrefs() {
     const delay = HIDE_DELAY_CHOICES.find((d) => d === saved.hideDelay);
     // `!== undefined`, not truthiness: 0 is one of the choices.
     if (delay !== undefined) windowPrefs.hideDelay = delay;
+    windowPrefs.fade = readFade(saved.fade, DEFAULT_CHROME_FADE);
+    windowPrefs.miniFade = readFade(saved.miniFade, DEFAULT_MINI_FADE);
     if (saved.cursorHide && CURSOR_HIDE_CHOICES.includes(saved.cursorHide)) {
       windowPrefs.cursorHide = saved.cursorHide;
     }
     if (saved.pinch && PINCH_CHOICES.includes(saved.pinch)) windowPrefs.pinch = saved.pinch;
-    if (saved.videoClick && VIDEO_CLICK_CHOICES.includes(saved.videoClick)) {
-      windowPrefs.videoClick = saved.videoClick;
-    }
+    // The old single `videoClick` is moved over by `readClicks` and not written again.
+    windowPrefs.clicks = readClicks(saved as Record<string, unknown>);
     if (typeof saved.fsMask === 'boolean') windowPrefs.fsMask = saved.fsMask;
     if (typeof saved.fsSpace === 'boolean') windowPrefs.fsSpace = saved.fsSpace;
     windowTransition.fsSpace?.(windowPrefs.fsSpace);
     if (typeof saved.pauseShowsBar === 'boolean') windowPrefs.pauseShowsBar = saved.pauseShowsBar;
     if (saved.geometry) windowPrefs.geometry = saved.geometry;
+    const m = saved.miniSize;
+    if (m && Number.isFinite(m.w) && Number.isFinite(m.h) && m.w > 0 && m.h > 0) windowPrefs.miniSize = { w: m.w, h: m.h };
   } catch {
     // corrupt entry — the defaults stay
   }
@@ -538,13 +743,17 @@ function saveWindowPrefs() {
         snapMini: windowPrefs.snapMini,
         autoHide: windowPrefs.autoHide,
         hideDelay: windowPrefs.hideDelay,
+        fade: windowPrefs.fade,
+        miniFade: windowPrefs.miniFade,
         cursorHide: windowPrefs.cursorHide,
         pinch: windowPrefs.pinch,
-        videoClick: windowPrefs.videoClick,
+        clickOne: windowPrefs.clicks.one,
+        clickTwo: windowPrefs.clicks.two,
         fsMask: windowPrefs.fsMask,
         fsSpace: windowPrefs.fsSpace,
         pauseShowsBar: windowPrefs.pauseShowsBar,
         geometry: windowPrefs.geometry,
+        miniSize: windowPrefs.miniSize,
       }),
     );
   } catch {
@@ -984,6 +1193,13 @@ function calm(): boolean {
 }
 
 async function moveFrame(win: MainWindow, to: Rect, run: Attempt, ms = calm() ? 0 : MORPH_MS) {
+  // The host steps the frame at the display's rate with the picture held and scaled with it, filling the
+  // window (the old window's bars cropped, so the picture keeps its shape), and the page hidden meanwhile
+  // (`windowMorph`). Skathi's glide stepped the frame from the page's own frames, each a full layout at the
+  // step's size, and the picture followed its placement a page frame behind: 20 to 60 fps in uneven steps,
+  // black between files (task 15, measured).
+  if (ms > 0 && (await windowMorph({ x: to.x, y: to.y, width: to.w, height: to.h, ms }).catch(() => null))) return;
+  if (run.stale) return;
   const landed = await windowFrameGlide({
     x: to.x,
     y: to.y,
@@ -1034,12 +1250,54 @@ async function holdShape(shape: Size | null, run: Attempt) {
   // Unknown until both have landed: a run that goes stale between the two has
   // told the platform half of it.
   holding = '';
+  if (mini.on && held) {
+    await reformMini(win, held, run);
+    if (run.stale) return;
+  }
   await win.setMinSize(new LogicalSize(floor.w, floor.h));
   if (run.stale) return;
   await windowShapeLock({ width: held?.w ?? 0, height: held?.h ?? 0 });
   shapeLocked = held !== null;
   if (!run.stale) holding = key;
 }
+
+/**
+ * The mini player takes a new shape of the picture (a crop, the next file) as one change of its frame, in the
+ * corner it is in and whole inside the work area (`miniAtShape`; task 15). Held to the shape instead, the
+ * window was fitted by the system from its top-left corner: a mini player in the bottom corner left it, or
+ * stood past the screen's edge. The hold of the old shape goes first: a frame asked for is fitted to it.
+ */
+async function reformMini(win: MainWindow, shape: Size, run: Attempt) {
+  const [dpr, inner, pos, outer, mon] = await Promise.all([
+    win.scaleFactor(),
+    win.innerSize(),
+    win.outerPosition(),
+    win.outerSize(),
+    currentMonitor().catch(() => null),
+  ]);
+  const aspect = shape.w / shape.h;
+  if (run.stale || !mon?.workArea || inner.height <= 0 || Math.abs(inner.width / inner.height / aspect - 1) < 0.015) return;
+  const wa = mon.workArea;
+  // The shape is the content's: on Windows the frame is larger by its invisible border, and a frame of the shape
+  // left content 2-3 px off it, which the shape's hold then took off the window after it landed (measured). The
+  // frame's own size is the content's at the frame's corner, the area less the border; the border is added back.
+  const chrome = chromeOf(outer, inner);
+  const area = toLogical({ x: wa.position.x, y: wa.position.y, w: wa.size.width - chrome.w, h: wa.size.height - chrome.h }, dpr);
+  const content = toPhysical(miniAtShape(toLogical({ x: pos.x, y: pos.y, w: outer.width - chrome.w, h: outer.height - chrome.h }, dpr), aspect, area), dpr);
+  const to = { ...content, w: content.w + chrome.w, h: content.h + chrome.h };
+  if (shapeLocked) {
+    await windowShapeLock({ width: 0, height: 0 });
+    shapeLocked = false;
+    if (run.stale) return;
+  }
+  const morphed = await windowMorph({ x: to.x, y: to.y, width: to.w, height: to.h, ms: calm() ? 0 : MINI_REFORM_MS }).catch(() => null);
+  if (!morphed) await windowFrameGlide({ x: to.x, y: to.y, width: to.w, height: to.h, ms: 0 }).catch(() => false);
+  await frameLanded(win, morphed ? { w: morphed.width, h: morphed.height } : to, chromeOf(outer, inner));
+}
+
+/// The mini player's change of shape (`reformMini`) where the host animates it: a little shorter than the way
+/// in, the window being small and the change one of shape.
+const MINI_REFORM_MS = 180;
 
 type FitOutcome = 'done' | 'away' | 'stale' | 'failed';
 
@@ -1317,6 +1575,11 @@ export function setHideDelay(v: HideDelay) {
   saveWindowPrefs();
 }
 
+export function setChromeFade(which: 'fade' | 'miniFade', v: ChromeFade) {
+  windowPrefs[which] = v;
+  saveWindowPrefs();
+}
+
 export function setCursorHide(v: CursorHide) {
   windowPrefs.cursorHide = v;
   saveWindowPrefs();
@@ -1327,8 +1590,8 @@ export function setPinch(v: PinchAction) {
   saveWindowPrefs();
 }
 
-export function setVideoClick(v: VideoClick) {
-  windowPrefs.videoClick = v;
+export function setVideoClicks(v: Partial<VideoClicks>) {
+  windowPrefs.clicks = { ...windowPrefs.clicks, ...v };
   saveWindowPrefs();
 }
 

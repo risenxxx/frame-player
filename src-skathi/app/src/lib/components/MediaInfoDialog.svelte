@@ -9,6 +9,7 @@
   /// this component only while the panel is up, so the effect's lifetime is the
   /// panel's and nothing has to be torn down by hand.
   import Dialog from '$lib/components/Dialog.svelte';
+  import Parts from '$lib/components/Parts.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
   import { formatTime } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
@@ -20,6 +21,7 @@
     type MediaInfo,
   } from '$lib/mediainfo';
   import { showOsd } from '$lib/osd.svelte';
+  import { plainLine } from '$lib/parts';
   import { player } from '$lib/player.svelte';
   import { stalls } from '$lib/stall.svelte';
   import { torrent } from '$lib/torrent.svelte';
@@ -76,28 +78,30 @@
   /// "Nothing" is a real answer here rather than a missing value, and is said
   /// out loud: a quiet watchdog beside a drop counter that moved is what points
   /// at mpv rather than at the machine.
-  function stallLine(): string {
+  function stallLine(): Value {
     if (!stalls.last) return t('info.stall_none');
     const secs = Math.max(0, Math.round((now - stalls.last.at) / 1000));
-    return t('info.stall_value', { ms: stalls.last.ms, secs, max: stalls.worst });
+    return [t('info.stall_last', { ms: stalls.last.ms, secs }), t('info.max_ms', { max: stalls.worst })];
   }
 
   /// A drop counter and, when something has actually been lost, how long ago.
-  function counter(drops: { count: number; last: { delta: number; at: number } | null }): string {
+  function counter(drops: { count: number; last: { delta: number; at: number } | null }): Value {
     if (!drops.last) return String(drops.count);
     const secs = Math.max(0, Math.round((now - drops.last.at) / 1000));
-    return `${drops.count} · ${t('info.moved', { delta: drops.last.delta, secs })}`;
+    return [String(drops.count), t('info.moved', { delta: drops.last.delta, secs })];
   }
+  /// A value is one string, or the parts of a line (`Parts`; joined as text for the clipboard).
+  type Value = string | string[];
   interface Section {
     title: string;
-    rows: [label: string, value: string][];
+    rows: [label: string, value: Value][];
   }
 
   /// A row with nothing in it is worse than a missing row: half of these
   /// properties are simply absent depending on the container, the codec and
   /// how long the file has been playing. A section without rows goes with them.
-  function section(title: string, rows: [string, string | null | undefined][]): Section {
-    return { title, rows: rows.filter((r): r is [string, string] => !!r[1]) };
+  function section(title: string, rows: [string, Value | null | undefined][]): Section {
+    return { title, rows: rows.filter((r): r is [string, Value] => !!r[1] && r[1].length > 0) };
   }
 
   const sections = $derived.by((): Section[] => {
@@ -145,7 +149,10 @@
           t('info.avsync'),
           info.playback.avsync === null
             ? null
-            : t('info.avsync_value', { now: info.playback.avsync.toFixed(3), max: worstSync.toFixed(3) }),
+            : [
+                t('info.seconds', { value: info.playback.avsync.toFixed(3) }),
+                t('info.max_s', { max: worstSync.toFixed(3) }),
+              ],
         ],
         [t('info.fps_actual'), info.playback.fpsActual ? fmtFps(info.playback.fpsActual) : null],
         [t('info.drop_decoder'), counter(player.dropDecoder)],
@@ -173,7 +180,7 @@
   /// rows the viewer is looking at, in their language.
   async function copyInfo() {
     const text = sections
-      .map((s) => [s.title, ...s.rows.map(([label, value]) => `${label}: ${value}`)].join('\n'))
+      .map((s) => [s.title, ...s.rows.map(([label, value]) => `${label}: ${typeof value === 'string' ? value : plainLine(value)}`)].join('\n'))
       .join('\n\n');
     try {
       await navigator.clipboard.writeText(text);
@@ -195,7 +202,7 @@
         {#each s.rows as [label, value] (label)}
           <div class="info-row">
             <span class="info-label">{label}</span>
-            <span class="info-value">{value}</span>
+            <span class="info-value">{#if typeof value === 'string'}{value}{:else}<Parts line={value} wrap />{/if}</span>
           </div>
         {/each}
       </div>

@@ -10,7 +10,8 @@
  * all.
  */
 
-export type OsdState = { text: string; sub?: string; progress?: number };
+/** `text` as a list is the parts of a line (a track's title and language), drawn with `Parts`. */
+export type OsdState = { text: string | readonly string[]; sub?: string; progress?: number };
 
 class Osd {
   current = $state<OsdState | null>(null);
@@ -54,7 +55,7 @@ export function dismissOsd(seq: number) {
 }
 
 export function showOsd(
-  text: string,
+  text: string | readonly string[],
   opts: { sub?: string; progress?: number; sticky?: boolean } = {},
 ) {
   state.current = { text, sub: opts.sub, progress: opts.progress };

@@ -13,15 +13,18 @@ export type System = 'macos' | 'windows';
 /// The panel, border to border, CSS px: `other`, and by the display's scale where one was measured.
 /// macOS, 2026-12-02: 539 in every language and theme, at 2x: the look step, the tallest, since its
 /// subtitle was taken out again (585 with it; the done step's picture was lowered to fit under 539, its
-/// Russian card having four lines). Windows, 2026-12-02, at 100 to 300 % in every language and theme: the
+/// Russian card having four lines). 2026-12-05: the done step's switch for the default app (an installed
+/// copy that does not open every video type yet) made that step the tallest in two languages: 565 in
+/// English, 619 in Russian (its label and its line under it take two lines each); Chinese is still the
+/// look step's 539. Without the switch the panel is shorter than the window allows, never cut. Windows, 2026-12-02, at 100 to 300 % in every language and theme: the
 /// look step the tallest at every scale too (the habits step 0.4 to 6.4 px under it, the done step lower);
 /// 539 at 100, 200 and 300 % (boxes land on device pixels there, so the height is the scale's), the rest
 /// as measured. The tallest for a scale not measured.
 type Row = { other: number } & Record<number, number>;
-const MACOS: Row = { other: 539 };
+const MACOS: Record<Locale, Row> = { ru: { other: 619 }, en: { other: 565 }, zh: { other: 539 } };
 const WINDOWS: Row = { other: 539, 1.25: 536.8, 1.5: 536.7, 1.75: 536, 2.25: 537.3, 2.5: 538 };
 const PANEL: Record<System, Record<Locale, Row>> = {
-  macos: { ru: MACOS, en: MACOS, zh: MACOS },
+  macos: MACOS,
   windows: { ru: WINDOWS, en: WINDOWS, zh: WINDOWS },
 };
 

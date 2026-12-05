@@ -26,7 +26,7 @@
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -736,7 +736,9 @@ pub fn forget_thumbs(path: String) {
 /// Delete the whole thumbnail disk cache (the "clear history" action).
 pub fn clear_thumb_cache() {
     // "Clear the thumbnail cache" means every frame this player kept, and a
-    // saved poster is a frame this player kept.
+    // saved poster is a frame this player kept — as is a link's frame mpv
+    // wrote and nothing filed yet.
+    sweep_poster_frames();
     if let Some(posters) = posters_dir() {
         if let Ok(entries) = std::fs::read_dir(posters) {
             for e in entries.flatten() {
@@ -1476,6 +1478,33 @@ mod tests {
         }
         println!("step {interval:.3} s, 40 cells — every frame distinct");
     }
+
+    /// A source longer than the header's `u16` is cut on a character
+    /// boundary, so the file still parses.
+    #[test]
+    fn poster_header_cuts_long_sources_on_a_char_boundary() {
+        // Two-byte characters only: byte 65535 is the middle of one.
+        let source = "é".repeat(40_000);
+        let bytes = poster_bytes(&source, b"jpeg");
+        let (jpeg, kept) = poster_parse(&bytes).expect("parses");
+        assert_eq!(jpeg, b"jpeg");
+        assert_eq!(kept.len(), 65_534);
+        assert!(source.starts_with(&kept));
+        let short = poster_bytes("https://example.com/v", b"x");
+        assert_eq!(poster_parse(&short).unwrap().1, "https://example.com/v");
+    }
+
+    /// Which saved posters the switch for link frames takes: a link's, never a
+    /// torrent's (filed with the file's path on this disk) or a local file's.
+    #[test]
+    fn link_posters_are_told_from_file_posters_by_their_source() {
+        for url in ["https://example.com/v", "HTTP://x", " rtsp://cam", "magnet:?xt=urn"] {
+            assert!(is_network_source(url), "{url}");
+        }
+        for path in ["/Users/me/Movies/a.mkv", r"C:\Films\a.mkv", "file:///a.mkv", "httpx://a", "edl://a"] {
+            assert!(!is_network_source(path), "{path}");
+        }
+    }
 }
 
 /// Thumbnail for a position: [f64 key LE][JPEG].
@@ -1704,12 +1733,7 @@ pub fn poster_capture(id: String, path: String, positions: Vec<f64>) -> Result<b
             eprintln!("[poster] {id}: nothing usable among the candidates");
             return Ok(false);
         };
-        let mut out = Vec::with_capacity(4 + 2 + path.len() + jpeg.len());
-        out.extend_from_slice(POSTER_MAGIC);
-        out.extend_from_slice(&(path.len() as u16).to_le_bytes());
-        out.extend_from_slice(path.as_bytes());
-        out.extend_from_slice(&jpeg);
-        std::fs::write(&file, out).map_err(|e| e.to_string())?;
+        std::fs::write(&file, poster_bytes(&path, &jpeg)).map_err(|e| e.to_string())?;
         eprintln!("[poster] {id}: saved {}", file.display());
         Ok(true)
     }
@@ -1737,22 +1761,216 @@ fn poster_parse(bytes: &[u8]) -> Option<(&[u8], String)> {
 /// Drop saved posters whose source is inside `root` — the poster half of
 /// `purge_thumbs`, and the reason the source path is stored in the file.
 pub fn purge_posters(root: &str) {
-    let Some(dir) = posters_dir() else { return };
-    let Ok(entries) = std::fs::read_dir(&dir) else {
-        return;
-    };
+    // Unreadable or from an older format: cannot be attributed, so it goes —
+    // the same call the thumbnail cache makes.
+    remove_posters_where(|source| source.is_none_or(|src| path_under(src, root)));
+}
+
+// ---- A link's poster, from the frame on screen ----------------------------
+//
+// A card's picture is decoded from the file at the watch position, which a
+// link does not have, and decoding the URL would pull the stream a second time
+// while mpv buffers it. The frame on screen costs nothing more: mpv writes it
+// (`screenshot-to-file … video` with the `async` prefix, link-poster.ts), and
+// `poster_from_frame` scales it to the posters' width, refuses a degenerate one
+// and files it under the source id beside the torrents' saved posters.
+
+/// The frame mpv is writing for the capture under way, if one is. Ours rather
+/// than passed in: it is read and deleted, and neither is something to do to a
+/// path the page chose.
+///
+/// **A new name for every capture.** With the `async` prefix the command
+/// answers before the file exists, and mpv may still write it after anything
+/// here has given up waiting (`wait_for_frame`) and deleted it. Under a fixed
+/// name that late write would be taken for the next capture's frame, or left
+/// behind; under its own name it is only ever swept (`sweep_poster_frames`: at
+/// the next capture, at start, on clearing).
+static INCOMING_FRAME: Mutex<Option<PathBuf>> = Mutex::new(None);
+static FRAME_SEQ: AtomicU64 = AtomicU64::new(0);
+const FRAME_PREFIX: &str = "poster-frame";
+
+fn incoming_frame() -> Option<PathBuf> {
+    INCOMING_FRAME.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// Delete every frame mpv was asked to write and nothing filed: one a capture
+/// gave up on, one written after it did, one from a run that ended mid-way.
+pub fn sweep_poster_frames() {
+    let Ok(entries) = std::fs::read_dir(cache_dir()) else { return };
     for entry in entries.flatten() {
-        let p = entry.path();
-        let keep = std::fs::read(&p)
-            .ok()
-            .and_then(|b| poster_parse(&b).map(|(_, src)| !path_under(&src, root)))
-            // Unreadable or from an older format: cannot be attributed, so it
-            // goes — the same call the thumbnail cache makes.
-            .unwrap_or(false);
-        if !keep {
-            let _ = std::fs::remove_file(&p);
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with(FRAME_PREFIX) && name.ends_with(".jpg") {
+            let _ = std::fs::remove_file(entry.path());
         }
     }
+}
+
+/// The path to hand mpv for a new capture, after sweeping what earlier ones left.
+pub fn poster_frame_path() -> String {
+    let _ = std::fs::create_dir_all(cache_dir());
+    sweep_poster_frames();
+    let n = FRAME_SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = cache_dir().join(format!("{FRAME_PREFIX}-{}-{n}.jpg", std::process::id()));
+    *INCOMING_FRAME.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.clone());
+    path.to_string_lossy().into_owned()
+}
+
+/// Whether mpv has finished writing the frame: every way out of a capture asks
+/// this before it decides anything, so nothing is deleted under mpv's hands and
+/// nothing is filed from a grab that happened after the file changed (the page
+/// checks the file again once this answers).
+pub fn poster_frame_ready() -> bool {
+    incoming_frame().is_some_and(|frame| wait_for_frame(&frame).is_ok())
+}
+
+/// The frame mpv is writing, once it is a whole JPEG. With the `async` prefix
+/// the command answers before the file is written; a JPEG is whole when it
+/// ends with the end-of-image marker.
+fn wait_for_frame(frame: &Path) -> Result<Vec<u8>, String> {
+    let started = std::time::Instant::now();
+    loop {
+        if let Ok(bytes) = std::fs::read(frame) {
+            if bytes.len() > 4 && bytes.ends_with(&[0xFF, 0xD9]) {
+                return Ok(bytes);
+            }
+        }
+        if started.elapsed() > std::time::Duration::from_secs(5) {
+            return Err("mpv wrote no frame".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// A poster from the frame mpv wrote, for a source that is not a file on this
+/// disk. The frame is deleted whatever happens.
+pub fn poster_from_frame(id: String, source: String) -> Result<bool, String> {
+    let frame = incoming_frame().ok_or("no frame asked for")?;
+    // Waited for before anything else, the privacy refusal included: a delete
+    // before mpv has written the file is undone by mpv.
+    let saved = wait_for_frame(&frame).and_then(|bytes| save_frame_poster(&id, &source, &bytes));
+    let _ = std::fs::remove_file(&frame);
+    saved
+}
+
+fn save_frame_poster(id: &str, source: &str, frame: &[u8]) -> Result<bool, String> {
+    // History off is private wholesale, which `is_private` answers for a URL too.
+    if is_private(source) {
+        return Ok(false);
+    }
+    let file = poster_file(id).ok_or("no cache directory")?;
+    let decoded = image::load_from_memory_with_format(frame, image::ImageFormat::Jpeg)
+        .map_err(|e| e.to_string())?
+        .to_rgb8();
+    let (w, h) = decoded.dimensions();
+    if w < 2 || h < 2 {
+        return Ok(false);
+    }
+    // The decoded posters' size, even sides like theirs.
+    let out_w = (THUMB_WIDTH.min(w)).max(2) & !1;
+    let out_h = ((f64::from(h) * f64::from(out_w) / f64::from(w)).round() as u32).max(2) & !1;
+    let small = image::imageops::resize(&decoded, out_w, out_h, image::imageops::FilterType::Triangle);
+    let rgb = small.as_raw();
+    if !poster_usable(rgb) {
+        eprintln!("[poster] {id}: frame from mpv is degenerate");
+        return Ok(false);
+    }
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .encode(rgb, out_w, out_h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| format!("jpeg: {e}"))?;
+    std::fs::write(&file, poster_bytes(source, &jpeg)).map_err(|e| e.to_string())?;
+    eprintln!("[poster] {id}: saved from the frame on screen");
+    Ok(true)
+}
+
+/// The frame of a capture that files nothing (the file changed, the switch
+/// went off, mpv failed): called after `poster_frame_ready` has answered, so
+/// mpv is done with it — or gave up past the wait, and then the sweep at the
+/// next capture or at start takes what it writes late.
+pub fn discard_poster_frame() {
+    if let Some(frame) = incoming_frame() {
+        let _ = std::fs::remove_file(frame);
+    }
+}
+
+/// Drops the saved poster of one entry — the poster half of forgetting it. The
+/// storyboard is addressed by path (`forget_thumbs`), a saved poster by source
+/// id, so forgetting one did not reach the other.
+pub fn forget_poster(id: String) {
+    if let Some(file) = poster_file(&id) {
+        let _ = std::fs::remove_file(file);
+    }
+}
+
+/// Drops every saved poster taken from a link's picture — the switch for them
+/// going off. Hiding them on read would leave each file on disk with a frame of
+/// the film and its address in it. A torrent's saved poster names the file on
+/// this disk, not a URL, and stays; an unreadable one cannot be attributed and
+/// goes, as in `purge_posters`.
+pub fn purge_link_posters() -> usize {
+    remove_posters_where(|source| source.is_none_or(is_network_source))
+}
+
+/// Drops every saved poster whose entry the page no longer holds (`keep`: the
+/// positions, the pins, the file playing, a removal that can still be undone).
+/// The history deletes entries past the finished fraction, for a song and past
+/// its cap without knowing a poster may be filed beside them; without this
+/// `posters/` has no bound.
+pub fn prune_posters(keep: Vec<String>) -> usize {
+    let Some(dir) = posters_dir() else { return 0 };
+    let kept: std::collections::HashSet<PathBuf> = keep.iter().filter_map(|id| poster_file(id)).collect();
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.extension().and_then(|s| s.to_str()) == Some("fpp") && !kept.contains(&p) && std::fs::remove_file(&p).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// Delete the saved posters whose stored source (`None`: unreadable) matches.
+fn remove_posters_where(doomed: impl Fn(Option<&str>) -> bool) -> usize {
+    let Some(dir) = posters_dir() else { return 0 };
+    let Ok(entries) = std::fs::read_dir(&dir) else { return 0 };
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        let bytes = std::fs::read(&p).ok();
+        let source = bytes.as_deref().and_then(poster_parse).map(|(_, src)| src);
+        if doomed(source.as_deref()) && std::fs::remove_file(&p).is_ok() {
+            removed += 1;
+        }
+    }
+    removed
+}
+
+/// A source mpv reaches over the network — the Rust half of `isNetworkSource`
+/// (the page's player/files.ts), same schemes.
+fn is_network_source(source: &str) -> bool {
+    const SCHEMES: [&str; 10] = ["http", "https", "rtmp", "rtmps", "rtsp", "srt", "udp", "mms", "mmsh", "magnet"];
+    source
+        .trim_start()
+        .split_once(':')
+        .is_some_and(|(scheme, _)| SCHEMES.iter().any(|k| scheme.eq_ignore_ascii_case(k)))
+}
+
+/// A stored poster: magic, the source's length and bytes, the JPEG. The length
+/// is a `u16`, so a longer source (a URL with a long query) is cut — on a
+/// character boundary, or `poster_parse` refuses the file as invalid UTF-8.
+fn poster_bytes(source: &str, jpeg: &[u8]) -> Vec<u8> {
+    let mut n = source.len().min(u16::MAX as usize);
+    while !source.is_char_boundary(n) {
+        n -= 1;
+    }
+    let mut out = Vec::with_capacity(4 + 2 + n + jpeg.len());
+    out.extend_from_slice(POSTER_MAGIC);
+    out.extend_from_slice(&(n as u16).to_le_bytes());
+    out.extend_from_slice(&source.as_bytes()[..n]);
+    out.extend_from_slice(jpeg);
+    out
 }
 
 /// `fpui --thumb-selftest OUT_DIR FILE…`: the commands the interface calls, on real files and with

@@ -13,6 +13,7 @@ import { t } from '../i18n.svelte';
 import { LANG_ALIASES } from '../languages';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
+import { plainLine } from '../parts';
 import { AUDIO_EXTENSIONS, SUBTITLE_EXTENSIONS } from './files';
 import { player, type Track } from './state.svelte';
 
@@ -121,11 +122,16 @@ export async function loadTracks() {
       const better = path && player.filePath ? externalTrackName(path, player.filePath, rawTitle, rawLang) : null;
       const title = better ? better.title : rawTitle;
       const lang = better ? better.lang : rawLang;
-      const named = [title, lang].filter(Boolean);
-      const label =
+      const named = [title, lang].filter((x): x is string => !!x);
+      // The parts are what a menu draws, with its separator between them; the label is them as
+      // text, for the places that hold nothing else (the OSD, a tooltip, the cast panel).
+      const line =
         codec === 'eia_608' || codec === 'eia_708'
-          ? [t('track.cc'), ...named].join(' · ')
-          : named.join(' · ') || t('track.generic', { id });
+          ? [t('track.cc'), ...named]
+          : named.length
+            ? named
+            : [t('track.generic', { id })];
+      const label = plainLine(line);
       const channels =
         type === 'audio'
           ? await getProperty(`${base}/demux-channel-count`, 'int64').catch(() => null)
@@ -135,6 +141,7 @@ export async function loadTracks() {
         selected,
         secondary,
         label,
+        parts: line,
         lang,
         title,
         codec,
@@ -230,7 +237,7 @@ export async function selectTrack(kind: 'audio' | 'sub', track: Track | null) {
     // Through command('set', ...): mpv's string parser is guaranteed to
     // understand choice properties (aid/sid = number | "no" | "auto").
     await command('set', [kind === 'audio' ? 'aid' : 'sid', track ? String(track.id) : 'no']);
-    showOsd(track ? track.label : t('osd.subs_off'));
+    showOsd(track ? (track.parts ?? track.label) : t('osd.subs_off'));
     setTimeout(() => void loadTracks(), 200);
   } catch (e) {
     showOsd(t('osd.track_failed'));

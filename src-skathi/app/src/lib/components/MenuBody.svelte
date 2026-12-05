@@ -5,6 +5,8 @@
 </script>
 
 <script lang="ts">
+  import { deferWhileResizing, forgetDeferred } from '$lib/chrome.svelte';
+  import { menuEnds } from '$lib/menu-ends';
   /// The part of an OSC panel that scrolls, and the statement that it does.
   ///
   /// Every panel over the control bar — the queue, the chapters, the two track
@@ -206,7 +208,12 @@
 
     measure();
     box.addEventListener('scroll', onScroll, { passive: true });
-    const ro = new ResizeObserver(() => schedule(false));
+    // Not while the window is resized by hand: a measure lays the page out
+    // again inside each of its steps. Once, at the release.
+    const resized = () => {
+      if (!deferWhileResizing(resized)) schedule(false);
+    };
+    const ro = new ResizeObserver(resized);
     ro.observe(box);
     /// (The window crossing the height the edges need is a resize of the box
     /// too — below it the box is as tall as the window lets it be.)
@@ -226,12 +233,13 @@
       box.removeEventListener('scroll', onScroll);
       ro.disconnect();
       mo.disconnect();
+      forgetDeferred(resized);
     };
   });
 </script>
 
 <div class="menu-frame">
-  <div class="menu-body scrollable" class:above class:more class:instant bind:this={el} onfocusin={keepFocusInView}>
+  <div class="menu-body scrollable" use:menuEnds class:above class:more class:instant bind:this={el} onfocusin={keepFocusInView}>
     {@render children()}
   </div>
   <!-- Outside the list, because everything inside it is under the mask — at

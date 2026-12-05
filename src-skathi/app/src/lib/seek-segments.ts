@@ -77,3 +77,55 @@ export function cutSpan(edges: readonly number[], from: number, to: number): Cut
   }
   return cuts;
 }
+
+/// A first chapter that starts within this of the film's start covers it: a
+/// muxer writes 0, or a frame's worth past it, and either is "from the start".
+export const CHAPTER_FROM_START_S = 1;
+
+/// The chapter a position of the preview is in, or null where the film has no
+/// chapter: before the first one, when that one starts later than
+/// `CHAPTER_FROM_START_S` (a Matroska file may begin its chapters anywhere; an
+/// MP4's muxer moves the first to 0). `starts` are the chapters' start times,
+/// in the list's order, which is mpv's (by time).
+export function chapterIndexAt(starts: readonly number[], time: number): number {
+  for (let i = starts.length - 1; i >= 0; i--) {
+    if (time >= starts[i]) return i;
+  }
+  return starts.length > 0 && starts[0] <= CHAPTER_FROM_START_S ? 0 : -1;
+}
+
+/// A box in the window's CSS pixels.
+export interface Box {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/// How near, in CSS pixels, the preview may come to one of the bar's time readouts before that
+/// readout steps aside: overlap, plus this much air.
+export const ASIDE_GAP_PX = 4;
+
+/// Whether the hover preview covers a time readout, which then steps aside. The preview's box is
+/// centred on `mid` (the pointer's place, which the caller knows exactly) and `width` wide as it is
+/// drawn, a long chapter title capped and cut; `top` and `bottom` are its lines'. A box with no
+/// width (one not laid out yet) covers nothing.
+export function previewCovers(mid: number, width: number, top: number, bottom: number, readout: Box, gap = ASIDE_GAP_PX): boolean {
+  if (!(width > 0) || readout.right <= readout.left) return false;
+  const left = mid - width / 2;
+  const right = mid + width / 2;
+  return left < readout.right + gap && right > readout.left - gap && top < readout.bottom && bottom > readout.top;
+}
+
+/// How much farther, in CSS pixels, a readout that has stepped aside wants the preview to be before it
+/// comes back. The preview's width changes with its digits (proportional ones: 81 to 89px for the same
+/// title in the mini player, measured), and near either end of the bar its middle stands still, clamped:
+/// with one threshold, a hover stepped along there put the readout aside and back on every other move,
+/// and the time over the bar's end blinked (the owner, beta.76). Larger than half of that range.
+export const ASIDE_HOLD_PX = 6;
+
+/// `previewCovers` with a memory: a readout that is aside (`was`) stays aside until the preview is clear
+/// of it by `ASIDE_HOLD_PX` more than the gap that put it there.
+export function readoutAside(was: boolean, mid: number, width: number, top: number, bottom: number, readout: Box): boolean {
+  return previewCovers(mid, width, top, bottom, readout, was ? ASIDE_GAP_PX + ASIDE_HOLD_PX : ASIDE_GAP_PX);
+}

@@ -139,14 +139,15 @@ export function overallBitrate(info: MediaInfo): number | null {
  * are the names on the spec sheet and on every other tool's screen, and a
  * translated "перцептивная квантизация" would help nobody identify a file.
  * Dolby Vision is worth calling out by name, since mpv reports it as the
- * color matrix and it is otherwise invisible here.
+ * color matrix and it is otherwise invisible here. The parts of a line
+ * (`Parts`), or null when there is none.
  */
-export function colorLine(video: MediaInfo['video']): string | null {
+export function colorLine(video: MediaInfo['video']): string[] | null {
   const parts: string[] = [];
   if (video.matrix === 'dolbyvision') parts.push('Dolby Vision');
   if (video.gamma) parts.push(video.gamma.toUpperCase());
   if (video.primaries) parts.push(video.primaries.toUpperCase());
-  return parts.length ? parts.join(' · ') : null;
+  return parts.length ? parts : null;
 }
 
 /** True when the file carries an HDR transfer function. */

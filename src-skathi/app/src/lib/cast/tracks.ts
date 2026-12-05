@@ -67,7 +67,7 @@ export async function castSwitchAudio(track: Track): Promise<void> {
         void castForgetPrepared({ path: previous }).catch(() => {});
       }
     }
-    showOsd(track.label);
+    showOsd(track.parts ?? track.label);
   } catch (e) {
     console.warn('castSwitchAudio failed:', e);
     // The session survives on the old track; the popup must still be replaced.
@@ -118,7 +118,7 @@ async function dlnaSwitchSub(track: Track | null): Promise<void> {
       hidden,
       subtitle: next,
     });
-    showOsd(track!.label);
+    showOsd(track!.parts ?? track!.label);
   } catch (e) {
     console.warn('dlna subtitle switch failed:', e);
     session.advancing = false;

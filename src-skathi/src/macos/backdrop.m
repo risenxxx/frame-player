@@ -389,6 +389,11 @@ static void after_commit(CFRunLoopObserverRef o, CFRunLoopActivity a, void *info
     [CATransaction flush];
 }
 
+// fp_after_ms: `f(arg)` on the main queue in `ms` (child.rs, a followed live resize that held still).
+void fp_after_ms(double ms, void (*f)(uint64_t), uint64_t arg) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(ms * 1e6)), dispatch_get_main_queue(), ^{ f(arg); });
+}
+
 /// Main thread, a placement of `w` x `h` before the render thread is told of the size.
 void fp_resize_begin(uint32_t w, uint32_t h) {
     static dispatch_once_t once;

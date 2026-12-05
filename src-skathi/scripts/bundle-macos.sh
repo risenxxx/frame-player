@@ -10,6 +10,7 @@
 #                                         FFmpeg command-line tool casting prepares a file with (a
 #                                         shim over the FFmpeg libraries in Frameworks, its run path
 #                                         @executable_path/../Frameworks only)
+#   Contents/Info.plist                   with the file types of file-types.json (scripts/file-types.mjs)
 #   Contents/Resources/                   lua/, shaders/, the notices, app.skpk, icon.icns
 #                                         (src-skathi/icons), vulkan/icd.d/MoltenVK_icd.json
 # The executable is `FramePlayer2`, on both systems: what a process list shows, and vpk's main executable.
@@ -70,6 +71,9 @@ cp "$here/resources/LICENSE" "$here/resources/THIRD-PARTY-NOTICES.md" "$c/Resour
 cp "$here/app/dist/release/.sk/app.skpk" "$c/Resources/"
 cp "$here/icons/icon.icns" "$c/Resources/icon.icns"
 
+# The file types the player opens and the type declarations they need (file-types.json, one list
+# with the default-app commands and the Windows registration).
+doc_types=$(node "$here/scripts/file-types.mjs" plist)
 cat > "$c/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -93,9 +97,11 @@ cat > "$c/Info.plist" <<PLIST
     <string>_googlecast._tcp</string>
     <string>_airplay._tcp</string>
   </array>
+$doc_types
 </dict>
 </plist>
 PLIST
+plutil -lint -s "$c/Info.plist"
 
 # Nothing outside the bundle and the system: every non-system reference is @rpath or @loader_path.
 for f in "$c/MacOS/FramePlayer2" "$c/Helpers/ffmpeg" "$c"/Frameworks/*.dylib; do

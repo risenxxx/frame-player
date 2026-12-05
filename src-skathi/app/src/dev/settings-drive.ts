@@ -38,8 +38,7 @@ export function installSettingsDrive(): void {
     import('$lib/window-prefs.svelte'),
     import('$lib/i18n.svelte'),
     import('$lib/settings/sections'),
-    import('$lib/bars.svelte'),
-  ]).then(([o, p, at, place, c, wp, i18n, sec, b]) => {
+  ]).then(([o, p, at, place, c, wp, i18n, sec]) => {
     const counters = async () => {
       const v = await Promise.all(
         ['frame-drop-count', 'vo-delayed-frame-count', 'decoder-frame-drop-count', 'mistimed-frame-count'].map((k) =>
@@ -145,10 +144,9 @@ export function installSettingsDrive(): void {
         }
         const narrowNow = document.querySelector('.set-nav.icons') ? 1 : 0;
         o.closeSettings();
-        const sheet = place.sheetBottom(window.innerHeight, b.bars.reach);
         log(
-          `audit player ${window.innerWidth}x${window.innerHeight} place=${at.settingsAt.place} sheet-room ${window.innerWidth - 2 * place.SHEET_INSET.side}x${window.innerHeight - place.SHEET_INSET.top - sheet.bottom} ` +
-            `bar ${b.bars.reach}${sheet.barAway ? ' (away)' : ''} fits=${place.fits(window.innerWidth, window.innerHeight, sheet.bottom)} narrow=${narrowNow} checked ${seen} cut ${bad.size}${[...bad].map(([k, e]) => ` | ${k} x${e.n} by ${e.most} (${e.where})`).join('')}`,
+          `audit player ${window.innerWidth}x${window.innerHeight} place=${at.settingsAt.place} sheet-room ${window.innerWidth - 2 * place.SHEET_INSET.side}x${window.innerHeight - place.SHEET_INSET.top - place.SHEET_INSET.bottom} ` +
+            `fits=${place.fits(window.innerWidth, window.innerHeight)} narrow=${narrowNow} checked ${seen} cut ${bad.size}${[...bad].map(([k, e]) => ` | ${k} x${e.n} by ${e.most} (${e.where})`).join('')}`,
         );
       }
       i18n.setLocale(lang0);

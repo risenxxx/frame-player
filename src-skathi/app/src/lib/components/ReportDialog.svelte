@@ -191,7 +191,7 @@
   .report-text {
     margin: 0;
     padding: 12px;
-    max-height: clamp(120px, calc(100vh - 430px), 42vh);
+    max-height: clamp(120px, calc(var(--win-h) - 430px), calc(var(--win-h) * 0.42));
     overflow: auto;
     border-radius: var(--r2);
     background: rgba(0, 0, 0, 0.3);

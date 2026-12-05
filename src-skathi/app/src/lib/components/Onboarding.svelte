@@ -10,8 +10,11 @@
   /// The shield is not deaf, though. It asks what lies under the pointer and
   /// answers for it:
   /// - over the picture (and the bar's empty parts) a drag moves the window
-  ///   and a double click is fullscreen, as on the picture of a film and on
-  ///   the start screen; a single click does nothing;
+  ///   and a double click does what the viewer gave it (fullscreen by
+  ///   default), as on the picture of a film; a single click does nothing,
+  ///   except on the Habits step, where the click and the wheel do what was
+  ///   just chosen there (a pause stops the sun, a seek moves the playhead,
+  ///   with the player's OSD), so a habit can be tried at once;
   /// - over the seekbar the hover preview follows the pointer, and a press or
   ///   a drag moves the demo's playhead (the bar's made-up values and nothing
   ///   else: `scrubDemo`), under the pointing hand a film's seekbar has;
@@ -21,7 +24,9 @@
   /// film's: fullscreen is the window's, and is one key or one traffic light
   /// away in any case; and when the demo has a sound, the volume is the
   /// viewer's real one (the mute button, the slider, and the wheel wherever
-  /// it is the volume over a film). Those are not answered for by the shield; they are
+  /// it is the volume over a film); and on the Habits step play/pause, which pauses and resumes the
+  /// sun as a click tried there does (`tryPause`), so the bar's own button is not the one thing
+  /// that cannot do what the step is about. Those are not answered for by the shield; they are
   /// lifted over it. The bar is raised above the shield and made deaf whole
   /// (`pointer-events: none`), and a live control is given its ears back, so
   /// a press on it is an ordinary press on an ordinary button, with its own
@@ -65,7 +70,7 @@
   import type { AppearanceKey } from '$lib/appearance';
   import { chrome, toggleFullscreen } from '$lib/chrome.svelte';
   import Glyph, { type GlyphName } from '$lib/components/start/Glyph.svelte';
-  import { keepFocusInView } from '$lib/dom';
+  import { borderHeight, keepFocusInView } from '$lib/dom';
   import { demo } from '$lib/demo.svelte';
   import { onWheel } from '$lib/input.svelte';
   import { LANGUAGES, chooseLocale } from '$lib/locale-choice';
@@ -76,13 +81,18 @@
     finishOnboarding,
     holdPreview,
     hoverPreview,
+    leftHabits,
     leavePreview,
     makeRoom,
+    offersDefaultApp,
     onboarding,
     prevStep,
     primaryStep,
     scrubDemo,
+    tryPause,
+    tryingHabits,
   } from '$lib/onboarding.svelte';
+  import { clickAction, doubleInForce } from '$lib/video-click';
   import { windowPrefs } from '$lib/window-prefs.svelte';
 
   /// How long the seek preview stays up after its choice was touched.
@@ -119,6 +129,12 @@
     onboarding.menuAt = { x: e.clientX, y: e.clientY };
   }
 
+  /// The sun goes on when the Habits step goes, whatever took it away.
+  $effect(() => {
+    void onboarding.step;
+    leftHabits();
+  });
+
   /// The panel has the focus for as long as it is up: at its opening, and at
   /// a step whose button went with the one before.
   $effect(() => {
@@ -145,7 +161,13 @@
   /// names the same ones. In a narrow window the volume slider is a popup
   /// over the mute button (Controls.svelte, `volPopped`): live with the rest
   /// of the volume, and over the seekbar's end while it is up.
-  const LIVE = $derived(demo.sound ? '.fs, .vol, .volumebar' : '.fs');
+  const LIVE = $derived(
+    [
+      '.fs',
+      ...(demo.sound ? ['.vol', '.volumebar'] : []),
+      ...(tryingHabits() ? ['.play'] : []),
+    ].join(', '),
+  );
   const POPUP = '.osc .controls .volpop';
 
   let shieldEl = $state<HTMLElement | null>(null);
@@ -197,6 +219,11 @@
     document.documentElement.toggleAttribute('data-onboarding-sound', demo.sound);
     return () => document.documentElement.removeAttribute('data-onboarding-sound');
   });
+  /// …and that the Habits step is up, for the rule that gives play/pause its ears back.
+  $effect(() => {
+    document.documentElement.toggleAttribute('data-onboarding-habits', tryingHabits());
+    return () => document.documentElement.removeAttribute('data-onboarding-habits');
+  });
 
   /// The wheel over the picture or the bar: the player's own handler, which
   /// knows what a demo lets a wheel do (`onDemoWheel`), and nothing further up.
@@ -215,6 +242,8 @@
   function onDown(e: PointerEvent) {
     e.stopPropagation();
     dragStart = null;
+    pressAt = { x: e.clientX, y: e.clientY };
+    dragged = false;
     under = whatIsUnder(e);
     if (e.button === 0 && under === 'seek') {
       scrubbing = true;
@@ -225,7 +254,7 @@
         // then it ends at the edge
       }
       scrubDemo(e.clientX);
-      hoverPreview(e.clientX);
+      hoverPreview(e.clientX, true);
       return;
     }
     if (e.button !== 0 || under !== 'picture') return;
@@ -237,7 +266,7 @@
     e.stopPropagation();
     if (scrubbing) {
       scrubDemo(e.clientX);
-      hoverPreview(e.clientX);
+      hoverPreview(e.clientX, true);
       return;
     }
     under = whatIsUnder(e);
@@ -248,6 +277,7 @@
     const dy = e.clientY - dragStart.y;
     if (dx * dx + dy * dy > 25) {
       dragStart = null;
+      dragged = true;
       void mainWindow.startDragging();
     }
   }
@@ -268,11 +298,43 @@
     leavePreview();
   }
 
+  /// A press on the picture that the release ended where it began (within the drag's 5px) and that
+  /// did not move the window: only such a press is a click. A drag of the window from the picture ends
+  /// with no click at all on some systems and with one at the release on others.
+  let pressAt: { x: number; y: number } | null = null;
+  let dragged = false;
+
+  function wasClick(e: MouseEvent): boolean {
+    if (dragged || !pressAt) return false;
+    const dx = e.clientX - pressAt.x;
+    const dy = e.clientY - pressAt.y;
+    return dx * dx + dy * dy <= 25;
+  }
+
+  /// The panel keeps the keyboard: a press on the picture behind it does not take Enter, Tab and
+  /// the arrows away from its buttons.
+  function keepPanelFocus() {
+    if (panelEl && !panelEl.contains(document.activeElement)) panelEl.focus();
+  }
+
+  /// A click on the picture. On the Habits step it does what the viewer has just chosen there, so the
+  /// choice can be tried (`video-click.ts`, as `onVideoClick`): a pause stops the sun and says so,
+  /// fullscreen goes at once. Elsewhere a click does nothing: the picture is not the film's.
+  function onClick(e: MouseEvent) {
+    e.stopPropagation();
+    keepPanelFocus();
+    if (!tryingHabits() || whatIsUnder(e) !== 'picture' || !wasClick(e)) return;
+    const does = clickAction(windowPrefs.clicks, e.detail);
+    if (does === 'pause') tryPause();
+    else if (does === 'fullscreen') void toggleFullscreen();
+  }
+
   function onDblClick(e: MouseEvent) {
     e.stopPropagation();
-    // The viewer who gave the double click no meaning has none here either.
-    if (whatIsUnder(e) !== 'picture' || windowPrefs.videoClick === 'pause') return;
-    void toggleFullscreen();
+    // The viewer who gave the double click no meaning has none here either. On every step, since
+    // fullscreen is the window's; its two clicks have already done what clicks do.
+    if (whatIsUnder(e) !== 'picture' || dragged) return;
+    if (doubleInForce(windowPrefs.clicks) === 'fullscreen') void toggleFullscreen();
   }
 
   const swallow = (e: Event) => e.stopPropagation();
@@ -285,7 +347,7 @@
   /// grows with every choice added), so a step that is not shown lies out in `.onb-ghosts`, a box
   /// of no height, and is measured there. In a window with
   /// no room for the tallest the panel is as low as it must be, and a step scrolls only for itself.
-  let heights = $state<Partial<Record<OnboardingStep, number>>>({});
+  const heights = $state<Partial<Record<OnboardingStep, number>>>({});
   const most = (of: Partial<Record<OnboardingStep, number>>) =>
     Math.max(0, ...onboarding.steps.map((step) => of[step] ?? 0));
   const BODY_PAD = 12;
@@ -380,6 +442,27 @@
   {:else if step === 'habits'}
     <HabitsChoices />
   {:else if step === 'done'}
+    <!-- macOS: the player takes its video types when the step's button is pressed
+         (`nextStep`), not when the switch moves. No card of its own: two short lines
+         and the switch, so the step stays under the look's height. -->
+    {#if IS_MAC && offersDefaultApp()}
+      <div class="onb-default">
+        <span class="onb-default-text">
+          <span>{t('onb.default_app')}</span>
+          <span class="onb-where">{t('onb.default_app_sub')}</span>
+        </span>
+        <button
+          class="switch"
+          class:on={onboarding.takeVideos}
+          role="switch"
+          aria-checked={onboarding.takeVideos}
+          aria-label={t('onb.default_app')}
+          onclick={() => (onboarding.takeVideos = !onboarding.takeVideos)}
+        >
+          <span class="switch-knob"></span>
+        </button>
+      </div>
+    {/if}
     <div class="onb-next">
       <Glyph name="film" size={18} />
       <span>{t('onb.done_drop')}</span>
@@ -416,7 +499,7 @@
   class:seek={under === 'seek' || scrubbing}
   role="presentation"
   bind:this={shieldEl}
-  onclick={swallow}
+  onclick={onClick}
   ondblclick={onDblClick}
   oncontextmenu={menuLater}
   onpointerdown={onDown}
@@ -495,16 +578,21 @@
 
     <div class="onb-body" style:flex-basis={bodyPx ? `${bodyPx}px` : 'auto'} bind:this={bodyEl} onfocusin={keepFocusInView}>
       {#key onboarding.step}
-        <div class="onb-step" bind:offsetHeight={heights[onboarding.step]}>{@render content(onboarding.step)}</div>
+        <div class="onb-step" {@attach borderHeight((px) => (heights[onboarding.step] = px))}>{@render content(onboarding.step)}</div>
       {/key}
     </div>
 
+    <!-- Not while the window is resized by hand: the panel's width is its own, so their heights do not change
+         (`heights` keeps them), and Skathi restyles the whole page at every step of a live resize, these copies of
+         the other steps with it, over half of onboarding's elements (KNOWN-ISSUES 89). Back at the release. -->
     <div class="onb-ghosts" aria-hidden="true">
-      {#each onboarding.steps as step (step)}
-        {#if step !== onboarding.step}
-          <div class="onb-ghost" bind:offsetHeight={heights[step]}>{@render content(step)}</div>
-        {/if}
-      {/each}
+      {#if !chrome.resizing}
+        {#each onboarding.steps as step (step)}
+          {#if step !== onboarding.step}
+            <div class="onb-ghost" {@attach borderHeight((px) => (heights[step] = px))}>{@render content(step)}</div>
+          {/if}
+        {/each}
+      {/if}
     </div>
 
     <footer class="onb-foot">
@@ -594,6 +682,7 @@
   }
 
   :global(html[data-onboarding] .osc .controls button.fs),
+  :global(html[data-onboarding-habits] .osc .controls button.play),
   :global(html[data-onboarding-sound] .osc .controls button.vol),
   :global(html[data-onboarding-sound] .osc .controls .volumebar),
   :global(html[data-onboarding-sound] .osc .controls .volslider) {
@@ -784,6 +873,23 @@
     background: var(--card);
     font-size: 13px;
     line-height: 18px;
+  }
+
+  .onb-default {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 8px;
+    padding: 0 13px;
+    font-size: 13px;
+    line-height: 18px;
+  }
+
+  .onb-default-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
   }
 
   .onb-next :global(.glyph) {

@@ -1,7 +1,7 @@
-/// How long a surface takes to fade out: the 0.25 s the bars and the chips
-/// fade over, and a little more, so the switch lands after the last frame of
-/// the fade rather than on it.
-const FADE_MS = 300;
+import { untrack } from 'svelte';
+
+import { chrome } from './chrome.svelte';
+import { fadeOffMs } from './chrome-fade';
 
 /// `hidden()`, once the fade that follows it is over — for taking a surface
 /// that has faded out off the page (`visibility: hidden`) rather than leaving
@@ -29,7 +29,9 @@ export function faded(hidden: () => boolean) {
       state.on = false;
       return;
     }
-    const timer = setTimeout(() => (state.on = true), FADE_MS);
+    // The speed the bars fade at (the viewer's, `chrome.fadeMs`), and a little more, so the switch
+    // lands after the last frame of the fade rather than on it.
+    const timer = setTimeout(() => (state.on = true), fadeOffMs(untrack(() => chrome.fadeMs)));
     return () => clearTimeout(timer);
   });
   return state;

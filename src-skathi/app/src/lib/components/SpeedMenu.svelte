@@ -4,6 +4,7 @@
 </script>
 
 <script lang="ts">
+  import { menuEnds } from '$lib/menu-ends';
   /// The speed's menu: the main speeds over the speed on the control bar, the one in force marked.
   /// Up while the pointer is over the button or over it, as the volume's popup (`Controls.svelte`
   /// owns when); a click sets a speed and leaves it up. From the keyboard: the arrows walk the rows
@@ -69,6 +70,7 @@
 <div class="speedpop" class:closing role="presentation" data-tip={t('osc.speed_ctl')}>
   <div
     class="speedplate"
+    use:menuEnds
     role="menu"
     tabindex="-1"
     aria-label={t('ctx.speed')}
@@ -155,7 +157,7 @@
     height: 28px;
     padding: 0 12px 0 6px;
     border: none;
-    border-radius: var(--row-r, 6px);
+    border-radius: 6px;
     background: transparent;
     color: #e8e8ec;
     font-size: 13px;

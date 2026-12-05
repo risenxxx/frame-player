@@ -30,7 +30,7 @@
 <Dialog
   title={device?.name ?? t('cast.diagnose_title')}
   label={t('cast.diagnose_title')}
-  sub={[device?.ip, device && device.model !== device.name ? device.model : null].filter(Boolean).join(' · ')}
+  sub={[device?.ip, device && device.model !== device.name ? device.model : null]}
   variant="diag"
   {onclose}
 >

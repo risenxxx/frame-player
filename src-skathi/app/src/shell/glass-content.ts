@@ -102,12 +102,14 @@ export function startGlassContent(mpv: MpvLike, override: string, selector: stri
   const osd: Record<string, number> = {};
   let last = '';
   let pending = false;
-  // macOS: while the window's size is changing the rule is left as it is, and written once the size has
+  // While the window's size is changing the rule is left as it is (both systems; Windows since
+  // 2026-12-03: a film's live resize went from 34 to 63 visible steps a second, settings open 22 to 38,
+  // KNOWN-ISSUES 72), and written once the size has
   // stood still for QUIET_MS. Every rewrite of a style sheet makes Skathi compile all of them again, and a
   // rewrite per resize event (the bar's box is in every one) was two fifths of the main thread's work in a
   // resize, which then ran at 39 window frames a second instead of the display's 120 (measured, pinch-resize
   // notes). A drag or a pinch has the bar away meanwhile; over a glide the rectangle is a moment old.
-  const QUIET_MS = IS_WINDOWS ? 0 : 100;
+  const QUIET_MS = 100;
   let resizedAt = -1e9;
   let held = false;
   const apply = () => {

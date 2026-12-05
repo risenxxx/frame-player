@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { getVersion, openUrl, revealItemInDir } from './app';
 import { call, calls } from './calls';
+import { defaultAppState, defaultAppsSettingsUrl, restoreDefaultApp, setDefaultApp } from './default-apps';
+import { onOpenFile, takePendingFiles } from './files';
 import { signal } from './events';
-import { appShell } from './native';
+import { appLaunch, appShell, optional } from './native';
 import { join } from './paths';
 import { FEATURES, notYet, refuse } from './unavailable';
 
@@ -97,8 +99,8 @@ describe('the system shell', () => {
   it('is handed a link as it is, and the call is counted', async () => {
     const open = vi.spyOn(appShell, 'openExternal').mockResolvedValue();
     const before = calls['app.openUrl'] ?? 0;
-    await openUrl('ms-settings:defaultapps');
-    expect(open).toHaveBeenCalledWith('ms-settings:defaultapps');
+    await openUrl(defaultAppsSettingsUrl());
+    expect(open).toHaveBeenCalledWith('ms-settings:defaultapps?registeredAppUser=Frame%20Player%202');
     expect(calls['app.openUrl']).toBe(before + 1);
     open.mockRestore();
   });
@@ -124,5 +126,56 @@ describe('join', () => {
     expect(await join('/res', 'lua', 'zoompan.lua')).toBe('/res/lua/zoompan.lua');
     expect(await join('/res/', '', 'shaders')).toBe('/res/shaders');
     expect(await join('//server/share', 'a')).toBe('//server/share/a');
+  });
+});
+
+describe('the default app', () => {
+  it("is nothing to set where the host has no calls for it (Windows, the tests' stand-in)", async () => {
+    const state = await defaultAppState();
+    expect(state.available).toBe(false);
+    expect(state.allVideo).toBe(false);
+    await expect(setDefaultApp({ audio: true })).rejects.toBeTypeOf('string');
+    await expect(restoreDefaultApp()).rejects.toBeTypeOf('string');
+  });
+
+  it("hands the host's answer through, and asks for audio only when told to", async () => {
+    const o = optional as Record<string, unknown>;
+    const asked: boolean[] = [];
+    const results = [{ group: 'video', type: 'org.matroska.mkv', extensions: ['mkv'], ok: true }];
+    o.defaultAppSet = (audio: boolean) => {
+      asked.push(audio);
+      return Promise.resolve({ results });
+    };
+    o.defaultAppRestore = () => Promise.resolve({ results: [{ type: 'org.matroska.mkv', ok: true, app: 'io.iina' }] });
+    try {
+      expect(await setDefaultApp({ audio: false })).toEqual(results);
+      await setDefaultApp({ audio: true });
+      expect(asked).toEqual([false, true]);
+      expect((await restoreDefaultApp())[0].app).toBe('io.iina');
+    } finally {
+      delete o.defaultAppSet;
+      delete o.defaultAppRestore;
+    }
+  });
+
+  it("opens Windows' Default apps on the per-user registration's own page", () => {
+    expect(defaultAppsSettingsUrl()).toBe('ms-settings:defaultapps?registeredAppUser=Frame%20Player%202');
+  });
+});
+
+describe('a file that arrives while running', () => {
+  it("from a second launch is taken with the host's list, once, and the page is told", async () => {
+    const { connectHostEvents } = await import('./connect');
+    connectHostEvents();
+    let told = 0;
+    const off = onOpenFile(() => told++);
+    const launch = Object.assign(new Event('launch'), { paths: ['C:\\films\\a.mkv', ''] });
+    appLaunch.dispatchEvent(launch);
+    // A launch with no file (the shortcut again) only raises the window.
+    appLaunch.dispatchEvent(Object.assign(new Event('launch'), { paths: [] }));
+    expect(told).toBe(1);
+    expect(await takePendingFiles()).toEqual(['C:\\films\\a.mkv']);
+    expect(await takePendingFiles()).toEqual([]);
+    off();
   });
 });

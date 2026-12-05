@@ -16,6 +16,7 @@ import {
 import { demo, demoPosition, holdsMirror } from '../demo.svelte';
 import { loadChapters } from './chapters';
 import { syncSdrColor } from './filters';
+import { Setpoint } from './setpoint';
 import { player } from './state.svelte';
 import { loadTracks } from './tracks';
 
@@ -284,14 +285,16 @@ let timePosAt = 0;
  * while drift correction is bending it: the question is where the film has got
  * to, not where it was supposed to.
  */
-export function positionNow(): number {
+export function positionNow(maxAhead = 1): number {
   if (player.paused || player.eofReached || !timePosAt) return player.timePos;
   const ahead = (performance.now() - timePosAt) / 1000;
   // A mirror that has not been refreshed for a second is not stale, it is
   // wrong — playback stalled, or the event queue overflowed — and extrapolating
   // across it would invent a position. The resync sweep runs at 1 s, so this is
-  // the point past which something else is going on.
-  if (ahead > 1) return player.timePos;
+  // the point past which something else is going on. The seekbar's knob asks
+  // for less: a film reports every frame, so a quarter of a second without one
+  // is a stall it should not glide through.
+  if (ahead > maxAhead) return player.timePos;
   return player.timePos + ahead * player.speed;
 }
 
@@ -346,6 +349,10 @@ export function waitTimePosChange(ms: number): Promise<void> {
 
 let timePosWaiters: Array<() => void> = [];
 
+/// The volume the page last wrote, which the mirror shows until mpv reports it
+/// (`setVolume` in commands.ts, setpoint.ts).
+export const volumeSetpoint = new Setpoint();
+
 /**
  * Write one property-change into its mirror.
  *
@@ -375,7 +382,10 @@ export function applyProperty(ev: PropertyChange) {
     case 'filename': player.filename = ev.data; break;
     case 'path': player.filePath = ev.data; break;
     case 'media-title': player.mediaTitle = ev.data; break;
-    case 'volume': player.volume = ev.data; break;
+    case 'volume':
+      // Not an echo of a write the page has already moved past (`Setpoint`).
+      if (volumeSetpoint.accept(ev.data, performance.now())) player.volume = ev.data;
+      break;
     case 'mute': player.muted = ev.data; break;
     case 'speed': player.speed = ev.data; break;
     case 'sub-delay': player.subDelay = ev.data ?? 0; break;

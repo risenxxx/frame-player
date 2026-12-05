@@ -16,7 +16,6 @@
 
 import { diag } from './cast-diagnosis.svelte';
 import { catalog, closeCatalog, closeTitle } from './catalog.svelte';
-import { bars } from './bars.svelte';
 import { chrome, exitFullscreen } from './chrome.svelte';
 import { dismissEnd, endOfFile } from './endscreen.svelte';
 import { home, unwindHome } from './home.svelte';
@@ -151,7 +150,6 @@ export function openSettings(tab: string | null = null) {
     choosePlace({
       windowW: window.innerWidth,
       windowH: window.innerHeight,
-      barReach: bars.reach,
       mini: mini.on,
       fullscreen: chrome.fullscreen,
       canWindow: canWindow(),

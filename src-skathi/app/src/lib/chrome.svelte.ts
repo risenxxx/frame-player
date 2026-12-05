@@ -23,18 +23,23 @@ import {
   windowButtons,
   windowEnterFullscreen,
   windowFullscreenMask,
+  windowPictureFollows,
 } from '$host/window';
-import { tick } from 'svelte';
+import { tick, untrack } from 'svelte';
 
 import { playback } from './playback.svelte';
 import { IS_MAC } from './platform';
 import { curtain } from './curtain.svelte';
+import { observedSize } from './dom';
 import { flushPosition } from './history.svelte';
 import { player } from './player.svelte';
 import { seek } from './seek.svelte';
-import { mini, shapeState, toggleMini, windowPrefs } from './window-prefs.svelte';
+import { mini, miniUi, shapeState, toggleMini, windowPrefs } from './window-prefs.svelte';
+import { holdWindowSize } from './window-size';
 import { barsReturn, windowTransition } from './window-transition';
 import { FullscreenRequests } from './fullscreen-request';
+import { fadeFor } from './chrome-fade';
+import { HideCountdown } from './hide-countdown';
 
 // Title bar height, and the width of the macOS traffic lights within it.
 //
@@ -196,8 +201,19 @@ class Chrome {
   /// own transitions leave the bars alone.
   hushed = $state(false);
 
-  /// The control bar alone is away: a sheet stands where it is, in a window
-  /// too low for both (the settings). Not part of `idle`: the title bar stays.
+  /// The window is changing into the mini player or back (`miniUi`): what the
+  /// interface shows changes in the frame the window does, with no fade. A fade
+  /// begun at one size went on at the other, the full bars over the mini player
+  /// or the mini player's controls over the full window.
+  instant = $state(false);
+
+  /// How long the bars take to fade in or out now, in ms: the viewer's speed for the window or for
+  /// the mini player (`chrome-fade.ts`). `--chrome-fade` is written from it, with `instant` and
+  /// `unsteady` over it, and `faded` waits for it.
+  fadeMs = $derived(fadeFor(mini.on, windowPrefs.fade, windowPrefs.miniFade));
+
+  /// The control bar alone is away: the settings' sheet is up and covers it
+  /// (`SettingsDialog`). Not part of `idle`: the title bar stays.
   oscAway = $state(false);
 
   /// The bars are what is being looked at, not what is in the way: a
@@ -205,15 +221,72 @@ class Chrome {
   /// (`barsReturn`). Onboarding's preview sets it while it is up.
   showcase = $state(false);
 
+  /// The glass bar's effect has not been drawn yet in this process (`warmupEffect`). Its first draw waits
+  /// for the effect's pipeline, built on a thread from the start and on Windows ready about 2 s after it
+  /// (KNOWN-ISSUES 100); drawn as the bar's first frame, that frame came up to a second late with the
+  /// fade already over, the bar there in one step after a freeze (the owner, beta.81, a film at launch).
+  glassCold = $state(true);
+
+  /// The bars wait for the glass's first draw, done in a 4 px element of their own beside them
+  /// (`warmupEffect`), so that the bars' own first frame finds it built and their fade runs from its
+  /// start. A film opened in a glass look, until that draw is over: a frame or two after the window
+  /// settles, nothing more.
+  warming = $derived(this.glassCold && player.hasFile);
+
   /// The bars are away: the pointer rested and the setting allows it, a
-  /// picture slider is being worked, the window is moving under them, or a
-  /// fullscreen change sent them away. Everything that fades reads this.
-  idle = $derived(this.tuning || this.unsteady || this.hushed || (this.mayHide && this.pointerIdle));
+  /// picture slider is being worked, the window is moving under them, the
+  /// glass is being warmed up, or a fullscreen change sent them away.
+  /// Everything that fades reads this.
+  idle = $derived(this.tuning || this.unsteady || this.warming || this.hushed || (this.mayHide && this.pointerIdle));
 }
 
 export const chrome = new Chrome();
 
-let hideTimer: ReturnType<typeof setTimeout> | undefined;
+/// Measurements put off until a live resize ends, each once (KNOWN-ISSUES 75).
+///
+/// A window step on macOS waits for the page's frame, and a script that reads a
+/// box (`getBoundingClientRect`, `offsetTop`, `clientWidth`, `scrollHeight`)
+/// from a resize handler or an observer makes the engine lay the page out and
+/// draw it once more inside that frame: about a quarter of the main thread
+/// through a pinch, and the window took 46 steps a second on a 120 Hz display.
+/// Everything measured that way stands under the bars, which are away for the
+/// whole of a resize (`unsteady`), so it is measured once, at the release,
+/// before they come back. What the page lays out by itself (CSS) follows the
+/// window at every step as before.
+const afterResize = new Set<() => void>();
+
+/// True when `measure` has been put off because the window is being resized
+/// by hand; it then runs once when the resize ends. The caller returns.
+export function deferWhileResizing(measure: () => void): boolean {
+  if (!chrome.resizing) return false;
+  afterResize.add(measure);
+  return true;
+}
+
+/// A measurement whose element went away (an effect's cleanup).
+export function forgetDeferred(measure: () => void) {
+  afterResize.delete(measure);
+}
+
+/// The host's report of a live resize by the pointer or a pinch (boot.ts).
+export function setResizing(on: boolean) {
+  chrome.resizing = on;
+  holdWindowSize(on);
+  if (on) return;
+  const due = [...afterResize];
+  afterResize.clear();
+  for (const measure of due) measure();
+}
+
+/// The rest that hides the bars, counted from when they are on screen (`hide-countdown.ts`).
+const hideCountdown = new HideCountdown(
+  {
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    afterFrame: (fn) => requestAnimationFrame(() => fn()),
+  },
+  () => (chrome.uiVisible = false),
+);
 let fsTransitionTimer: ReturnType<typeof setTimeout> | undefined;
 
 
@@ -337,6 +410,7 @@ function cursorEffect() {
           chrome.idle &&
           !chrome.tuning &&
           !chrome.unsteady &&
+          !chrome.warming &&
           !(chrome.hushed && !chrome.mayHide);
     if (!rested || chrome.pointerInTitlebar) {
       // Showing it again is never delayed: that half is a response to the
@@ -609,7 +683,7 @@ function hushForTransition(leaving: boolean) {
   windowTransition.begin?.();
   chrome.hushed = true;
   chrome.uiVisible = false;
-  clearTimeout(hideTimer);
+  hideCountdown.stop();
   hushUntil = performance.now() + windowTransition.graceMs;
   const run = ++hushRun;
   const never = windowPrefs.autoHide === 'never';
@@ -626,6 +700,9 @@ function hushForTransition(leaving: boolean) {
 }
 
 export function pokeUi(e?: MouseEvent) {
+  // What the window's change into the mini player or back does under a resting pointer (a focus, the
+  // key or the click that started it, a pointer report as the window moves) is not the viewer's.
+  if (performance.now() < miniQuietUntil) return;
   if (chrome.hushed) {
     if (performance.now() < hushUntil) return;
     chrome.hushed = false;
@@ -638,12 +715,86 @@ export function pokeUi(e?: MouseEvent) {
     if (inTop !== chrome.pointerInTitlebar) chrome.pointerInTitlebar = inTop;
     reconcileHover(e);
   }
+  // On screen already, the time counts from here; coming up, from their first
+  // frame; held away, from the end of the hold (`hide-countdown.ts`).
+  const up = !chrome.idle;
   chrome.uiVisible = true;
-  clearTimeout(hideTimer);
   // The viewer's choice (`HideDelay`), read per poke so a change in the
   // settings applies from the next mouse move without a restart.
-  hideTimer = setTimeout(() => (chrome.uiVisible = false), Math.max(windowPrefs.hideDelay, STOP_MS));
+  hideCountdown.poke(Math.max(windowPrefs.hideDelay, STOP_MS), { held: chrome.unsteady || chrome.warming, up });
 }
+
+// ---- The mini player's way in and out ------------------------------------
+
+/// How long after the mini player has its frame a poke is still taken for the change's own: the focus
+/// and pointer reports of the window's swap reach the page tens of milliseconds after the frame.
+const MINI_QUIET_MS = 400;
+/// Until when a poke is not activity because the window is changing mode (`Infinity` while it runs).
+let miniQuietUntil = 0;
+/// The mini player's controls were sent away on the way in, and nothing has raised them since.
+let miniHush = false;
+
+function instantFor(frames: number) {
+  chrome.instant = true;
+  const run = ++instantRun;
+  const step = (n: number) => {
+    if (run !== instantRun) return;
+    if (n <= 0) chrome.instant = false;
+    else requestAnimationFrame(() => step(n - 1));
+  };
+  step(frames);
+}
+let instantRun = 0;
+
+/**
+ * The mini player opens with its controls away, whatever was up in the window
+ * (the owner, 2026-12-03): the picture alone, and the controls with the next
+ * thing the viewer does over it, a move of the pointer or a key (`pokeUi`), as
+ * after a fullscreen change. It used to open with them up for the hide delay on
+ * a Mac (the click or key that opened it had raised them), and on Windows with
+ * the picture first and the controls a moment later. A viewer who set the
+ * controls never to hide keeps them. The way out shows the full window's
+ * controls from its first frame, as any action does; the mini player's go with
+ * its layout, in the same frame.
+ */
+miniUi.entering = () => {
+  miniQuietUntil = Infinity;
+  chrome.instant = true;
+  instantRun++;
+  if (windowPrefs.autoHide === 'never') return;
+  miniHush = true;
+  hushRun++;
+  hushUntil = 0;
+  chrome.hushed = true;
+  chrome.uiVisible = false;
+  hideCountdown.stop();
+};
+miniUi.leaving = () => {
+  miniQuietUntil = Infinity;
+  chrome.instant = true;
+  instantRun++;
+};
+// Back in the window the controls stay away until the viewer moves the pointer or presses a key (the
+// owner, 2026-12-03), as on the way in: the click or the key that left is not a poke, and the swap's own
+// pointer reports are swallowed by `miniQuietUntil`. Controls set never to hide come back at once.
+miniUi.left = () => {
+  hideCountdown.stop();
+  miniHush = false;
+  if (windowPrefs.autoHide === 'never') {
+    chrome.hushed = false;
+    chrome.uiVisible = true;
+    return;
+  }
+  hushRun++;
+  hushUntil = 0;
+  chrome.hushed = true;
+  chrome.uiVisible = false;
+};
+miniUi.settled = () => {
+  miniQuietUntil = performance.now() + MINI_QUIET_MS;
+  // Two frames: the first one at the new size may still be laid out at the old.
+  instantFor(2);
+};
 
 /**
  * A file opened from nothing (the start screen, or a launch with a file): the
@@ -653,7 +804,7 @@ export function pokeUi(e?: MouseEvent) {
  * file's load and its first frames.
  */
 export function quietUi() {
-  clearTimeout(hideTimer);
+  hideCountdown.stop();
   chrome.uiVisible = false;
 }
 
@@ -760,13 +911,27 @@ function barSideEffect() {
   $effect(() => {
     const sides = [chrome.brandEl, chrome.chromeEl].filter((el): el is HTMLElement => !!el);
     if (!sides.length) return;
+    const widths = new Map<Element, number>();
+    const publish = () => {
+      chrome.barSide = Math.max(...widths.values()) + BAR_TITLE_GAP;
+    };
     const measure = () => {
-      chrome.barSide = Math.max(...sides.map((el) => el.getBoundingClientRect().width)) + BAR_TITLE_GAP;
+      for (const el of sides) widths.set(el, el.getBoundingClientRect().width);
+      publish();
     };
     measure();
-    const observer = new ResizeObserver(measure);
+    // The observer's own sizes: reading a box from its callback lays the page
+    // out once more (`deferWhileResizing`).
+    const observer = new ResizeObserver((entries) => {
+      if (deferWhileResizing(measure)) return;
+      for (const e of entries) widths.set(e.target, observedSize(e).width);
+      publish();
+    });
     for (const el of sides) observer.observe(el);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      forgetDeferred(measure);
+    };
   });
 }
 
@@ -804,10 +969,61 @@ function settleEffect() {
   });
 }
 
+/// A hold over the bars pauses the rest that hides them, and its end lets it run
+/// from the bars' first frame (`hide-countdown.ts`).
+function holdEffect() {
+  $effect(() => {
+    const held = chrome.unsteady || chrome.warming;
+    untrack(() => (held ? hideCountdown.hold() : hideCountdown.release()));
+  });
+}
+
+/// The glass bar's effect drawn once ahead of the bar (`chrome.warming`): a 4 px element with the bar's
+/// `--shading` (Overrides.svelte `.start-glass`, as under onboarding's start cover, shell/start-cover.ts)
+/// in the window's bottom-left corner, under its rounding, for two frames, once in a process. Not before
+/// the window has stopped moving and the curtain has its picture (`chrome.unsteady`): on Windows that wait
+/// is the host's size jump, which takes the page's frames, and a frame held by the build there kept the
+/// window black until it was over. A look without the glass has nothing to build.
+let warmEl: HTMLElement | null = null;
+let warmTimer: ReturnType<typeof setTimeout> | undefined;
+
+function glassWarmed() {
+  clearTimeout(warmTimer);
+  warmEl?.remove();
+  warmEl = null;
+  chrome.glassCold = false;
+}
+
+function warmupEffect() {
+  $effect(() => {
+    if (!chrome.warming || chrome.unsteady || warmEl) return;
+    if (!document.documentElement.matches("[data-glass='slang']")) return glassWarmed();
+    warmEl = document.createElement('div');
+    warmEl.className = 'start-glass';
+    warmEl.setAttribute('style', 'position:fixed;left:0;bottom:0;width:4px;height:4px;pointer-events:none');
+    (document.body ?? document.documentElement).append(warmEl);
+    // The frame that draws it, then the one after it, which comes only once that one is done.
+    requestAnimationFrame(() => requestAnimationFrame(glassWarmed));
+    // Frames that never come do not keep the bars away.
+    warmTimer = setTimeout(glassWarmed, 3000);
+  });
+}
+
 export function initChrome() {
   cursorEffect();
   windowButtonsEffect();
   wakeEffect();
   barSideEffect();
   settleEffect();
+  holdEffect();
+  warmupEffect();
+  followEffect();
+}
+
+/// The host sizes a film's picture with the window through a live resize by
+/// itself; the mini player's stays where the page places it (KNOWN-ISSUES 75).
+function followEffect() {
+  $effect(() => {
+    void windowPictureFollows({ on: !mini.on }).catch(() => {});
+  });
 }

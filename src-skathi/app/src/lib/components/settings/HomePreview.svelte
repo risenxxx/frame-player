@@ -1,8 +1,14 @@
 <script lang="ts">
-  /// The home screen of one layout, small: drawn by the page at 1280x800 and scaled down, with the
+  /// The home screen of one layout, small: the 1280x800 home laid out at the picture's own size, with the
   /// viewer's own recent videos and torrents where there are some, and sample films where there are
   /// none (the owner's choice: an empty home's grey places said nothing about the layout). The
   /// samples are invented titles over drawn landscapes, never real films. It takes no pointer and no key.
+  ///
+  /// Not the home drawn at 1280x800 and scaled down: under `transform: scale(0.28)` a 1px border is a
+  /// quarter of a pixel and the small boxes land between pixels, so on Windows they vanished or flickered
+  /// with the pixel they fell on. Every length here is the home's own times the scale, rounded to whole
+  /// device pixels and never under one (`px`), and the cards are given whole-pixel widths, so each edge is
+  /// on a pixel at any display scale.
   import { APP_NAME } from '$lib/app-name';
   import { history } from '$lib/history.svelte';
   import type { HomeLayout } from '$lib/home-layout';
@@ -15,6 +21,33 @@
   const W = 1280;
   const H = 800;
   const k = $derived(width / W);
+  const dpr = window.devicePixelRatio || 1;
+  /// A length of the home in the picture's CSS pixels: whole device pixels, at least one.
+  const px = (n: number) => Math.max(1, Math.round(n * k * dpr)) / dpr;
+  /// The home's lengths (its own pixels), as CSS variables of the picture.
+  const LENGTHS = {
+    top: 120, side: 80, bottom: 60, 'col-top': 60, 'col-w': 460, 'col-pad-top': 80, 'col-pad': 48, 'main-top': 40,
+    'name-gap': 14, 'title-h': 64, 'hint-h': 24, 'ways-gap': 12, 'ways-top': 10, 'way-y': 12, 'way-x': 26,
+    'way-h': 24, 'way-r': 10, 'body-top': 70, 'tabs-gap': 22, 'tabs-below': 16, 'head-below': 14, 'head-h': 24,
+    'rail-gap': 16, 'rail-below': 30, 'card-gap': 8, 'name-h': 22, 'pic-r': 9, seen: 5, 'row-h': 64,
+    'row-below': 10, 'row-x': 20, 'row-r': 12, hair: 1,
+  } as const;
+  /// Type sizes: not rounded, the rasterizer takes any size; their line boxes are lengths above.
+  const FONTS = { title: 52, 'title-col': 44, text: 18, small: 16 } as const;
+  /// The cards of a rail, as many as it shows, in whole device pixels across the width they share.
+  const cardW = $derived.by(() => {
+    const count = layout === 'columns' ? 3 : 5;
+    const room = layout === 'columns' ? width - px(460) - 2 * px(48) : width - 2 * px(80);
+    return Math.floor(((room - (count - 1) * px(16)) * dpr) / count) / dpr;
+  });
+  const vars = $derived(
+    [
+      ...Object.entries(LENGTHS).map(([name, n]) => `--hp-${name}: ${px(n)}px`),
+      ...Object.entries(FONTS).map(([name, n]) => `--hp-f-${name}: ${(n * k).toFixed(3)}px`),
+      `--hp-card-w: ${cardW}px`,
+      `--hp-pic-h: ${Math.round(((cardW * 9) / 16) * dpr) / dpr}px`,
+    ].join('; '),
+  );
 
   /// Five cards' worth: the newest that are there, then samples.
   const cards = $derived.by(() => {
@@ -39,6 +72,8 @@
     const [sky1, sky2, sun, hill1, hill2] = PALETTES[i];
     return `--sky1: ${sky1}; --sky2: ${sky2}; --sun: ${sun}; --hill1: ${hill1}; --hill2: ${hill2}`;
   };
+  /// How far a sample has been watched, in whole device pixels of its card.
+  const seen = (i: number) => Math.round(cardW * SEEN[i] * dpr) / dpr;
   const left = $derived(layout === 'columns');
 </script>
 
@@ -60,13 +95,13 @@
     {#each cards.slice(0, count) as item, i (i)}
       <div class="hp-card">
         {#if item}
-          <Still {item} />
+          <span class="hp-still"><Still {item} /></span>
           <span class="hp-cardname">{item.title ?? item.name}</span>
         {:else}
           <span class="hp-sample" style={palette(i)}>
             <span class="hp-sun"></span>
             <span class="hp-hill"></span>
-            <span class="hp-seen" style="width: {SEEN[i] * 100}%"></span>
+            <span class="hp-seen" style="width: {seen(i)}px"></span>
           </span>
           <span class="hp-cardname">{t(FILMS[i])}</span>
         {/if}
@@ -84,8 +119,8 @@
   {/each}
 {/snippet}
 
-<div class="hp" style="width: {width}px; height: {Math.round(H * k)}px" aria-hidden="true">
-  <div class="hp-home {layout}" style="width: {W}px; height: {H}px; transform: scale({k})">
+<div class="hp" style="width: {width}px; height: {px(H)}px; {vars}" aria-hidden="true">
+  <div class="hp-home {layout}">
     {#if layout === 'columns'}
       <div class="hp-side">{@render name()}</div>
       <div class="hp-main">
@@ -119,40 +154,38 @@
 
   .hp-home {
     position: absolute;
-    left: 0;
-    top: 0;
+    inset: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 120px 80px 60px;
-    transform-origin: 0 0;
+    padding: var(--hp-top) var(--hp-side) var(--hp-bottom);
     color: var(--fg);
   }
 
   .hp-home.columns {
     flex-direction: row;
     align-items: stretch;
-    padding: 60px 0 0;
+    padding: var(--hp-col-top) 0 0;
   }
 
   .hp-side {
     flex: none;
-    width: 460px;
-    padding: 80px 48px 0;
-    border-right: 1px solid var(--line);
+    width: var(--hp-col-w);
+    padding: var(--hp-col-pad-top) var(--hp-col-pad) 0;
+    border-right: var(--hp-hair) solid var(--line);
   }
 
   .hp-main {
     flex: 1;
     min-width: 0;
-    padding: 40px 48px 0;
+    padding: var(--hp-main-top) var(--hp-col-pad) 0;
   }
 
   .hp-name {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 14px;
+    gap: var(--hp-name-gap);
   }
 
   .hp-name.left {
@@ -160,26 +193,27 @@
   }
 
   .hp-title {
-    font-size: 52px;
+    font-size: var(--hp-f-title);
     font-weight: 700;
-    line-height: 64px;
+    line-height: var(--hp-title-h);
   }
 
   /* The name on one line in the column, as the home has it. */
   .hp-name.left .hp-title {
-    font-size: 44px;
+    font-size: var(--hp-f-title-col);
     white-space: nowrap;
   }
 
   .hp-hint {
     color: var(--fg2);
-    font-size: 18px;
+    font-size: var(--hp-f-text);
+    line-height: var(--hp-hint-h);
   }
 
   .hp-ways {
     display: flex;
-    gap: 12px;
-    margin-top: 10px;
+    gap: var(--hp-ways-gap);
+    margin-top: var(--hp-ways-top);
   }
 
   .hp-name.left .hp-ways {
@@ -188,11 +222,12 @@
   }
 
   .hp-way {
-    padding: 12px 26px;
-    border: 1px solid var(--line-hi);
-    border-radius: 10px;
-    font-size: 18px;
+    padding: var(--hp-way-y) var(--hp-way-x);
+    border: var(--hp-hair) solid var(--line-hi);
+    border-radius: var(--hp-way-r);
+    font-size: var(--hp-f-text);
     font-weight: 500;
+    line-height: var(--hp-way-h);
     text-align: center;
   }
 
@@ -204,7 +239,7 @@
 
   .hp-body {
     align-self: stretch;
-    margin-top: 70px;
+    margin-top: var(--hp-body-top);
   }
 
   .hp-body.bottom {
@@ -213,11 +248,12 @@
 
   .hp-tabs {
     display: flex;
-    gap: 22px;
-    margin-bottom: 16px;
+    gap: var(--hp-tabs-gap);
+    margin-bottom: var(--hp-tabs-below);
     color: var(--fg3);
-    font-size: 18px;
+    font-size: var(--hp-f-text);
     font-weight: 500;
+    line-height: var(--hp-head-h);
   }
 
   .hp-tabs .on {
@@ -225,23 +261,31 @@
   }
 
   .hp-head {
-    margin: 0 0 14px;
-    font-size: 18px;
+    margin: 0 0 var(--hp-head-below);
+    font-size: var(--hp-f-text);
     font-weight: 600;
+    line-height: var(--hp-head-h);
   }
 
   .hp-rail {
     display: flex;
-    gap: 16px;
-    margin-bottom: 30px;
+    gap: var(--hp-rail-gap);
+    margin-bottom: var(--hp-rail-below);
   }
 
   .hp-card {
-    flex: 1 1 0;
-    min-width: 0;
+    flex: none;
+    width: var(--hp-card-w);
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: var(--hp-card-gap);
+  }
+
+  .hp-still {
+    display: block;
+    height: var(--hp-pic-h);
+    overflow: hidden;
+    border-radius: var(--hp-pic-r);
   }
 
   /* A sample's picture: a sky, a sun and a hill, a palette per film (no gradient on ::before or
@@ -250,8 +294,8 @@
     position: relative;
     display: block;
     overflow: hidden;
-    aspect-ratio: 16 / 9;
-    border-radius: 9px;
+    height: var(--hp-pic-h);
+    border-radius: var(--hp-pic-r);
     background: linear-gradient(180deg, var(--sky1), var(--sky2));
   }
 
@@ -279,26 +323,26 @@
     position: absolute;
     left: 0;
     bottom: 0;
-    height: 5px;
+    height: var(--hp-seen);
     background: var(--accent-bar);
   }
-
 
   .hp-cardname,
   .hp-rowname {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 16px;
+    font-size: var(--hp-f-small);
+    line-height: var(--hp-name-h);
   }
 
   .hp-row {
     display: flex;
     align-items: center;
-    height: 64px;
-    margin-bottom: 10px;
-    padding: 0 20px;
-    border-radius: 12px;
+    height: var(--hp-row-h);
+    margin-bottom: var(--hp-row-below);
+    padding: 0 var(--hp-row-x);
+    border-radius: var(--hp-row-r);
     background: var(--card);
   }
 </style>

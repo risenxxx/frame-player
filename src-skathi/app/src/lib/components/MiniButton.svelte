@@ -81,7 +81,7 @@
     backdrop-filter: blur(12px);
     color: #f2f2f6;
     cursor: pointer;
-    transition: opacity 0.25s ease;
+    transition: opacity var(--chrome-fade, 0.25s) ease;
   }
 
   .mini-corner.back {
@@ -121,9 +121,11 @@
     color: #fff;
     cursor: pointer;
     filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.55));
-    transition: opacity 0.25s ease;
+    transition: opacity var(--chrome-fade, 0.25s) ease;
   }
 
+  /* Across the picture, the plate in its middle: a box hung from the middle shrank to the half of the
+     width right of it and cut the line in the smallest mini player. */
   .mini-play svg {
     width: 44px;
     height: 44px;

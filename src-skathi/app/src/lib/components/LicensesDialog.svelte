@@ -17,6 +17,7 @@
   import { resolveResource } from '$host/paths';
 
   import Dialog from '$lib/components/Dialog.svelte';
+  import Parts from '$lib/components/Parts.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
   import { IS_MAC } from '$lib/platform';
   import { t } from '$lib/i18n.svelte';
@@ -94,7 +95,7 @@
       </button>
       <div class="lic-head">
         <span class="lic-name">{shown.name}</span>
-        <span class="lic-id">{[shown.version, shown.license].filter(Boolean).join(' · ')}</span>
+        <span class="lic-id"><Parts line={[shown.version, shown.license]} /></span>
       </div>
       <pre class="lic-text">{shown.text}</pre>
     {:else if all}

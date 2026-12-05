@@ -26,6 +26,7 @@
     toggleMixTrack,
   } from '$lib/tracks.svelte';
   import Glyph from './start/Glyph.svelte';
+  import Parts from './Parts.svelte';
   import MenuBack from './MenuBack.svelte';
   import MenuBody from './MenuBody.svelte';
 
@@ -77,8 +78,9 @@
   const secondChoices = $derived(player.subTracks.filter((track) => !track.selected));
 </script>
 
-{#snippet choice(label: string, on: boolean)}
-  <span class="choice-name">{label}</span>
+<!-- A track's label is its parts (a title, a language), drawn with the separator between them. -->
+{#snippet choice(label: string | readonly string[], on: boolean)}
+  <span class="choice-name">{#if typeof label === 'string'}{label}{:else}<Parts line={label} />{/if}</span>
   {#if on}<Glyph name="check" size={15} />{/if}
 {/snippet}
 
@@ -102,7 +104,7 @@
         aria-pressed={track.secondary}
         onclick={() => { close(); selectSecondTrack(track); }}
       >
-        {@render choice(track.label, track.secondary)}
+        {@render choice(track.parts ?? [track.label], track.secondary)}
       </button>
     {/each}
     <button
@@ -188,7 +190,7 @@
             disabled={!playback.can.subChoice}
             onclick={() => onSelect('sub', track)}
           >
-            <span class="chapter-name">{track.label}</span>
+            <span class="chapter-name"><Parts line={track.parts ?? [track.label]} /></span>
             {#if track.selected}<Glyph name="check" size={15} />{/if}
           </button>
           <button
@@ -216,7 +218,7 @@
           <span class="mix-check" class:on={heard} aria-hidden="true">
             <svg viewBox="0 0 10 10"><path d="M1.8 5.2l2.2 2.2 4.2-4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </span>
-          <span class="mix-name">{track.label}</span>
+          <span class="mix-name"><Parts line={track.parts ?? [track.label]} /></span>
         </button>
       {:else}
         <button
@@ -226,7 +228,7 @@
           disabled={kind === 'sub' && !playback.can.subChoice}
           onclick={() => onSelect(kind!, track)}
         >
-          {@render choice(track.label, track.selected)}
+          {@render choice(track.parts ?? [track.label], track.selected)}
         </button>
       {/if}
     {/each}
@@ -246,7 +248,9 @@
              of this list, with what the slot holds as its value. -->
         <button class="menu-item second-row" onclick={() => (page = 'second')}>
           <span class="second-name">{t('osc.sub2')}</span>
-          <span class="second-value">{secondOn?.label ?? t('osc.subs_off')}</span>
+          <span class="second-value"
+            >{#if secondOn?.parts}<Parts line={secondOn.parts} />{:else}{secondOn?.label ?? t('osc.subs_off')}{/if}</span
+          >
           <svg class="second-caret" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
@@ -416,6 +420,10 @@
     white-space: nowrap;
     text-align: right;
     color: var(--fg3);
+  }
+
+  .second-value > :global(.parts) {
+    justify-content: flex-end;
   }
 
   .second-caret {

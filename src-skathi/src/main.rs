@@ -21,6 +21,7 @@ mod cast;
 mod cast_module;
 mod commands;
 mod dlna;
+mod file_types;
 mod lan_sweep;
 mod logs;
 mod net_runtime;
@@ -56,11 +57,17 @@ mod backdrop;
 #[path = "macos/app_menu.rs"]
 mod app_menu;
 #[cfg(target_os = "macos")]
+#[path = "macos/default_app.rs"]
+mod default_app;
+#[cfg(target_os = "macos")]
 #[path = "macos/fullscreen.rs"]
 mod fullscreen;
 #[cfg(target_os = "macos")]
 #[path = "macos/live_resize.rs"]
 mod live_resize;
+#[cfg(target_os = "macos")]
+#[path = "macos/morph.rs"]
+mod morph;
 #[cfg(target_os = "macos")]
 #[path = "macos/mpv.rs"]
 mod mpv;
@@ -96,11 +103,20 @@ mod backdrop;
 #[path = "windows/glass.rs"]
 mod glass;
 #[cfg(windows)]
+#[path = "windows/morph.rs"]
+mod morph;
+#[cfg(windows)]
 #[path = "windows/mpv.rs"]
 mod mpv;
 #[cfg(windows)]
+#[path = "windows/shell.rs"]
+mod shell;
+#[cfg(windows)]
 #[path = "windows/sys.rs"]
 mod sys;
+#[cfg(windows)]
+#[path = "windows/pace.rs"]
+mod pace;
 #[cfg(windows)]
 #[path = "windows/rz.rs"]
 mod rz;

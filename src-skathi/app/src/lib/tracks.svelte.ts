@@ -725,7 +725,7 @@ export async function setAudioMulti(on: boolean) {
       await clearMixGraph();
       if (keep !== undefined) await command('set', ['aid', String(keep)]);
       const track = player.audioTracks.find((candidate) => candidate.id === keep);
-      if (track) showOsd(track.label);
+      if (track) showOsd(track.parts ?? track.label);
     } catch {
       showOsd(t('osd.track_failed'));
     }

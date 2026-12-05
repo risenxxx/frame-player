@@ -45,7 +45,7 @@
        the same box on screen, written as its outer size. The viewport term
        becomes honest at the same time — it was meant to keep 16px clear of
        each edge and, as a content width, kept 6px. */
-    max-width: min(380px, calc(100vw - 32px));
+    max-width: min(380px, calc(var(--win-w) - 32px));
     overflow-wrap: anywhere;
     /* A tip is one line almost everywhere; the update button's is several —
        a heading, the release's summary, a line per change (release-notes.ts).

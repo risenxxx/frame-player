@@ -21,9 +21,10 @@
  * this file only has to decide *who* is asked.
  */
 
+import { clickAction, doubleInForce } from './video-click';
 import { demo } from './demo.svelte';
-import { panelKey } from './onboarding-steps';
-import { finishOnboarding, onboarding, primaryStep } from './onboarding.svelte';
+import { habitsPauseKey, panelKey } from './onboarding-steps';
+import { finishOnboarding, onboarding, primaryStep, tryPause, tryingHabits, tryScrub } from './onboarding.svelte';
 import { doubleClickTime } from '$host/input';
 import { mainWindow } from '$host/window';
 
@@ -63,7 +64,7 @@ import { cycleSubs, nudgeDelayHere, nudgeSubScale, toggleSecondSubs, toggleSubs 
 import { mini, toggleMini, windowPrefs } from './window-prefs.svelte';
 import { isZoomed, panBy, resetZoom, zoomAt } from './zoom.svelte';
 import { zoomStep } from './zoom-step';
-import { SpeedWheel, WheelGesture, speedModHeld, type WheelMode } from './wheel';
+import { SpeedWheel, WheelGesture, speedModHeld, systemInverted, unshiftSideways, wheelFeel, type WheelFeel, type WheelInput, type WheelMode } from './wheel';
 import { IS_MAC } from './platform';
 
 /// Set once from the system rather than guessed: the cast click path waits it
@@ -243,11 +244,17 @@ export function onVideoClick(e: MouseEvent) {
   // click was for.
   if (dismissTopmostOnClick()) return;
   if (e.target !== e.currentTarget || !releasedWherePressed(e)) return;
-  // The viewer who gave the click to the double click alone — see `VideoClick`.
-  if (windowPrefs.videoClick === 'fullscreen') return;
+  // What the viewer gave the click to (`video-click.ts`): nothing, fullscreen at once (the second
+  // click of a double click is not one), or the pause below.
+  const does = clickAction(windowPrefs.clicks, e.detail);
+  if (does === 'none') return;
   // The click that brought the window forward, or the second half of a double
   // click on it: not a command. See `activation`.
   if (clickActivatesWindow()) return;
+  if (does === 'fullscreen') {
+    void toggleFullscreen();
+    return;
+  }
   // Pause fires immediately, without waiting to see whether this is a double
   // click. Waiting for anything is not an option: the macOS double-click
   // threshold defaults to 500 ms, and any delay within it is exactly that
@@ -279,6 +286,12 @@ export function onVideoClick(e: MouseEvent) {
   // click waits out the *system's own* double-click interval (never a guessed
   // constant — the reason `double_click_time` exists) and the double click
   // cancels it outright.
+  // With nothing on a double click there is nothing to wait for: the pause goes at once, once for
+  // a double click too (its second click is not a second command to a television).
+  if (playback.remote && doubleInForce(windowPrefs.clicks) === 'none') {
+    if (e.detail < 2) togglePause();
+    return;
+  }
   if (playback.remote) {
     clearCastClick();
     castClickTimer = setTimeout(() => {
@@ -293,15 +306,33 @@ export function onVideoClick(e: MouseEvent) {
 /// The casting screen's click: the same deferral as the video area, without
 /// the target check (the card is one box and every part of it is "the
 /// picture" as far as the gesture is concerned).
-export function onCastScreenClick() {
+export function onCastScreenClick(e: MouseEvent) {
   if (dismissTopmostOnClick()) return;
-  if (windowPrefs.videoClick === 'fullscreen') return;
+  const does = clickAction(windowPrefs.clicks, e.detail);
+  if (does === 'none') return;
   if (clickActivatesWindow()) return;
+  if (does === 'fullscreen') {
+    void toggleFullscreen();
+    return;
+  }
+  if (doubleInForce(windowPrefs.clicks) === 'none') {
+    if (e.detail < 2) togglePause();
+    return;
+  }
   clearCastClick();
   castClickTimer = setTimeout(() => {
     castClickTimer = null;
     togglePause();
   }, doubleClickMs);
+}
+
+/// The casting screen's double click: fullscreen where the viewer gave it that, and the first click's
+/// pause, still waiting, never reaches the television. With nothing on a double click the clicks have
+/// already acted, and nothing is cancelled.
+export function onCastScreenDblClick() {
+  if (doubleInForce(windowPrefs.clicks) === 'none') return;
+  clearCastClick();
+  void toggleFullscreen();
 }
 
 export function clearCastClick() {
@@ -341,10 +372,10 @@ export function onContextMenu(e: MouseEvent) {
 export function onVideoDblClick(e: MouseEvent) {
   // The second press was somewhere else — see `pressTarget`.
   if (!releasedWherePressed(e)) return;
-  // "Pause only": the double click has no meaning of its own. Its two clicks
-  // have already paused and resumed, or, casting, left one pause pending —
+  // Nothing on a double click (or a click that already went fullscreen): it has no meaning of its
+  // own. Its two clicks have already done what clicks do, or, casting, left one pause pending —
   // which must then go through, so the cancel below is skipped as well.
-  if (windowPrefs.videoClick === 'pause') return;
+  if (doubleInForce(windowPrefs.clicks) === 'none') return;
   // The pause was already undone by the second click — fullscreen only here.
   // Casting is the exception: there the first click is still pending, and
   // this is what stops it reaching the television at all.
@@ -393,6 +424,25 @@ function speedWheelAsked(e: WheelEvent): boolean {
   return speedModHeld(e, seekSteps.speedMod);
 }
 
+/// Read per event, not once: a trackpad and a mouse take turns in one session,
+/// and the system turns one around and not the other when a utility runs the
+/// mouse the classic way. Skathi passes WebKit's
+/// `webkitDirectionInvertedFromDevice` through on macOS since 44b05b55
+/// (argon-chat/skathi#231), so a Mac's wheel follows the hand with natural
+/// scrolling on or off; on Windows the field is absent and nothing is
+/// turned around. A utility that reverses the deltas (Scroll Reverser) leaves
+/// the flag as the system set it: that is what the reverse switches are for.
+function feelOf(e: WheelEvent): WheelFeel {
+  return wheelFeel(systemInverted(e as WheelEvent & { webkitDirectionInvertedFromDevice?: unknown }, IS_MAC), seekSteps.wheelPrefs);
+}
+
+/// The event in the shape `wheel.ts` reads. On Windows Skathi hands Shift+wheel
+/// over sideways (see `unshiftSideways`); a Mac's sideways Shift is the
+/// system's and stays as it came, as in version 1.
+function wheelInput(e: WheelEvent): WheelInput {
+  return unshiftSideways(e, !IS_MAC);
+}
+
 function wheelModeAt(target: EventTarget | null): WheelMode {
   const el = target as HTMLElement | null;
   if (el?.closest('.seekwrap')) return 'seek';
@@ -410,11 +460,16 @@ function wheelModeAt(target: EventTarget | null): WheelMode {
  */
 function onDemoWheel(e: WheelEvent) {
   e.preventDefault();
-  if (!demo.sound || e.ctrlKey) return;
+  // On the Habits step the wheel is tried: a seek moves the demo's playhead (`tryScrub`).
+  const trying = tryingHabits();
+  if ((!demo.sound && !trying) || e.ctrlKey) return;
   clearTimeout(wheelAxisTimer);
   wheelAxisTimer = setTimeout(() => wheel.reset(), WHEEL_AXIS_RESET_MS);
-  const r = wheel.feed(e, wheelModeAt(e.target), seekSteps.wheelStep, IS_MAC, false);
-  if (r && 'volume' in r) nudgeVolume(r.volume);
+  const r = wheel.feed(wheelInput(e), wheelModeAt(e.target), seekSteps.wheelStep, feelOf(e), trying);
+  if (!r) return;
+  if ('volume' in r) {
+    if (demo.sound) nudgeVolume(r.volume);
+  } else tryScrub(r.seek);
 }
 
 export function onWheel(e: WheelEvent) {
@@ -427,9 +482,7 @@ export function onWheel(e: WheelEvent) {
     if (!player.hasFile || !playback.can.speed) return;
     clearTimeout(wheelAxisTimer);
     wheelAxisTimer = setTimeout(() => speedWheel.reset(), WHEEL_AXIS_RESET_MS);
-    // A Shift-held mouse wheel arrives sideways on macOS, so the larger axis.
-    const delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-    const steps = speedWheel.feed(delta, e.deltaMode, IS_MAC);
+    const steps = speedWheel.feed(wheelInput(e), feelOf(e));
     for (let i = 0; i < Math.abs(steps); i++) stepSpeed(steps > 0 ? 1 : -1);
     return;
   }
@@ -465,11 +518,12 @@ export function onWheel(e: WheelEvent) {
   // units where the local path moves one and where both key steps move five —
   // a scale nobody chose, arrived at by writing the same gesture twice.
   const remote = playback.remote;
+  const input = wheelInput(e);
   const r = wheel.feed(
-    remote ? { deltaX: 0, deltaY: e.deltaY, deltaMode: e.deltaMode, shiftKey: false } : e,
+    remote ? { deltaX: 0, deltaY: input.deltaY, deltaMode: input.deltaMode, shiftKey: false } : input,
     remote ? 'volume' : wheelModeAt(e.target),
     seekSteps.wheelStep,
-    IS_MAC,
+    feelOf(e),
     player.hasFile && player.duration > 0,
   );
   if (!r) return;
@@ -636,6 +690,14 @@ export function onKeydown(e: KeyboardEvent) {
   // the demo has a sound to hear it by; Enter and Escape are the panel's
   // (`panelKey`), Escape after whatever is above it and after fullscreen.
   if (onboarding.active) {
+    // Except on the Habits step, where the pause key is tried like the click: the demo's own pause,
+    // with the OSD (`tryPause`), never mpv's behind the demo's back.
+    const onControl = !!document.activeElement?.matches('.onb-panel button:focus-visible, .onb-panel input:focus-visible');
+    if (action?.id === 'pause' && tryingHabits() && habitsPauseKey(e.code, onControl)) {
+      e.preventDefault();
+      if (!e.repeat) tryPause();
+      return;
+    }
     if (action?.id === 'fullscreen' || (action && demo.sound && DEMO_SOUND_ACTIONS.has(action.id))) {
       if (e.repeat && action.noRepeat) return;
       e.preventDefault();

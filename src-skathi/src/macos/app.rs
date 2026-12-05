@@ -26,13 +26,14 @@ const LEAN: &[(&str, &str)] = &[
 
 struct MpvModule {
     core: Arc<mpv::Core>,
-    pending: Mutex<Vec<String>>,
+    /// The command line's files, and those the system opens the app with later (`on_open_urls`).
+    pending: Arc<Mutex<Vec<String>>>,
     fullscreen: std::sync::atomic::AtomicBool,
 }
 
 /// The events are the same on both platforms, so the page can listen to all of them: `overlay` is
-/// Windows' (never sent here), `band`, `resizing`, `fullscreen` and `topbar` are macOS'.
-#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value))]
+/// Windows' (never sent here), `band`, `resizing`, `fullscreen`, `topbar` and `open` are macOS'.
+#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value))]
 impl MpvModule {
     /// The plugin's `init`: options in order, then `[name, format]` pairs to observe.
     pub fn init(&self, options: Vec<(String, Value)>, observed: Vec<(String, String)>) -> Result<(), String> {
@@ -55,7 +56,7 @@ impl MpvModule {
         self.core.destroy();
     }
 
-    /// The command line's files, once.
+    /// The command line's files and those the system opened the app with since, once.
     pub fn take_pending_files(&self) -> Vec<String> {
         std::mem::take(&mut *self.pending.lock().unwrap())
     }
@@ -63,6 +64,29 @@ impl MpvModule {
     /// The command line's `-f`, once: a later ask must not put a viewer back into the fullscreen they left.
     pub fn take_fullscreen_request(&self) -> bool {
         self.fullscreen.swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
+    // ---- The player as the default app for its file types (default_app.rs). Tasks: LaunchServices
+    // is asked once per type, and a change waits for the system's answer.
+
+    /// How many of the video and audio types open in the player now, and how many earlier
+    /// handlers a restore could give back.
+    #[task]
+    pub fn default_app_state(&self) -> Value {
+        crate::default_app::state()
+    }
+
+    /// The player becomes the default for every video type, and every audio type with `audio`;
+    /// one result per type.
+    #[task]
+    pub fn default_app_set(&self, audio: bool) -> Result<Value, String> {
+        crate::default_app::take_types(audio)
+    }
+
+    /// Each type the player took goes back to the application it had before.
+    #[task]
+    pub fn default_app_restore(&self) -> Result<Value, String> {
+        crate::default_app::restore()
     }
 
     // ---- The player's small commands (commands.rs), under their Tauri names in camelCase.
@@ -191,6 +215,30 @@ impl MpvModule {
         crate::live_resize::set_laid_out(unit);
     }
 
+    /// The picture may follow the window by itself through a live resize (a film), or keeps the page's
+    /// placement (the mini player): child.rs `live_follow`.
+    pub fn picture_follows(&self, on: bool) {
+        crate::child::set_may_follow(on);
+    }
+
+    /// The mini player's way in or out, the frame animated with the picture held (morph.rs): CSS px, `y`
+    /// down from the primary screen's top; `corner` puts it in the bottom right corner of its screen's
+    /// visible frame, `pad` in. The frame it goes to, or null.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mini_morph(&self, x: f64, y: f64, w: f64, h: f64, corner: bool, pad: f64, ms: f64, grow: bool) -> Value {
+        crate::morph::start(x, y, w, h, corner, pad, ms, grow)
+    }
+
+    /// A way of the mini player runs (`mini_morph`).
+    pub fn mini_morph_busy(&self) -> bool {
+        crate::morph::busy()
+    }
+
+    /// The frame of the window the picture is in and its scale (morph.rs `frame`), or null.
+    pub fn window_frame(&self) -> Value {
+        crate::morph::frame()
+    }
+
     /// The "fullscreen in its own Space" setting (fullscreen.rs `set_space`), for the next way in.
     pub fn fs_space(&self, on: bool) {
         crate::fullscreen::set_space(on);
@@ -211,6 +259,11 @@ impl MpvModule {
     /// `own_window`). False for a word it does not know.
     pub fn own_window(&self, what: String) -> bool {
         crate::fullscreen::own_window(&what)
+    }
+
+    /// The keyboard across the mini player's way in and out: `begin`, `end` (fullscreen.rs `player_keys`).
+    pub fn player_keys(&self, what: String) -> bool {
+        crate::fullscreen::player_keys(&what)
     }
 
     /// A menu in windows of its own goes see-through while a picture slider is dragged: the system
@@ -403,6 +456,47 @@ impl MpvModule {
         thumbs::poster_capture(id, path, positions)
     }
 
+    /// Where mpv is to write the frame a link's poster is made from (emptied first).
+    pub fn poster_frame_path(&self) -> String {
+        thumbs::poster_frame_path()
+    }
+
+    /// Waits for mpv's frame, scales it and files it under `id`.
+    #[task]
+    pub fn poster_from_frame(&self, id: String, source: String) -> Result<bool, String> {
+        thumbs::poster_from_frame(id, source)
+    }
+
+    /// Waits (up to 5 s) for mpv to finish writing the frame.
+    #[task]
+    pub fn poster_frame_ready(&self) -> bool {
+        thumbs::poster_frame_ready()
+    }
+
+    /// Frames of captures that filed nothing, and of a run that ended mid-way.
+    #[task]
+    pub fn sweep_poster_frames(&self) {
+        thumbs::sweep_poster_frames()
+    }
+
+    pub fn discard_poster_frame(&self) {
+        thumbs::discard_poster_frame()
+    }
+
+    pub fn forget_poster(&self, id: String) {
+        thumbs::forget_poster(id)
+    }
+
+    #[task]
+    pub fn purge_link_posters(&self) -> f64 {
+        thumbs::purge_link_posters() as f64
+    }
+
+    #[task]
+    pub fn prune_posters(&self, keep: Vec<String>) -> f64 {
+        thumbs::prune_posters(keep) as f64
+    }
+
     /// `null` when there are no bars worth removing.
     #[task]
     pub fn crop_detect(&self, path: String, positions: Option<Vec<f64>>) -> Result<Value, String> {
@@ -477,7 +571,8 @@ pub fn main() {
         .map(|p| p.to_string_lossy().into_owned())
         .collect();
     let core = Arc::new(mpv::Core::new(lib_dir, mute, route));
-    let module = MpvModule { core: core.clone(), pending: Mutex::new(files), fullscreen: commands::wants_fullscreen(&args).into() };
+    let pending = Arc::new(Mutex::new(files));
+    let module = MpvModule { core: core.clone(), pending: pending.clone(), fullscreen: commands::wants_fullscreen(&args).into() };
     let hidden = std::env::var("FPUI_HIDDEN").is_ok_and(|v| v == "1");
     let builder = skathi::Builder::new()
         .visible(!hidden)
@@ -495,6 +590,22 @@ pub fn main() {
         builder
     };
     let builder = if child_route { builder.on_display_change(child::display_changed) } else { builder };
+    // Files from Finder, Open With and the Dock arrive as Apple Events, not on the command line: at
+    // launch and while running alike they join the command line's files, and the page is told to
+    // take them (`open`). One that arrives before the page has read the list is in it at start.
+    let builder = builder.on_open_urls({
+        let core = core.clone();
+        move |urls| {
+            let paths: Vec<String> = urls.iter().filter_map(|u| commands::opened_path(u)).collect();
+            if paths.is_empty() {
+                return;
+            }
+            pending.lock().unwrap().extend(paths);
+            if let Some(ui) = core.ui.get() {
+                let _ = ui.emit_to("mpv", "open", &serde_json::json!({}));
+            }
+        }
+    });
     // The window's frame source (skathi#49). FPUI_FRAME_SOURCE=auto|link|next; unset = `next`
     // since 2.0.0-beta.36 (before: Skathi's default, Auto). NextDrawable is what lets the glass
     // hold the video for the page while playing (backdrop.rs `sync_mode`, skathi#140); its stall on
@@ -540,15 +651,17 @@ pub fn main() {
             // A live resize by the pointer, as version 1's `frameplayer://window-resizing`.
             let ui = core.clone();
             live_resize::watch(Arc::new(move |on| {
+                crate::child::live_follow(on);
                 if let Some(ui) = ui.ui.get() {
                     let _ = ui.emit_to("mpv", "resizing", &serde_json::json!({ "on": on }));
                 }
             }));
-            // A slider dragged with the button held keeps its value at the release (clicks.m).
-            sys::keep_drag_releases();
+            // The mini player's panel is ordered in where the window is, not moved onto the screen (morph.m).
+            crate::morph::install();
             // And one by a trackpad pinch, which the host takes itself (pinch.rs).
             let ui = core.clone();
             pinch::watch(Arc::new(move |on| {
+                crate::child::live_follow(on);
                 if let Some(ui) = ui.ui.get() {
                     let _ = ui.emit_to("mpv", "resizing", &serde_json::json!({ "on": on }));
                 }

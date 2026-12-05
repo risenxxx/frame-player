@@ -56,6 +56,27 @@ let canGlide = true;
 let glided: number | null = null;
 /// What the shell was being told while the window was in the air.
 let saidWhileMoving: boolean | null = null;
+/// What the window does a moment after it is told to leave fullscreen: AppKit's animation ends at the
+/// frame it had, after the call has returned.
+let fsExit: (() => void) | null = null;
+
+vi.mock('$host/fullscreen', async (orig) => ({
+  ...(await orig<typeof import('$host/fullscreen')>()),
+  transitionSettled: vi.fn(async () => {
+    fsExit?.();
+    fsExit = null;
+  }),
+  fsOwnsSize: () => false,
+}));
+
+/// The order the frame and the panel's swap were asked for in (the mini player's way in and out).
+const order: string[] = [];
+/// How long ago a menu's window closed (`popupClosedAgo`).
+let menuClosedAgo = Infinity;
+vi.mock('$host/popup-menu', async (orig) => ({
+  ...(await orig<typeof import('$host/popup-menu')>()),
+  popupClosedAgo: () => menuClosedAgo,
+}));
 
 vi.mock('$host/window', async (orig) => {
   const real = await orig<typeof import('$host/window')>();
@@ -71,6 +92,7 @@ vi.mock('$host/window', async (orig) => {
       win.y = args.y;
       glided = args.ms;
       saidWhileMoving = shapeState.gliding;
+      order.push('frame');
       calls.push(`size ${win.w}x${win.h}`);
       return true;
     }),
@@ -78,7 +100,9 @@ vi.mock('$host/window', async (orig) => {
       locked = args.width > 0 && args.height > 0 ? { width: args.width, height: args.height } : null;
       calls.push(locked ? `lock ${args.width}x${args.height}` : 'unlock');
     }),
-    windowFloatOverFullscreen: vi.fn(async () => undefined),
+    windowFloatOverFullscreen: vi.fn(async (arg: { on: boolean }) => {
+      order.push(`spaces ${arg.on ? 'on' : 'off'}`);
+    }),
     windowPinchMode: vi.fn(async () => undefined),
     syncWindowMenu: vi.fn(async () => undefined),
     mainWindow: {
@@ -105,9 +129,12 @@ vi.mock('$host/window', async (orig) => {
         win.x = p.x;
         win.y = p.y;
       },
-      setAlwaysOnTop: async () => undefined,
+      setAlwaysOnTop: async (on: boolean) => {
+        order.push(`top ${on ? 'on' : 'off'}`);
+      },
       setFullscreen: async (on: boolean) => {
         win.fullscreen = on;
+        if (on) fsExit = null;
       },
     },
     currentMonitor: async () => ({
@@ -786,5 +813,138 @@ describe('what is read from a saved payload', () => {
     windowPrefs.fitToVideo = true;
     loadWindowPrefs();
     expect(windowPrefs.fitToVideo).toBe(false);
+  });
+});
+
+describe('the mini player and the window it came from', () => {
+  afterEach(async () => {
+    if (mini.on) await toggleMini();
+    windowPrefs.miniSize = null;
+  });
+
+  it('comes back to the window that was there before fullscreen, not to the screen', async () => {
+    windowPrefs.fitToVideo = false;
+    show('/a.mkv', 1920, 1080);
+    Object.assign(win, { w: 1728, h: 1000, x: 0, y: 0, fullscreen: true });
+    // The way out lands on the window's own frame only after the call.
+    fsExit = () => Object.assign(win, { w: 1100, h: 660, x: 300, y: 150 });
+    await toggleMini();
+    expect(mini.on).toBe(true);
+    await toggleMini();
+    expect({ w: win.w, h: win.h, x: win.x, y: win.y }).toEqual({ w: 1100, h: 660, x: 300, y: 150 });
+  });
+
+  it('comes back to its frame after the mini player went to a display of another scale', async () => {
+    windowPrefs.fitToVideo = false;
+    show('/a.mkv', 1920, 1080);
+    Object.assign(win, { dpr: 2, w: 2200, h: 1320, x: 600, y: 300, min: { w: 960, h: 640 }, work: { w: 3456, h: 2000 } });
+    await toggleMini();
+    // Dragged to a display at 1x: the same points are half the pixels there.
+    win.dpr = 1;
+    win.min = { w: win.min.w / 2, h: win.min.h / 2 };
+    await toggleMini();
+    expect({ w: win.w, h: win.h, x: win.x, y: win.y }).toEqual({ w: 1100, h: 660, x: 300, y: 150 });
+  });
+
+  it('opens at the size it was left at, whatever was done to it, and the window stays its own', async () => {
+    windowPrefs.fitToVideo = false;
+    show('/a.mkv', 1920, 1080);
+    Object.assign(win, { w: 1100, h: 660, x: 200, y: 120 });
+    await toggleMini();
+    expect({ w: win.w, h: win.h }).toEqual({ w: 420, h: 236 });
+    // Resized by hand while mini.
+    Object.assign(win, { w: 560, h: 315 });
+    await toggleMini();
+    expect({ w: win.w, h: win.h, x: win.x, y: win.y }).toEqual({ w: 1100, h: 660, x: 200, y: 120 });
+    for (let i = 0; i < 5; i++) {
+      await toggleMini();
+      expect({ w: win.w, h: win.h }).toEqual({ w: 560, h: 315 });
+      await toggleMini();
+      expect({ w: win.w, h: win.h, x: win.x, y: win.y }).toEqual({ w: 1100, h: 660, x: 200, y: 120 });
+    }
+  });
+
+  // Windows at 150 %: the size and then the position were two changes, the position left the frame's
+  // invisible border out, and the edge snap's glide took the mini player the rest of the way (240 ms).
+  it('opens in one change, at the place the edge snap rests it', async () => {
+    const was = { dpr: win.dpr, border: win.border, min: win.min, work: win.work };
+    try {
+      windowPrefs.fitToVideo = false;
+      show('/a.mkv', 1920, 1080);
+      Object.assign(win, { dpr: 1.5, w: 1650, h: 990, x: 300, y: 200, border: { w: 22, h: 12 }, min: { w: 720, h: 480 }, work: { w: 3840, h: 2088 } });
+      calls.length = 0;
+      await toggleMini();
+      expect(calls.filter((c) => c.startsWith('size'))).toEqual([`size ${win.w}x${win.h}`]);
+      const pad = Math.round(24 * 1.5);
+      expect({ x: win.x, y: win.y }).toEqual({ x: 3840 - (win.w + 22) - pad, y: 2088 - (win.h + 12) - pad });
+    } finally {
+      if (mini.on) await toggleMini();
+      Object.assign(win, was);
+    }
+  });
+
+  it('is never more than half the screen, a tall picture included', async () => {
+    windowPrefs.fitToVideo = false;
+    show('/phone.mov', 1080, 1920);
+    await toggleMini();
+    expect(win.h).toBeLessThanOrEqual(500);
+    expect(win.w).toBeGreaterThanOrEqual(240);
+    expect(win.w / win.h).toBeCloseTo(9 / 16, 1);
+  });
+});
+
+describe('the order of the mini player\'s way in and out', () => {
+  // The way waits for the page's frame at the new size; frames here are a microtask (the timers are fake).
+  beforeEach(() => {
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => queueMicrotask(cb));
+  });
+  afterEach(async () => {
+    if (mini.on) await toggleMini();
+    menuClosedAgo = Infinity;
+    order.length = 0;
+    vi.unstubAllGlobals();
+  });
+
+  // Not a Mac here (`floatOverFullscreen` is a Mac's only), so the level stands for both.
+  // On a Mac the level and the Spaces swap the window for Skathi's panel and back, which takes the frame
+  // the other one has at that moment: set before the frame, the way out put the full window in at the
+  // mini player's size and place, and AppKit moved it before it grew.
+  it('takes the frame in one step, and only then the level and the Spaces', async () => {
+    windowPrefs.fitToVideo = false;
+    show('/a.mkv', 1920, 1080);
+    Object.assign(win, { w: 1100, h: 660, x: 200, y: 120 });
+    order.length = 0;
+    await toggleMini();
+    expect(order).toEqual(['frame', 'top on']);
+    order.length = 0;
+    await toggleMini();
+    expect(order).toEqual(['frame', 'top off']);
+    expect({ w: win.w, h: win.h, x: win.x, y: win.y }).toEqual({ w: 1100, h: 660, x: 200, y: 120 });
+  });
+
+  // A menu's window still being taken away holds the window it belonged to: its frame shows late, a
+  // window ordered in at once.
+  it('swaps first when it was asked for from the context menu', async () => {
+    windowPrefs.fitToVideo = false;
+    show('/a.mkv', 1920, 1080);
+    Object.assign(win, { w: 1100, h: 660, x: 200, y: 120 });
+    menuClosedAgo = 10;
+    order.length = 0;
+    await toggleMini();
+    expect(order).toEqual(['top on', 'frame']);
+    order.length = 0;
+    await toggleMini();
+    expect(order).toEqual(['top off', 'frame']);
+    expect({ w: win.w, h: win.h, x: win.x, y: win.y }).toEqual({ w: 1100, h: 660, x: 200, y: 120 });
+  });
+
+  it('takes a second press while one way runs as the same press', async () => {
+    windowPrefs.fitToVideo = false;
+    show('/a.mkv', 1920, 1080);
+    Object.assign(win, { w: 1100, h: 660, x: 200, y: 120 });
+    order.length = 0;
+    await Promise.all([toggleMini(), toggleMini()]);
+    expect(mini.on).toBe(true);
+    expect(order.filter((c) => c === 'frame')).toHaveLength(1);
   });
 });

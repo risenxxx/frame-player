@@ -4,6 +4,7 @@
   import { torrentDir as torrentDirHost } from '$host/torrents';
 
   import { t } from '$lib/i18n.svelte';
+  import Parts from '$lib/components/Parts.svelte';
   import SetField from '$lib/components/settings/SetField.svelte';
   import SettingRow from '$lib/components/settings/SettingRow.svelte';
   import SwitchRow from '$lib/components/settings/SwitchRow.svelte';
@@ -373,9 +374,14 @@
           class:sel={sameRoute(routeNow, route)}
           onclick={() => onSetRoute(route)}
         >
-          {iface.label}{iface.label !== iface.name ? ` (${iface.name})` : ''}{iface.addr
-            ? ` · ${iface.addr}`
-            : ''}{iface.vpn ? ` · ${t('torrent.route_vpn_tag')}` : ''}
+          <Parts
+            line={[
+              `${iface.label}${iface.label !== iface.name ? ` (${iface.name})` : ''}`,
+              iface.addr,
+              iface.vpn ? t('torrent.route_vpn_tag') : null,
+            ]}
+            wrap
+          />
         </button>
       {/each}
       {#if missingIface}

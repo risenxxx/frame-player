@@ -6,6 +6,7 @@
   /// which one they want. What is chosen here is also what the player will watch
   /// the feed *for*: the next upload of this exact release, not of its neighbour.
   import Dialog from '$lib/components/Dialog.svelte';
+  import Parts from '$lib/components/Parts.svelte';
   import type { Feed, FeedItem } from '$lib/feed';
   import { locale, t } from '$lib/i18n.svelte';
   import { rememberedTorrent } from '$lib/torrent.svelte';
@@ -51,7 +52,7 @@
         <span class="feed-item-text">
           <span class="feed-item-name">{item.title}</span>
           <span class="feed-item-meta">
-            {[day(item.published), item.size ? fmtSize(item.size) : ''].filter(Boolean).join(' · ')}
+            <Parts line={[day(item.published), item.size ? fmtSize(item.size) : null]} />
           </span>
         </span>
         {#if known}<span class="tag ok">{t('feed.pick_known')}</span>{/if}

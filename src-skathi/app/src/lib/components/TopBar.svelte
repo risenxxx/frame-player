@@ -9,8 +9,10 @@
   /// on the bar itself.
   import type { Snippet } from 'svelte';
   import AppMark from './AppMark.svelte';
+  import Parts from './Parts.svelte';
   import { APP_NAME } from '$lib/app-name';
   import { chrome } from '$lib/chrome.svelte';
+  import { borderHeight } from '$lib/dom';
   import { t } from '$lib/i18n.svelte';
   import { withKey } from '$lib/keys.svelte';
   import { faded } from '$lib/faded.svelte';
@@ -42,7 +44,7 @@
     updateAvail: Waiting | null;
     updatePct: number | null;
     torrentChip: TorrentStatus | null;
-    torrentLabel: string | null;
+    torrentLabel: string | readonly string[] | null;
     onTitlebarMouseDown: (e: MouseEvent) => void;
     onInstallUpdate: () => void;
     onMinimize: () => void;
@@ -167,7 +169,7 @@
 
 <div
   class="topbar"
-  bind:offsetHeight={chrome.topBarPx}
+  {@attach borderHeight((px) => (chrome.topBarPx = px))}
   class:hidden={idle}
   class:gone={barGone.on}
   class:mini
@@ -273,7 +275,11 @@
            from a rate, and those distinctions are worth exactly as much here.
            Stalling outranks it, because that is what the viewer is looking
            at the chip to find out. -->
-      <span>{player.stalled ? t('load.stalled') : (torrentLabel ?? '')}</span>
+      {#if player.stalled || typeof torrentLabel === 'string' || !torrentLabel}
+        <span>{player.stalled ? t('load.stalled') : (torrentLabel ?? '')}</span>
+      {:else}
+        <Parts line={torrentLabel} />
+      {/if}
     </div>
     {#if torrentChip.file_size > 0}
       <div class="torchip-bar">
@@ -381,9 +387,10 @@
        (.brand/.titlecenter/.chrome) are absolutely positioned within 48px
        anyway, so they do not depend on the bar's height. */
     height: 48px;
-    /* `--chrome-fade` is the page's, set while the window moves under the
-       bars: there they have to be gone before the next frame, not in a
-       quarter of a second. */
+    /* `--chrome-fade` is the page's: the viewer's speed (`chrome-fade.ts`),
+       none while the window changes into the mini player, and a short one
+       while it moves under the bars, which have to be gone before the next
+       frame. */
     transition: opacity var(--chrome-fade, 0.25s) ease;
   }
 
@@ -531,7 +538,7 @@
     color: #d6d6de;
     font-size: 11.5px;
     pointer-events: none;
-    transition: opacity 0.25s ease;
+    transition: opacity var(--chrome-fade, 0.25s) ease;
   }
 
   .torchip.hidden {
@@ -608,7 +615,7 @@
     color: #d6d6de;
     font-size: 11.5px;
     transition:
-      opacity 0.25s ease,
+      opacity var(--chrome-fade, 0.25s) ease,
       background 0.15s ease,
       border-color 0.15s ease;
   }
@@ -753,7 +760,7 @@
        button or a translation. A calc() that goes negative is clamped to 0, so
        a window too narrow for both clusters hides the title rather than
        dropping the bound and letting it overlap them. */
-    max-width: min(46vw, calc(100vw - 2 * var(--bar-side, 0px)));
+    max-width: min(calc(var(--win-w) * 0.46), calc(var(--win-w) - 2 * var(--bar-side, 0px)));
     color: #e8e8ec;
     font-size: 13px;
     white-space: nowrap;

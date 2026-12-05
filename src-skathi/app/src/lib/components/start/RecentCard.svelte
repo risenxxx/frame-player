@@ -3,6 +3,8 @@
   /// done with it, which a right click opens too.
   import { t } from '$lib/i18n.svelte';
   import { groupTitle, marked, type RecentGroup } from '$lib/recents';
+  import { plainLine } from '$lib/parts';
+  import Parts from '../Parts.svelte';
   import Glyph from './Glyph.svelte';
   import Still from './Still.svelte';
   import { cardTip, leftLine } from './lines';
@@ -40,7 +42,7 @@
 >
   <button
     class="rcard-open card-open"
-    aria-label={group.missing ? t('start.locate_label', { name }) : `${name}, ${line}`}
+    aria-label={group.missing ? t('start.locate_label', { name }) : `${name}, ${plainLine(line)}`}
     onclick={() => (group.missing ? onLocate(group) : onOpen(group))}
   >
     <Still item={group.head} />
@@ -64,7 +66,7 @@
           ><span class="rcard-warn">{t('start.gone')}</span><span class="rcard-locate">{t('start.locate')}</span></span
         >
       {:else}
-        <span class="rcard-left">{line}</span>
+        <span class="rcard-left"><Parts {line} /></span>
       {/if}
     </span>
   </button>
