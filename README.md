@@ -54,6 +54,7 @@ whatever an OSC script can draw.
 - [Building](#building) — [Windows](#windows-1) · [macOS](#macos-1) · [Tests](#tests)
 - [Project structure](#project-structure)
 - [Releases](#releases)
+- [Supporters](#supporters)
 - [License](#license)
 
 ## Highlights
@@ -553,6 +554,18 @@ obtain, and a step must not stand in front of something more important than
 itself. The cask points at the GitHub Release asset rather than at R2, which
 keeps only the five newest versions — a download that 404s is worse than a
 version behind.
+
+## Supporters
+
+Frame Player is free and will stay free: no paid tier, no ads. These people help keep it that way:
+
+<p>
+  <a href="https://github.com/ikcv" title="akbr"><img src="https://github.com/ikcv.png?size=128" width="64" height="64" alt="akbr"></a>
+</p>
+
+[akbr](https://github.com/ikcv)
+
+If the player saves you time, [sponsoring it](https://github.com/sponsors/risenxxx) puts your name here too.
 
 ## License
 

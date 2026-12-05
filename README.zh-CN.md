@@ -51,6 +51,7 @@ HTML。正因如此，它才能是一个真正的界面，而不是 OSC 脚本�
 - [构建](#构建)：[Windows](#windows-1) · [macOS](#macos-1) · [测试](#测试)
 - [项目结构](#项目结构)
 - [发布](#发布)
+- [赞助者](#赞助者)
 - [许可证](#许可证)
 
 ## 亮点
@@ -336,6 +337,18 @@ go run ./services/relay/cmd/probe -room ABC123 -hold 20s     # hold the room, on
 macOS 应用包及其磁盘映像会在这次运行中使用 Apple Developer ID 签名并完成公证。Windows 安装程序目前还没有代码签名，因此首次运行时仍会显示 SmartScreen 警告，绕过方法见[安装](#安装)。更新签名是另一回事，在两个平台上都始终会校验。
 
 运行的最后一步会把 [Homebrew cask](https://github.com/risenxxx/homebrew-tap) 更新到刚刚发布的版本。之所以放在最后，是因为过期的 tap 只是发出上一个版本，而发布缺失则意味着谁都拿不到产物；一个步骤不应挡在比它更重要的事情前面。cask 指向的是 GitHub Release 中的文件，而不是 R2，因为 R2 只保留最新的五个版本：下载返回 404 比落后一个版本更糟。
+
+## 赞助者
+
+Frame Player 是免费的，并将一直免费：没有付费版，没有广告。这些人帮助它保持如此：
+
+<p>
+  <a href="https://github.com/ikcv" title="akbr"><img src="https://github.com/ikcv.png?size=128" width="64" height="64" alt="akbr"></a>
+</p>
+
+[akbr](https://github.com/ikcv)
+
+如果这个播放器帮到了你，欢迎[赞助它](https://github.com/sponsors/risenxxx)，你的名字也会出现在这里。
 
 ## 许可证
 
