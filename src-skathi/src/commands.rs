@@ -77,6 +77,49 @@ pub fn data_dir() -> PathBuf {
     base.join(APP_ID)
 }
 
+/// Where the player's caches go (torrent data, thumbnails and posters, prepared cast copies): a
+/// place the system treats as disposable and never backs up or roams. macOS: `~/Library/Caches`
+/// under [`APP_ID`] (Time Machine skips it; Application Support would put a season of partial
+/// downloads into every backup). Windows: `%LOCALAPPDATA%` under [`APP_ID`], not the roaming
+/// `%APPDATA%` a domain logon copies to a server. `FPUI_DATA_DIR` keeps everything in one folder.
+pub fn cache_dir() -> PathBuf {
+    if std::env::var_os("FPUI_DATA_DIR").is_some() {
+        return data_dir().join("cache");
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(home) = std::env::var_os("HOME") {
+        return PathBuf::from(home).join("Library/Caches").join(APP_ID);
+    }
+    #[cfg(windows)]
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        return PathBuf::from(local).join(APP_ID).join("cache");
+    }
+    data_dir().join("cache")
+}
+
+/// Betas before [`cache_dir`] kept the thumbnails, the posters and the cast copies in the data
+/// folder's `cache/`. Moved once, at start, by a rename (the same volume on both systems); a folder
+/// that cannot be moved stays where it is and is simply not read again. Skathi's own `cache/http`
+/// and mpv's `cache/shaders` stay: they are theirs.
+pub fn move_old_caches() {
+    if std::env::var_os("FPUI_DATA_DIR").is_some() {
+        return;
+    }
+    let (old, new) = (data_dir().join("cache"), cache_dir());
+    if old == new {
+        return;
+    }
+    for name in ["thumbs", "posters", "cast"] {
+        let from = old.join(name);
+        let to = new.join(name);
+        if from.is_dir() && !to.exists() && std::fs::create_dir_all(&new).is_ok() {
+            if let Err(e) = std::fs::rename(&from, &to) {
+                eprintln!("[cache] {name} stays in the data folder: {e}");
+            }
+        }
+    }
+}
+
 /// An installed copy: the payload lies beside the executable on Windows (a Velopack install, or a
 /// folder laid out like one), in `Contents/Resources` of an app bundle on macOS; not in the source
 /// tree.

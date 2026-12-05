@@ -429,10 +429,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node
-        uses: actions/setup-node@v6
+      # proto, as the build jobs: setup-node reads .prototools as a version file and took its
+      # `[settings]` line for the version (beta.83's publish failed here).
+      - name: Setup toolchain
+        uses: moonrepo/setup-toolchain@v0
         with:
-          node-version-file: .prototools
+          auto-install: true
 
       - name: Download
         uses: actions/download-artifact@v8

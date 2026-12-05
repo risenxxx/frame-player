@@ -236,7 +236,7 @@ unsafe_op_in_unsafe_fn = "deny"
 # errors, librqbit carries MSE and two accessors, and dualstack-sockets can bind
 # a socket to an interface on Windows (the "past the VPN" route setting).
 [patch.crates-io]
-librqbit = { path = "vendor/librqbit" }
-librqbit-dht = { path = "vendor/librqbit-dht" }
-librqbit-dualstack-sockets = { path = "vendor/librqbit-dualstack-sockets" }
+librqbit = { path = "../vendor/librqbit" }
+librqbit-dht = { path = "../vendor/librqbit-dht" }
+librqbit-dualstack-sockets = { path = "../vendor/librqbit-dualstack-sockets" }
 

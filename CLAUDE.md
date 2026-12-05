@@ -158,7 +158,7 @@ are under "Commands" in its `.claude/rules/` file.
 | `src/lib/thumbs.svelte.ts`, `src-tauri/src/{thumb_service,color,step_engine}.rs` | Hover thumbnails, the FFmpeg sidecar, colour | thumbnails |
 | `src/lib/{tracks,resume,subs}.svelte.ts`, `languages.ts`, `src-tauri/src/{opensubtitles,external_dirs,subtitle_fonts}.rs` | Tracks, the remembered choice, subtitle search, imported fonts | tracks-and-subtitles |
 | `src/lib/{open,torrent}.svelte.ts`, `src/lib/torrent/` (re-exported by `torrent.svelte.ts`), `feed.ts`, `src-tauri/src/torrent/`, `src-tauri/src/{torrent_storage,feed}.rs` | Opening a source, torrent streaming | torrents-core, torrents-playback |
-| `src-tauri/src/{net_route,upnp}.rs`, `src-tauri/vendor/`, `src/lib/torrent/prefs.svelte.ts` | The swarm's network, vendored librqbit | torrents-network |
+| `src-tauri/src/{net_route,upnp}.rs`, `vendor/` (shared with version 2), `src/lib/torrent/prefs.svelte.ts` | The swarm's network, vendored librqbit | torrents-network |
 | `src-tauri/src/{cast,dlna}/`, `src-tauri/src/{lan_sweep,airplay,airplay_hls}.rs`, `src/lib/cast.svelte.ts` + `src/lib/cast/`, `src/lib/cast-diagnosis.svelte.ts` | Google Cast, DLNA, AirPlay | casting |
 | `src/lib/sync/`, `services/`, `shared/` | Watching together, the Go services, the contracts two languages keep | sync |
 | `src-tauri/src/catalog.rs`, `src/lib/catalog.svelte.ts`, `services/tmdb/` | The catalog | catalog |

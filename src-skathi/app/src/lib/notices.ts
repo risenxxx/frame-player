@@ -84,7 +84,7 @@ export function parseNotices(markdown: string): Notice[] {
   }
   for (const chapter of ['JavaScript packages', 'Rust crates']) {
     for (const [name, version, license] of rows(of(chapter)?.text ?? '')) {
-      const ids = new Set(license.split(/[\s()/]+/));
+      const ids = new Set(license.split(/[\s(),/]+/));
       const text = licenses
         .filter((l) => ids.has(l.title))
         .map((l) => `${l.title}\n\n${l.text}`)

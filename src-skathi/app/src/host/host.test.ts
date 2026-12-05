@@ -69,13 +69,13 @@ describe('a call into the host', () => {
 describe('an unported feature', () => {
   it('answers the neutral value it is given, null without one, and is counted', async () => {
     const before = calls['test.notYet'] ?? 0;
-    expect(await notYet('torrents', 'test.notYet')).toBeNull();
-    expect(await notYet('torrents', 'test.notYet', [])).toEqual([]);
+    expect(await notYet('catalog', 'test.notYet')).toBeNull();
+    expect(await notYet('catalog', 'test.notYet', [])).toEqual([]);
     expect(calls['test.notYet']).toBe(before + 2);
   });
 
   it('refuses with the message as it is', async () => {
-    await expect(notYet('casting', 'test.refused', refuse('not in this beta'))).rejects.toBe('not in this beta');
+    await expect(notYet('catalog', 'test.refused', refuse('not in this beta'))).rejects.toBe('not in this beta');
   });
 
   it('has a status and a description for every row of the table', () => {

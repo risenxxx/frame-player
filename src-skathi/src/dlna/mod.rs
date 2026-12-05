@@ -46,6 +46,10 @@ mod metadata;
 mod xml;
 
 pub(crate) use control::http;
+// What `upnp.rs` (the router's port check) borrows: SSDP and the description's XML.
+pub(crate) use description::absolute;
+pub(crate) use discovery::{header, ssdp_sockets};
+pub(crate) use xml::{chunks, tag};
 
 use avtransport::{parse_hms, seek_to};
 use caption::attach_subtitle;
@@ -53,7 +57,6 @@ use control::{protocol_info, soap, summarize_sink};
 use description::describe;
 use discovery::collect_renderers;
 use metadata::{extension_of, media_duration, negotiate_mime};
-use xml::tag;
 
 pub(crate) const SSDP_ADDR: &str = "239.255.255.250:1900";
 const AVTRANSPORT: &str = "urn:schemas-upnp-org:service:AVTransport:1";

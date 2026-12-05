@@ -599,6 +599,10 @@ fn slow_call(since: std::time::Instant, what: impl FnOnce() -> String) {
 pub fn main() {
     // Velopack's hooks (install, update, uninstall) run and exit here, before anything else.
     velo::startup();
+    // The open-file limit raised as version 1 raises it (torrent_module.rs `raise_fd_limit`): a no-op on
+    // Windows, which has no such limit for handles; kept so both hosts start the same way.
+    crate::torrent_module::raise_fd_limit();
+    crate::commands::move_old_caches();
     crate::rz::start_note("main");
     // An installed copy whose file types were never registered, or by an older scheme (shell.rs).
     crate::shell::refresh();
@@ -649,6 +653,7 @@ pub fn main() {
         .desktop_launch(commands::installed())
         .module("mpv", module)
         .module("cast", crate::cast_module::CastModule)
+        .module("torrents", crate::torrent_module::TorrentModule)
         .on_display_change({
             // The window's display, when first known and when it changes (skathi#47).
             let (display, n) = (core.display.clone(), std::sync::atomic::AtomicU32::new(0));
@@ -666,6 +671,7 @@ pub fn main() {
             move |host| {
                 let _ = core.ui.set(host.handle());
                 crate::cast_module::attach(host.handle());
+                crate::torrent_module::attach(host.handle());
                 let _ = core.surface.set(host.surface("video"));
                 let _ = core.overlay.set(host.surface("overlay"));
                 // The layer of `<sk-layer name="video">` (skathi#44).

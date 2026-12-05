@@ -11,6 +11,9 @@ paths:
   - "src/lib/components/TorrentUpdateDialog.svelte"
   - "src/lib/components/FeedPickDialog.svelte"
   - "src/lib/components/LoadingOverlay.svelte"
+  - "src-skathi/src/feed.rs"
+  - "src-skathi/app/src/lib/open.svelte.ts"
+  - "src-skathi/app/src/lib/feed.ts"
 ---
 
 # torrents-playback — the short form
@@ -22,7 +25,7 @@ Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
 
-**Version 1 only.** Version 2 (`src-skathi/`) does not have this yet: its page carries a copy of these modules, and each of their calls into the host answers a neutral value through `notYet` (`src-skathi/app/src/host/unavailable.ts`, the table of what is not ported). Nothing here is a rule for `src-skathi/` until the host has the feature.
+**Two generations.** Version 2's host has its own copies of these Rust modules, without Tauri (`src-skathi/src/torrent/`, `torrent_storage.rs`, `feed.rs`, `upnp.rs`, `net_route.rs`), behind `native:torrents` (`src-skathi/src/torrent_module.rs`: every call is started and answered by its `done` event on the host's network runtime, so nothing waits on the page's thread or a Skathi worker), and its page carries a copy of the page side that reaches them through `src-skathi/app/src/host/torrents.ts`. Both build librqbit with the same vendored crates (`vendor/` at the repository root). Every rule here holds for both, and a fix to one of those files is made in both generations. What differs in version 2: the state folder is `torrents` in its own cache folder (`commands::cache_dir`: `~/Library/Caches/app.frameplayer2` on macOS, out of backups; `%LOCALAPPDATA%\app.frameplayer2\cache` on Windows, out of the roaming profile), never version 1's; `raise_fd_limit` is `torrent_module::raise_fd_limit`, the first thing after Velopack's hooks; a call that panics is answered as an error rather than never.
 
 ## Modules
 

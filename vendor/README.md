@@ -1,11 +1,14 @@
 # Vendored librqbit crates
 
 Copies of three crates from crates.io, carrying changes upstream does not have in
-any release — four of them, since librqbit carries three. Wired in via `[patch.crates-io]` in `../Cargo.toml`, so
+any release — four of them, since librqbit carries three. Wired in via `[patch.crates-io]` in **both** versions' manifests —
+`../src-tauri/Cargo.toml` (version 1) and `../src-skathi/Cargo.toml` (version 2) — so
 Cargo uses these directories instead of the registry copies — same versions,
-different source.
+different source. They sit at the repository root, beside `shared/` and `licenses/`,
+because they are neither version's own: both torrent sessions are built on the same
+fixes, and a change here is a change to both builds.
 
-All three are **Apache-2.0** (`../../licenses/spdx/Apache-2.0.txt`), which is
+All three are **Apache-2.0** (`../licenses/spdx/Apache-2.0.txt`), which is
 one-way compatible with this application's GPL-3.0-or-later. Their files are
 **modified**, as §4(b) requires to be said out loud; every change is marked with
 a comment explaining itself, and `diff` against the same version on crates.io
@@ -71,7 +74,7 @@ changes, and nothing in the crate calls them.
 
 They exist because `ManagedTorrentShared::options` is `pub(crate)` while
 `StorageFactory` is public, so a storage implemented **outside** librqbit — ours
-is, in `src/torrent_storage.rs` — is handed a `&ManagedTorrentShared` and cannot
+is, in `src-tauri/src/torrent_storage.rs` and version 2's copy of it — is handed a `&ManagedTorrentShared` and cannot
 read the one thing every storage needs from it: the folder it is supposed to
 write into. Upstream's own `FilesystemStorageFactory` reads exactly these two
 fields. Guessing the folder instead was the alternative and is the worse one: it
@@ -106,7 +109,7 @@ UPnP forwarder — is created here, and `BindDevice` is what scopes one to a
 network interface. Upstream implements it on macOS (`IP_BOUND_IF`) and Linux
 (`SO_BINDTODEVICE`) and answers `BindDeviceNotSupported` on Windows, both when
 the device is named and when a socket is bound — which made the player's "past
-the VPN" route setting (`../src/net_route.rs`) a macOS-only feature.
+the VPN" route setting (`../src-tauri/src/net_route.rs`; version 2's copy is `../src-skathi/src/net_route.rs`) a macOS-only feature.
 
 The patch fills in the two Windows functions:
 

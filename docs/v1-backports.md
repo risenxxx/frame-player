@@ -319,3 +319,34 @@ files (`ffmpeg -buildconf`).
 
 **Check before porting.** Pin the SDK build; list what is linked into it;
 regenerate the notices.
+
+## 11. Torrents: do not release a torrent between two of its files
+
+**What.** The `filename === null` branch of the property handler
+(`src/lib/bridge.svelte.ts:163` in version 1) releases the torrent at once.
+But `filename` is also null for the moment between one file's end and the
+next one's start, and `openTorrent` sets `torrent.info` *before* the
+`loadfile` that replaces whatever is playing. So the torrent just added is
+released under its own file: the swarm is paused, `torrent.info` is
+cleared, and mpv opens a stalled stream with no buffer map and no
+readout. Version 2 now waits 300 ms (the start screen's own wait, which
+releases it anyway) and skips the release when what plays by then is a
+file of the same torrent (`releaseUnlessReplaced`).
+
+**Evidence.** Measured in version 2 on macOS: a magnet opened over
+onboarding's demo released the torrent within a second of the `loadfile`
+(a stack logged from `releaseTorrent`), and the page lost the torrent's
+state for the whole run. With the deferred release it played from 0:00,
+3.2 s from `loadfile` to playback. Inferred for version 1, whose handler is
+the same: a magnet opened over a playing file, or the next episode of a
+season, should hit it. Not checked in version 1.
+
+**Gain.** A torrent that opens over another file keeps its buffer map,
+its download readout and its piece priority from the first second, on both
+systems.
+
+**Risk.** Low: a torrent is kept 300 ms longer after its film closes.
+
+**Check before porting.** In version 1, open a magnet while a local file
+plays and watch whether `torrent_release` is called; open the next episode
+of a season from the queue.

@@ -553,6 +553,9 @@ impl MpvModule {
 pub fn main() {
     // Velopack's hooks run here, before anything else (velo.rs).
     velo::startup();
+    // Before anything can spend a descriptor against launchd's 256 (torrent_module.rs `raise_fd_limit`).
+    crate::torrent_module::raise_fd_limit();
+    crate::commands::move_old_caches();
     // The app's own Vulkan loader and MoltenVK, never a system one (vk.rs).
     vk::default_env();
     // Before any thread starts. FPUI_LEAN=1: every memory lever that is on in the final build, each
@@ -615,7 +618,8 @@ pub fn main() {
         .payload_file(commands::payload_file())
         .data_dir(commands::data_dir())
         .module("mpv", module)
-        .module("cast", crate::cast_module::CastModule);
+        .module("cast", crate::cast_module::CastModule)
+        .module("torrents", crate::torrent_module::TorrentModule);
     // The child route: the main window's backdrop pinned by the embedder (FPUI_PIN=0: the
     // payload's), the display heard from Skathi, mpv's layer under <sk-layer name="video">.
     let child_route = route == mpv::Route::Child;
@@ -662,6 +666,7 @@ pub fn main() {
             }
             let _ = core.ui.set(host.handle());
             crate::cast_module::attach(host.handle());
+            crate::torrent_module::attach(host.handle());
             // The green button and AppKit's menu item take the page's way in (fullscreen.rs).
             let ui2 = core.clone();
             fullscreen::install(Box::new(move || {

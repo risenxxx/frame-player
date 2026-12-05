@@ -1,6 +1,6 @@
 // Casting to a television: Google Cast and DLNA, as version 1 has them, in the host's `native:cast`
-// (`src-skathi/src/cast_module.rs`), and AirPlay on a Mac. What is not there: casting a torrent that
-// is still downloading (version 2 has no torrent session; the `casting` row of `unavailable.ts`).
+// (`src-skathi/src/cast_module.rs`), and AirPlay on a Mac; a torrent that is still downloading is
+// served through the torrent session (`native:torrents`).
 //
 // How a call that waits is answered. A function of a Skathi module holds the page's thread while
 // it runs, so the host only *starts* whatever waits on a television or on ffmpeg (a load, a DLNA
@@ -11,7 +11,6 @@
 import { call } from './calls';
 import { signal } from './events';
 import { cast } from './native';
-import { notYet, refuse } from './unavailable';
 
 export interface CastDevice {
   id: string;
@@ -175,14 +174,12 @@ export function dlnaLoadUrl(arg: {
 }
 
 /**
- * A torrent that is still downloading, registered as what the LAN server serves: the unported part
- * of `casting`. Version 2 has no torrent session to read it through, so the call is refused; the
- * page does not reach it, because nothing opens a torrent here. When there is a session, the host
- * gets a function that registers it and answers the URL (`cast/mod.rs` says where), and this body
- * becomes a call to it; `castLoadUrl` and `dlnaLoadUrl`, which take that URL, are already ported.
+ * A torrent that is still downloading, registered as what the LAN server serves, read through the
+ * torrent session so the television's Range requests become piece priority: its URL, which
+ * `castLoadUrl` or `dlnaLoadUrl` then hands the television.
  */
-export function castServeTorrent<R>(_arg: { infoHash: string; index: number; name: string; deviceIp: string; hidden: boolean }): Promise<R> {
-  return notYet('casting', 'cast.serveTorrent', cast ? refuse('Casting a torrent that is still downloading is not in this version yet.') : null);
+export function castServeTorrent<R>(arg: { infoHash: string; index: number; name: string; deviceIp: string; hidden: boolean }): Promise<R> {
+  return job('cast.serveTorrent', (m, n) => m.castServeTorrent(n, String(arg.infoHash), number(arg.index), String(arg.name), String(arg.deviceIp), !!arg.hidden));
 }
 
 // ---- Preparing a file for a receiver, and the cache of what was prepared.

@@ -327,7 +327,6 @@ export const zh = {
   'torrent.no_video': '此种子中没有视频文件。',
   'torrent.timeout': '无人响应。这个种子似乎没有做种者。',
   'torrent.failed': '无法打开种子：{reason}',
-  'torrent.not_ported': '第 2 版暂不支持种子，后续测试版会加入。目前请用第 1 版打开。',
   'error.copy': '复制错误信息',
   'error.copied': '已复制',
   'torrent.error': '种子错误',

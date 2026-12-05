@@ -28,6 +28,7 @@ const module = {
   airplaySelect: start('airplaySelect'),
   airplayRoutes: start('airplayRoutes'),
   airplayHlsPrepare: start('airplayHlsPrepare'),
+  castServeTorrent: start('castServeTorrent'),
   castControl: vi.fn(),
   castStatus: () => ({ state: 'playing' }),
   dlnaStatus: () => ({ state: 'paused' }),
@@ -102,7 +103,14 @@ describe('the session', () => {
 
   it('gives a refusal as its message', async () => {
     await expect(cast.castConnect({ device: {} })).rejects.toBe('device: missing field `ip`');
-    await expect(cast.castServeTorrent({ infoHash: 'x', index: 0, name: 'a.mkv', deviceIp: '192.0.2.1', hidden: false })).rejects.toMatch(/torrent/);
+  });
+
+  it('serves a torrent still downloading through the torrent session, and answers its URL', async () => {
+    const url = cast.castServeTorrent({ infoHash: 'abc', index: 5, name: 'a.mkv', deviceIp: '192.0.2.1', hidden: true });
+    await Promise.resolve();
+    expect(started[0]).toMatchObject({ name: 'castServeTorrent', args: ['abc', 5, 'a.mkv', '192.0.2.1', true] });
+    done({ id: started[0].job, ok: true, value: 'http://192.0.2.2:5000/c/t/t.mkv' });
+    await expect(url).resolves.toBe('http://192.0.2.2:5000/c/t/t.mkv');
   });
 });
 

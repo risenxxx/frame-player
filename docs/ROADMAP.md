@@ -120,7 +120,7 @@ a line. So the work is the *rule* and the *offer*, not the mechanism:
 Worth doing on its own merits and *not* as a workaround: the bug that prompted
 it (a release with 24 seeders that would not download at all) was a
 dead tracker announce, not a slow swarm — see the tracker section of
-`torrents.md` and `src-tauri/vendor/README.md`.
+`torrents.md` and `vendor/README.md`.
 
 ## Under consideration
 

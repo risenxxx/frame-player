@@ -41,7 +41,10 @@ ureq = "3"
 # versions. Everything runs on one tokio runtime of the host's own (src/net_runtime.rs).
 tokio = { version = "1", features = ["net", "rt", "rt-multi-thread", "io-util", "macros", "sync", "time", "fs"] }
 futures-util = { version = "0.3", default-features = false }
-reqwest = { version = "0.13", default-features = false, features = ["json"] }
+# `rustls`, `charset`, `stream`, `socks`: what version 1's line has, for the torrent session's trackers
+# (librqbit's `rust-tls` asks for rustls itself) and the release feeds (feed.rs: HTTPS, a feed in a
+# legacy encoding, the SOCKS5 proxy a feed is read through when the torrent settings name one).
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "charset", "stream", "json", "socks"] }
 mdns-sd = "0.20"
 if-addrs = "0.13"
 socket2 = "0.6"
@@ -53,6 +56,17 @@ http-body-util = "0.1"
 tokio-util = { version = "0.7", features = ["io"] }
 bytes = "1"
 rand = "0.9"
+# The torrent session (src/torrent/, src/torrent_storage.rs, src/upnp.rs, src/net_route.rs), as
+# version 1 builds it: librqbit 9.0.1 with the repository's vendored fixes (`[patch.crates-io]` below,
+# `../vendor/README.md`), `rust-tls` so trackers use the rustls reqwest already has, and
+# `disable-upload`, the compile-time half of the seeding switch (without it `SessionOptions` has no
+# `disable_upload` and seeding cannot be stopped at all). `anyhow` because librqbit's storage trait is
+# written in it. The release feeds (src/feed.rs): quick-xml and encoding_rs, both already under
+# librqbit and reqwest.
+librqbit = { version = "9.0.1", default-features = false, features = ["rust-tls", "disable-upload"] }
+anyhow = "1"
+quick-xml = { version = "0.41", default-features = false }
+encoding_rs = "0.8"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
@@ -73,7 +87,19 @@ skathi = { git = "https://github.com/argon-chat/skathi", rev = "6f14643a9b2b462b
 windows-numerics = "0.3"
 # The file types' registration (src/windows/shell.rs); the version Skathi already builds.
 windows-registry = "0.100"
-windows-sys = { version = "0.61.2", features = ["Win32_System_Power"] }
+# `Win32_System_IO` + `Win32_System_Ioctl`: FSCTL_SET_SPARSE for the torrent storage (NTFS gives no
+# sparse file unless asked) and FSCTL_QUERY_ALLOCATED_RANGES for what such a file holds (torrent/storage.rs).
+# `Win32_NetworkManagement_*` + `Win32_Networking_WinSock`: the adapter list
+# of net_route.rs (GetAdaptersAddresses), which tells a way out from a VPN adapter.
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Power",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_Networking_WinSock",
+] }
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62"
@@ -125,6 +151,12 @@ embed-resource = "3"
 [patch.crates-io]
 async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
 skathi-taffy = { git = "https://github.com/argon-chat/taffy", rev = "458d8fa752619cceafdde9cd3d53b226af9bdcdd" }
+# librqbit crates vendored with fixes upstream has in no release, shared with version 1 at the
+# repository root (`../vendor/README.md`): the DHT survives Windows' routine UDP receive errors,
+# librqbit carries MSE and two storage accessors, dualstack-sockets binds to an interface on Windows.
+librqbit = { path = "../vendor/librqbit" }
+librqbit-dht = { path = "../vendor/librqbit-dht" }
+librqbit-dualstack-sockets = { path = "../vendor/librqbit-dualstack-sockets" }
 
 [profile.release]
 debug = 1

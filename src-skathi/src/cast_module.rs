@@ -1,6 +1,7 @@
 //! `native:cast`: casting to a television, on both platforms. Google Cast (`cast/`) and DLNA (`dlna/`)
 //! as version 1 has them: the device lists, the session, the LAN file server, preparing a file, the
-//! cache, the device check. AirPlay and casting a torrent are not here.
+//! cache, the device check, and a torrent still downloading served through the torrent session
+//! (`cast_serve_torrent`).
 //!
 //! **How a call that waits is answered.** A function of a Skathi module runs on the page's thread
 //! and holds it; a `#[task]` runs on one of Skathi's four workers, which the storyboard's decoding
@@ -113,6 +114,17 @@ impl CastModule {
 
     pub fn cast_load_url(&self, url: String, name: String, position: f64, title: Option<String>) -> Result<(), String> {
         cast::load_url(cast::service(), url, name, position, title)
+    }
+
+    /// A torrent still downloading registered as what the LAN server serves; answers its URL, which
+    /// `cast_load_url` or `dlna_load_url` then hands the television.
+    pub fn cast_serve_torrent(&self, id: f64, info_hash: String, index: f64, name: String, device_ip: String, hidden: bool) {
+        job(id, async move {
+            if !(index.is_finite() && index >= 0.0 && index.fract() == 0.0) {
+                return Err(format!("bad file index {index}"));
+            }
+            cast::serve_torrent(cast::service(), info_hash, index as usize, name, device_ip, hidden).await
+        });
     }
 
     pub fn cast_control(&self, action: String, value: Option<f64>) -> Result<(), String> {

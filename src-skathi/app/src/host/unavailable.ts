@@ -14,10 +14,7 @@ import { count } from './calls';
 export type Status = 'missing' | 'partial' | 'never';
 
 export const FEATURES = {
-  torrents: { status: 'missing', what: 'the torrent session: adding, streaming, the files on disk, the swarm preferences' },
-  feeds: { status: 'missing', what: 'release feeds (RSS) and the torrents they link to' },
   catalog: { status: 'missing', what: 'the catalog: the metadata proxy, search, releases from the indexer' },
-  casting: { status: 'partial', what: 'Google Cast and DLNA are ported (`native:cast`): the device lists, the session, the LAN server, preparing a file, the cache, the device check. Casting a torrent that is still downloading is not: there is no torrent session to read it through' },
   importV1: { status: 'missing', what: "version 1's data found on this computer and copied over (onboarding's import step)" },
   frameStep: { status: 'missing', what: 'the frame-step engine (the FFmpeg sidecar) and its GOP probe' },
   subtitleSearch: { status: 'missing', what: 'OpenSubtitles: the account, the search, downloads' },

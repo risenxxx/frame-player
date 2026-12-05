@@ -3,9 +3,12 @@ paths:
   - "src-tauri/src/torrent/**"
   - "src-tauri/src/net_route.rs"
   - "src-tauri/src/upnp.rs"
-  - "src-tauri/vendor/**"
+  - "vendor/**"
   - "src/lib/components/VpnRouteDialog.svelte"
   - "src/lib/torrent/prefs.svelte.ts"
+  - "src-skathi/src/net_route.rs"
+  - "src-skathi/src/upnp.rs"
+  - "src-skathi/app/src/lib/torrent/prefs.svelte.ts"
 ---
 
 # torrents-network — the short form
@@ -17,7 +20,7 @@ Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
 
-**Version 1 only.** Version 2 (`src-skathi/`) does not have this yet: its page carries a copy of these modules, and each of their calls into the host answers a neutral value through `notYet` (`src-skathi/app/src/host/unavailable.ts`, the table of what is not ported). Nothing here is a rule for `src-skathi/` until the host has the feature.
+**Two generations.** Version 2's host has its own copies of these Rust modules, without Tauri (`src-skathi/src/torrent/`, `torrent_storage.rs`, `feed.rs`, `upnp.rs`, `net_route.rs`), behind `native:torrents` (`src-skathi/src/torrent_module.rs`: every call is started and answered by its `done` event on the host's network runtime, so nothing waits on the page's thread or a Skathi worker), and its page carries a copy of the page side that reaches them through `src-skathi/app/src/host/torrents.ts`. Both build librqbit with the same vendored crates (`vendor/` at the repository root). Every rule here holds for both, and a fix to one of those files is made in both generations. What differs in version 2: the state folder is `torrents` in its own cache folder (`commands::cache_dir`: `~/Library/Caches/app.frameplayer2` on macOS, out of backups; `%LOCALAPPDATA%\app.frameplayer2\cache` on Windows, out of the roaming profile), never version 1's; `raise_fd_limit` is `torrent_module::raise_fd_limit`, the first thing after Velopack's hooks; a call that panics is answered as an error rather than never.
 
 ## Modules
 
@@ -26,7 +29,7 @@ Each line is the rule; the chapter it links to is the whole of it.
 | `src-tauri/src/net_route.rs` | Which interface the swarm leaves by: the interface list (getifaddrs + SystemConfiguration on macOS, `GetAdaptersAddresses` on Windows), which of them is a tunnel, which is the way out past it (`Route::Direct`), and where the system route goes right now — a UDP `connect` to a public address, which sends nothing. It routes nothing itself; librqbit's `bind_device_name` does |
 | `src/lib/torrent/prefs.svelte.ts` | The frontend of everything in this chapter: `torrentPrefs` (seeding, port forwarding, encryption, the proxy, the route — persisted under `frameplayer.torrent`, each setter answering whether the session had to be rebuilt), `net` and the VPN question asked before a run's first torrent, and `refreshPortStatus`. Re-exported by `src/lib/torrent.svelte.ts` like the rest of `torrent/` |
 | `src-tauri/src/upnp.rs` | Asking the router whether the BitTorrent port is really forwarded: SSDP for the gateway, then `GetSpecificPortMappingEntry` for the mapping librqbit made. A read, never a write — the mapping is librqbit's to renew. Exists because its forwarder is a `run_forever` task that reports to nobody, so the setting would otherwise be a claim rather than a fact |
-| `src-tauri/vendor/` | Three librqbit crates vendored via `[patch.crates-io]` (its README has the details, and is the thing to read before bumping librqbit). `librqbit-dualstack-sockets` carries the Windows half of binding a socket to an interface, which is what "past the VPN" rests on there — see `net_route.rs`. `librqbit-dht` carries a dozen lines so the DHT does not die on a UDP recv error, which Windows produces routinely — see "Windows kills the stock DHT" below. `librqbit` carries **Message Stream Encryption**, taken whole from an unmerged upstream PR and to be dropped the day it lands — see "A network can refuse a torrent by where it is going or by what it is". The `librqbit-tracker-comms` copy that used to be here went back to the registry with the bump to 9.x, where all three of its fixes now live |
+| `vendor/` (repository root, built by both versions) | Three librqbit crates vendored via `[patch.crates-io]` (its README has the details, and is the thing to read before bumping librqbit). `librqbit-dualstack-sockets` carries the Windows half of binding a socket to an interface, which is what "past the VPN" rests on there — see `net_route.rs`. `librqbit-dht` carries a dozen lines so the DHT does not die on a UDP recv error, which Windows produces routinely — see "Windows kills the stock DHT" below. `librqbit` carries **Message Stream Encryption**, taken whole from an unmerged upstream PR and to be dropped the day it lands — see "A network can refuse a torrent by where it is going or by what it is". The `librqbit-tracker-comms` copy that used to be here went back to the registry with the bump to 9.x, where all three of its fixes now live |
 
 ## Rules
 

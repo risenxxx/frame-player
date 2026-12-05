@@ -725,6 +725,35 @@ export function installSeq(): void {
             m.opening.total = m.opening.rows.reduce((sum, r) => sum + r.size, 0);
           });
           else if (act === 'home:posters') console.log(`[glass] home posters ${[...document.querySelectorAll('.overlay.start .still')].map((e) => { const i = e.querySelector('img'); return i ? `${i.naturalWidth}x${i.naturalHeight}` : '-'; }).join(' ')}`);
+          // link:<url>: a link submitted as the link box submits a pasted one (`submitLink`), magnets and
+          // feeds included; the url may carry no comma or `@`. tlog:<ms>: every <ms>, one `[torrent-seq]`
+          // line of the page's own torrent state (the resolve, the files, the host's status, the buffer
+          // map) beside the player's (path, position, duration, pause, cache), until the run ends.
+          // thost:<function of host/torrents.ts>|<its argument as JSON, `;` for a comma>: the call as the page
+          // makes it, and one `[torrent-seq] thost` line with how long it took and what it answered.
+          else if (act.startsWith('thost:')) void import('$host/torrents').then(async (h) => {
+            const [name, arg] = act.slice(6).split('|');
+            const t0 = performance.now();
+            const f = (h as unknown as Record<string, (a?: unknown) => Promise<unknown>>)[name];
+            const out = await f(arg ? JSON.parse(arg.replaceAll(';', ',')) : undefined).then((v) => `ok ${JSON.stringify(v)}`, (e) => `refused ${String(e)}`);
+            console.log(`[torrent-seq] thost ${name} ${(performance.now() - t0).toFixed(0)}ms ${out.slice(0, 600)}`);
+          });
+          else if (act.startsWith('link:')) void import('$lib/open.svelte').then((m) => m.submitLink(act.slice(5)));
+          else if (act.startsWith('tlog:')) void Promise.all([import('$lib/torrent.svelte'), import('$lib/player.svelte'), import('$host/mpv')]).then(([m, pl, p]) => {
+            const t0 = performance.now();
+            setInterval(async () => {
+              const st = m.torrent.status;
+              const info = m.torrent.info;
+              const cache = await p.getProperty('demuxer-cache-duration', 'double').catch(() => null);
+              const path = await p.getProperty('path', 'string').catch(() => null);
+              const kb = (n: number | undefined) => ((n ?? 0) / 1024).toFixed(0);
+              console.log(
+                `[torrent-seq] +${((performance.now() - t0) / 1000).toFixed(1)}s resolving=${m.torrent.resolving} files=${info?.files.length ?? '-'} name=${info?.name ?? '-'} ` +
+                  `state=${st?.state ?? '-'} peers=${st?.peers ?? '-'}/${st?.peers_seen ?? '-'} down=${kb(st?.down_bps)}KB/s file=${kb(st?.file_done)}/${kb(st?.file_size)}KB ` +
+                  `bands=${m.torrent.buffered?.length ?? 0} path=${path ?? '-'} pos=${pl.player.timePos?.toFixed(1)} dur=${pl.player.duration?.toFixed(1)} paused=${pl.player.paused} cache=${typeof cache === 'number' ? cache.toFixed(1) : '-'}`,
+              );
+            }, Number(act.slice(5)) || 1000);
+          });
           else if (act === 'mini') void import('$lib/window-prefs.svelte').then((w) => w.toggleMini());
           // crop:<none|auto|2.39|1.85|4:3>: the picture's crop, as the menu sets it.
           else if (act.startsWith('crop:')) void import('$lib/crop.svelte').then((m) => m.setCrop(act.slice(5) as never));

@@ -140,6 +140,8 @@ declare module 'native:cast' {
   export function castConnect(device: { id: string; name: string; model: string; ip: string; port: number; video?: boolean | null }): void;
   export function castLoad(job: number, path: string, position: number, title: string | null, hidden: boolean, hls: string | null): void;
   export function castLoadUrl(url: string, name: string, position: number, title: string | null): void;
+  /** A torrent still downloading served to the television; answers its URL. */
+  export function castServeTorrent(job: number, infoHash: string, index: number, name: string, deviceIp: string, hidden: boolean): void;
   export function castControl(action: string, value: number | null): void;
   export function castStatus(): Status;
   /** Ends the session and the LAN server: where the television was. */
@@ -206,6 +208,40 @@ declare module 'native:cast' {
   export function on(event: 'done', handler: (answer: { id: number; ok: boolean; value?: unknown; error?: string }) => void): () => void;
   /** How far the running prepare has got, 0..1. */
   export function on(event: 'prepare', handler: (fraction: number) => void): () => void;
+}
+
+declare module 'native:torrents' {
+  /** Every call takes a `job` number and returns at once; its answer is the `done` event (torrent_module.rs). */
+  type Job = number;
+  /** `prefs`: `SessionPrefs` (torrent/session.rs). Answers `TorrentInfo`. */
+  export function torrentAdd(job: Job, source: string, prefs: unknown): void;
+  export function torrentStatus(job: Job, infoHash: string, index: number): void;
+  /** Answers `[start, end][]`, fractions of the file that are on disk. */
+  export function torrentBuffered(job: Job, infoHash: string, index: number): void;
+  export function torrentLocalPath(job: Job, infoHash: string, index: number): void;
+  export function torrentOfflineFile(job: Job, infoHash: string, index: number): void;
+  export function torrentPrefetch(job: Job, infoHash: string, index: number): void;
+  export function torrentRelease(job: Job, infoHash: string): void;
+  export function torrentRelocate(job: Job, oldHash: string, newHash: string): void;
+  export function torrentList(job: Job): void;
+  export function torrentForget(job: Job, path: string): void;
+  export function torrentForgetFiles(job: Job, path: string, names: string[]): void;
+  export function torrentClearCache(job: Job): void;
+  /** Answers `[path, isDefault]`. */
+  export function torrentDir(job: Job): void;
+  export function torrentSetDir(job: Job, path: string | null): void;
+  /** Each answers whether a live session had to be torn down. */
+  export function torrentSetSeeding(job: Job, seeding: boolean): void;
+  export function torrentSetPortForward(job: Job, on: boolean): void;
+  export function torrentSetProxy(job: Job, url: string): void;
+  export function torrentSetEncryption(job: Job, mode: string): void;
+  export function torrentSetRoute(job: Job, route: unknown): void;
+  export function torrentPortStatus(job: Job, on: boolean): void;
+  export function netInterfaces(job: Job): void;
+  export function feedRead(job: Job, url: string, proxy: string): void;
+  export function feedTorrent(job: Job, url: string, proxy: string): void;
+
+  export function on(event: 'done', handler: (answer: { id: number; ok: boolean; value?: unknown; error?: string }) => void): () => void;
 }
 
 /** Build-time switch (vite.config.ts `define`): `always` opens onboarding at every start without a file. */

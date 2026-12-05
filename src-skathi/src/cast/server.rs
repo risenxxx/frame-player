@@ -1,9 +1,8 @@
 //! Version 2's own copy. It began as version 1's `src-tauri/src/cast/server.rs`; the two are
 //! maintained separately since, and a fix both players need is made in both files. What differs:
 //! the tasks run on `net_runtime.rs`, a device on loopback is served on loopback (the tests' fake
-//! receivers), a stopped server takes its open connections with it, and there is no torrent source, because version 2 has no torrent session (the seam
-//! is `Registered`: a source that is not a path on disk is one more field there and one more branch
-//! in `serve_cast_inner`, as in version 1).
+//! receivers), a stopped server takes its open connections with it, and a torrent source is read
+//! through the process's one torrent service (`torrent::service()`) rather than one handed in.
 //!
 //! The LAN file server: one registered file (or HLS directory) behind a
 //! random token, for every transport that hands a television a URL.
@@ -48,6 +47,11 @@ pub(super) struct Registered {
     /// token of its own (`attach_caption`). It dies with the registration it
     /// was attached to, like everything else this server answers for.
     pub(super) caption: Option<Caption>,
+    /// A torrent still downloading, served through librqbit's blocking stream
+    /// (`TorrentService::serve_file`) rather than from `path`: `(info hash,
+    /// file index, name)`. The television's Range requests become piece
+    /// priority exactly as mpv's do.
+    pub(super) torrent: Option<(String, usize, String)>,
 }
 
 pub(super) struct Caption {
@@ -217,17 +221,18 @@ async fn serve_cast_inner(shared: Arc<ServeShared>, req: Request<hyper::body::In
         return simple(StatusCode::NOT_FOUND);
     };
 
-    let (base, base_mime, is_dir, caption) = {
+    let (base, base_mime, is_dir, torrent, caption) = {
         let reg = shared.reg.lock().unwrap_or_else(|p| p.into_inner());
         match reg.as_ref() {
             Some(r) if r.token == token => (
                 r.path.clone(),
                 r.mime,
                 r.dir,
+                r.torrent.clone(),
                 r.caption.as_ref().map(|c| c.url.clone()),
             ),
             Some(Registered { caption: Some(c), .. }) if c.token == token => {
-                (c.path.clone(), caption_mime(&c.path), false, None)
+                (c.path.clone(), caption_mime(&c.path), false, None, None)
             }
             _ => return simple(StatusCode::NOT_FOUND),
         }
@@ -243,6 +248,17 @@ async fn serve_cast_inner(shared: Arc<ServeShared>, req: Request<hyper::body::In
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.trim() == "1")
     });
+    if let Some((hash, index, name)) = torrent {
+        shared.hits.fetch_add(1, Ordering::Relaxed);
+        let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(|v| v.to_string());
+        let mut res = crate::torrent::service()
+            .serve_file(&hash, index, &name, range, req.method() == Method::HEAD)
+            .await;
+        if let Some(value) = caption_header.and_then(|u| hyper::header::HeaderValue::from_str(&u).ok()) {
+            res.headers_mut().insert("CaptionInfo.sec", value);
+        }
+        return res;
+    }
     let (file_path, mime) = if is_dir {
         // One flat component inside the session dir, nothing else: no dots at
         // the front (`..` included), no separators — a token-scoped directory
@@ -384,6 +400,7 @@ pub(crate) async fn serve_dir(
         mime: "application/x-mpegURL",
         dir: true,
         caption: None,
+        torrent: None,
     });
     shared.hits.store(0, Ordering::Relaxed);
     shared.peers.lock().unwrap_or_else(|p| p.into_inner()).clear();
@@ -503,6 +520,7 @@ pub(crate) async fn serve_one_file(
             mime,
             dir: false,
             caption: None,
+            torrent: None,
         });
         shared.hits.store(0, Ordering::Relaxed);
         shared.peers.lock().unwrap_or_else(|p| p.into_inner()).clear();

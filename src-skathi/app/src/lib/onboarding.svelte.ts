@@ -477,7 +477,14 @@ export async function yieldToFile(path: string | null) {
   onboarding.menuAt = null;
   overlays.onboarding = false;
   dropPreview();
-  torrent.buffered = [];
+  // The made-up film goes from the mirrors now, not when mpv reports the real
+  // one: `resyncState` below keeps a mirror whose property is unavailable, and
+  // a file from the network (a torrent, a link) has neither a duration nor a
+  // position for seconds. Left standing, the demo's numbers were the new
+  // file's to the position recorder, which saved 18:42 of 52:10 against a
+  // 15-minute torrent — and the resume then opened it at its end.
+  undressBar();
+  player.timePos = 0;
   // At once, before the film's own fit looks at the window (40 ms from now):
   // it keeps the area it finds, and that must not be the panel's.
   await ungrowWindow(false);

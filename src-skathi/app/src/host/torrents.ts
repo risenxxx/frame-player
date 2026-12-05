@@ -1,13 +1,17 @@
-// Features `torrents` and `feeds`: every call the page's torrent code makes. None is ported.
+// Features `torrents` and `feeds`: every call the page's torrent code makes, into the host's
+// `native:torrents` (`src-skathi/src/torrent_module.rs`): the torrent session, the files on disk, the
+// swarm's preferences and the release feeds, as version 1 has them. The answers are version 1's, field
+// for field, so the page's torrent code (`lib/torrent/`, `lib/open.svelte.ts`, `lib/feed.ts`) reads
+// them unchanged.
+//
+// How a call is answered. Nothing here can be answered without waiting (the session's state is behind
+// an async lock an add holds while it awaits the swarm; the rest is the network or the disk), so every
+// call is *started*: the module's function takes a number and returns at once, the work runs on the
+// host's network runtime, and the answer comes as the module's `done` event, `{id, ok, value | error}`.
+// `job` below is that pair as a promise, the way `host/cast.ts` answers a load.
+import { call } from './calls';
 import { dataDir, PATH_SEP } from './paths';
-import { notYet, refuse } from './unavailable';
-
-/**
- * Adding a torrent or reading a feed is refused rather than answered: the page reads fields of
- * what comes back, and `null` turned into "null is not an object" in the link box. The code is
- * turned into a sentence by `torrentFailureText` and `feedFailureText`.
- */
-export const NOT_PORTED = 'not_ported';
+import { torrents } from './native';
 
 /** One file of a torrent. */
 export interface FileRef {
@@ -15,77 +19,133 @@ export interface FileRef {
   index: number;
 }
 
-export function torrentAdd<R>(_arg: {
+type Module = NonNullable<typeof torrents>;
+
+const waiting = new Map<number, { resolve: (value: unknown) => void; reject: (message: string) => void }>();
+// From a random start, not 0: the session outlives a page reload, and a call the old page started
+// (a resolve can run for a minute) answers into the new page's numbering. Exact as a double well
+// past any count of calls.
+let nextJob = Math.floor(Math.random() * 2 ** 40);
+let listening = false;
+
+function listen(module: Module): void {
+  if (listening) return;
+  listening = true;
+  module.on('done', (answer) => {
+    const asked = waiting.get(answer.id);
+    if (!asked) return;
+    waiting.delete(answer.id);
+    if (answer.ok) asked.resolve(answer.value ?? null);
+    else asked.reject(String(answer.error ?? 'failed'));
+  });
+}
+
+/** What a host without the module (a stock workload) says when asked to fetch something. */
+const ABSENT = 'no torrent session in this host';
+
+/**
+ * A call the host answers later. `neutral` is what a host without the module answers: a value, or
+ * `ABSENT` as a refusal for the calls whose answer the page reads fields of.
+ */
+function job<R>(id: string, start: (module: Module, job: number) => void, neutral: unknown = null): Promise<R> {
+  return call(id, () => {
+    const module = torrents;
+    if (!module) return neutral === ABSENT ? Promise.reject(ABSENT) : (neutral as R);
+    listen(module);
+    const n = ++nextJob;
+    return new Promise<R>((resolve, reject) => {
+      waiting.set(n, { resolve: resolve as (value: unknown) => void, reject });
+      try {
+        start(module, n);
+      } catch (e) {
+        waiting.delete(n);
+        reject(e instanceof Error ? e.message : String(e));
+      }
+    });
+  });
+}
+
+export function torrentAdd<R>(arg: {
   source: string;
   prefs: { seeding: boolean; portForward: boolean; proxy: string; encryption: string; route: unknown };
 }): Promise<R> {
-  return notYet('torrents', 'torrents.add', refuse(NOT_PORTED));
+  return job('torrents.add', (m, n) => m.torrentAdd(n, arg.source, arg.prefs), ABSENT);
 }
-export function torrentStatus<R>(_arg: FileRef): Promise<R> {
-  return notYet('torrents', 'torrents.status');
+export function torrentStatus<R>(arg: FileRef): Promise<R> {
+  return job('torrents.status', (m, n) => m.torrentStatus(n, arg.infoHash, arg.index));
 }
-export function torrentBuffered<R>(_arg: FileRef): Promise<R> {
-  return notYet('torrents', 'torrents.buffered');
+export function torrentBuffered<R>(arg: FileRef): Promise<R> {
+  return job('torrents.buffered', (m, n) => m.torrentBuffered(n, arg.infoHash, arg.index), []);
 }
-export function torrentLocalPath<R>(_arg: FileRef): Promise<R> {
-  return notYet('torrents', 'torrents.localPath');
+export function torrentLocalPath<R>(arg: FileRef): Promise<R> {
+  return job('torrents.localPath', (m, n) => m.torrentLocalPath(n, arg.infoHash, arg.index));
 }
-export function torrentOfflineFile<R>(_arg: FileRef): Promise<R> {
-  return notYet('torrents', 'torrents.offlineFile');
+export function torrentOfflineFile<R>(arg: FileRef): Promise<R> {
+  return job('torrents.offlineFile', (m, n) => m.torrentOfflineFile(n, arg.infoHash, arg.index));
 }
-export function torrentPrefetch<R = void>(_arg: FileRef): Promise<R> {
-  return notYet('torrents', 'torrents.prefetch');
+export function torrentPrefetch<R = void>(arg: FileRef): Promise<R> {
+  return job('torrents.prefetch', (m, n) => m.torrentPrefetch(n, arg.infoHash, arg.index));
 }
-export function torrentRelease<R = void>(_arg: { infoHash: string }): Promise<R> {
-  return notYet('torrents', 'torrents.release');
+export function torrentRelease<R = void>(arg: { infoHash: string }): Promise<R> {
+  return job('torrents.release', (m, n) => m.torrentRelease(n, arg.infoHash));
 }
-export function torrentRelocate<R = void>(_arg: { oldHash: string; newHash: string }): Promise<R> {
-  return notYet('torrents', 'torrents.relocate');
+export function torrentRelocate<R = void>(arg: { oldHash: string; newHash: string }): Promise<R> {
+  return job('torrents.relocate', (m, n) => m.torrentRelocate(n, arg.oldHash, arg.newHash));
 }
 export function torrentList<R>(): Promise<R> {
-  return notYet('torrents', 'torrents.list', []);
+  return job('torrents.list', (m, n) => m.torrentList(n), []);
 }
-export function torrentForget<R>(_arg: { path: string }): Promise<R> {
-  return notYet('torrents', 'torrents.forget');
+/** Answers the bytes freed. */
+export function torrentForget<R>(arg: { path: string }): Promise<R> {
+  return job('torrents.forget', (m, n) => m.torrentForget(n, arg.path), 0);
 }
-export function torrentForgetFiles<R>(_arg: { path: string; names: string[] }): Promise<R> {
-  return notYet('torrents', 'torrents.forgetFiles');
+/** Answers the bytes freed. */
+export function torrentForgetFiles<R>(arg: { path: string; names: string[] }): Promise<R> {
+  return job('torrents.forgetFiles', (m, n) => m.torrentForgetFiles(n, arg.path, arg.names.map(String)), 0);
 }
+/** Answers the bytes freed. */
 export function torrentClearCache<R>(): Promise<R> {
-  return notYet('torrents', 'torrents.clearCache');
+  return job('torrents.clearCache', (m, n) => m.torrentClearCache(n), 0);
 }
-/** Where downloads would go and whether that is the default: a folder of the data directory, the default. */
+/** Where new torrents go and whether that is the default (`torrents` in the host's cache folder). */
 export function torrentDir<R = [string, boolean]>(): Promise<R> {
-  return notYet('torrents', 'torrents.dir', [dataDir() + PATH_SEP + 'torrents', true]);
+  const neutral = [[dataDir(), 'cache', 'torrents'].join(PATH_SEP), true];
+  return job('torrents.dir', (m, n) => m.torrentDir(n), neutral);
 }
-export function torrentSetDir<R = void>(_arg: { path: string | null }): Promise<R> {
-  return notYet('torrents', 'torrents.setDir');
+/** `null` puts new torrents back in the default folder. */
+export function torrentSetDir<R = void>(arg: { path: string | null }): Promise<R> {
+  return job('torrents.setDir', (m, n) => m.torrentSetDir(n, arg.path ?? null));
 }
-export function torrentSetSeeding<R>(_arg: { seeding: boolean }): Promise<R> {
-  return notYet('torrents', 'torrents.setSeeding');
+/** Each setter answers whether a live session had to be torn down to apply it. */
+export function torrentSetSeeding<R>(arg: { seeding: boolean }): Promise<R> {
+  return job('torrents.setSeeding', (m, n) => m.torrentSetSeeding(n, arg.seeding), false);
 }
-export function torrentSetPortForward<R>(_arg: { on: boolean }): Promise<R> {
-  return notYet('torrents', 'torrents.setPortForward');
+export function torrentSetPortForward<R>(arg: { on: boolean }): Promise<R> {
+  return job('torrents.setPortForward', (m, n) => m.torrentSetPortForward(n, arg.on), false);
 }
-export function torrentSetProxy<R>(_arg: { url: string }): Promise<R> {
-  return notYet('torrents', 'torrents.setProxy');
+export function torrentSetProxy<R>(arg: { url: string }): Promise<R> {
+  return job('torrents.setProxy', (m, n) => m.torrentSetProxy(n, arg.url), false);
 }
-export function torrentSetEncryption<R>(_arg: { mode: string }): Promise<R> {
-  return notYet('torrents', 'torrents.setEncryption');
+export function torrentSetEncryption<R>(arg: { mode: string }): Promise<R> {
+  return job('torrents.setEncryption', (m, n) => m.torrentSetEncryption(n, arg.mode), false);
 }
-export function torrentSetRoute<R>(_arg: { route: unknown }): Promise<R> {
-  return notYet('torrents', 'torrents.setRoute');
+export function torrentSetRoute<R>(arg: { route: unknown }): Promise<R> {
+  return job('torrents.setRoute', (m, n) => m.torrentSetRoute(n, arg.route), false);
 }
-export function torrentPortStatus<R>(_arg: { on: boolean }): Promise<R> {
-  return notYet('torrents', 'torrents.portStatus');
+/** What the router says about the BitTorrent port (upnp.rs `PortStatus`). */
+export function torrentPortStatus<R>(arg: { on: boolean }): Promise<R> {
+  return job('torrents.portStatus', (m, n) => m.torrentPortStatus(n, arg.on));
 }
+/** The interfaces the swarm may leave by, and where the system route goes (net_route.rs `NetView`). */
 export function netInterfaces<R>(): Promise<R> {
-  return notYet('torrents', 'torrents.netInterfaces', []);
+  return job('torrents.netInterfaces', (m, n) => m.netInterfaces(n));
 }
 
-export function feedRead<R>(_arg: { url: string; proxy: string }): Promise<R> {
-  return notYet('feeds', 'feeds.read', refuse(NOT_PORTED));
+/** A release feed, read through the torrent settings' proxy when there is one (feed.rs `Feed`). */
+export function feedRead<R>(arg: { url: string; proxy: string }): Promise<R> {
+  return job('feeds.read', (m, n) => m.feedRead(n, arg.url, arg.proxy), ABSENT);
 }
-export function feedTorrent<R>(_arg: { url: string; proxy: string }): Promise<R> {
-  return notYet('feeds', 'feeds.torrent', refuse(NOT_PORTED));
+/** An item's `.torrent` fetched into the metadata cache: `{info_hash, name}`. */
+export function feedTorrent<R>(arg: { url: string; proxy: string }): Promise<R> {
+  return job('feeds.torrent', (m, n) => m.feedTorrent(n, arg.url, arg.proxy), ABSENT);
 }

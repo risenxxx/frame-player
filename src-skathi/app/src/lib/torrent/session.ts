@@ -4,7 +4,7 @@
  * nothing is watching.
  */
 
-import { NOT_PORTED, torrentAdd, torrentRelease } from '$host/torrents';
+import { torrentAdd, torrentRelease } from '$host/torrents';
 
 import { t } from '../i18n.svelte';
 import { latest } from '../latest';
@@ -76,7 +76,6 @@ export function forgetResolve() {
 export function torrentFailureText(e: unknown): string {
   const reason = String(e);
   if (reason === 'resolve_timeout') return t('torrent.timeout');
-  if (reason === NOT_PORTED) return t('torrent.not_ported');
   // The route could not be honoured. Said as itself rather than as a failure
   // to open: falling back to the system route would send the traffic exactly
   // where the viewer asked it not to go, so the torrent is refused instead.

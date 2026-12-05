@@ -612,9 +612,9 @@ pub fn init() {
     });
 }
 
-/// Version 1's `portable::cache_dir(app)`: version 2's own `cache/`.
+/// Version 1's `portable::cache_dir(app)`: version 2's own (`commands::cache_dir`).
 fn cache_dir() -> PathBuf {
-    crate::commands::data_dir().join("cache")
+    crate::commands::cache_dir()
 }
 
 fn lock(arc: &Arc<Mutex<ThumbInner>>) -> MutexGuard<'_, ThumbInner> {
@@ -1043,6 +1043,27 @@ pub fn release_file(state: &ThumbState, path: &str) {
     }
 }
 
+/// Let go of the file if it is anywhere under `dir`: a torrent's folder about
+/// to be deleted, pruned or renamed (torrent/storage.rs).
+///
+/// A torrent's file becomes the storyboard's source the moment it is complete
+/// (thumbs.svelte.ts reads it from disk rather than through the loopback
+/// stream), and the session keeps it open after the film is closed. **On
+/// Windows that handle is the one a deletion trips on**: FFmpeg opens without
+/// `FILE_SHARE_DELETE`, unlike everything `std::fs` and librqbit open, so
+/// forgetting a torrent watched in the same run answered "used by another
+/// process" (os error 32) until some other file had been played. On macOS the
+/// unlink succeeds and the session goes on reading a file with no name. Taking
+/// the lock waits out a cell that is decoding; dropping the session closes the
+/// handle before this returns. A pass over some other file is left alone.
+pub fn release_under(state: &ThumbState, dir: &Path) {
+    let mut inner = lock(&state.inner);
+    if !inner.path.is_empty() && Path::new(&inner.path).starts_with(dir) {
+        state.generation.fetch_add(1, Ordering::SeqCst);
+        ensure_path(&mut inner, "");
+    }
+}
+
 /// Number of grid cells the storyboard generates for a file.
 fn bucket_count(duration: f64, interval: f64) -> usize {
     ((duration / interval).ceil() as usize).clamp(1, MAX_BUCKETS)
@@ -1214,6 +1235,25 @@ pub fn thumb_start(path: String, duration: f64) {
 #[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
+    /// A torrent's folder going away takes the storyboard's file with it when
+    /// the file is inside that folder, and only then (`release_under`).
+    #[test]
+    fn release_under_lets_go_of_a_file_in_the_folder() {
+        use super::{lock, release_under, ThumbState};
+        use std::path::Path;
+        let root = std::env::temp_dir().join("torrents");
+        let film = root.join("Film [08ada5a7a6183aae1e09d831df6748d566095a10]");
+        let state = ThumbState::default();
+        lock(&state.inner).path = film.join("Season 1").join("e01.mkv").to_string_lossy().into_owned();
+        release_under(&state, &root.join("Other [0123456789abcdef0123456789abcdef01234567]"));
+        assert!(!lock(&state.inner).path.is_empty(), "a file in another folder was let go");
+        // A sibling whose name merely starts the same is another folder.
+        release_under(&state, Path::new(&format!("{}x", film.display())));
+        assert!(!lock(&state.inner).path.is_empty(), "a prefix of the name was taken for the folder");
+        release_under(&state, &film);
+        assert!(lock(&state.inner).path.is_empty());
+    }
+
     /// `FP_TEST_VIDEO=<abs path> cargo test --lib crop_smoke -- --nocapture`.
     /// Prints what the detector found; asserts only that it ran.
     #[test]

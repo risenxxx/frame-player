@@ -50,7 +50,7 @@ import {
 import { dropPosters, loadPlaylist, queueFolder } from './playlist.svelte';
 import { applyResume, prepareResume } from './resume.svelte';
 import { resetSeekProbe, seek } from './seek.svelte';
-import { backBufferFor } from './source';
+import { backBufferFor, parseTorrentUrl } from './source';
 import { armVideoReady, enterStartScreen, startScreen } from './start-screen.svelte';
 import { fileArrived, fileOpenFailed, fileOpening, quietUi } from './chrome.svelte';
 import { cancelStep, schedulePrewarm, step, USE_STEP_ENGINE } from './step-engine.svelte';
@@ -68,6 +68,24 @@ let lastFilename: string | null = null;
 
 /// Throttles the Windows taskbar progress bar to about once a second.
 let lastTaskbarUpdate = 0;
+
+/// How long a torrent outlives its file before it is released: the gap
+/// between one file and the next is far shorter, and this is the start
+/// screen's own wait (`enterStartScreen`, which releases it too).
+const RELEASE_GRACE_MS = 300;
+let releaseTimer: ReturnType<typeof setTimeout> | undefined;
+
+/// Release the torrent `hash` unless, by the end of the grace, mpv is playing
+/// one of its files again (or another torrent has taken its place).
+function releaseUnlessReplaced(hash: string) {
+  clearTimeout(releaseTimer);
+  releaseTimer = setTimeout(() => {
+    if (torrent.info?.info_hash !== hash) return;
+    const now = player.filename !== null ? player.filePath : null;
+    if (now && parseTorrentUrl(now)?.infoHash === hash) return;
+    void releaseTorrent();
+  }, RELEASE_GRACE_MS);
+}
 
 /// What `initPlayer` is handed: the page's side of every mpv event.
 export const playerHooks: PlayerHooks = {
@@ -173,7 +191,17 @@ function onPlayerProperty(name: ObservedName) {
         // uploading to strangers after the film is closed is not something a
         // video player gets to do quietly. The pieces stay on disk, so
         // re-opening the magnet continues rather than starting over.
-        if (torrent.info) void releaseTorrent();
+        //
+        // Not at once, though: `filename` is also null for the moment between
+        // one file's end and the next one's start, and the next one may be
+        // this torrent's own — a magnet opened over a playing file or the
+        // onboarding demo, the next episode of a season. Releasing there
+        // pauses the swarm and clears `torrent.info` under the file that has
+        // just been handed to mpv, which then opens on a stalled stream with
+        // no buffer map and no readout. So the release waits as long as the
+        // start screen does, and is skipped when what plays by then is a
+        // file of the same torrent.
+        if (torrent.info) releaseUnlessReplaced(torrent.info.info_hash);
         // Not when the picker is already up: `backToStart` raises it before
         // issuing the stop, and re-running this would rebuild the recents
         // list a second time — visible, because the cards would reshuffle

@@ -37,6 +37,7 @@ on:
     branches: [main]
     paths:
       - 'src-tauri/**'
+      - 'vendor/**'
       - '.cargo/**'
       - 'scripts/fetch-libs.ps1'
       - 'scripts/fetch-macos-libs.sh'
@@ -45,6 +46,7 @@ on:
   pull_request:
     paths:
       - 'src-tauri/**'
+      - 'vendor/**'
       - '.cargo/**'
       - 'scripts/fetch-libs.ps1'
       - 'scripts/fetch-macos-libs.sh'

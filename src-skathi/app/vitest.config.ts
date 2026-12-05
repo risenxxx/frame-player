@@ -21,6 +21,7 @@ export default defineConfig({
       // Node has none of the host's modules (`src/host/native-absent.ts` says what stands in).
       'native:mpv': here('src/host/native-absent.ts'),
       'native:cast': here('src/host/native-absent.ts'),
+      'native:torrents': here('src/host/native-absent.ts'),
       '@skathi-native/runtime': here('src/host/native-absent.ts'),
       'skathi:app': here('src/host/native-absent.ts'),
       'skathi:os': here('src/host/native-absent.ts'),

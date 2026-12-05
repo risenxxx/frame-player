@@ -2,8 +2,8 @@
 //! separately since, and a fix both players need is made in both files. What differs: there is no
 //! Tauri here, so the commands are plain functions over a service (`service()` is the player's one;
 //! a test makes its own), called by `cast_module.rs` (`native:cast`); the cache is version 2's
-//! (`<data>/cache/cast`); a torrent cannot be served, because version 2 has no torrent session
-//! (`serve_torrent` refuses, and is where it will be registered); `shutdown` ends everything when
+//! (`<data>/cache/cast`); a torrent still downloading is read through the process's one torrent
+//! service (`serve_torrent`); `shutdown` ends everything when
 //! the player quits; and the device lists can be read from a file instead of the network
 //! (`FPUI_CAST_DEVICES`, loopback addresses only: the tests' receivers).
 //!
@@ -149,7 +149,7 @@ impl CastService {
 
     /// `<data>/cache/cast`: prepared copies, and the transient `.hls` and `.subs` under it.
     pub(crate) fn cache_dir(&self) -> PathBuf {
-        self.cache.clone().unwrap_or_else(|| crate::commands::data_dir().join("cache").join("cast"))
+        self.cache.clone().unwrap_or_else(|| crate::commands::cache_dir().join("cast"))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -300,7 +300,7 @@ pub async fn load(
     let replaced = {
         let mut reg = shared.reg.lock().unwrap_or_else(|p| p.into_inner());
         let old = reg.take();
-        *reg = Some(Registered { token, path: serve_root.clone(), mime, dir: is_hls, caption: None });
+        *reg = Some(Registered { token, path: serve_root.clone(), mime, dir: is_hls, caption: None, torrent: None });
         shared.hits.store(0, Ordering::Relaxed);
         shared.peers.lock().unwrap_or_else(|p| p.into_inner()).clear();
         shared.remote_hits.store(0, Ordering::Relaxed);
@@ -328,8 +328,8 @@ pub async fn load(
         .map_err(|_| "session ended".to_string())
 }
 
-/// LOAD a URL this server did not register: in version 1 the torrent stream
-/// (`cast_serve_torrent`), and any address a receiver can fetch by itself.
+/// LOAD a URL `load` did not register: the torrent stream (`serve_torrent`),
+/// and any address a receiver can fetch by itself.
 pub fn load_url(
     service: &Arc<CastService>,
     url: String,
@@ -343,12 +343,48 @@ pub fn load_url(
         .map_err(|_| "session ended".to_string())
 }
 
-// Version 1 has `cast_serve_torrent` here: it registers an **incomplete** torrent file as what the LAN
-// server serves, read through the torrent session so the television's Range requests become piece
-// priority, and hands back the URL for `load_url` and DLNA's `load_url`. Version 2 has no torrent
-// session, so there is nothing to read through and no such function; the page's call is refused in
-// `host/cast.ts`. When there is a session, this is where it is registered: `Registered` gets the
-// source and `serve_cast_inner` the branch that reads it.
+/// Register an **incomplete** torrent file as the thing the LAN server serves,
+/// and hand back its URL (for `load_url` and DLNA's `load_url`).
+///
+/// This is the rung the whole HLS detour was built for and could not deliver:
+/// segmenting costs the file's codecs (H.264 + stereo on the measured receiver),
+/// while a renderer that takes the container plays the release untouched —
+/// HEVC, surround and all — and librqbit's blocking reads feed it exactly as
+/// they feed mpv, turning the television's own Range requests into piece
+/// priority. The privacy rule is unchanged: one source behind a random token,
+/// and a private-root file is named after the token instead of itself.
+pub async fn serve_torrent(
+    service: &Arc<CastService>,
+    info_hash: String,
+    index: usize,
+    name: String,
+    device_ip: String,
+    hidden: bool,
+) -> Result<String, String> {
+    let device_ip: IpAddr = device_ip.parse().map_err(|_| "bad device address".to_string())?;
+    let (ip, port, shared) = ensure_server(service, device_ip).await?;
+    let token = format!("{:032x}", rand::random::<u128>());
+    let ext = name.rsplit('.').next().unwrap_or("mkv").to_ascii_lowercase();
+    let url_name = if hidden { format!("{token}.{ext}") } else { urlencode(&name) };
+    let url = format!("http://{}/c/{token}/{url_name}", std::net::SocketAddr::new(ip, port));
+    {
+        let mut reg = shared.reg.lock().unwrap_or_else(|p| p.into_inner());
+        *reg = Some(Registered {
+            token,
+            // Unused on this route, but a registration without a path would
+            // mean an Option threaded through every reader for nothing.
+            path: PathBuf::new(),
+            mime: cast_mime(&name),
+            dir: false,
+            caption: None,
+            torrent: Some((info_hash.to_ascii_lowercase(), index, name)),
+        });
+        shared.hits.store(0, Ordering::Relaxed);
+        shared.peers.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        shared.remote_hits.store(0, Ordering::Relaxed);
+    }
+    Ok(url)
+}
 
 pub fn control(service: &Arc<CastService>, action: &str, value: Option<f64>) -> Result<(), String> {
     let cmd = match action {

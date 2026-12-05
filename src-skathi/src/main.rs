@@ -7,9 +7,9 @@
 //! "Open with" would hand them over. The environment switches are listed in `../README.md`.
 //!
 //! Modules shared by both platforms sit at the top; each platform has its own renderer and its own
-//! `app.rs` (the `native:mpv` module and the start). `color`, `crop`, `power`, `lan_sweep` and what is
-//! under `cast/` and `dlna/` began as version 1's files and are this crate's own copies: a fix both
-//! versions need is made in both.
+//! `app.rs` (the `native:mpv` module and the start). `color`, `crop`, `power`, `lan_sweep`, `net_route`,
+//! `upnp`, `feed`, `torrent_storage` and what is under `cast/`, `dlna/` and `torrent/` began as version
+//! 1's files and are this crate's own copies: a fix both versions need is made in both.
 
 // No console window for a Windows release build (an installed copy flashed one, and its errors went
 // nowhere). A redirected stderr still works; without one an installed copy logs to a file (velo.rs).
@@ -21,13 +21,19 @@ mod cast;
 mod cast_module;
 mod commands;
 mod dlna;
+mod feed;
 mod file_types;
 mod lan_sweep;
 mod logs;
+mod net_route;
 mod net_runtime;
 mod subtitle_fonts;
 mod thumbs;
+mod torrent;
+mod torrent_module;
+mod torrent_storage;
 mod update;
+mod upnp;
 
 mod color;
 mod crop;
@@ -36,9 +42,6 @@ mod power;
 #[cfg(target_os = "macos")]
 #[path = "macos/airplay.rs"]
 mod macos_airplay;
-#[cfg(target_os = "macos")]
-#[path = "macos/net_route.rs"]
-mod net_route;
 #[cfg(target_os = "macos")]
 #[path = "macos/accent.rs"]
 mod accent;

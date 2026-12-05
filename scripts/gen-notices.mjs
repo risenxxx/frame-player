@@ -27,7 +27,7 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -516,8 +516,10 @@ function refreshV2() {
     seen.delete(meta.resolve.root);
     for (const id of seen) {
       const p = pkgs.get(id);
-      // Our own path crates (the tauri shim) are this repository's code.
-      if (p.source === null) continue;
+      // A path crate is this repository's own code, except the ones under
+      // `vendor/`: those are upstream's (librqbit), patched, and listed as such.
+      const vendored = p.source === null && p.manifest_path.startsWith(join(root, 'vendor') + sep);
+      if (p.source === null && !vendored) continue;
       const key = `${p.name}@${p.version}`;
       const plat = target.includes('apple') ? 'macOS' : 'Windows';
       const prev = byKey.get(key);
@@ -531,6 +533,7 @@ function refreshV2() {
         license: p.license ?? null,
         repository: p.repository ?? null,
         platforms: [plat],
+        ...(vendored ? { modified: `vendor/${p.name}` } : {}),
       });
     }
   }
@@ -731,12 +734,18 @@ function renderV2() {
   w('Compiled into the application executable, on both systems unless the table says');
   w("otherwise. Development and test dependencies are not listed: they do not reach a");
   w("user's machine.");
+  if (crates.some((c) => c.modified)) {
+    w('A crate marked "modified" is upstream\'s code with changes of ours, published in');
+    w("that folder of Frame Player's repository; its `README.md` (`vendor/README.md`)");
+    w('lists every change and why it was made.');
+  }
   w();
   w('| Crate | Version | License |');
   w('|---|---|---|');
   for (const c of crates) {
     const lic = c.offered ? `${c.license} (chosen from ${c.offered})` : c.license;
-    w(`| ${c.name}${c.platforms ? ` (${c.platforms} only)` : ''} | ${c.version} | ${lic} |`);
+    const changed = c.modified ? `, modified: \`${c.modified}\`` : '';
+    w(`| ${c.name}${c.platforms ? ` (${c.platforms} only)` : ''} | ${c.version} | ${lic}${changed} |`);
   }
   w();
   w('---');
