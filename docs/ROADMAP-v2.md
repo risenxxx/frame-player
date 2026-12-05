@@ -456,6 +456,33 @@ covered by Skathi's D3D12 live-resize test; branches are on the owner's forks of
 argon-chat/skathi-gpui#11 (in Skathi master through #251, 2026-12-03). The pin is there since 2026-12-04
 (`44b05b55`). Left: run the onboarding resize check of entry 92 again on the Windows PC.
 
+### The graphics card, chosen by the viewer (planned, 2026-12-06)
+
+On a machine with two graphics cards (a laptop's integrated and discrete GPU, a desktop with the processor's graphics
+turned on beside a card) Windows decides which one an application gets, and most people do not know where Windows
+lets them change that. Skathi's maintainer prefers giving the viewer the choice over driver hints: the
+`NvOptimusEnablement` / `AmdPowerXpressRequestHighPerformance` exports are fixed at link time, can only ask for
+"high performance", and would take the choice away from the people who made it in Windows' settings (argon-chat/skathi#263
+proposes the same and does not add them).
+
+- **Where:** Settings → Video on Windows, a row "Graphics card", shown only when there is more than one hardware
+  adapter: *Automatic* (default; Windows' choice, today's behaviour), *Power saving*, *High performance*, then each
+  adapter by name.
+- **When:** at the next start; a "Restart" button beside it reopens the same file at the same place (the updater's
+  restart). Moving a running window to another adapter is not in Skathi's first step either.
+- **How, until #263 lands:** the host enumerates the adapters itself before Skathi starts, turns *Power saving* /
+  *High performance* into an adapter with `IDXGIFactory6::EnumAdapterByGpuPreference`, and sets `SK_ADAPTER` (Skathi's
+  existing, undocumented name match). The choice is a file in the data folder, not the page's storage, because it is
+  needed before the page exists. mpv already follows Skathi's adapter (`EnumAdapterByLuid` in `windows/mpv.rs`), so
+  the video and the page never land on different cards.
+- **After #263:** the `--sk-adapter` index or the `gpu` key, or an embedder API if Skathi gives one (to ask in #263:
+  a `Builder` method rather than an environment variable, and the adapter list with the indices its log prints).
+- **Checked on:** a desktop with a Ryzen 7 9800X3D (Radeon graphics, two compute units) turned on in the firmware beside
+  its discrete card: both adapters listed, each choice lands on its card (Skathi's adapter log, mpv's D3D11 device),
+  playback and the glass on the integrated one, and the row hidden again with one adapter. Also WARP through
+  `SK_ADAPTER` for the row's logic on a one-card machine.
+- macOS: Apple silicon has one GPU; nothing to show there.
+
 ### V2-12. Previews and posters through a preview core of mpv (planned, required for version 2, 2026-12-04)
 
 The owner's decision: version 2 ships with this. Today the seekbar's previews, the exact frame under a resting

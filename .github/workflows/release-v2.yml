@@ -224,7 +224,13 @@ jobs:
             if ! xcrun metal -v >/dev/null 2>&1; then
               xcodebuild -downloadComponent MetalToolchain
             fi
-            echo "DYLD_FALLBACK_LIBRARY_PATH=$GITHUB_WORKSPACE/src-skathi/lib" >> "$GITHUB_ENV"
+            # build-macos.sh sets the SDK paths for itself only; Clippy and the tests need them too,
+            # or cargo falls back to src-skathi/.cargo/config.toml, which names the Windows layout.
+            {
+              echo "DYLD_FALLBACK_LIBRARY_PATH=$GITHUB_WORKSPACE/src-skathi/lib"
+              echo "FFMPEG_DIR=$GITHUB_WORKSPACE/src-skathi/ffmpeg-macos"
+              echo "LIBCLANG_PATH=/Library/Developer/CommandLineTools/usr/lib"
+            } >> "$GITHUB_ENV"
           fi
 
       # Skathi's JS packages at the pinned commit. On Windows with the system's own tar.exe first on
