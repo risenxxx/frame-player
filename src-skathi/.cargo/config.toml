@@ -1,5 +1,8 @@
 # JavaScriptCore is linked against the static C runtime on Windows, so the exe must be too.
+# rust-lld (it ships with rustc): with it sk-app's build script folds identical functions the safe
+# way (/OPT:SAFEICF) in a release build, about 5 MB; with link.exe it has to turn folding off.
 [target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
 rustflags = ["-C", "target-feature=+crt-static"]
 
 # FFMPEG_DIR and LIBCLANG_PATH (ffmpeg-the-third's bindings). The values here are the Windows layout,

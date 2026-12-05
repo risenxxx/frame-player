@@ -158,26 +158,63 @@ librqbit = { path = "../vendor/librqbit" }
 librqbit-dht = { path = "../vendor/librqbit-dht" }
 librqbit-dualstack-sockets = { path = "../vendor/librqbit-dualstack-sockets" }
 
+# Skathi's own release settings (its embedding guide, "Binary size"): "s" with thin LTO and one
+# codegen unit, and every crate whose speed is seen at 3. Under LTO the final crate's level sets
+# the pipeline for every crate's code, so frameplayer-v2 is among them.
 [profile.release]
-debug = 1
-
-# Skathi's "binary size" profile, with the render path's crates kept at opt-level 3.
-[profile.release-size]
-inherits = "release"
 opt-level = "s"
 lto = "thin"
 codegen-units = 1
+# On Windows sk-app's build script passes /DEBUG:NONE for `release` anyway; `release-symbols` below
+# is the build with them.
 debug = false
 strip = "symbols"
 
-[profile.release-size.package]
+[profile.release.package]
 frameplayer-v2.opt-level = 3
+# Skathi's list: layout, prepaint and paint took 15-30% longer per frame at "s".
 sk-app.opt-level = 3
 sk-runtime.opt-level = 3
 sk-tree.opt-level = 3
 sk-css.opt-level = 3
 sk-elements.opt-level = 3
+sk-editor.opt-level = 3
 sk-effects.opt-level = 3
 skathi-gpui.opt-level = 3
+skathi-gpui-windows.opt-level = 3
+skathi-gpui-macos.opt-level = 3
+skathi-gpui-wgpu.opt-level = 3
+skathi-gpui-refineable.opt-level = 3
+skathi-gpui-sum-tree.opt-level = 3
+skathi-gpui-collections.opt-level = 3
+skathi-gpui-util.opt-level = 3
+skathi-gpui-scheduler.opt-level = 3
 skathi-taffy.opt-level = 3
+# Pixel kernels: "s" turns off loop vectorisation (the posters, the thumbnails, Skathi's images).
+sk-resample.opt-level = 3
 image.opt-level = 3
+png.opt-level = 3
+zune-jpeg.opt-level = 3
+zune-inflate.opt-level = 3
+image-webp.opt-level = 3
+fdeflate.opt-level = 3
+miniz_oxide.opt-level = 3
+tiny-skia.opt-level = 3
+tiny-skia-path.opt-level = 3
+# A torrent's throughput: every piece is hashed and every message parsed.
+librqbit.opt-level = 3
+librqbit-core.opt-level = 3
+librqbit-bencode.opt-level = 3
+librqbit-buffers.opt-level = 3
+librqbit-peer-protocol.opt-level = 3
+sha1.opt-level = 3
+sha1_smol.opt-level = 3
+# TLS and hashing in C, built by cc at the package's level.
+ring.opt-level = 3
+aws-lc-sys.opt-level = 3
+
+# Release with symbols, for a crash to be read: `cargo build --profile release-symbols`.
+[profile.release-symbols]
+inherits = "release"
+debug = 1
+strip = "none"

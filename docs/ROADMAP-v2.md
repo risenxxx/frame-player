@@ -483,6 +483,31 @@ proposes the same and does not add them).
   `SK_ADAPTER` for the row's logic on a one-card machine.
 - macOS: Apple silicon has one GPU; nothing to show there.
 
+### One compact FFmpeg on Windows (planned, 2026-12-06)
+
+The Windows package is 148 MB against macOS's 61 MB, and most of the difference is FFmpeg shipped twice. In
+2.0.0-beta.83's full package (328 MB unpacked):
+
+| File | Unpacked | Packed |
+|---|---|---|
+| `FramePlayer2.exe` | 109 MB | 47 MB |
+| `av*.dll`, `sw*.dll` (BtbN's LGPL shared build) | 160 MB, `avcodec` alone 89 MB | 67 MB |
+| `libmpv-2.dll` (FFmpeg linked in statically) | 48 MB | 20 MB |
+
+The DLLs serve the thumbnail decoder and `ffmpeg.exe` (casting: stream copy, E-AC-3 and `mov_text`, nothing else
+encoded); playback uses the copy inside libmpv. macOS already has one FFmpeg, built by `build-macos-libs.sh --v2` and
+shared by libmpv, the decoder and the tool.
+
+- **The shape:** the Windows libmpv set (`src-skathi/patches/windows-libmpv.txt`) builds FFmpeg as shared DLLs from
+  the same meson subproject and ships them beside `libmpv-2.dll`; the thumbnail decoder and `ffmpeg.exe` link those,
+  and the BtbN SDK leaves the package. One FFmpeg, one configuration, one licence notice.
+- **Then trim it:** no `avdevice`, no encoders but E-AC-3 and `mov_text`, and whatever external libraries the set does
+  not need — what playback needs decides, measured on real files, not guessed.
+- **To measure:** the package size before and after, and that the same files still play, give thumbnails
+  and casts.
+- **Not this:** the Rust side (`[profile.release]` is Skathi's size profile since 2026-12-06), which was the smaller
+  lever.
+
 ### V2-12. Previews and posters through a preview core of mpv (planned, required for version 2, 2026-12-04)
 
 The owner's decision: version 2 ships with this. Today the seekbar's previews, the exact frame under a resting
