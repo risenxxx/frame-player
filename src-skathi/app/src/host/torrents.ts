@@ -1,6 +1,13 @@
 // Features `torrents` and `feeds`: every call the page's torrent code makes. None is ported.
 import { dataDir, PATH_SEP } from './paths';
-import { notYet } from './unavailable';
+import { notYet, refuse } from './unavailable';
+
+/**
+ * Adding a torrent or reading a feed is refused rather than answered: the page reads fields of
+ * what comes back, and `null` turned into "null is not an object" in the link box. The code is
+ * turned into a sentence by `torrentFailureText` and `feedFailureText`.
+ */
+export const NOT_PORTED = 'not_ported';
 
 /** One file of a torrent. */
 export interface FileRef {
@@ -12,7 +19,7 @@ export function torrentAdd<R>(_arg: {
   source: string;
   prefs: { seeding: boolean; portForward: boolean; proxy: string; encryption: string; route: unknown };
 }): Promise<R> {
-  return notYet('torrents', 'torrents.add');
+  return notYet('torrents', 'torrents.add', refuse(NOT_PORTED));
 }
 export function torrentStatus<R>(_arg: FileRef): Promise<R> {
   return notYet('torrents', 'torrents.status');
@@ -77,8 +84,8 @@ export function netInterfaces<R>(): Promise<R> {
 }
 
 export function feedRead<R>(_arg: { url: string; proxy: string }): Promise<R> {
-  return notYet('feeds', 'feeds.read');
+  return notYet('feeds', 'feeds.read', refuse(NOT_PORTED));
 }
 export function feedTorrent<R>(_arg: { url: string; proxy: string }): Promise<R> {
-  return notYet('feeds', 'feeds.torrent');
+  return notYet('feeds', 'feeds.torrent', refuse(NOT_PORTED));
 }

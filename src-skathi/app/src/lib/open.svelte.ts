@@ -23,7 +23,7 @@
 
 import { isDemoSource } from './demo.svelte';
 import { ytdlpInstall, ytdlpUpdate } from '$host/system';
-import { torrentClearCache, torrentForgetFiles, torrentSetDir } from '$host/torrents';
+import { NOT_PORTED, torrentClearCache, torrentForgetFiles, torrentSetDir } from '$host/torrents';
 import { open as pickPath } from '$host/dialogs';
 import { tick } from 'svelte';
 
@@ -1133,6 +1133,7 @@ export async function submitUpdate() {
 /// Turn a feed error into a sentence for the link box.
 function feedFailureText(e: unknown): string {
   const reason = String(e);
+  if (reason === NOT_PORTED) return t('torrent.not_ported');
   if (reason.includes('not_torrent')) return t('feed.not_torrent');
   if (reason.includes('feed_item_empty')) return t('feed.empty');
   if (/http_\d+/.test(reason)) {

@@ -5,6 +5,7 @@
   /// accept and the reason torrent support used to be invisible here.
   import { managesYtdlp } from '$host/system';
   import Dialog from '$lib/components/Dialog.svelte';
+  import ErrorLine from '$lib/components/ErrorLine.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
   import ScrollFade from '$lib/components/ScrollFade.svelte';
   import { isFeedLink } from '$lib/feed';
@@ -84,11 +85,11 @@
     </div>
     <div class="setting-hint">{t('torrent.resolving_hint')}</div>
   {:else if link.torrentError}
-    <div class="link-error">{link.torrentError}</div>
+    <ErrorLine text={link.torrentError} />
   {:else if link.failed}
-    <div class="link-error">
-      {t(!managesYtdlp ? 'link.failed_here' : ytdlp.present ? 'link.failed_stale' : 'link.failed_missing')}
-    </div>
+    <ErrorLine
+      text={t(!managesYtdlp ? 'link.failed_here' : ytdlp.present ? 'link.failed_stale' : 'link.failed_missing')}
+    />
   {:else if isFeedLink(link.value)}
     <!-- Said as soon as the link is recognised, so what pressing "Open" will do
          differently — remember the feed and watch it — is known before it is
