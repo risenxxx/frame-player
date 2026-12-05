@@ -96,8 +96,8 @@ jobs:
           # runner (MACOSX_DEPLOYMENT_TARGET, checked file by file at its end).
           - rid: osx-arm64
             runner: macos-26
-          # Pinned, as Skathi's own CI is: windows-latest moved to Visual Studio 18, whose STL
-          # refuses the image's clang-cl (20) that Skathi's C++ parts build with.
+          # Pinned, as Skathi's own CI is. Its Visual Studio 18 STL wants Clang 22 and the image has 20:
+          # CXXFLAGS in "Build environment" lets it through, as Skathi's CI does.
           - rid: win-x64
             runner: windows-2025
     runs-on: ${{ matrix.runner }}
@@ -214,6 +214,9 @@ jobs:
             {
               printf 'FFMPEG_DIR=%s\\src-tauri\\ffmpeg\n' "$GITHUB_WORKSPACE"
               printf 'LIBCLANG_PATH=%s\\src-tauri\\tools\n' "$GITHUB_WORKSPACE"
+              # The image's MSVC STL can want a newer Clang than the image's LLVM (Visual Studio 18's
+              # wants 22, the image has 20); Skathi's own CI builds the same C++ parts with this.
+              printf '%s\n' 'CXXFLAGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
             } >> "$GITHUB_ENV"
             # clang-cl for Skathi's C++ parts; the test binary loads the FFmpeg DLLs.
             {
