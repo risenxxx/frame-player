@@ -96,8 +96,10 @@ jobs:
           # runner (MACOSX_DEPLOYMENT_TARGET, checked file by file at its end).
           - rid: osx-arm64
             runner: macos-26
+          # Pinned, as Skathi's own CI is: windows-latest moved to Visual Studio 18, whose STL
+          # refuses the image's clang-cl (20) that Skathi's C++ parts build with.
           - rid: win-x64
-            runner: windows-latest
+            runner: windows-2025
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     defaults:
