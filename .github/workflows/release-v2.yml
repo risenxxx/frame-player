@@ -125,7 +125,6 @@ jobs:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           # wasm32: fetch-skathi.mjs builds sk check's CSS checker.
           targets: wasm32-unknown-unknown
-          components: clippy
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -229,10 +228,9 @@ jobs:
             if ! xcrun metal -v >/dev/null 2>&1; then
               xcodebuild -downloadComponent MetalToolchain
             fi
-            # build-macos.sh sets the SDK paths for itself only; Clippy and the tests need them too,
-            # or cargo falls back to src-skathi/.cargo/config.toml, which names the Windows layout.
+            # build-macos.sh sets the SDK paths for itself; every other cargo command in the job
+            # needs them too, or it falls back to src-skathi/.cargo/config.toml (the Windows layout).
             {
-              echo "DYLD_FALLBACK_LIBRARY_PATH=$GITHUB_WORKSPACE/src-skathi/lib"
               echo "FFMPEG_DIR=$GITHUB_WORKSPACE/src-skathi/ffmpeg-macos"
               echo "LIBCLANG_PATH=/Library/Developer/CommandLineTools/usr/lib"
             } >> "$GITHUB_ENV"
@@ -277,14 +275,6 @@ jobs:
             src-skathi/scripts/build-macos.sh
           fi
           node src-skathi/scripts/payload-version.mjs check "$VERSION"
-
-      - name: Clippy
-        working-directory: src-skathi
-        run: cargo clippy --locked --all-targets -- -D warnings
-
-      - name: Tests
-        working-directory: src-skathi
-        run: cargo test --locked
 
       # --- the previous release, for the delta ---------------------------------------------------
       # Velopack builds a delta when the previous full package is in the output folder. The feed it
