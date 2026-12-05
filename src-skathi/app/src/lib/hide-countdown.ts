@@ -98,3 +98,99 @@ export class HideCountdown {
     this.clock.afterFrame(frame);
   }
 }
+
+/// How long after a file's arrival (or after the hold that kept its bars away) what is not the viewer's
+/// still does not raise them: the window's focus at a launch or a hand-off reaches the page a few hundred
+/// ms either side of the file's `filename` (the owner, Windows: 2 starts of 6 had the bars up on their
+/// own after 023fbd9f).
+export const OPEN_QUIET_MS = 1000;
+
+/**
+ * A file being opened owns the bars until it is on screen (the setting "show the controls when a file
+ * opens", `windowPrefs.barOnOpen`).
+ *
+ * An open by one of the open verbs (`loadFiles`: a launch with a file, a hand-off to the running copy, the
+ * start screen, a drop, the Open dialog, a link, a torrent) begins it; the file's arrival says whether the
+ * bars are to come up for it (the setting at the open: once, from their first frame, for the whole delay,
+ * through `HideCountdown`). From the open until `OPEN_QUIET_MS` after the arrival, or after the hold over
+ * the bars that follows it, a wake (the window's focus, the page made visible) is not taken for the
+ * viewer: at a launch it is the system's activation, and its order against the file decided whether the
+ * bars came up with nobody at the pointer. A move of the pointer or a key ends it at once. A file the queue
+ * moves on to is no open: nothing here changes for it.
+ *
+ * Pure: `chrome.svelte.ts` gives it the timers and tells it the steps.
+ */
+export class OpenQuiet {
+  private timer: unknown;
+  /// `opening` until the file arrives, `arrived` until the quiet runs out.
+  private phase: 'none' | 'opening' | 'arrived' = 'none';
+  /// The bars are owed a show at the arrival.
+  private show = false;
+
+  constructor(
+    private readonly clock: Pick<CountdownClock, 'setTimer' | 'clearTimer'>,
+    private readonly graceMs = OPEN_QUIET_MS,
+  ) {}
+
+  /// An open began; `show` is the viewer's setting.
+  opening(show: boolean) {
+    this.clear();
+    this.phase = 'opening';
+    this.show = show;
+  }
+
+  /// The file is there. `show`: raise the bars for it now (they wait for any hold themselves). `quiet`: an
+  /// open is behind it and the setting is off, so bars that only a wake raised go (a hand-off's activation
+  /// that came before the file). `null`: no open behind it (the queue moved on), nothing changes.
+  arrived(held: boolean): 'show' | 'quiet' | null {
+    const show = this.show;
+    this.show = false;
+    if (this.phase === 'none') return show ? 'show' : null;
+    const opened = this.phase === 'opening';
+    this.phase = 'arrived';
+    if (held) this.clear();
+    else this.runOut();
+    return show ? 'show' : opened ? 'quiet' : null;
+  }
+
+  /// A hold over the bars began: the quiet waits for its end.
+  hold() {
+    if (this.phase === 'arrived') this.clear();
+  }
+
+  /// The hold ended: the quiet runs out from here.
+  release() {
+    if (this.phase === 'arrived') this.runOut();
+  }
+
+  /// The viewer moved the pointer or pressed a key: wakes count again. A show owed is still owed (the bars
+  /// come up for the file at its arrival, as asked, whatever happened before).
+  input() {
+    this.clear();
+    this.phase = 'none';
+  }
+
+  /// The open failed: no file is coming.
+  failed() {
+    this.input();
+    this.show = false;
+  }
+
+  /// A wake now would be the open's, not the viewer's.
+  get quiet(): boolean {
+    return this.phase !== 'none';
+  }
+
+  private clear() {
+    if (this.timer !== undefined) this.clock.clearTimer(this.timer);
+    this.timer = undefined;
+  }
+
+  private runOut() {
+    this.clear();
+    this.timer = this.clock.setTimer(() => {
+      this.timer = undefined;
+      this.phase = 'none';
+    }, this.graceMs);
+  }
+}

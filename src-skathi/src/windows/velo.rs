@@ -6,11 +6,12 @@
 //!   `log` crate, its targets only).
 //! - An installed copy (the payload beside the exe, [`commands::installed`]) has no console: when
 //!   nobody redirected stderr, stdout and stderr go to `frameplayer.log` in the data folder.
-//! - `FPUI_UPDATE_FEED` (an http(s) URL or a local folder) starts one update check a few seconds
-//!   after the start (`FPUI_UPDATE_DELAY`, seconds, default 5). An update is downloaded (a delta
-//!   when the feed has one and the base package is on disk), handed to Velopack's updater to apply
-//!   after this process exits (silent, with a restart), and the window is closed the ordinary way so
-//!   that mpv shuts down before the files are swapped. Without the variable nothing is checked.
+//! - The update itself is `update.rs`: the page checks, downloads and asks for the restart through
+//!   `native:mpv` (`updateCheck`, `updateDownload`, `updateState`, `updateApply`); [`close_for_update`]
+//!   is the end of the apply, the window closed the ordinary way so that mpv shuts down before the
+//!   files are swapped. `FPUI_UPDATE_FEED` names another feed; with `FPUI_UPDATE_DELAY` set
+//!   (seconds) one headless check downloads and applies by itself, as the earlier test builds did,
+//!   and `FPUI_UPDATE_APPLY=0` stops it after the download.
 //! - The install and update hooks register the player's file types and the uninstall hook takes
 //!   them back (shell.rs).
 //! - [`set_window`]: in an installed copy the window's first title is "Frame Player 2 <version>".
@@ -19,10 +20,10 @@
 use std::io::Write;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
-use velopack::sources::{FileSource, HttpSource};
-use velopack::{UpdateCheck, UpdateManager, VelopackApp};
+use velopack::sources::FileSource;
+use velopack::{UpdateManager, VelopackApp};
 
-use crate::{commands, shell};
+use crate::{commands, shell, update};
 
 static HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -114,15 +115,7 @@ pub fn startup() {
     }
     let exe = std::env::current_exe().unwrap_or_default();
     log(&format!("start version {} exe {}", version(), exe.display()));
-    if let Ok(feed) = std::env::var("FPUI_UPDATE_FEED") {
-        std::thread::spawn(move || {
-            let delay = std::env::var("FPUI_UPDATE_DELAY").ok().and_then(|v| v.parse().ok()).unwrap_or(5u64);
-            std::thread::sleep(std::time::Duration::from_secs(delay));
-            if let Err(e) = check(&feed) {
-                log(&format!("update failed: {e}"));
-            }
-        });
-    }
+    update::headless(std::sync::Arc::new(|e: &str| log(e)), || None, close_for_update);
 }
 
 /// The file types (shell.rs), written by the install and update hooks for the executable they run
@@ -134,41 +127,10 @@ fn register_types() {
     }
 }
 
-fn check(feed: &str) -> Result<(), String> {
-    let um = if feed.contains("://") {
-        UpdateManager::new(HttpSource::new(feed), None, None)
-    } else {
-        UpdateManager::new(FileSource::new(feed), None, None)
-    }
-    .map_err(|e| e.to_string())?;
-    log(&format!("check {feed}: current {}", um.get_current_version_as_string()));
-    let t = std::time::Instant::now();
-    let info = match um.check_for_updates().map_err(|e| e.to_string())? {
-        UpdateCheck::UpdateAvailable(info) => info,
-        UpdateCheck::NoUpdateAvailable => {
-            log("check: no update available");
-            return Ok(());
-        }
-        UpdateCheck::RemoteIsEmpty => {
-            log("check: remote is empty");
-            return Ok(());
-        }
-    };
-    log(&format!(
-        "check: update {} ({} bytes), base {:?}, deltas {:?}",
-        info.TargetFullRelease.Version,
-        info.TargetFullRelease.Size,
-        info.BaseRelease.as_ref().map(|b| b.Version.clone()),
-        info.DeltasToTarget.iter().map(|d| format!("{} {} bytes", d.FileName, d.Size)).collect::<Vec<_>>()
-    ));
-    um.download_updates(&info, None).map_err(|e| e.to_string())?;
-    log(&format!("download done in {} ms", t.elapsed().as_millis()));
-    if std::env::var("FPUI_UPDATE_APPLY").is_ok_and(|v| v == "0") {
-        log("apply skipped (FPUI_UPDATE_APPLY=0)");
-        return Ok(());
-    }
-    um.wait_exit_then_apply_updates(&*info, true, true, Vec::<String>::new()).map_err(|e| e.to_string())?;
-    log("updater started (silent, restart); closing the window");
+/// The end of an apply: the window closed the ordinary way (Skathi's exit runs, mpv is destroyed,
+/// the process ends), and the updater, which waits for this process, swaps the files.
+pub fn close_for_update() {
+    log("closing the window for the update");
     let hwnd = HWND.load(Ordering::Relaxed);
     if hwnd != 0 {
         use windows::Win32::Foundation::{HWND as H, LPARAM, WPARAM};
@@ -179,7 +141,6 @@ fn check(feed: &str) -> Result<(), String> {
     } else {
         std::process::exit(0);
     }
-    Ok(())
 }
 
 /// The window, once Skathi made it: kept for the update's close, and titled with the version in an

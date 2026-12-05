@@ -26,7 +26,7 @@ library build under `../scripts`, `../scripts/dmg-settings.py`, and `../.prototo
 |---|---|
 | `app/` | The Skathi app root, its own bun project. `vite.config.ts` (the Skathi build's) and `tsconfig.json` point `$lib` at `app/src/lib`; `$host` at `app/src/host`; `src/main.ts` runs `src/shell/start.ts` and mounts `src/routes`. `bun run gates` there is the page's checks: svelte-check, the repository's `check-runes`, `check-imports` and `css-orphans` over this tree, `check-host` (`scripts/check-host-boundary.mjs`: the page's imports held to the host layer, `skathi:*` to `src/host`, and nobody reading the user agent), `check-separation` and vitest (`vitest.config.ts`) |
 | `app/src/{lib,routes}/`, `app/src/app.css` | The page: components, state modules, the three dictionaries, the tests beside the code |
-| `app/src/host/` | The layer the page reaches the host through, one typed function per call: `mpv.ts` (libmpv), `window.ts` and `fullscreen.ts` (Skathi's `appWindow` in the page's physical pixels, the fullscreen transition), a module per area for the rest, all over `native.ts`, the one file that imports the `native:mpv` and `native:cast` modules and Skathi's own objects (`skathi:app`, `skathi:runtime`), and `platform.ts`, which system this is (`skathi:os`). `unavailable.ts` is the table of what the host does not do yet (torrents, the catalog, casting past the device lists, AirPlay, updates, …): a call into one of those answers a neutral value through `notYet`. `window.__fpHostCalls` counts every call by function (`mpv.command`, `window.setSize`); the `calls` step of `FPUI_GLASS_SEQ` prints it |
+| `app/src/host/` | The layer the page reaches the host through, one typed function per call: `mpv.ts` (libmpv), `window.ts` and `fullscreen.ts` (Skathi's `appWindow` in the page's physical pixels, the fullscreen transition), a module per area for the rest, all over `native.ts`, the one file that imports the `native:mpv` and `native:cast` modules and Skathi's own objects (`skathi:app`, `skathi:runtime`), and `platform.ts`, which system this is (`skathi:os`). `unavailable.ts` is the table of what the host does not do yet (torrents, the catalog, casting past the device lists, …): a call into one of those answers a neutral value through `notYet`. `window.__fpHostCalls` counts every call by function (`mpv.command`, `window.setSize`); the `calls` step of `FPUI_GLASS_SEQ` prints it |
 | `app/src/shell/start.ts`, `app/src/dev/` | What runs before the page: the host's events connected, the look's first attributes (`shell/look.ts`), the window's wiring, and between them the developer drivers behind the `FPUI_GLASS_*` switches of the table below, one file per family in `dev/` (`seq.ts` is `FPUI_GLASS_SEQ`) |
 | `src/main.rs` | The crate root: shared modules, then the platform's |
 | `file-types.json`, `src/file_types.rs`, `scripts/file-types.mjs` | The file types the player opens, one list: the bundle's `CFBundleDocumentTypes` and `UTImportedTypeDeclarations` (`file-types.mjs plist`, written by `bundle-macos.sh`), the macOS default-app calls (`src/macos/default_app.{rs,m}`: how many of the types are the player's, take them, give them back to the applications recorded in `default-handlers.json` of the data folder; the page's side is `host/default-apps.ts`) and the Windows registration (`src/windows/shell.rs`: per user, `FramePlayer2.<ext>` ProgIds, "Frame Player 2" in Default apps, written by the installer's hooks and at the start of an installed copy whose registration is missing or older, taken back on uninstall; a video extension's default only where the viewer chose none). `file_types.rs` also holds the registry's layout and the record's rules as data, for the tests |
@@ -208,15 +208,11 @@ in a development build, `Contents/Frameworks/libvulkan.1.dylib` with
 `src-skathi/ffmpeg-macos`; `FFMPEG_DIR` names another SDK, and a machine that only has version 1's
 (`src-tauri/ffmpeg-macos`) can point it there.
 
-CI has no version 2 workflow yet. The future `release-v2.yml` (macOS job, on `macos-15`,
-the floor the set is built for) runs `scripts/build-macos-libs.sh --v2` with `CI=1` (which
-installs the build tools through Homebrew), then
-`node scripts/gen-notices.mjs --check` (it covers `src-skathi/lib` when present), then
-`src-skathi/scripts/build-macos.sh`, and bundles
-`src-skathi/lib` into `Contents/Frameworks` with `MoltenVK_icd.json` under
-`Contents/Resources/vulkan/icd.d` (its `library_path` adjusted). A cold build is the
-compile of every dependency, so it wants the same publish-once, fetch-by-hash scheme as
-`macos-libs.yml`, keyed on `build-macos-libs-v2.sh` and `patches/`.
+CI builds the release with `.github/workflows/release-v2.yml` (docs/v2-beta-release.md, "The
+release pipeline"). Its macOS job fetches this set by the hash of what decides it
+(`scripts/libs-v2.mjs`, `v2-macos-arm64-<hash>` in the libs bucket) and, when nobody published one
+for these sources yet, builds it with `CI=1` (which installs the build tools through Homebrew) and
+publishes it, the way version 1's release treats its own set.
 
 `run-macos.sh` starts the app in the background, muted (`FPUI_MUTE=1`, the one switch that
 silences it on both systems; the app itself plays sound), without taking focus, with its
@@ -299,7 +295,7 @@ chosen. `FPUI_` is the prototype's prefix.
 | `FPUI_PINCH`, `FPUI_PINCH_SPACING`, `FPUI_PINCH_LOG=1`, `FPUI_PINCH_DRIVE` | macOS | a trackpad pinch as the window's size (`src/macos/pinch.rs`, `pinch.m`): unset, the host takes the gesture before Skathi sees it and sets the frame the gesture began with, scaled about its center by the whole gesture, as version 1 does; `page` leaves it to the page's `wheel` handler, as before 2.0.0-beta.41, for measuring against (it loses most of the growth, reverses and drifts). `FPUI_PINCH_SPACING` is the least time between two frames as a part of a display refresh (0.5). `FPUI_PINCH_LOG=1` prints every event and every frame the window takes; `FPUI_PINCH_DRIVE=at=<ms>,hz=<n>,seq=<scale>:<ms>/…[,noise=<f>][,alt=1][,late=<ms>][,from=<x>:<y>][;…]` is a stand-in for the trackpad, in process (the steps go to the function the monitor calls, not through the system) |
 | `FPUI_FS_ANIM` | Windows, `sklayer` | fullscreen's transition: unset or `1` (default since 2.0.0-beta.7) in and out without black, the video's visual animated by DirectComposition from its box to the new one with the picture's shape kept (the old swap chain mapped picture to picture, as mpv will place it) and the chain resized once at the end; a number sets the length in ms (220); `0` the page's fade through black (beta.6's default). Since beta.9 the black behind the picture moves with it (the rest of the screen see-through), and on both systems the interface goes before a fullscreen change and stays away after it until a mouse move or a key (KNOWN-ISSUES 14, 27, 33); it comes back by itself, once the window is at rest, only on the way out of the start screen or with the controls set never to hide, and in onboarding (`window-transition.ts` `barsReturn`) |
 | `FPUI_FS_LAND=late`, `FPUI_FS_FLUSH=0` | Windows, `sklayer` | the landing of the way out of fullscreen as before: `late` commits the picture's place in the restored window only after the window has moved (`WM_WINDOWPOSCHANGED`), which left the desktop through the whole window for one desktop frame at the first way out after a start (KNOWN-ISSUES 53); `FPUI_FS_FLUSH=0` leaves out the wait for the compositor's frame boundary before a fullscreen change moves the window (KNOWN-ISSUES 35) |
-| `FPUI_UPDATE_FEED`, `FPUI_UPDATE_DELAY`, `FPUI_UPDATE_APPLY=0` | both | an installed copy checks this Velopack feed (URL or folder) once, `FPUI_UPDATE_DELAY` s after the start (default 5), downloads an update and applies it on exit with a restart (`=0`: download only). Unset, nothing is checked |
+| `FPUI_UPDATE_FEED`, `FPUI_UPDATE_KEY`, `FPUI_UPDATE_DELAY`, `FPUI_UPDATE_APPLY=0` | both | an installed copy reads this Velopack feed (URL or folder) instead of its built-in one (`src/update.rs`, `https://updates-v2.frameplayer.app/<platform>`); a URL's feed must carry a signature by a key of `update-keys.txt`, or by `FPUI_UPDATE_KEY` (hex) when set, a folder's is not checked. The page drives the update (the title bar's button). With `FPUI_UPDATE_DELAY` set, one headless check that many seconds after the start also downloads and applies it on exit with a restart (`FPUI_UPDATE_APPLY=0`: download only), as the earlier test builds did by default |
 | `FPUI_GLASS_SETTINGS=sheet\|window` | both | where the settings open, forced for a run: the sheet inside the player's window or a window of their own, whatever the player's size (unset: the rule, `app/src/lib/settings-place.ts`). A viewer's own switch is the stored key `fp.settingsPlace` with the same two values; neither has a control. Where the host cannot open a window the sheet is used whatever is said |
 | `FPUI_GLASS_SETTINGS_SEQ=<step>@<ms>,…` | both | the settings' driver (`app/src/dev/settings-drive.ts`), lines begin `[setwin]`: `open[:<section>]` (the page's one way in), `close`, `state` (the place, the window's frame and key state, the player's, the focus, what holds the bars), `layers:<licenses\|report\|off>`, `key:<code>[:meta][:shift][:ctrl]` (a keydown on the focused element), `focus:`, `click:`, `clickn:<n>:`, `type:<selector>=<text>`, `pdown:` / `pup:<selector>`, `blur`, `screens`, `counters`, `bench:<times>:<period ms>`, `forget` (the stored place of the window), and `audit[:<w>x<h>;…]`: every section in every language at each player size, and what is cut (run it with `FPUI_GLASS_SETTINGS=sheet`; it works with `FPUI_HIDDEN=1`, so it needs no screen). The size, the mini player, the language and the look are `FPUI_GLASS_SEQ`'s (`size:`, `mini`, `lang:`, `look:theme=`) |
 | `FPUI_FS_TEST` steps `wins`, `key1`, `key2`, `move2:<dx>:<dy>`, `size2:<w>:<h>`, `close2`, `cmdw` | macOS | a window of the page's own beside the player's (the settings'), in process: every window of the app as AppKit has it (class, number, level, key, parent; never a title), the keyboard to the player's window or to the other one, the other one moved or resized as a drag would leave it, its close button, and the menu's Close Window sent down the responder chain as Cmd+W sends it |
@@ -452,6 +448,11 @@ executable `fpui`); nothing of it was ever public, and Frame Player 2 does not u
    image. A copy dragged to `/Applications` or `~/Applications` updates without a password; one
    run from the image or translocated keeps the download and does not apply it (KNOWN-ISSUES 30).
 
+`.github/workflows/release-v2.yml` runs these five steps on a `macos-26` runner: step 4 is
+`scripts/pkg-per-user.sh`, the signing identities and the notarytool profile come from
+`scripts/ci-keychain-macos.sh`, and `dmg-macos.sh` and `pkg-per-user.sh` take `NOTARY_KEYCHAIN` for a
+profile kept outside the default keychain.
+
 The entitlements are `allow-unsigned-executable-memory` only: it covers LuaJIT and
 JavaScriptCore's MAP_JIT alike (the file says how that was measured).
 
@@ -492,6 +493,11 @@ error and no warning; `cargo clippy` warns 8 times (KNOWN-ISSUES.md).
    desktop. `StartMenuRoot` alone (to beta.68) made no desktop one. An update creates a location
    the earlier package did not have, so beta.68 gets its desktop shortcut from the update too
    (Velopack's shortcut handling; not checked). Nothing is signed.
+
+`.github/workflows/release-v2.yml` runs steps 1 to 5 on `windows-latest`: the FFmpeg SDK and libclang
+from version 1's `scripts/fetch-libs.ps1`, libmpv from the libs bucket (`scripts/libs-v2.mjs fetch
+windows` into `src-skathi/lib-win`: `libmpv-2.dll` and the MSVC runtime, published by hand from a
+Windows build of `patches/windows-libmpv.txt`'s recipe), step 4 as `scripts/layout-windows.sh`.
 
 `src/windows/velo.rs` is the Velopack side: `VelopackApp::build().run()` is the first thing
 `main` does, so the install, update and uninstall hooks run and exit before anything else.

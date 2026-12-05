@@ -39,10 +39,12 @@
     titleSlide: string;
     brandEl: HTMLElement | null;
     chromeEl: HTMLElement | null;
-    /// `body` is the release's notes from `latest.json`, shown as the button's
-    /// tooltip; absent for a release published before they existed.
+    /// `body` is the release's notes from the update feed, shown as the button's
+    /// tooltip; absent for a release packed without them.
     updateAvail: Waiting | null;
     updatePct: number | null;
+    /// Downloaded: the button restarts the player into it.
+    updateReady: boolean;
     torrentChip: TorrentStatus | null;
     torrentLabel: string | readonly string[] | null;
     onTitlebarMouseDown: (e: MouseEvent) => void;
@@ -76,6 +78,7 @@
     chromeEl = $bindable(),
     updateAvail,
     updatePct,
+    updateReady,
     torrentChip,
     torrentLabel,
     onTitlebarMouseDown,
@@ -207,9 +210,11 @@
       onclick={onInstallUpdate}
       disabled={updatePct !== null}
     >
-      {updatePct === null
-        ? t('bar.update', { version: updateAvail.version })
-        : t('bar.downloading', { percent: updatePct })}
+      {updatePct !== null
+        ? t('bar.downloading', { percent: updatePct })
+        : updateReady
+          ? t('bar.update_restart')
+          : t('bar.update', { version: updateAvail.version })}
     </button>
   {/if}
   <!-- macOS: minimize/close/fullscreen are the system traffic lights on the

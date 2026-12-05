@@ -399,6 +399,88 @@ second one for the updater. V2-2 already decides to sign that feed with
   1's key exists only as a GitHub secret (project memory), and losing it would
   strand every installed player; the beta is the moment to not repeat that.
 
+### The release pipeline
+
+What step 5 built (2026-12-05), and where it differs from the plan above. The workflow is
+`.github/workflows/release-v2.yml`; the client is `src-skathi/src/update.rs`.
+
+**Bucket.** A bucket of its own, `<v2-bucket>`, at `<v2-updates-host>` (the address is `FEED_BASE`
+in `update.rs`), not a prefix in version 1's: an R2 API token can be scoped to one bucket, so the
+credentials CI holds for version 2 cannot touch version 1's manifest, and the two prunes never meet.
+The secrets are `R2_V2_ACCESS_KEY_ID` and `R2_V2_SECRET_ACCESS_KEY` (`R2_ACCOUNT_ID` is shared), the
+variables `R2_BUCKET_V2` and `R2_PUBLIC_URL_V2`. Until all of them and `V2_FEED_SIGNING_KEY` exist, the
+gate prints what is missing and releases nothing, so the workflow can land on `v2` before the bucket.
+
+**Layout**, one folder per platform, the channel `<folder>-stable`:
+
+```
+<v2-bucket>/osx-arm64/   releases.osx-arm64-stable.json(.sig)   FramePlayer2-<v>-osx-arm64-stable-full.nupkg / -delta.nupkg
+                         Frame Player 2.dmg   Frame Player 2.pkg
+<v2-bucket>/win-x64/     releases.win-x64-stable.json(.sig)     FramePlayer2-<v>-win-x64-stable-full.nupkg / -delta.nupkg
+                         FramePlayer2-win-Setup.exe   FramePlayer2-win-Portable.zip
+```
+
+The macOS `.pkg` exists after all (the tree under "Buckets and layout" says `--noInst`): since
+2.0.0-beta.4 the betas ship vpk's package made per-user (`pkg-per-user.sh`), beside the disk image.
+vpk's own `RELEASES-*` and `assets.*.json` are not uploaded; no client reads them.
+
+**The signature.** ed25519 over `"FramePlayer2 feed v1\n" + channel + "\n" + the feed's bytes`, in
+`releases.<channel>.json.sig` as 128 hex digits. The channel is inside the signed message so that one
+platform's feed cannot be served as the other's. The public keys are `src-skathi/update-keys.txt`,
+compiled into the host (`include_str!`); more than one line is a rotation. Before Velopack sees a feed,
+`SignedHttpSource` (a Velopack `UpdateSource`) fetches the feed and its signature, verifies, refuses a
+feed whose file names leave the folder (velopack#1135) or name another package, and only then parses
+it; the packages are then checked by Velopack against the feed's SHA-256. `FPUI_UPDATE_FEED` and
+`FPUI_UPDATE_KEY` point a copy at a throwaway feed and key; a local folder is read unverified. The
+private key is the `V2_FEED_SIGNING_KEY` secret (PKCS#8 PEM) with an encrypted copy offline;
+`scripts/feed-sign.mjs sign` refuses to write a signature that `update-keys.txt` would not verify, so
+a wrong secret stops a release before anything is uploaded. Not covered: freshness. An attacker who
+can write the bucket can serve an older signed feed, which only withholds an update (Velopack does not
+downgrade); a timestamp in the signed message would close that and is not worth it yet.
+
+**The jobs.** `check` (the tag gate, `src-skathi/VERSION`, the configuration) → `build`, a matrix of
+`osx-arm64` on `macos-26` and `win-x64` on `windows-latest`, each: libraries, page gates (macOS),
+build with `FP_VERSION`, `cargo clippy -D warnings` and `cargo test`, the previous release
+(`vpk download http`, after its feed's signature verified, and the downloaded package matched against
+it), `vpk pack`, the installers → `publish`, on Linux, only when both built: trim each feed to its
+newest three versions, sign, upload packages (`immutable`, a year), installers (`no-cache`), feeds and
+signatures last (`no-cache`), read the public feeds back and verify them, the GitHub pre-release with
+the dmg, the pkg, Setup.exe and `SHA256SUMS.txt` (which creates the tag), and the prune. Nothing is
+uploaded until both platforms built, so a failed platform leaves the bucket and the tags as they were.
+
+Where it differs from "CI" above:
+
+- **"Sign the libraries" is vpk's deep signing.** Version 1 signs its dylibs before Tauri copies them
+  in; here `bundle-macos.sh` lays out the bundle unsigned (ad-hoc where it edits a Mach-O) and
+  `vpk pack --signAppIdentity` signs every Mach-O inside with the hardened runtime, as every hand-made
+  beta was.
+- **The macOS runner is `macos-26`**, not the libraries' floor: version 2's library set is built from
+  source for `MACOSX_DEPLOYMENT_TARGET` whatever the machine, and checked file by file at the end, so
+  only the app's SDK depends on the runner. Skathi's Metal shaders need Xcode's Metal toolchain, which
+  the job downloads when it is missing.
+- **The libraries** are published once under the hash of what decides them, in the libs bucket beside
+  version 1's sets (`scripts/libs-v2.mjs`, names `v2-macos-arm64-<hash>` and `v2-win-x64-<hash>`). A
+  macOS set nobody published is built by the release and published, as version 1's release does. The
+  Windows set has no build script (`src-skathi/patches/windows-libmpv.txt` is its recipe and pins); it
+  is built on a Windows machine, packed with `libs-v2.mjs pack windows` and uploaded by hand, and a
+  release whose Windows set is missing stops with the name it looked for.
+- **No release notes copy to `main` and no site rebuild** (decision 9's step): the site's side is
+  another piece of work. The workflow reads `changelog-v2/<version>.md` when it exists and passes it to
+  `vpk pack --releaseNotes`, which is what the update button's tooltip shows.
+- **The version** is `src-skathi/VERSION`, one line; the payload, `vpk pack -v` and the tag all take it.
+
+**The client.** An installed copy reads `<v2-updates-host>/<platform>` (a development build reads
+nothing). The page checks 3 s after the start and every 6 hours (`boot.ts`); the title bar's button
+says "Update <version>", then "Downloading N%" (the host's `updateState`, polled), then "Restart to
+update", which writes the resume snapshot, starts Velopack's updater and closes the window. A macOS
+copy run from the disk image or translocated is told to move to Applications instead of being offered
+an update it cannot apply. Version 1 downloaded and installed in one press; here the download and the
+restart are two, so a film keeps playing.
+
+**Retention.** Each feed lists the newest three versions; the prune deletes the packages neither the
+new feed nor the one it replaced lists (a copy that read the old feed a moment earlier can still
+download). Every version stays on its GitHub release.
+
 ### CI: a workflow on the v2 branch
 
 Version 2 lives in this repository on its own branch (called `v2` here) until
@@ -1303,7 +1385,7 @@ Rough effort for one person who knows the code.
 | 2 | Identity: bundle ID, package ID, data dir set explicitly, single-instance key, keychain service, rename in 9 files from the beta's names, shell registration under version 2's names from the Windows hooks | 2–3 days | Checklist run with both installed |
 | 3 | Onboarding import: detection, the screen, the groups, privacy filtering, merge on repeat, the settings entry | 4–6 days | Version 1's folders unchanged before/after (hash) |
 | 4 | Torrent move: whole folders, same-volume rename, cross-volume copy with a space check, wait for version 1 to exit | 3–4 days | Version 1 starts cleanly after a move, and nothing outside the moved folders changed |
-| 5 | The `v2` branch's `release-v2.yml`, `<v2-bucket>`, feed signing and verification, retention, pre-releases on GitHub | 3–4 days | Windows: beta.1 → beta.2 by delta. macOS: beta.1 → beta.2 full (expected, see step 0), then beta.2 → beta.3 by delta |
+| 5 | The `v2` branch's `release-v2.yml`, `<v2-bucket>`, feed signing and verification, retention, pre-releases on GitHub (built 2026-12-05, "The release pipeline"; not yet run) | 3–4 days | Windows: beta.1 → beta.2 by delta. macOS: beta.1 → beta.2 full (expected, see step 0), then beta.2 → beta.3 by delta |
 | 6 | `<site>/blog/frame-player-2` on `main` in three languages, with the unsigned-Windows text and SHA-256 | 1–2 days | — |
 | 7 | The look, before the public build: colour tokens (1 day), amber (1 day), the font with its widths measured again (1–2 days), screenshots | 3–4 days | The same picture after the tokens, then a page-by-page look |
 | 8 | The announcement feed: checks (1), publishing (3), version 1 (6–7), version 2 (6–7), the post and switching on (1.5); shipped with no feed on the host | 17.5–19.5 days | A test feed on a test host; nothing drawn without one |

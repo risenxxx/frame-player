@@ -86,6 +86,7 @@ export const ROWS: readonly RowDef[] = [
     ['set.fade_mini', ['set.fade_mini_hint']],
     ['set.cursor_hide', ['set.cursor_hide_hint']],
     ['set.pause_shows_bar', ['set.pause_shows_bar_hint']],
+    ['set.bar_on_open', ['set.bar_on_open_hint']],
   ]),
   ...card('general', 'sec.pointer', [
     ['set.video_click', ['set.video_click_hint', 'set.click_one', 'set.click_two', 'set.click_pause', 'set.click_fullscreen', 'set.click_none']],

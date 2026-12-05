@@ -27,6 +27,7 @@ mod logs;
 mod net_runtime;
 mod subtitle_fonts;
 mod thumbs;
+mod update;
 
 mod color;
 mod crop;

@@ -1,0 +1,19 @@
+# Version 2's Windows libmpv: what decides it, in one file. scripts/libs-v2.mjs hashes this file and
+# mpv-d3d11-overlay.diff into the name of the set CI fetches (`v2-win-x64-<hash>`), so changing a line
+# here asks for a new set. No script in this repository builds it yet; the set is built on a Windows
+# machine by this recipe and published by hand (docs/v2-beta-release.md, "The libraries").
+#
+# Recipe: mpv's own Windows CI build at the commit below (clang and meson, every dependency a static
+# meson subproject, the subprojects pinned in a lock file the build script enforces,
+# SOURCE_DATE_EPOCH set, the build date off), with mpv-d3d11-overlay.diff applied, configured
+# -Dgpl=false -Dffmpeg:gpl=disabled, with libxml2 2.15.4 among the subprojects (FFmpeg's DASH
+# demuxer). Two builds from fresh trees give the same DLL byte for byte (docs/native-frames.md).
+#
+# The set is a .tar.gz of one folder, lib-win/: libmpv-2.dll and the MSVC runtime it links
+# dynamically (msvcp140.dll, vcruntime140.dll, vcruntime140_1.dll from Visual Studio's
+# VC\Redist\MSVC\...\x64\Microsoft.VC143.CRT).
+mpv pull/18845 a98335f57a886b22fb96ee8b55610a08ffb8aee5
+libplacebo 89b04663135b7ee309ef58d1f8997550e98fd9bf
+libxml2 2.15.4
+options -Dgpl=false -Dffmpeg:gpl=disabled
+arch x64

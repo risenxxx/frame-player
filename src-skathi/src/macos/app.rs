@@ -89,6 +89,41 @@ impl MpvModule {
         crate::default_app::restore()
     }
 
+    // ---- The update (update.rs). The page checks, downloads (tasks: the network) and asks for the
+    // restart; `update_state` is what it polls while a download runs.
+
+    /// One check of the feed: `{ phase, version, notes, percent, error, blocked }`. `blocked` says
+    /// why this copy cannot replace itself (run from the disk image, translocated), else null.
+    #[task]
+    pub fn update_check(&self) -> Value {
+        let mut v = crate::update::check(&|e| velo::log(e));
+        v["blocked"] = velo::not_updatable().into();
+        v
+    }
+
+    /// Downloads what the check found; the answer is the state at the end.
+    #[task]
+    pub fn update_download(&self) -> Value {
+        crate::update::download(&|e| velo::log(e))
+    }
+
+    pub fn update_state(&self) -> Value {
+        let mut v = crate::update::snapshot();
+        v["blocked"] = velo::not_updatable().into();
+        v
+    }
+
+    /// The downloaded release is applied: Velopack's updater waits for this process, the windows
+    /// close, the new version starts.
+    pub fn update_apply(&self) -> Result<(), String> {
+        if let Some(why) = velo::not_updatable() {
+            return Err(why);
+        }
+        crate::update::apply(&|e| velo::log(e))?;
+        velo::close_for_update();
+        Ok(())
+    }
+
     // ---- The player's small commands (commands.rs), under their Tauri names in camelCase.
 
     pub fn folder_entries(&self, path: String) -> Result<Vec<String>, String> {

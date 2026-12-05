@@ -13,6 +13,7 @@
 # and icon (src-skathi/icons/icon.icns) in place of its defaults. dmgbuild comes from PyPI
 # (`DMGBUILD` points at a virtualenv copy, as release.yml does for version 1). The image is signed
 # with the Developer ID Application identity, notarized and stapled; the app keeps its own ticket.
+# NOTARY_KEYCHAIN names the keychain holding the notarytool profile, when it is not the default (CI).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -37,7 +38,9 @@ rm -f "$OUT"
   -D icon=src-skathi/icons/icon.icns -D background=src-skathi/dmg/background.tiff "$NAME" "$OUT"
 
 codesign --force --timestamp --sign "$IDENTITY" "$OUT"
-xcrun notarytool submit "$OUT" --keychain-profile "$PROFILE" --wait
+keychain=()
+[ -n "${NOTARY_KEYCHAIN:-}" ] && keychain=(--keychain "$NOTARY_KEYCHAIN")
+xcrun notarytool submit "$OUT" --keychain-profile "$PROFILE" ${keychain[@]+"${keychain[@]}"} --wait
 xcrun stapler staple "$OUT"
 xcrun stapler validate "$OUT"
 spctl -a -vv -t open --context context:primary-signature "$OUT"

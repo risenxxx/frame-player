@@ -1,0 +1,537 @@
+# Frame Player 2's release: both platforms built, packed by Velopack, the update feed signed and
+# published to its own bucket, and a GitHub pre-release with the installers.
+#
+# It lives on the `v2` branch only and runs on every push there; `main` carries nothing of it, and
+# version 1's workflows trigger on `main` alone. The plan it follows is docs/v2-beta-release.md
+# ("CI: a workflow on the v2 branch", "Velopack", "The release pipeline").
+#
+# **The gate is the tag.** `src-skathi/VERSION` is the version; when `v<VERSION>` exists already the
+# push is an ordinary one and only the first job runs (seconds). A release that failed is retried by
+# the commit that fixes it, with no version burned, or with "Re-run failed jobs". Until the owner's
+# configuration exists (the bucket's variables and the feed key), the gate says so and skips.
+#
+# **Nothing is published until both platforms are built.** The build jobs only produce artifacts;
+# `publish` signs the two feeds, uploads packages before feeds, prunes, and creates the release (and
+# with it the tag) last. A platform that failed leaves the bucket and the tags as they were.
+name: Release v2
+
+on:
+  push:
+    branches: [v2]
+
+# Two v2 releases never run at once (the second would read a feed the first is about to replace);
+# a v2 and a v1 release may, since they publish to different buckets.
+concurrency:
+  group: release-v2
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # src-skathi/rust-toolchain.toml's, installed explicitly (rustup's own install of a toolchain file
+  # has changed behaviour across versions).
+  RUST_TOOLCHAIN: '1.100.0'
+  VPK_VERSION: '1.2.161'
+  PACKAGE_ID: FramePlayer2
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.gate.outputs.release }}
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Version, tag and configuration
+        id: gate
+        env:
+          BUCKET: ${{ vars.R2_BUCKET_V2 }}
+          PUBLIC_URL: ${{ vars.R2_PUBLIC_URL_V2 }}
+          HAS_FEED_KEY: ${{ secrets.V2_FEED_SIGNING_KEY != '' }}
+          HAS_R2: ${{ secrets.R2_V2_ACCESS_KEY_ID != '' && secrets.R2_V2_SECRET_ACCESS_KEY != '' && secrets.R2_ACCOUNT_ID != '' }}
+          HAS_INSTALLER_CERT: ${{ secrets.APPLE_INSTALLER_CERTIFICATE != '' }}
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < src-skathi/VERSION)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "release=false" >> "$GITHUB_OUTPUT"
+          # The same rule payload-version.mjs holds a build to: MAJOR.MINOR.PATCH, an optional
+          # prerelease, no "v", no build metadata.
+          if ! printf '%s' "$version" | grep -Eq '^2\.[0-9]+\.[0-9]+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'; then
+            echo "::error::src-skathi/VERSION is '$version', not a version 2 number such as 2.0.0-beta.82"
+            exit 1
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "v$version is tagged already: nothing to release"
+            exit 0
+          fi
+          missing=()
+          [ -n "$BUCKET" ] || missing+=("variable R2_BUCKET_V2")
+          [ -n "$PUBLIC_URL" ] || missing+=("variable R2_PUBLIC_URL_V2")
+          [ "$HAS_FEED_KEY" = true ] || missing+=("secret V2_FEED_SIGNING_KEY")
+          [ "$HAS_R2" = true ] || missing+=("secrets R2_V2_ACCESS_KEY_ID, R2_V2_SECRET_ACCESS_KEY, R2_ACCOUNT_ID")
+          [ "$HAS_INSTALLER_CERT" = true ] || missing+=("secret APPLE_INSTALLER_CERTIFICATE")
+          if [ ${#missing[@]} -gt 0 ]; then
+            printf '::warning::v%s would be released, but the release is not configured yet: %s\n' "$version" "$(IFS=';'; echo "${missing[*]}")"
+            exit 0
+          fi
+          echo "release=true" >> "$GITHUB_OUTPUT"
+          echo "### Releasing v$version" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    strategy:
+      # Both are needed for a release; each reports its own failure.
+      fail-fast: false
+      matrix:
+        include:
+          # The SDK a binary links against decides some of macOS' behaviour (version 1 learned it
+          # with the window chrome), so the app is built on the newest runner, as the hand-made
+          # betas were. The library set is built for its floor by its own script whatever the
+          # runner (MACOSX_DEPLOYMENT_TARGET, checked file by file at its end).
+          - rid: osx-arm64
+            runner: macos-26
+          - rid: win-x64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      CHANNEL: ${{ matrix.rid }}-stable
+      FEED_URL: ${{ vars.R2_PUBLIC_URL_V2 }}/${{ matrix.rid }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup toolchain
+        uses: moonrepo/setup-toolchain@v0
+        with:
+          # Node and bun at the versions .prototools pins.
+          auto-install: true
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          # wasm32: fetch-skathi.mjs builds sk check's CSS checker.
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-skathi
+          key: v2-${{ matrix.rid }}
+
+      - name: Setup .NET (vpk)
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install vpk
+        run: |
+          dotnet tool install -g vpk --version "$VPK_VERSION"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      # --- the native libraries ---------------------------------------------------------------
+      # Published once under the hash of what decides them, fetched here (scripts/libs-v2.mjs).
+      # macOS: a set nobody published yet for these sources is built here and published, as
+      # version 1's release does; it is a long build, once. Windows: no script builds the set yet,
+      # so a missing one stops the release with the name to publish.
+      - name: Native libraries (macOS)
+        if: runner.os == 'macOS'
+        env:
+          FP_LIBS_URL: ${{ vars.R2_PUBLIC_URL_LIBS }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+          R2_BUCKET: ${{ vars.R2_BUCKET_LIBS }}
+          R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          set -euo pipefail
+          name="$(node src-skathi/scripts/libs-v2.mjs key macos)"
+          if node src-skathi/scripts/libs-v2.mjs exists macos; then
+            node src-skathi/scripts/libs-v2.mjs fetch macos
+          else
+            echo "::notice::no published set $name: building it"
+            echo "built \`$name\` from source" >> "$GITHUB_STEP_SUMMARY"
+            CI=1 scripts/build-macos-libs.sh --v2
+            out="$RUNNER_TEMP/libs"
+            node src-skathi/scripts/libs-v2.mjs pack macos "$out"
+            command -v aws >/dev/null || brew install -q awscli
+            # The archive first, the checksum second: the fetch refuses an archive without one.
+            aws s3 cp "$out/$name.tar.gz" "s3://$R2_BUCKET/$name.tar.gz" --endpoint-url "$R2_ENDPOINT"
+            aws s3 cp "$out/$name.tar.gz.sha256" "s3://$R2_BUCKET/$name.tar.gz.sha256" --endpoint-url "$R2_ENDPOINT"
+          fi
+          echo "libraries: \`$name\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Native libraries (Windows)
+        if: runner.os == 'Windows'
+        env:
+          FP_LIBS_URL: ${{ vars.R2_PUBLIC_URL_LIBS }}
+        run: |
+          set -euo pipefail
+          node src-skathi/scripts/libs-v2.mjs fetch windows
+          echo "libraries: \`$(node src-skathi/scripts/libs-v2.mjs key windows)\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # The FFmpeg SDK (the thumbnail decoder links it; ffmpeg.exe and its DLLs ship) and libclang
+      # for bindgen: version 1's fetch, whose libmpv is not used here. Its cache key is version 1's.
+      - name: Cache the FFmpeg SDK (Windows)
+        if: runner.os == 'Windows'
+        id: sdk-cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            src-tauri/lib
+            src-tauri/ffmpeg
+            src-tauri/tools
+          key: native-sdks-${{ runner.os }}-x64-${{ hashFiles('scripts/fetch-libs.ps1') }}
+
+      - name: Fetch the FFmpeg SDK (Windows)
+        if: runner.os == 'Windows' && steps.sdk-cache.outputs.cache-hit != 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts/fetch-libs.ps1 -Arch x64
+
+      - name: Build environment
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            # Windows paths for cargo and the loader; $GITHUB_WORKSPACE is one already.
+            {
+              printf 'FFMPEG_DIR=%s\\src-tauri\\ffmpeg\n' "$GITHUB_WORKSPACE"
+              printf 'LIBCLANG_PATH=%s\\src-tauri\\tools\n' "$GITHUB_WORKSPACE"
+            } >> "$GITHUB_ENV"
+            # clang-cl for Skathi's C++ parts; the test binary loads the FFmpeg DLLs.
+            {
+              printf '%s\n' 'C:\Program Files\LLVM\bin'
+              printf '%s\\src-tauri\\ffmpeg\\bin\n' "$GITHUB_WORKSPACE"
+            } >> "$GITHUB_PATH"
+          else
+            # Skathi compiles its Metal shaders at build time; Xcode 26 ships the Metal toolchain
+            # as a component of its own.
+            if ! xcrun metal -v >/dev/null 2>&1; then
+              xcodebuild -downloadComponent MetalToolchain
+            fi
+            echo "DYLD_FALLBACK_LIBRARY_PATH=$GITHUB_WORKSPACE/src-skathi/lib" >> "$GITHUB_ENV"
+          fi
+
+      # Skathi's JS packages at the pinned commit. On Windows with the system's own tar.exe first on
+      # PATH: Git Bash's GNU tar has no --uid (src-skathi/README.md, Windows step 1).
+      - name: Skathi's packages
+        run: |
+          set -euo pipefail
+          if [ "$RUNNER_OS" = Windows ]; then
+            PATH="/c/Windows/System32:$PATH" node src-skathi/scripts/fetch-skathi.mjs
+          else
+            node src-skathi/scripts/fetch-skathi.mjs
+          fi
+          (cd src-skathi/app && bun install --frozen-lockfile)
+
+      # The page's tests read the repository root's generated tsconfig (svelte-kit sync) and the
+      # staged public directory, as on a developer's machine.
+      - name: The page's gates (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          ./node_modules/.bin/svelte-kit sync
+          cd src-skathi/app
+          bun run stage
+          bun run gates
+
+      # Every library in src-skathi/lib attributed in the notices (README, "Build and run (macOS)").
+      - name: Notices are current (macOS)
+        if: runner.os == 'macOS'
+        run: node scripts/gen-notices.mjs --check
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          export FP_VERSION="$VERSION"
+          if [ "$RUNNER_OS" = Windows ]; then
+            src-skathi/scripts/build-windows.sh
+          else
+            src-skathi/scripts/build-macos.sh
+          fi
+          node src-skathi/scripts/payload-version.mjs check "$VERSION"
+
+      - name: Clippy
+        working-directory: src-skathi
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: src-skathi
+        run: cargo test --locked
+
+      # --- the previous release, for the delta ---------------------------------------------------
+      # Velopack builds a delta when the previous full package is in the output folder. The feed it
+      # comes from is checked against its signature first, and the package against the signed
+      # feed's SHA-256: a bucket that was tampered with cannot slip a base into this release.
+      - name: Previous release
+        id: previous
+        run: |
+          set -euo pipefail
+          mkdir -p feed prev
+          if ! curl -fsSL --retry 3 -o "prev/releases.$CHANNEL.json" "$FEED_URL/releases.$CHANNEL.json"; then
+            echo "no published feed at $FEED_URL: the first release, no delta"
+            rm -f "prev/releases.$CHANNEL.json"
+            exit 0
+          fi
+          curl -fsSL --retry 3 -o "prev/releases.$CHANNEL.json.sig" "$FEED_URL/releases.$CHANNEL.json.sig"
+          node src-skathi/scripts/feed-sign.mjs verify prev "$CHANNEL"
+          vpk download http --url "$FEED_URL" --channel "$CHANNEL" -o feed
+          node src-skathi/scripts/feed-sign.mjs match feed "prev/releases.$CHANNEL.json"
+
+      - name: Release notes
+        run: |
+          set -euo pipefail
+          # changelog-v2/<version>.md when the release has one (docs/v2-beta-release.md, "Changesets
+          # and changelog"); it goes into the packages, so the update button's tooltip shows it.
+          if [ -f "changelog-v2/$VERSION.md" ]; then
+            cp "changelog-v2/$VERSION.md" "$RUNNER_TEMP/notes.md"
+          else
+            : > "$RUNNER_TEMP/notes.md"
+          fi
+
+      # --- macOS: sign, pack, notarise, the per-user pkg and the disk image ------------------------
+      - name: Keychain (macOS)
+        if: runner.os == 'macOS'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_INSTALLER_CERTIFICATE: ${{ secrets.APPLE_INSTALLER_CERTIFICATE }}
+          APPLE_INSTALLER_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_INSTALLER_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: src-skathi/scripts/ci-keychain-macos.sh
+
+      - name: Pack (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          src-skathi/scripts/bundle-macos.sh app "$VERSION"
+          notes=()
+          [ -s "$RUNNER_TEMP/notes.md" ] && notes=(--releaseNotes "$RUNNER_TEMP/notes.md")
+          vpk pack -u "$PACKAGE_ID" -v "$VERSION" -c "$CHANNEL" -r "${{ matrix.rid }}" -e FramePlayer2 \
+            -p "app/Frame Player 2.app" -o feed --packTitle "Frame Player 2" --bundleId app.frameplayer2 \
+            --icon src-skathi/icons/icon.icns \
+            --signAppIdentity "$SIGN_APP" --signInstallIdentity "$SIGN_INSTALL" \
+            --signEntitlements src-skathi/frameplayer2.entitlements \
+            --notaryProfile "$NOTARY_PROFILE" \
+            ${notes[@]+"${notes[@]}"}
+
+      - name: Installers (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          mkdir -p installers
+          src-skathi/scripts/pkg-per-user.sh feed "installers/Frame Player 2.pkg" "$SIGN_INSTALL" "$NOTARY_PROFILE"
+          python3 -m venv "$RUNNER_TEMP/dmgvenv"
+          "$RUNNER_TEMP/dmgvenv/bin/pip" install --quiet dmgbuild
+          DMGBUILD="$RUNNER_TEMP/dmgvenv/bin/dmgbuild" \
+            src-skathi/scripts/dmg-macos.sh feed "installers/Frame Player 2.dmg" "$SIGN_APP" "$NOTARY_PROFILE"
+
+      # --- Windows: lay out and pack, unsigned (docs/v2-beta-release.md, "Windows without a
+      # signature") --------------------------------------------------------------------------------
+      - name: Pack (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          set -euo pipefail
+          MPV_WIN_DIR=src-skathi/lib-win src-skathi/scripts/layout-windows.sh layout "$VERSION"
+          notes=()
+          [ -s "$RUNNER_TEMP/notes.md" ] && notes=(--releaseNotes "$RUNNER_TEMP/notes.md")
+          vpk pack -u "$PACKAGE_ID" -v "$VERSION" -c "$CHANNEL" -r "${{ matrix.rid }}" -e FramePlayer2.exe \
+            --packTitle "Frame Player 2" --packAuthors "Frame Player" --shortcuts Desktop,StartMenuRoot \
+            --icon src-skathi/icons/icon.ico -p layout -o feed \
+            ${notes[@]+"${notes[@]}"}
+          mkdir -p installers
+          cp feed/*-Setup.exe "installers/FramePlayer2-win-Setup.exe"
+          cp feed/*-Portable.zip "installers/FramePlayer2-win-Portable.zip"
+
+      # What publish needs: this release's packages, the feed vpk wrote (unsigned), the feed it was
+      # built over (for the prune), and the installers.
+      - name: Collect
+        run: |
+          set -euo pipefail
+          out="dist/${{ matrix.rid }}"
+          mkdir -p "$out/packages" "$out/installers"
+          cp "feed/releases.$CHANNEL.json" "$out/"
+          for f in feed/*.nupkg; do
+            case "$(basename "$f")" in
+              *"-$VERSION-"*) cp "$f" "$out/packages/" ;;
+            esac
+          done
+          [ -f "prev/releases.$CHANNEL.json" ] && cp "prev/releases.$CHANNEL.json" "$out/previous.json"
+          cp installers/* "$out/installers/"
+          ls -lR "$out"
+
+      - name: Upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: v2-${{ matrix.rid }}
+          path: dist
+          retention-days: 3
+
+      - name: Remove the keychain (macOS)
+        if: always() && runner.os == 'macOS'
+        run: |
+          if [ -n "${NOTARY_KEYCHAIN:-}" ]; then security delete-keychain "$NOTARY_KEYCHAIN" || true; fi
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_V2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_V2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      # R2 and newer AWS CLI checksum defaults disagree; relaxed as version 1's release does.
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      BUCKET: ${{ vars.R2_BUCKET_V2 }}
+      PUBLIC_URL: ${{ vars.R2_PUBLIC_URL_V2 }}
+      # How many versions each feed lists: the newest and the ones a delta can start from.
+      KEEP_VERSIONS: '3'
+    steps:
+      # First: checkout clears the workspace, and would take the downloaded artifacts with it.
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Node
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .prototools
+
+      - name: Download
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: v2-*
+          merge-multiple: true
+
+      # Trimmed to the newest versions, then signed: the bytes signed are the bytes uploaded.
+      - name: Sign the feeds
+        env:
+          FEED_SIGNING_KEY: ${{ secrets.V2_FEED_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          for rid in osx-arm64 win-x64; do
+            node src-skathi/scripts/feed-sign.mjs trim "dist/$rid" "$rid-stable" "$KEEP_VERSIONS"
+            node src-skathi/scripts/feed-sign.mjs sign "dist/$rid" "$rid-stable"
+            node src-skathi/scripts/feed-sign.mjs verify "dist/$rid" "$rid-stable"
+          done
+
+      # Packages first (immutable: a name is never reused for other bytes), the installers under
+      # their stable names, then each feed and its signature last, uncached, so no copy learns of a
+      # version whose files are not there yet.
+      - name: Upload to R2
+        run: |
+          set -euo pipefail
+          for rid in osx-arm64 win-x64; do
+            d="dist/$rid"
+            for f in "$d"/packages/*.nupkg; do
+              aws s3 cp "$f" "s3://$BUCKET/$rid/$(basename "$f")" --endpoint-url "$R2_ENDPOINT" \
+                --content-type application/octet-stream --cache-control "public, max-age=31536000, immutable"
+            done
+            for f in "$d"/installers/*; do
+              aws s3 cp "$f" "s3://$BUCKET/$rid/$(basename "$f")" --endpoint-url "$R2_ENDPOINT" \
+                --cache-control no-cache
+            done
+          done
+          for rid in osx-arm64 win-x64; do
+            feed="dist/$rid/releases.$rid-stable.json"
+            aws s3 cp "$feed" "s3://$BUCKET/$rid/$(basename "$feed")" --endpoint-url "$R2_ENDPOINT" \
+              --content-type application/json --cache-control no-cache
+            aws s3 cp "$feed.sig" "s3://$BUCKET/$rid/$(basename "$feed").sig" --endpoint-url "$R2_ENDPOINT" \
+              --content-type text/plain --cache-control no-cache
+          done
+
+      # What a viewer's copy will read: the public feed verifies, and its newest version is this one.
+      - name: Check the published feeds
+        run: |
+          set -euo pipefail
+          for rid in osx-arm64 win-x64; do
+            mkdir -p "check/$rid"
+            curl -fsSL -H 'Cache-Control: no-cache' -o "check/$rid/releases.$rid-stable.json" "$PUBLIC_URL/$rid/releases.$rid-stable.json?v=$GITHUB_RUN_ID"
+            curl -fsSL -H 'Cache-Control: no-cache' -o "check/$rid/releases.$rid-stable.json.sig" "$PUBLIC_URL/$rid/releases.$rid-stable.json.sig?v=$GITHUB_RUN_ID"
+            node src-skathi/scripts/feed-sign.mjs verify "check/$rid" "$rid-stable"
+            node src-skathi/scripts/feed-sign.mjs files "check/$rid" "$rid-stable" | grep -q -- "-$VERSION-" ||
+              { echo "the public $rid feed does not list $VERSION" >&2; exit 1; }
+          done
+
+      - name: Release notes and checksums
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          cp "dist/osx-arm64/installers/Frame Player 2.dmg" "release/Frame.Player.2-$VERSION.dmg"
+          cp "dist/osx-arm64/installers/Frame Player 2.pkg" "release/Frame.Player.2-$VERSION.pkg"
+          cp dist/win-x64/installers/FramePlayer2-win-Setup.exe "release/FramePlayer2-$VERSION-win-x64-Setup.exe"
+          (cd release && sha256sum -- * > SHA256SUMS.txt)
+          notes="$RUNNER_TEMP/notes.md"
+          if [ -f "changelog-v2/$VERSION.md" ]; then cp "changelog-v2/$VERSION.md" "$notes"; else : > "$notes"; fi
+          {
+            echo
+            echo "### Frame Player 2 $VERSION (beta)"
+            echo
+            echo "A separate application from Frame Player 1; both can be installed at once. It updates itself from here on."
+            echo
+            echo "| File | |"
+            echo "|---|---|"
+            echo "| \`Frame.Player.2-$VERSION.dmg\` | macOS (Apple Silicon): drag to Applications |"
+            echo "| \`Frame.Player.2-$VERSION.pkg\` | macOS (Apple Silicon): installs for this user |"
+            echo "| \`FramePlayer2-$VERSION-win-x64-Setup.exe\` | Windows 10/11 x64. Not signed yet: SmartScreen asks, More info, then Run anyway |"
+            echo
+            echo "SHA-256:"
+            echo
+            echo '```'
+            cat release/SHA256SUMS.txt
+            echo '```'
+          } >> "$notes"
+          cat "$notes"
+
+      # Last: the tag this creates is the gate's, so a release that failed before here is retried
+      # by the next push.
+      - name: GitHub pre-release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ needs.check.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Frame Player 2 v${{ needs.check.outputs.version }}
+          prerelease: true
+          make_latest: false
+          body_path: ${{ runner.temp }}/notes.md
+          files: |
+            release/*
+
+      # Housekeeping after everything that matters: the packages neither the new feed nor the one
+      # it replaced lists (a copy that read the old feed a moment ago can still download from it).
+      # Every version stays on its GitHub release.
+      - name: Prune
+        run: |
+          set -euo pipefail
+          for rid in osx-arm64 win-x64; do
+            aws s3api list-objects-v2 --bucket "$BUCKET" --prefix "$rid/" --endpoint-url "$R2_ENDPOINT" \
+              --query 'Contents[].Key' --output text | tr '\t' '\n' | sed -n "s|^$rid/||p" > "listing-$rid.txt"
+            node src-skathi/scripts/feed-sign.mjs stale "dist/$rid" "$rid-stable" "dist/$rid/previous.json" "listing-$rid.txt" |
+              while IFS= read -r name; do
+                echo "prune $rid/$name"
+                aws s3 rm "s3://$BUCKET/$rid/$name" --endpoint-url "$R2_ENDPOINT"
+              done
+          done

@@ -4107,9 +4107,11 @@ its own from the start (`effects.prewarm`) and which on Windows is not ready unt
 nothing draws the glass before the bar's first show, and the frame that starts the bar's fade waits in
 `sync_app_effect` for the build, so the next frame has the fade over. (2) The rest that hides the bars was counted
 from the poke that raised them, while they were held away by the open (`curtain.bare`, then the window's move to the
-film's shape, `chrome.unsteady`) and by that frame: they came up with the delay spent. (3) The window's `focus` is a
-poke too, so the order of the focus and the file's `filename` decides whether they come up with no pointer at all
-(`quietUi` drops a poke before the file).
+film's shape, `chrome.unsteady`) and by that frame: they came up with the delay spent. (3) The window's `focus` was a
+poke too, so the order of the focus and the file's `filename` decided whether they came up with no pointer at all
+(`quietUi` drops a poke before the file, not one after it): on Windows, after the fix below, the bars came up by
+themselves in 2 of 6 starts with no pointer (about 930 ms in, with their fade, for the whole delay), where before
+they never had, as the focus's poke had been spent while they were held.
 
 **Measured, Windows** (beta.81, the PC, three starts each): no pointer, the first video frame at 873-941 ms and no
 bar; the pointer moved at about 300 ms, the bar's first visible frame at 1912-2427 ms already at full opacity and
@@ -4133,8 +4135,27 @@ once they appear, and a hold that begins under a running countdown (a live resiz
 end. The glass is drawn once ahead of the bars (`chrome.warming`, `warmupEffect`): a 4 px element with the bar's
 effect, as under onboarding's start cover (48), in the frame after the window has stopped moving and the curtain has
 lifted, with the bars held until the frame after it; so the bars' first frame builds nothing and their fade runs from
-its start. `FPUI_GLASS_WARMUP=0` is the start without the warm-up. (3) is left as it is: a focus before the file is
-not the viewer's.
+its start. `FPUI_GLASS_WARMUP=0` is the start without the warm-up.
+
+**(3): a setting** (the owner): Settings, General, the controls' group, "Show the controls when a file opens",
+`windowPrefs.barOnOpen`, off by default. A file opened by one of the open verbs (`loadFiles`' `beforeLoad`: a launch
+with a file, a hand-off to the running copy from Finder or Explorer, the start screen, a drop, the Open dialog, a
+link, a torrent) owns the bars until it is on screen (`hide-countdown.ts` `OpenQuiet`): from the open until 1 s after
+its `filename`, or after the hold over the bars that follows it, a wake (the window's `focus`, the page made
+visible) raises nothing; a move of the pointer or a key raises them as always and ends it. Bars that only a wake
+raised before the file came (a hand-off's activation over a playing film) go at its arrival. On, the bars come up
+at the arrival, once, through the countdown: after the hold, from their first frame, the whole delay. The queue
+moving on (the next file at the end of one, the next and previous keys, a click in the queue) is no open and is as
+before, the bars away until the viewer does something (`quietUi`): it does not pass through `loadFiles`, and a
+series that played on by itself putting the bars over every episode's first seconds is not what "a file opens"
+asks. A wake later than the quiet (the viewer coming back to the window) raises the bars as before.
+
+Measured on the Mac (as above, the film at launch, three starts each unless said): off, no pointer, no bar; off, a
+`focus` at 300, 900 or 1500 ms, no bar (before: a focus at 900 brought it, 1073-1097 ms); glass off with a focus at
+900 (two), no bar; off, a focus at 900 and the pointer at 3500, the bar at 3527-3552 for 1205-1209 ms; off, a focus
+at 4000 (two), the bar at 4016-4021 for 1207 ms. On, no pointer: the bar at 1114-1248 ms, fade 225-231, up
+1208-1215; on with a focus at 900: 1110-1114, 222-225, 1205-1214; on, glass off (two): 1019-1126, 213-221,
+1211-1229. The settings audit: nothing cut.
 
 **What the fix does not remove** (from source): on Windows the warm-up's frame waits for the same build, so the
 page's thread is still held until about 2 s after the start, now with the picture playing and the bars away rather
@@ -4150,4 +4171,5 @@ after, with no new warnings but three integer division hints. The background bui
 but for the source's hash, so on a Mac the effect is the same pipeline (the bar over a paused test pattern, two
 captures each way: 0 pixels differ). Not measured: the per-pixel cost of the loops on D3D12.
 
-**Not checked:** the fix on Windows; a slower Mac.
+**Not checked:** the fix on Windows; a slower Mac; the setting on Windows (the 2 of 6 starts, off; every start
+with the bar, on; a hand-off to a running copy from Explorer).

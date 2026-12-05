@@ -52,7 +52,7 @@ import { applyResume, prepareResume } from './resume.svelte';
 import { resetSeekProbe, seek } from './seek.svelte';
 import { backBufferFor } from './source';
 import { armVideoReady, enterStartScreen, startScreen } from './start-screen.svelte';
-import { quietUi } from './chrome.svelte';
+import { fileArrived, fileOpenFailed, fileOpening, quietUi } from './chrome.svelte';
 import { cancelStep, schedulePrewarm, step, USE_STEP_ENGINE } from './step-engine.svelte';
 import { syncNoteFileLoaded, syncNotePlaybackRestart } from './sync/apply.svelte';
 import { maybeStartThumbs } from './thumbs.svelte';
@@ -81,6 +81,7 @@ export const playerHooks: PlayerHooks = {
       await endCast({ osd: t('cast.stopped'), resumeLocal: false });
     }
     cancelStep();
+    fileOpening();
     opening.attempting = path;
     cancelLoadFailure();
     opening.busy = isNetworkSource(path);
@@ -105,6 +106,7 @@ export const playerHooks: PlayerHooks = {
   // A demo that could not open with its sound plays without it, and says
   // nothing: the failure is not one of anything the viewer opened.
   loadFailed: () => {
+    fileOpenFailed();
     if (!demoLoadFailed()) reportLoadFailure();
   },
   openTorrentFile: (path) => void openTorrent(path),
@@ -180,6 +182,7 @@ function onPlayerProperty(name: ObservedName) {
       } else {
         startScreen.showEmpty = false;
         if (!hadFile) quietUi();
+        fileArrived();
         // the pause lets media-title update before the slide
         setTimeout(() => slideTitle(), 120);
       }

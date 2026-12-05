@@ -1,37 +1,59 @@
-// Feature `updater`: version 1's two update paths (the updater's own package, and the staged
-// Windows update) and the restart after them. Not ported: no update is ever found.
-import { neverReports, notYet } from './unavailable';
+// Feature `updater`: the host's Velopack update (`src-skathi/src/update.rs`). An installed copy reads
+// its platform's signed feed, and the page drives it in three steps: a check, a download whose
+// progress it polls, and the restart that applies it. A development build, a host without the calls,
+// and a feed that fails its signature all answer "nothing newer".
+import { call } from './calls';
+import { optional } from './native';
 
-export type DownloadEvent =
-  | { event: 'Started'; data: { contentLength?: number } }
-  | { event: 'Progress'; data: { chunkLength: number } }
-  | { event: 'Finished' };
+export type UpdatePhase = 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'failed';
 
-/** An update the updater found: what the page reads of it, and the install it would start. */
-export interface Update {
-  version: string;
-  body?: string;
-  downloadAndInstall(onEvent?: (event: DownloadEvent) => void): Promise<void>;
+/** Where the host's update stands. */
+export interface UpdateState {
+  phase: UpdatePhase;
+  /** The release found, from `available` on. */
+  version: string | null;
+  /** Its notes, Markdown, when the package carries them. */
+  notes: string | null;
+  /** Whole percent while downloading; 100 when ready. */
+  percent: number | null;
+  /** Why the last step failed, for the console. */
+  error: string | null;
+  /** macOS: why this copy cannot replace itself (run from the disk image), else null. */
+  blocked: string | null;
 }
 
-/** The updater's own check: `null`, nothing newer. */
-export function check(): Promise<Update | null> {
-  return notYet('updater', 'updater.check');
+export const IDLE: UpdateState = { phase: 'idle', version: null, notes: null, percent: null, error: null, blocked: null };
+
+/** The host's answer, held to the shape above whatever an older or newer host sends. */
+export function readState(v: unknown): UpdateState {
+  if (!v || typeof v !== 'object') return IDLE;
+  const o = v as Record<string, unknown>;
+  const phases: UpdatePhase[] = ['idle', 'checking', 'available', 'downloading', 'ready', 'failed'];
+  const phase = phases.includes(o.phase as UpdatePhase) ? (o.phase as UpdatePhase) : 'idle';
+  const str = (x: unknown) => (typeof x === 'string' && x !== '' ? x : null);
+  const pct = typeof o.percent === 'number' && Number.isFinite(o.percent) ? Math.max(0, Math.min(100, Math.round(o.percent))) : null;
+  return { phase, version: str(o.version), notes: str(o.notes), percent: pct, error: str(o.error), blocked: str(o.blocked) };
 }
-export function updateCheck<R>(): Promise<R> {
-  return notYet('updater', 'updater.stagedCheck');
+
+/** One check of the feed. */
+export function updateCheck(): Promise<UpdateState> {
+  return call('updater.check', async () => readState(await optional.updateCheck?.()));
 }
-export function updatePrepare<R>(): Promise<R> {
-  return notYet('updater', 'updater.prepare');
+
+/** Downloads what the check found; resolves with the state at the end (`ready` or `failed`). */
+export function updateDownload(): Promise<UpdateState> {
+  return call('updater.download', async () => readState(await optional.updateDownload?.()));
 }
-export function updateCommit<R = void>(): Promise<R> {
-  return notYet('updater', 'updater.commit');
+
+/** The state now, without asking the feed: what the page polls during a download. */
+export function updateState(): Promise<UpdateState> {
+  return call('updater.state', () => readState(optional.updateState?.()));
 }
-/** How far the staged update's download has got, in whole percent. */
-export function onUpdateProgress(_handler: (fraction: number) => void): () => void {
-  return neverReports('updater');
-}
-/** The process started again. */
-export function relaunch(): Promise<void> {
-  return notYet('updater', 'updater.relaunch');
+
+/** Applies the downloaded release: the host closes the window and the new version starts. */
+export function updateApply(): Promise<void> {
+  return call('updater.apply', () => {
+    if (!optional.updateApply) throw 'this host has no update';
+    optional.updateApply();
+  });
 }

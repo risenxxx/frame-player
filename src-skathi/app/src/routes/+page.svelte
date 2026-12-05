@@ -415,6 +415,7 @@
     bind:chromeEl={chrome.chromeEl}
     updateAvail={updater.available}
     updatePct={updater.percent}
+    updateReady={updater.ready}
     torrentChip={opening.chip}
     torrentLabel={opening.torrentLabel}
     {onTitlebarMouseDown}

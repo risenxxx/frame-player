@@ -12,3 +12,5 @@
 # The Windows FFmpeg SDK and libclang, when they are kept here.
 /ffmpeg/
 /tools/
+# The Windows libmpv set (scripts/libs-v2.mjs fetch windows).
+/lib-win/

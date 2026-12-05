@@ -1,0 +1,9 @@
+# The public keys an installed copy accepts a signed update feed from: one ed25519 key per line,
+# 32 bytes in hex. src/update.rs reads this file at compile time and scripts/feed-sign.mjs checks
+# every signature it writes against it, so CI cannot publish a feed the players would refuse.
+#
+# To rotate: add the new key here and ship a release signed with the old one; once copies have it,
+# sign with the new key and take the old line out. The private half is the V2_FEED_SIGNING_KEY
+# secret (PKCS#8 PEM), with an encrypted copy kept offline (docs/v2-beta-release.md, "The manifest
+# and its signature").
+7101e6bf24511d1eebc21570c09f5ee351099908519ab3a6ee9050072c2ecc15

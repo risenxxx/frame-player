@@ -157,6 +157,7 @@
     </div>
   </SettingRow>
   {@render windowSwitch('pauseShowsBar', 'set.pause_shows_bar', t('set.pause_shows_bar_hint'))}
+  {@render windowSwitch('barOnOpen', 'set.bar_on_open', t('set.bar_on_open_hint'))}
 </div>
 
 <div class="set-group">{t('sec.pointer')}</div>

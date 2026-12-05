@@ -261,6 +261,38 @@ impl MpvModule {
         }
     }
 
+    // ---- The update (update.rs). The page checks, downloads (tasks: the network) and asks for the
+    // restart; `update_state` is what it polls while a download runs.
+
+    /// One check of the feed: `{ phase, version, notes, percent, error, blocked }` (`blocked` is
+    /// macOS' and always null here).
+    #[task]
+    pub fn update_check(&self) -> Value {
+        let mut v = crate::update::check(&|e| velo::log(e));
+        v["blocked"] = Value::Null;
+        v
+    }
+
+    /// Downloads what the check found; the answer is the state at the end.
+    #[task]
+    pub fn update_download(&self) -> Value {
+        crate::update::download(&|e| velo::log(e))
+    }
+
+    pub fn update_state(&self) -> Value {
+        let mut v = crate::update::snapshot();
+        v["blocked"] = Value::Null;
+        v
+    }
+
+    /// The downloaded release is applied: Velopack's updater waits for this process, the window
+    /// closes, the new version starts.
+    pub fn update_apply(&self) -> Result<(), String> {
+        crate::update::apply(&|e| velo::log(e))?;
+        velo::close_for_update();
+        Ok(())
+    }
+
     /// Whether the process was started with a file to open: asked before the page has taken the files
     /// (`take_pending_files`), by what decides how a start looks (tauri-stub.ts, the start's cover).
     pub fn started_with_file(&self) -> bool {

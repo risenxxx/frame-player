@@ -30,8 +30,13 @@ raw-window-handle = "0.6"
 ffmpeg-the-third = "5.0.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 # The beta's installer and updater (src/{macos,windows}/velo.rs), pinned to the vpk that packs it.
-velopack = "=1.2.161"
+# `public-utils` makes `bundle::Manifest` nameable, which a custom `UpdateSource` needs (src/update.rs).
+velopack = { version = "=1.2.161", features = ["public-utils"] }
 log = "0.4"
+# The update feed's signature (src/update.rs): ed25519 from ring, and the feed fetched with the HTTP
+# client Velopack itself uses. Both are in the lock already (tokio-rustls, velopack).
+ring = "0.17"
+ureq = "3"
 # Casting (src/cast, src/dlna, src/lan_sweep.rs): the crates version 1's casting uses, at its
 # versions. Everything runs on one tokio runtime of the host's own (src/net_runtime.rs).
 tokio = { version = "1", features = ["net", "rt", "rt-multi-thread", "io-util", "macros", "sync", "time", "fs"] }

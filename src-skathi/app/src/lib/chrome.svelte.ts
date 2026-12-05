@@ -39,7 +39,7 @@ import { holdWindowSize } from './window-size';
 import { barsReturn, windowTransition } from './window-transition';
 import { FullscreenRequests } from './fullscreen-request';
 import { fadeFor } from './chrome-fade';
-import { HideCountdown } from './hide-countdown';
+import { HideCountdown, OpenQuiet } from './hide-countdown';
 
 // Title bar height, and the width of the macOS traffic lights within it.
 //
@@ -287,6 +287,11 @@ const hideCountdown = new HideCountdown(
   },
   () => (chrome.uiVisible = false),
 );
+/// A file being opened owns the bars until it is on screen (`hide-countdown.ts` `OpenQuiet`).
+const openQuiet = new OpenQuiet({
+  setTimer: (fn, ms) => setTimeout(fn, ms),
+  clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+});
 let fsTransitionTimer: ReturnType<typeof setTimeout> | undefined;
 
 
@@ -699,7 +704,18 @@ function hushForTransition(leaving: boolean) {
   });
 }
 
+/// The bars stand only by a wake (the window's focus, the page made visible), nothing the viewer did since.
+let wokeOnly = false;
+
 export function pokeUi(e?: MouseEvent) {
+  // The viewer's own: a file being opened no longer keeps a wake from raising the bars.
+  openQuiet.input();
+  wokeOnly = false;
+  raiseUi(e);
+}
+
+/// The bars up for the hide delay, for whatever raised them (`pokeUi`, a wake, a file opened).
+function raiseUi(e?: MouseEvent) {
   // What the window's change into the mini player or back does under a resting pointer (a focus, the
   // key or the click that started it, a pointer report as the window moves) is not the viewer's.
   if (performance.now() < miniQuietUntil) return;
@@ -808,6 +824,27 @@ export function quietUi() {
   chrome.uiVisible = false;
 }
 
+/// One of the open verbs is opening a file (`loadFiles`' `beforeLoad`): until it is on screen, a wake is
+/// the open's and not the viewer's, and whether the bars come up for it is the setting's
+/// (`windowPrefs.barOnOpen`). The queue moving on is no open and does not come here.
+export function fileOpening() {
+  openQuiet.opening(windowPrefs.barOnOpen);
+}
+
+/// The file is there (`filename`, after `quietUi` when it came over nothing). With the setting on and an
+/// open behind it, the bars come up now: once their hold is over, from their first frame, for the whole
+/// delay (`hide-countdown.ts`).
+export function fileArrived() {
+  const what = openQuiet.arrived(chrome.unsteady || chrome.warming);
+  if (what === 'show') raiseUi();
+  else if (what === 'quiet' && wokeOnly) quietUi();
+}
+
+/// The open failed: no file is coming.
+export function fileOpenFailed() {
+  openQuiet.failed();
+}
+
 /**
  * Coming back to the window counts as a poke.
  *
@@ -827,7 +864,11 @@ function wakeEffect() {
   $effect(() => {
     const wake = () => {
       if (document.visibilityState === 'hidden') return;
-      pokeUi();
+      // At a launch with a file or a hand-off the window's activation is the open's, not the viewer's
+      // (KNOWN-ISSUES 100): whether the bars come up is `fileArrived`'s, from the setting.
+      if (openQuiet.quiet) return;
+      raiseUi();
+      wokeOnly = true;
     };
     window.addEventListener('focus', wake);
     document.addEventListener('visibilitychange', wake);
@@ -974,7 +1015,15 @@ function settleEffect() {
 function holdEffect() {
   $effect(() => {
     const held = chrome.unsteady || chrome.warming;
-    untrack(() => (held ? hideCountdown.hold() : hideCountdown.release()));
+    untrack(() => {
+      if (held) {
+        hideCountdown.hold();
+        openQuiet.hold();
+      } else {
+        hideCountdown.release();
+        openQuiet.release();
+      }
+    });
   });
 }
 

@@ -19,7 +19,6 @@ export const FEATURES = {
   catalog: { status: 'missing', what: 'the catalog: the metadata proxy, search, releases from the indexer' },
   casting: { status: 'partial', what: 'Google Cast and DLNA are ported (`native:cast`): the device lists, the session, the LAN server, preparing a file, the cache, the device check. Casting a torrent that is still downloading is not: there is no torrent session to read it through' },
   importV1: { status: 'missing', what: "version 1's data found on this computer and copied over (onboarding's import step)" },
-  updater: { status: 'missing', what: "version 1's update check, download and restart (the host has its own Velopack check behind `FPUI_UPDATE_FEED`, without the page)" },
   frameStep: { status: 'missing', what: 'the frame-step engine (the FFmpeg sidecar) and its GOP probe' },
   subtitleSearch: { status: 'missing', what: 'OpenSubtitles: the account, the search, downloads' },
   shellHandler: { status: 'partial', what: "a portable copy's switch for registering the player for file types and links, and asking whether it is registered. An installed copy's file types are registered by the host (Windows: the installer's hooks; macOS: the bundle's Info.plist), and the default-app calls are `host/default-apps.ts`" },

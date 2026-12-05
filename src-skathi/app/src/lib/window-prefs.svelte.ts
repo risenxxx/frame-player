@@ -173,6 +173,10 @@ class WindowPrefs {
   /// where the position is read, and pausing is often for that — but a viewer
   /// who pauses to look at the frame wants nothing put over it.
   pauseShowsBar = $state(true);
+  /// Whether a file opened (at launch, from the start screen, a drop, the Open dialog) brings the controls
+  /// up for the hide delay. Off by default (the owner, 2026-12-05): the film opens with nothing over it and
+  /// the controls wait for the pointer or a key (`OpenQuiet` in hide-countdown.ts).
+  barOnOpen = $state(false);
   geometry = $state<{ x: number; y: number; w: number; h: number } | null>(null);
   /// The mini player's own size when it was last left, CSS px (`miniSize` opens it at that area).
   miniSize = $state<{ w: number; h: number } | null>(null);
@@ -722,6 +726,7 @@ export function loadWindowPrefs() {
     if (typeof saved.fsSpace === 'boolean') windowPrefs.fsSpace = saved.fsSpace;
     windowTransition.fsSpace?.(windowPrefs.fsSpace);
     if (typeof saved.pauseShowsBar === 'boolean') windowPrefs.pauseShowsBar = saved.pauseShowsBar;
+    if (typeof saved.barOnOpen === 'boolean') windowPrefs.barOnOpen = saved.barOnOpen;
     if (saved.geometry) windowPrefs.geometry = saved.geometry;
     const m = saved.miniSize;
     if (m && Number.isFinite(m.w) && Number.isFinite(m.h) && m.w > 0 && m.h > 0) windowPrefs.miniSize = { w: m.w, h: m.h };
@@ -752,6 +757,7 @@ function saveWindowPrefs() {
         fsMask: windowPrefs.fsMask,
         fsSpace: windowPrefs.fsSpace,
         pauseShowsBar: windowPrefs.pauseShowsBar,
+        barOnOpen: windowPrefs.barOnOpen,
         geometry: windowPrefs.geometry,
         miniSize: windowPrefs.miniSize,
       }),
@@ -1595,7 +1601,7 @@ export function setVideoClicks(v: Partial<VideoClicks>) {
   saveWindowPrefs();
 }
 
-export type WindowSwitch = 'remember' | 'alwaysOnTop' | 'snapMini' | 'fsMask' | 'fsSpace' | 'pauseShowsBar';
+export type WindowSwitch = 'remember' | 'alwaysOnTop' | 'snapMini' | 'fsMask' | 'fsSpace' | 'pauseShowsBar' | 'barOnOpen';
 
 export function windowFit(): WindowFit {
   if (!windowPrefs.fitToVideo) return 'free';

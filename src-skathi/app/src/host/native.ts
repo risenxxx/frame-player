@@ -75,6 +75,14 @@ export interface OptionalCalls {
   defaultAppSet(audio: boolean): Promise<unknown>;
   /** macOS: each type the player took goes back to the application it had before. */
   defaultAppRestore(): Promise<unknown>;
+  /** An installed copy: one check of the signed update feed (update.rs); the state after it. */
+  updateCheck(): Promise<unknown>;
+  /** The release the check found, downloaded; the state at the end. */
+  updateDownload(): Promise<unknown>;
+  /** The update's state now (polled during a download). */
+  updateState(): unknown;
+  /** The downloaded release applied: the window closes and the new version starts. */
+  updateApply(): void;
 }
 export const optional = mpv as unknown as Partial<OptionalCalls>;
 
