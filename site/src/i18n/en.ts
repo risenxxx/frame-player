@@ -318,6 +318,7 @@ export const en = {
       'A free, open-source video player for Windows and macOS, built on libmpv. It plays local files,',
       'links and magnet torrents, streams a torrent while it downloads, sends a file to a Chromecast or',
       'a DLNA television without re-encoding it, and keeps several people on one timeline in a room.',
+      'It steps forward and backward one frame at a time and saves or copies the current frame.',
     ],
     version: 'Version {version}{released}. Licence: GPL-3.0-or-later.',
     released: ', released {date}',

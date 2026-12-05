@@ -282,6 +282,7 @@ export const zh: Translation = {
       '基于 libmpv 的免费开源视频播放器，适用于 Windows 和 macOS。它可以播放本地文件、',
       '链接和磁力链接种子，种子边下边播，无需转码即可把文件投屏到 Chromecast 或 DLNA 电视，',
       '还能让房间里的多人在同一条时间轴上一起看。',
+      '可前后逐帧，并保存或复制当前帧。',
     ],
     version: '版本 {version}{released}。许可证：GPL-3.0-or-later。',
     released: '，发布于 {date}',

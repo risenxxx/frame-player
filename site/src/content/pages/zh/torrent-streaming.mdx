@@ -1,17 +1,18 @@
 ---
-title: 种子边下边播，无需等待下载完成 · Frame Player
-description: 粘贴磁力链接，几秒钟就能开始看：Frame Player 优先下载你马上要看到的那一段。免费开源。
-heading: 种子还在下载，就能开始看
-lede: 粘贴磁力链接，选好要看的一集，按下播放。播放器会优先下载你马上要看到的那一段，所以一部电影几秒钟就能开始播放，不必等整个文件下载完。
+title: 边下边播的种子播放器，无需等待下载完成 · Frame Player
+description: Frame Player 是一款免费开源的 Windows 和 Mac 视频播放器，种子边下边播：粘贴磁力链接，边下载边观看。
+heading: 边下边播的种子播放器
+lede: Frame Player 是一款免费开源的 Windows 和 macOS 视频播放器，种子还在下载就能开始看。粘贴磁力链接，选好要看的一集，按下播放——播放器会优先下载你马上要看到的那一段，所以一部电影几秒钟就能开始播放，不必等整个文件下载完。
 eyebrow: 种子边下边播
 short: 边下边播
-updated: 2026-11-30
-translated: 2026-11-30
+updated: 2026-12-06
+translated: 2026-12-06
 order: 10
 related:
   - cast-to-tv
   - watch-together
   - guides/subtitles-out-of-sync
+  - compare/stremio
 faq:
   - q: 必须等整个文件下载完吗？
     a: 不用。文件开头一下载好就开始播放，播放位置前方的文件块始终优先下载。种子状况良好时只需几秒钟；做种者很少的种子会慢一些，播放器会显示下载速度和用户数，让你知道是哪种情况。
@@ -40,6 +41,22 @@ import Note from '../../../components/prose/Note.astro'
 - **打包**成 RAR 或 ZIP 分卷的视频要先解压，所以必须全部下载完。
 
 在普通客户端里，这是一项设置。**qBittorrent** 有按顺序下载（*Download in sequential order*）和先下载首尾文件块（*Download first and last pieces first*），在添加种子的窗口和右键菜单中都能找到；两项都勾上，等下载几个百分点，再用播放器打开未完成的文件。**Transmission** 从 4.1 起支持顺序下载，但窗口里没有对应按钮，只能通过命令行开启。和自带这项能力的播放器相比，区别在跳转时：顺序下载仍会按次序下载中间的所有内容，播放器就会遇到空洞。
+
+## Frame Player、WebTorrent Desktop 还是 Stremio
+
+这三款电脑程序都能边下边播，各有适合的人。
+
+| 对比项 | [Frame Player](/zh) | WebTorrent Desktop | Stremio |
+|---|---|---|---|
+| 是什么 | 能播 mpv 支持的一切的视频播放器，内置种子边下边播 | 能播放所下载内容的种子客户端 | 媒体中心，片库和视频源来自插件 |
+| 支持系统 | Windows 10 和 11、Apple 芯片的 Mac | Windows、macOS、Linux | Windows、macOS、Linux、Android、Android TV、部分智能电视、网页版 |
+| 播放内核 | mpv：MKV、HEVC、AV1、HDR、杜比视界 | 基于浏览器引擎的播放器；播不了的文件可以交给已安装的 VLC | Windows 版内置 mpv |
+| 能打开 | 磁力链接、种子文件、资源 RSS 订阅和本地文件 | 磁力链接和种子文件 | 插件提供的内容、磁力链接和种子文件 |
+| 投屏到电视 | Chromecast 和 DLNA；Mac 上还有 AirPlay | Chromecast、AirPlay 和 DLNA | Chromecast，限电脑版和 Android 版 |
+
+<p class="table-note">对照 WebTorrent Desktop 0.24.0、Stremio 官网和我们的 Stremio 对比核对，2026 年 12 月。</p>
+
+**WebTorrent Desktop** 是一个带播放器的种子客户端，支持 Frame Player 不支持的 Linux，还能通过 WebRTC 连接浏览器里的用户。它的最后一个版本发布于 2020 年。**Stremio** 适合想在手机和电视上用同一个媒体库的人，[详细对比](/zh/compare/stremio)逐项讲了它。Frame Player 适合想用一个播放器搞定一切的人：种子、硬盘上已有的文件、电视都行，而且上传默认关闭，除非你自己开启。
 
 ## 打开种子
 
