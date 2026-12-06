@@ -24,7 +24,7 @@ on:
       - 'src-skathi/patches/windows-libmpv.txt'
       - 'src-skathi/patches/windows/**'
       - 'src-skathi/patches/mpv-d3d11-overlay.diff'
-      - 'src-skathi/patches/ffmpeg-meson-libvpl.diff'
+      - 'src-skathi/patches/ffmpeg-meson-*.diff'
       - 'src-skathi/scripts/build-windows-libs.ps1'
       - 'src-skathi/scripts/libmpv-smoke.py'
       - 'src-skathi/scripts/libs-v2.mjs'

@@ -83,7 +83,7 @@ $pkgFiles = Join-Path $sub 'packagefiles'
 New-Item -ItemType Directory -Path $pkgFiles | Out-Null
 Copy-Item -Recurse (Join-Path $patches 'windows/ffnvcodec') $pkgFiles
 Copy-Item -Recurse (Join-Path $patches 'windows/vpl') $pkgFiles
-Copy-Item (Join-Path $patches 'ffmpeg-meson-libvpl.diff') $pkgFiles
+foreach ($d in @('ffmpeg-meson-amf.diff', 'ffmpeg-meson-libvpl.diff')) { Copy-Item (Join-Path $patches $d) $pkgFiles }
 
 # AMF's headers, outside subprojects/ (they are no meson project) and checked against the recipe.
 $amfArchive = Join-Path $Work 'amf-headers.tar.gz'
@@ -107,7 +107,7 @@ url = $ffUrl
 revision = $ffCommit
 depth = 1
 clone-recursive = true
-diff_files = ffmpeg-meson-libvpl.diff
+diff_files = ffmpeg-meson-amf.diff, ffmpeg-meson-libvpl.diff
 [provide]
 dependency_names = libavcodec, libavdevice, libavfilter, libavformat, libavutil, libswresample, libswscale
 program_names = ffmpeg

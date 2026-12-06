@@ -15,10 +15,11 @@ neither half of that yet, so the libmpv version 2 loads is built from:
 | `mpv-vulkan-render-api.diff` | macOS | `MPV_RENDER_API_TYPE_VULKAN` (`include/mpv/render_vk.h`, `video/out/vulkan/libmpv_vk.c`): mpv renders with gpu-next into Vulkan images the caller owns, on MoltenVK. Adds an overlay target (subtitles and OSD apart from the picture) and `picture_layout` (the element's whole layout scaled to the picture image). 9 files |
 | `mpv-d3d11-overlay.diff` | Windows | `MPV_RENDER_PARAM_D3D11_OVERLAY_FBO` (`render_d3d11.h`): subtitles and OSD drawn for a size the caller names into a second texture, left out of the picture. 7 files |
 
-And one patch to a dependency of the Windows build:
+And two patches to a dependency of the Windows build, applied in this order:
 
 | Patch | Platform | What it adds |
 |---|---|---|
+| `ffmpeg-meson-amf.diff` | Windows | To the same port: its AMF check stores 1 or 0, as every other check does, instead of a boolean, which the checks after it took for "not found": a requested AMF stopped the configuration |
 | `ffmpeg-meson-libvpl.diff` | Windows | To the GStreamer meson port of FFmpeg (8.1): sets `libmfx` when libvpl is found, as FFmpeg's own `configure` does. Without it the port builds no QSV encoder at all |
 
 Without the patch a route still runs: macOS `FPUI_ROUTE=gl` uses version 1's

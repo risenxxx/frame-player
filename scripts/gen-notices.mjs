@@ -664,7 +664,7 @@ function renderV2() {
   w();
   w('**Modifications to mpv and to the build of FFmpeg.** mpv is built from the head');
   w('of its pull request #18845, with one patch of ours per platform; on Windows the');
-  w("meson build of FFmpeg is given one change to its build file. All of them are");
+  w("meson build of FFmpeg is given two changes to its build file. All of them are");
   w('published in `src-skathi/patches/` of the repository:');
   w();
   for (const x of spec.patches) {

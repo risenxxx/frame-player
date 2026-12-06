@@ -7,7 +7,7 @@
     },
     {
       "from": "ffmpeg",
-      "note": "One version, FFmpeg 8.1, built twice, both times without its GPL parts, without version 3 and without nonfree: LGPL-2.1-or-later. macOS: built by scripts/build-macos-libs.sh --v2 with --disable-gpl --disable-version3 --disable-nonfree, the same version and configuration as version 1's. Windows: built by src-skathi/scripts/build-windows-libs.ps1 from GStreamer's meson port of FFmpeg (https://gitlab.freedesktop.org/gstreamer/meson-ports/ffmpeg, branch meson-8.1 at ff04763ef7cd858605cb118c5626070498f2c49c: FFmpeg 8.1.2 with meson build files added, the source itself FFmpeg's), with the one change to its build file listed above, its gpl, version3 and nonfree options disabled, as DLLs: avcodec, avformat, avutil, swscale, swresample, avfilter and avdevice, which libmpv-2.dll and the thumbnail decoder both load. On both systems its command-line tool, ffmpeg, ships too (macOS: Contents/Helpers; Windows: ffmpeg.exe beside the executable), a small program over the same libraries that casting prepares a file with."
+      "note": "One version, FFmpeg 8.1, built twice, both times without its GPL parts, without version 3 and without nonfree: LGPL-2.1-or-later. macOS: built by scripts/build-macos-libs.sh --v2 with --disable-gpl --disable-version3 --disable-nonfree, the same version and configuration as version 1's. Windows: built by src-skathi/scripts/build-windows-libs.ps1 from GStreamer's meson port of FFmpeg (https://gitlab.freedesktop.org/gstreamer/meson-ports/ffmpeg, branch meson-8.1 at ff04763ef7cd858605cb118c5626070498f2c49c: FFmpeg 8.1.2 with meson build files added, the source itself FFmpeg's), with the two changes to its build file listed above, its gpl, version3 and nonfree options disabled, as DLLs: avcodec, avformat, avutil, swscale, swresample, avfilter and avdevice, which libmpv-2.dll and the thumbnail decoder both load. On both systems its command-line tool, ffmpeg, ships too (macOS: Contents/Helpers; Windows: ffmpeg.exe beside the executable), a small program over the same libraries that casting prepares a file with."
     },
     {
       "from": "libass"
@@ -409,6 +409,14 @@
       "base": "mpv pull request #18845 at a98335f5 (v0.42.0-111-ga98335f57)",
       "build": "src-skathi/scripts/build-windows-libs.ps1 applies it",
       "summary": "Adds MPV_RENDER_PARAM_D3D11_OVERLAY_FBO to the D3D11 render API (include/mpv/render_d3d11.h): subtitles and the OSD are drawn, for a size the host application names, into a second texture and left out of the picture."
+    },
+    {
+      "file": "ffmpeg-meson-amf.diff",
+      "project": "FFmpeg",
+      "platform": "Windows",
+      "base": "the meson port's meson-8.1 branch at ff04763ef7cd858605cb118c5626070498f2c49c",
+      "build": "src-skathi/scripts/build-windows-libs.ps1 applies it, before the next one",
+      "summary": "A change to the port's build file only: its check for the AMF headers stores 1 or 0, as its other checks do, instead of a boolean that the checks after it read as not found. No FFmpeg source is changed."
     },
     {
       "file": "ffmpeg-meson-libvpl.diff",

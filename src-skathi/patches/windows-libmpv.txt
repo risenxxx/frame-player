@@ -1,6 +1,6 @@
 # Version 2's Windows library set: what decides it. scripts/libs-v2.mjs hashes this file with every
 # other input of the build (scripts/build-windows-libs.ps1, windows/libs.lock, windows/*/meson.build,
-# mpv-d3d11-overlay.diff, ffmpeg-meson-libvpl.diff) into the name of the set CI fetches
+# mpv-d3d11-overlay.diff, ffmpeg-meson-*.diff) into the name of the set CI fetches
 # (`v2-win-x64-<hash>`), so changing a line here asks for a new set. The set is built by
 # .github/workflows/windows-libs-v2.yml and published by hand (docs/v2-beta-release.md, "The libraries").
 #
