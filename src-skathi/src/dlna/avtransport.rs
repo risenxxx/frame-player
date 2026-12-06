@@ -93,7 +93,7 @@ pub(super) async fn load_url(
     };
     // The torrent path arrives with a MIME the frontend picked from its own
     // table; the renderer's list still gets the last word on how to spell it.
-    let mime = negotiate_mime(&advertised, &extension_of(&url), &mime);
+    let mime = negotiate_mime(&advertised, &extension_of(&url), &mime).to_string();
     set_state(&state, |s| {
         s.state = "loading".into();
         s.error = None;

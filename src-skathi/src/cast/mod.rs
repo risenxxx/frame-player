@@ -182,7 +182,9 @@ fn loopback_only(all: serde_json::Value) -> serde_json::Value {
         let on_loopback = |d: &&serde_json::Value| {
             let own = d["ip"].as_str().and_then(|ip| ip.parse::<IpAddr>().ok()).is_some_and(|ip| ip.is_loopback());
             // A renderer is reached by its URLs, not by `ip`: they are held to loopback too.
-            let urls = ["control_url", "rendering_url"].iter().all(|k| match d[*k].as_str() {
+            // The LOCATION is a URL the device check fetches, so it is one of them (empty: not given).
+            let urls = ["control_url", "rendering_url", "location"].iter().all(|k| match d[*k].as_str() {
+                Some("") if *k == "location" => true,
                 Some(url) => url.starts_with("http://127.0.0.1:") || url.starts_with("http://[::1]:"),
                 None => true,
             });

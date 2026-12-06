@@ -84,6 +84,12 @@ pub struct DlnaDeviceInfo {
     pub name: String,
     pub model: String,
     pub ip: String,
+    /// The SSDP `LOCATION` this renderer's description was read from — the
+    /// URL the device check reads again. A control URL says nothing reliable
+    /// about it (a Samsung's is `/upnp/control/AVTransport1`, its description
+    /// `/dmr/…`). Empty for a row that did not come from discovery.
+    #[serde(default)]
+    pub location: String,
     pub control_url: String,
     pub rendering_url: Option<String>,
     /// MIME types the renderer says it accepts — the capability answer Cast
@@ -452,15 +458,19 @@ pub async fn load(
         return Err("no such file".into());
     }
     let ip: std::net::IpAddr = ip.parse().map_err(|_| "bad device address".to_string())?;
-    let url = crate::cast::serve_one_file(cast_service, ip, &file, hidden).await?;
     // `cast_mime_for` answers for the Cast ladder, where anything but MP4 and
-    // WebM is prepared first — so it says `application/octet-stream` for the
-    // containers only this transport ever carries. Ask the renderer instead.
+    // WebM is prepared first — so its spelling for a container only this
+    // transport carries is a preference at most. Ask the renderer instead.
     let mime = negotiate_mime(
         &advertised,
         &extension_of(&path),
         crate::cast::cast_mime_for(&file),
     );
+    // **The server answers with the type the metadata names.** A renderer that
+    // is told `video/avi` in the DIDL and then gets another `Content-Type` on
+    // the fetch can take the mismatch for a file it does not play.
+    let url = crate::cast::serve_one_file(cast_service, ip, &file, hidden, Some(mime)).await?;
+    let mime = mime.to_string();
     let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
     let duration = media_duration(&file);
     let caption = attach_subtitle(cast_service, subtitle).await;
@@ -677,7 +687,7 @@ pub fn shutdown(service: &Arc<DlnaService>, cast_service: &Arc<crate::cast::Cast
 /// macOS menu lives with. So the check names itself with a stable id the
 /// frontend translates, and `detail` carries what only this side knows: the
 /// addresses, the lists, the device's own error text. Data, not prose.
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Debug)]
 pub struct CheckLine {
     pub id: String,
     /// ok | warn | fail | info — the report colors its rule from this.
@@ -745,14 +755,17 @@ pub async fn diagnose(ip: String, cast_port: Option<u16>, dlna_location: Option<
     };
 
     let client = http();
-    let Some(renderer) = describe(client, &location).await else {
-        out.push(line("dlna_description", "fail", location.clone()));
-        return out;
+    let renderer = match describe(client, &location).await {
+        Ok(r) => r,
+        Err(e) => {
+            out.push(line("dlna_description", "fail", format!("{location} · {e}")));
+            return out;
+        }
     };
     out.push(line("dlna_renderer", "ok", format!("{} · {} {}", renderer.friendly_name, renderer.manufacturer, renderer.model)));
     match &renderer.avtransport {
         Some(url) => out.push(line("avtransport", "ok", url.clone())),
-        None => out.push(line("avtransport", "fail", String::new())),
+        None => out.push(line("avtransport", "fail", renderer.without_avtransport())),
     }
 
     if let Some(cm) = &renderer.connection_manager {

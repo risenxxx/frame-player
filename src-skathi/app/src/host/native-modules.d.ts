@@ -147,7 +147,7 @@ declare module 'native:cast' {
   /** Ends the session and the LAN server: where the television was. */
   export function castDisconnect(): number;
 
-  export function dlnaConnect(device: { id: string; name: string; model: string; ip: string; control_url: string; rendering_url: string | null; mimes: string[] }): void;
+  export function dlnaConnect(device: { id: string; name: string; model: string; ip: string; location: string; control_url: string; rendering_url: string | null; mimes: string[] }): void;
   export function dlnaLoad(job: number, path: string, position: number, title: string | null, hidden: boolean, subtitle: string | null): void;
   export function dlnaLoadUrl(
     job: number,
