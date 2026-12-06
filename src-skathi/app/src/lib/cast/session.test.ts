@@ -2,8 +2,9 @@
  * The session around a conversion, against a host whose answers the test holds back and releases:
  * one attempt is in charge at a time (a start, a poll, a load or a failure that belongs to a
  * session already replaced does nothing), an offer belongs to the file it was made for, a DLNA
- * load the renderer refuses takes the way a failed start takes, and the track controls of a
- * converted session restart the conversion rather than send the television the original.
+ * load the renderer refuses takes the way a failed start takes, the track controls of a
+ * converted session restart the conversion rather than send the television the original, and the
+ * queue onto a file that goes over the device's other transport connects that transport.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -288,5 +289,75 @@ describe('tracks while the picture is converted', () => {
     host.convertStart.at(-1)!.answer.resolve(info('ts', 200));
     await settle();
     expect(hostCast.transportControl).not.toHaveBeenCalled();
+  });
+});
+
+describe('the queue onto the other transport of the same device', () => {
+  // A key of its own: an earlier test leaves AVI refused by the renderer `d` for the run.
+  const both: TvDevice = { ...renderer, key: 'b', cast: chromecast.cast };
+
+  /// mpv on the next entry, paused by the session, as `castFollow` leaves it before the hand-over.
+  function next(path: string, video: string) {
+    player.filePath = path;
+    player.timePos = 0;
+    player.paused = true;
+    props['video-format'] = video;
+    vi.clearAllMocks();
+  }
+
+  it('from DLNA to a file that goes over Cast: the renderer is let go and Cast is connected', async () => {
+    player.paused = false;
+    expect(await castCurrentFile(both)).toBe(true);
+    expect(cast.transport).toBe('dlna');
+    next('/f/next.mp4', 'h264');
+    expect(await castCurrentFile(both, { keepSession: true })).toBe(true);
+    expect(hostCast.transportDisconnect).toHaveBeenCalledWith('dlna');
+    expect(hostCast.castConnect).toHaveBeenCalledWith({ device: both.cast });
+    expect(vi.mocked(hostCast.transportDisconnect).mock.invocationCallOrder[0]).toBeLessThan(
+      vi.mocked(hostCast.castConnect).mock.invocationCallOrder[0],
+    );
+    expect(hostCast.castLoad).toHaveBeenCalledWith(expect.objectContaining({ path: '/f/next.mp4' }));
+    expect(hostCast.dlnaLoad).not.toHaveBeenCalled();
+    expect(cast.transport).toBe('cast');
+    expect(cast.active).toBe(true);
+    // What the end of the session resumes to was read when it began, not off the paused advance.
+    expect(session.resumeUnpaused).toBe(true);
+  });
+
+  it('from Cast to a file that goes over DLNA: the receiver is let go and the renderer connected', async () => {
+    player.filePath = '/f/film.mp4';
+    props['video-format'] = 'h264';
+    player.paused = false;
+    expect(await castCurrentFile(both)).toBe(true);
+    expect(cast.transport).toBe('cast');
+    next('/f/next.avi', 'mpeg4');
+    expect(await castCurrentFile(both, { keepSession: true })).toBe(true);
+    expect(hostCast.transportDisconnect).toHaveBeenCalledWith('cast');
+    expect(hostCast.dlnaConnect).toHaveBeenCalledWith({ device: both.dlna });
+    expect(hostCast.dlnaLoad).toHaveBeenCalledWith(expect.objectContaining({ path: '/f/next.avi' }));
+    expect(hostCast.castLoad).not.toHaveBeenCalled();
+    expect(cast.transport).toBe('dlna');
+    expect(session.resumeUnpaused).toBe(true);
+  });
+
+  it('a renderer without Cast keeps the file on the connection it has', async () => {
+    expect(await castCurrentFile(renderer)).toBe(true);
+    next('/f/next.mp4', 'h264');
+    expect(await castCurrentFile(renderer, { keepSession: true })).toBe(true);
+    expect(hostCast.transportDisconnect).not.toHaveBeenCalled();
+    expect(hostCast.dlnaConnect).not.toHaveBeenCalled();
+    expect(hostCast.castConnect).not.toHaveBeenCalled();
+    expect(hostCast.dlnaLoad).toHaveBeenCalledWith(expect.objectContaining({ path: '/f/next.mp4' }));
+    expect(cast.transport).toBe('dlna');
+  });
+
+  it('a Cast connect that fails on the way ends the session with its reason', async () => {
+    expect(await castCurrentFile(both)).toBe(true);
+    next('/f/next.mp4', 'h264');
+    vi.mocked(hostCast.castConnect).mockRejectedValueOnce('timed out');
+    expect(await castCurrentFile(both, { keepSession: true })).toBe(false);
+    expect(cast.active).toBe(false);
+    expect(hostCast.castLoad).not.toHaveBeenCalled();
+    expect(lastCastSession()?.ending).toMatch(/./);
   });
 });

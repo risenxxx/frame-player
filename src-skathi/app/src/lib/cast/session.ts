@@ -24,6 +24,7 @@ import {
   dlnaLoadConverted,
   dlnaLoadUrl,
   transportControl,
+  transportDisconnect,
   transportStatus,
 } from '$host/cast';
 import { torrentStatus } from '$host/torrents';
@@ -73,6 +74,19 @@ function beginAttempt(): number {
 /// Still the start in charge: nothing replaced or ended this session while it waited.
 function live(attempt: number): boolean {
   return session.attempt === attempt;
+}
+
+/// The queue reached a file the ladder sends over the device's other transport (`to`): the session
+/// stays, its connection does not. The old one is let go first, so the television stops the
+/// previous file rather than keep playing it on a connection nobody reads; the poll stops with it
+/// and the start restarts it. A connect that fails after this ends the session through `endCast`,
+/// which then disconnects the new transport and resumes the new file where mpv stands.
+async function leaveTransport(to: Transport): Promise<void> {
+  stopPoll();
+  const from = cast.transport;
+  cast.transport = to;
+  cast.time = player.timePos;
+  await transportDisconnect(from).catch(() => 0);
 }
 
 /**
@@ -137,13 +151,22 @@ export async function castCurrentFile(
   await clearConversion();
   if (!live(mine)) return false;
 
-  if (!keep) {
+  // The queue inside a DLNA session reached a file that goes over Cast: that connection is made
+  // here, after the old one is let go.
+  if (!keep || cast.transport !== 'cast') {
+    if (keep) {
+      await leaveTransport('cast');
+      if (!live(mine)) return false;
+    }
     showOsd(t('cast.connecting', { name: device.name }), { sticky: true });
     try {
       await castConnect({ device: device.cast });
     } catch (e) {
       console.warn('cast_connect failed:', e);
-      if (live(mine)) showOsd((lastFailure = t('cast.err_unreachable')));
+      if (!live(mine)) return false;
+      lastFailure = t('cast.err_unreachable');
+      if (keep) await endCast({ osd: lastFailure, resumeLocal: true });
+      else showOsd(lastFailure);
       return false;
     }
     if (!live(mine)) return false;
@@ -152,7 +175,7 @@ export async function castCurrentFile(
     // the handback at the end would leave the film standing still. A fallback
     // from DLNA is the same session: mpv was paused by it, and what it resumes
     // to was read when it began.
-    if (!opts.forceTransport) session.resumeUnpaused = !player.paused;
+    if (!keep && !opts.forceTransport) session.resumeUnpaused = !player.paused;
   }
   cast.transport = 'cast';
 
@@ -384,17 +407,26 @@ async function castOverDlna(device: TvDevice, src: string, keep: boolean, mine: 
     return false;
   }
 
-  if (!keep) {
+  // The queue inside a Cast session reached a file that goes over DLNA: the renderer is connected
+  // here, after the receiver is let go.
+  if (!keep || cast.transport !== 'dlna') {
+    if (keep) {
+      await leaveTransport('dlna');
+      if (!live(mine)) return false;
+    }
     showOsd(t('cast.connecting', { name: device.name }), { sticky: true });
     try {
       await dlnaConnect({ device: renderer });
     } catch (e) {
       console.warn('dlna_connect failed:', e);
-      if (live(mine)) showOsd(t('cast.err_unreachable'));
+      if (!live(mine)) return false;
+      if (keep) await endCast({ osd: t('cast.err_unreachable'), resumeLocal: true });
+      else showOsd(t('cast.err_unreachable'));
       return false;
     }
     if (!live(mine)) return false;
-    session.resumeUnpaused = !player.paused;
+    // A queue advance found mpv paused by the session; what it resumes to was read when it began.
+    if (!keep) session.resumeUnpaused = !player.paused;
   }
 
   cast.transport = 'dlna';

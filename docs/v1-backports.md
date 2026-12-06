@@ -350,3 +350,43 @@ systems.
 **Check before porting.** In version 1, open a magnet while a local file
 plays and watch whether `torrent_release` is called; open the next episode
 of a season from the queue.
+
+## 12. Casting: the queue onto the device's other transport
+
+**What.** A television can have both a Google Cast and a DLNA face, and the
+ladder picks one per file (`transportFor`). When the queue moves a live
+session to the next file, `castCurrentFile` runs with `keepSession` and skips
+the connect on both paths (`if (!keep)` in the Cast half and in
+`castOverDlna`, `src/lib/cast/session.ts` in version 1), whichever transport
+the session is on. So a session that played over DLNA and reaches a file the
+ladder sends over Cast sends a `cast_load` over a Cast connection nobody
+opened, while the renderer keeps the previous file; and the mirror, a Cast
+session reaching a file only DLNA takes, sends a `dlna_load` to a renderer
+that was never connected. Version 2 lets the old connection go first
+(`leaveTransport`: the poll stops, the old transport is disconnected), then
+connects the new one, keeps what the end of the session resumes to as read
+when it began, and ends the session with its reason when that connect fails.
+
+**Evidence.** Version 2: reproduced in a test against a mocked host,
+`src-skathi/app/src/lib/cast/session.test.ts`, "the queue onto the other
+transport of the same device" — the DLNA-to-Cast and Cast-to-DLNA cases and
+the failed connect fail before the fix and pass after it; a DLNA-only
+renderer still keeps the next file on its one connection. Not run against a
+television in either version. Version 1: from source — its `castCurrentFile`
+and `castOverDlna` have the same `if (!keep)` around the connect, and
+`castFollow` calls with `keepSession: true` whatever the transport. Not
+checked in version 1.
+
+**Gain.** A season that mixes containers (an MP4 episode in an MKV season)
+keeps playing on a television with both faces instead of stopping on the
+episode that changes transport.
+
+**Risk.** Low: only a queue advance whose transport differs from the
+session's takes the new path; the receiver of the old transport shows its
+idle screen for a moment before the new one starts.
+
+**Check before porting.** On a television with both faces, queue an
+episode DLNA takes and one it does not (or pin nothing and use two
+containers); advance and watch which connect is made. Version 1's DLNA
+refusal fallback (`fallbackToCast`) already disconnects first and is the
+model.
