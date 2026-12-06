@@ -352,18 +352,19 @@ impl Host {
             if s.opening.as_ref().is_some_and(|c| Arc::ptr_eq(c, &cancel)) {
                 s.opening = None;
             }
-            if lost {
-                // A session limit of the moment, not the machine's verdict: software from here on, whether
-                // or not the core then opened in software, and nothing is measured.
-                s.software = true;
-                s.measure = None;
-            }
             if let Err(e) = Self::admitted(&s, generation) {
                 drop(s);
                 // The decoder goes before playback's close, which waits for `cancel`, goes on.
                 drop(made);
                 drop(cancel);
                 return Err(e);
+            }
+            if lost {
+                // A session limit of the moment, not the machine's verdict: software from here on, whether
+                // or not the core then opened in software, and nothing is measured. Only for the file
+                // playback is still on (`admitted`): a superseded opener changes nothing.
+                s.software = true;
+                s.measure = None;
             }
             match made {
                 Ok(preview) => {
@@ -444,11 +445,13 @@ impl Host {
         s.looked = None;
         let open = s.open.take();
         let opening = s.opening.take();
-        drop(s);
-        drop(playback);
+        // Under playback's lock: an opener that reads or sets playback's decoder under it and finds `cancel`
+        // clear is reading this file's, before playback opens the next.
         if let Some(cancel) = &opening {
             cancel.store(true, Ordering::Release);
         }
+        drop(s);
+        drop(playback);
         if let Some(o) = &open {
             o.preview.retire();
         }
@@ -587,8 +590,7 @@ fn open(
         }
         Ok(preview)
     };
-    let decoder_now = || on_playback(playback, |api, raw| unsafe { string(api, raw, c"hwdec-current") });
-    let before = match decoder_now() {
+    let before = match on_playback(playback, |api, raw| unsafe { string(api, raw, c"hwdec-current") }) {
         Ok(d) => d,
         Err(e) => return (Err(e), false),
     };
@@ -596,27 +598,35 @@ fn open(
     if log() {
         eprintln!("[fpui preview] opening with hwdec '{wanted}' (kept verdict: {decoder:?}) for {display:?} and playback's {:?}", s.options);
     }
-    let mut preview = match make(&wanted) {
-        Ok(p) => p,
-        Err(e) => return (Err(e), false),
+    let mut made = make(&wanted);
+    // Playback first, whether or not the core opened: one that took playback's decoder and then showed no
+    // frame took it all the same. Playback is read and asked again under its lock and only while `cancel`
+    // is clear: `close` sets it under that lock before playback opens another file, whose decoder this core
+    // did not take and whose `hwdec` this one's is not.
+    let current = |f: &dyn Fn(&Api, Raw) -> String| {
+        on_playback(playback, |api, raw| if cancel.load(Ordering::Acquire) { Err("playback opened another file".to_string()) } else { Ok(f(api, raw)) })
+            .and_then(|r| r)
     };
-    // Playback first.
-    let now = match decoder_now() {
+    let now = match current(&|api, raw| unsafe { string(api, raw, c"hwdec-current") }) {
         Ok(d) => d,
-        Err(e) => return (Err(e), false),
+        Err(e) => return (Err(made.err().unwrap_or(e)), false),
     };
     let lost = hardware(&before) && wanted != "no" && !hardware(&now);
     if lost {
         eprintln!("[fpui preview] playback lost its hardware decoder ('{before}') to the preview core: software previews from here on");
-        drop(preview);
+        drop(made);
         let asked = super::cstr(&s.hwdec).and_then(|value| {
-            on_playback(playback, |api, raw| unsafe { (api.set_property_string)(raw.0, c"hwdec".as_ptr(), value.as_ptr()) })
+            current(&|api, raw| {
+                unsafe { (api.set_property_string)(raw.0, c"hwdec".as_ptr(), value.as_ptr()) };
+                String::new()
+            })
         });
-        preview = match asked.and_then(|_| make("no")) {
-            Ok(p) => p,
-            Err(e) => return (Err(e), true),
-        };
+        made = asked.and_then(|_| make("no"));
     }
+    let preview = match made {
+        Ok(p) => p,
+        Err(e) => return (Err(e), lost),
+    };
     if log() {
         eprintln!("[fpui preview] core on {} (adapter {:08x}:{:08x})", preview.gpu().map_or_else(String::new, |g| g.name.clone()), adapter.HighPart, adapter.LowPart);
     }
