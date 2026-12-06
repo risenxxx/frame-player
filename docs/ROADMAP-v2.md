@@ -710,7 +710,26 @@ the routes other than `child` (`FPUI_ROUTE`, a developer's switch: no viewer is 
 6. **Interface text brighter than SDR white** over an HDR picture, at 1.8 times SDR white on both systems (the
    owner, by eye, 2026-12-07; the level does not follow the picture). It needs the engine: Skathi issues 281
    (page colours above white, bounded by the headroom) and 282 (a window in HDR without a half-float surface).
-   Until then the denser shades and plates under `@media (dynamic-range: high)` carry the readability.
+   Until then the denser shades and plates under `@media (dynamic-range: high)` carry the readability (the precise
+   seek's hint plate at 0.9: 4.6 : 1 computed on macOS, not measured on Windows). HDR glass is rejected.
+   **Unblocked 2026-12-08: all of it is accepted upstream** — argon-chat/skathi#283 and #287 (a window asks for HDR
+   output, idle and minimised pop-out windows included), skathi-gpui#17 and skathi#286 (colours above SDR white,
+   merge commit `b8311b49`). The player is pinned to `5ae34bc5` and uses none of it yet. In this order:
+   1. **Move the pin** to Skathi master with #286 (`b8311b49` or newer; the three `rev` lines of
+      `src-skathi/Cargo.toml`) and build on both systems: the window.gpu shader pipeline changed upstream between
+      `5ae34bc5` and master.
+   2. **Ask for HDR output through the engine** (`request_hdr_output` / `appWindow.hdrOutput`) in place of today's
+      workaround.
+   3. **The bright text**: 1.8 times SDR white on both systems, written as `color(srgb-linear …)`. What Skathi does
+      not do and the page has to respect: a page colour alone does not put the window in HDR (a surface or the
+      explicit request does); images, sprites and inline SVG without `currentColor` are clipped at SDR white; `hsl()`
+      has a step at l = 1 (argon-chat/skathi#285, open), so bright colours go through `color()`, never `hsl()`.
+   4. **`sk check` after the move**: the new SK4009 warns on a colour above white written in a form that will be
+      clipped.
+   Covered by unit tests in Skathi only, not seen on screen (do not write these down as checked): the brightness cap
+   by the display's current headroom on Metal (Skathi's author asked to look on an EDR display in #286), the fall to
+   brighter-than-white under `dynamic-range-limit: standard`, and the fallback to the content's headroom when a
+   display reports no current one.
 
 **Windows on an HDR desktop (2026-12-06, SDR white 240 nits, peak 1038, headroom 4.3):** the popup matches playback
 within one PQ code on flat patches (about 1000 nits and a 90-nit grey) for the HDR clips, and for the SDR clip after
@@ -734,6 +753,17 @@ against +22 with the storyboard alone.
   a 50 % grey was 51 nits in the popup against 45 under it at an SDR white of 240.
 - **After the decoder timing has run on Windows**, each later render costs 30 to 60 ms more and the core holds about
   145 MiB more GPU memory; not explained yet.
+- **The first exact frame on Windows** is slow; not yet broken down.
+- **The storyboard in HDR**: HLG and Dolby Vision on screen, the mini player, and a cropped picture.
+- **The 0.9 plate's contrast on Windows** (computed on macOS only).
+
+**Left to decide or build:**
+
+- Auto keeps the hardware decoder off the preview core when GPU memory is short (the other half of item 4, above).
+- Auto has no fallback through `thumbs.rs`'s exact frame when the core is refused or judged off: the storyboard frame
+  stays. Whether to keep it so is the owner's (not answered yet).
+- The hybrid of item 3, for files with no storyboard yet.
+
 - **Real films** beyond the one series measured on the Mac (first episodes, playback running: 1080p H.264 108 / 186 ms
   before and 107 / 178 after; 2160p HEVC with Dolby Vision 485 / 944 and 113 / 190; 2160p HEVC SDR 480 / 864 and
   120 / 184).
@@ -742,7 +772,7 @@ against +22 with the storyboard alone.
 
 Seven proposals about the seekbar, the controls, audio, screenshots, the window's shape and the media information,
 each read against the code as it stands on `v2-unified`. An eighth, the interface shaking while a corner is dragged,
-is under "Considered", declined. The numbers start at V2-15: V2-13 and V2-14 are taken by drafts not committed yet.
+is under "Considered", declined. The numbers start at V2-15: V2-13 and V2-14 are the drafts of 2026-12-05 (one player, sponsors on the landing).
 Paths are under `src-skathi/app/src/lib/` unless they say otherwise.
 
 ### V2-15. Precise seeking: a threshold, and a switch per place (planned, 2026-12-06)
@@ -961,6 +991,47 @@ non-modal form: the dialog covers the picture and takes the pointer, so it canno
 **Open question.** Whether the menu entry and `I` open the overlay and the dialog is reached from it (recommended:
 the overlay is the quick look and the dialog stays one click away), or two entries and two keys.
 
+## Playback
+
+### V2-22. Smooth motion: mpv's frame blending (planned, 2026-12-04)
+
+mpv's own `interpolation=yes` with a `tscale` filter: when the film's frame rate
+does not divide the display's (24p on 60, 120 or 144 Hz), a refresh that falls
+between two frames gets a blend of them, weighted by where it falls, instead of
+one frame held for an uneven number of refreshes. It removes the uneven cadence
+(judder). It does not invent motion, so it is not the 24 → 60 "smooth video" of a
+television or SVP (that is a separate question, see "Considered").
+
+Why it is cheap in version 2: it needs `video-sync=display-resample`, and on
+Windows the host already plays a film with it (`src-skathi/src/windows/mpv.rs`,
+`FPUI_SYNC`; `windows/app.rs` hands it back after onboarding). gpu-next already
+renders a frame once into libplacebo's frame cache and draws the output as a
+second pass over it ("frame mixing (1 frame)"); blending is the same pass over
+two to four cached frames. The work: the option, a switch in the settings in
+three languages, perhaps a choice of `tscale` (`oversample` as the default), and
+the measurements.
+
+What it depends on:
+
+- **Pacing first.** `vo_libmpv` has no vsync timestamps: in display-resample mpv
+  counts each `report_swap` as one refresh, and a refresh the producer misses is
+  invisible to it ([native-frames.md](native-frames.md), the display-sync
+  analysis). Without blending a missed refresh is a rare hitch; with blending
+  the weights are computed for the wrong moment on every frame after it. The
+  fix proposed there (report as soon as `mpv_render_context_render` returns,
+  allow a late iteration) comes before this item.
+- **macOS.** The Mac host still plays with `video-sync=audio`
+  (`src-skathi/src/macos/mpv.rs`, route A), so on macOS the item waits for
+  display-resample there, with `display-fps-override` from the display the
+  surface is on, as Windows does.
+- **Shaders that save a texture.** In display-resample a hook that saves a
+  texture on MAIN for a hook on OUTPUT loses it from the second frame on
+  (KNOWN-ISSUES, the onboarding sun). Upscaling shaders (ROADMAP 38) and
+  blending have to be tried together.
+- **Measured before it ships:** GPU cost at 4K and with HDR, frame steps and
+  pause (blending is off while paused), dropped and delayed frame counts with
+  and without it, on a 60 Hz and a 120 Hz panel.
+
 ## Presets
 
 ### V2-7. Presets: "close to VLC", "close to mpv", … (planned)
@@ -1069,6 +1140,75 @@ page code version 1 uses. On Windows the server needs inbound connections, and a
 newly run executable can get **Block** firewall rules for the Public profile, so
 the installer or first run has to ask for an allow rule the way version 1's does.
 
+### V2-13. One player, and "Open in a new window" as an option (planned, 2026-12-05)
+
+**Today every launch of version 2 is its own process** (`src-skathi/README.md`,
+"A second launch…"): on Windows a second launch or "Open with" makes a second
+window with its own mpv and torrent session, and two processes share one
+torrent cache and one localStorage, where the last write wins (history, track
+choices, geometry). On macOS LaunchServices keeps one process, but a file opened
+from Finder while the player runs does not reach the page. Version 1 is single
+instance (`tauri-plugin-single-instance`), so this is a regression, and #67 shows
+how a second window reads to a viewer: as a bug.
+
+The default, on both systems: **one process; a second launch, a file from the
+system and a `frameplayer://` link go to the window that is open**, which replaces
+what it plays, as version 1 does. That is Skathi's `"singleInstance"` with
+`Builder::desktop_launch(true)` and the page reading `appLaunch` (its `launch`
+event with `open-file` / `open-url`), which also unblocks the `deepLinks` and
+`openFileSignal` stubs in `app/src/host/`.
+
+The option, off by default: **"Open each file in a new window"**, plus "Open in a
+new window" in the context menu, the start screen's history and the macOS Dock
+menu. It is what MPC-HC/BE and IINA offer, against the single window most players
+default to. Its shape:
+
+- **windows inside the one process**, never a second process: one torrent
+  session, one settings store, one history, so nothing is overwritten by
+  whichever copy closes last;
+- one mpv per window, and **the decode budget is the cost**: two 4K HEVC films are
+  two hardware decoders and two render surfaces, so measure the GPU and memory
+  with two and three windows before it ships;
+- per-window state — what plays, position, tracks, fullscreen, mini player,
+  geometry — keyed by window, and the remembered geometry is the last window
+  closed; hotkeys and media keys go to the focused window, and media keys to the
+  one that played last when none is focused;
+- sound: every window plays its own; mute the others when one is unmuted is a
+  possible follow-up, not part of the first version;
+- casting and watching together stay one session for the app and belong to the
+  window that started them.
+
+Not the same as #5 (the film fullscreen on one monitor, a control window on the
+other): that is one mpv and a second, mpv-less window, and stays its own item.
+
+## Site
+
+### V2-14. Sponsors on the version 2 landing (planned, 2026-12-05)
+
+The player has GitHub Sponsors (github.com/sponsors/risenxxx), and the landing
+for version 2 gets a block that shows who keeps it free: avatars and names, the
+$50 tier as logos, and a "Sponsor" button next to the download, worded around
+the same promise as the Sponsors page — free for good, no paid tier, no ads.
+
+Its data is not fetched by the site. One daily workflow reads the Sponsors API
+(GraphQL `sponsorshipsAsMaintainer`, a classic token with `read:user`) and
+commits a `sponsors.json` of **public** sponsorships only: login, name, avatar,
+tier, one-time or monthly, start date. The same file feeds the site's build,
+the Supporters section of the README and the thanks in the release notes, so
+the three cannot disagree. A private sponsorship is counted, never named.
+
+- the block reads `sponsors.json` at build time and renders nothing visible
+  until the first sponsor, or a "Be the first" button;
+- avatars come from `github.com/<login>.png` through the site's image pipeline,
+  not hot-linked at full size;
+- a sponsor who leaves drops off at the next daily run; past sponsors stay
+  thanked in the release notes they are in.
+
+The release-notes side is a format change in version 1 too: `changelog/<version>.md`
+gains a `thanks` key that `set-version` fills with the public sponsors who
+started since the previous release, and the GitHub release, `/updates` and the
+cards render it as a line of its own. Changesets themselves stay free of names.
+
 ## Open questions
 
 - What exactly does "refined" Classic change?
@@ -1102,3 +1242,7 @@ the installer or first run has to ask for an allow rule the way version 1's does
   the window's own size step, and nearly every application shows the same. The bars are already away for the whole
   of a resize (`chrome.unsteady`). Not worth research of our own; it moves with Skathi's live-resize work ("Live
   resize at the display's rate everywhere") and is looked at again when that lands.
+- **Motion-compensated interpolation** (24 → 60 with frames drawn between the
+  film's own, as SVP or RIFE do): being looked into (2026-12-04). Unlike V2-22
+  the new frames have to enter mpv's timeline, through a video filter, or seeking,
+  frame steps and audio sync stop working.
