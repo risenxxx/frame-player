@@ -61,7 +61,7 @@ pub(crate) fn clip(dir: &Path, secs: u32) -> Option<PathBuf> {
 }
 
 /// What ffmpeg says a file holds (the stream lines of `-i`).
-fn streams(file: &Path) -> String {
+pub(crate) fn streams(file: &Path) -> String {
     let ffmpeg = ffmpeg_bin().unwrap();
     let out = ffmpeg_command(&ffmpeg).args(["-hide_banner", "-i"]).arg(file).output().unwrap();
     String::from_utf8_lossy(&out.stderr).into_owned()
@@ -639,6 +639,106 @@ async fn a_rendition_is_generated_and_swept() {
     let next = hls_prepare(&service, args(&src, false, 12.0)).await.unwrap();
     assert!(Path::new(&playlist).exists() && Path::new(&next).exists());
     disconnect(&service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---- Converting the picture.
+
+/// An AVI as a tester's: MPEG-4 Part 2 with packed B-frames (XviD) and AC-3 5.1, which no Cast
+/// receiver decodes. `None` where there is no ffmpeg CLI.
+pub(crate) fn xvid_clip(dir: &Path, secs: u32) -> Option<PathBuf> {
+    let ffmpeg = ffmpeg_bin()?;
+    let out = dir.join("clip.avi");
+    let status = ffmpeg_command(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+        .arg(format!("testsrc2=size=320x240:rate=24000/1001:duration={secs}"))
+        .args(["-f", "lavfi", "-i"])
+        .arg(format!("sine=frequency=440:duration={secs}"))
+        .args(["-c:v", "mpeg4", "-vtag", "XVID", "-bf", "2", "-c:a", "ac3", "-ac", "6", "-shortest"])
+        .arg(&out)
+        .status()
+        .ok()?;
+    status.success().then_some(out)
+}
+
+/// Where a file's timeline begins, as ffmpeg says it (`start: 9.441511`).
+pub(crate) fn start_of(file: &Path) -> f64 {
+    let text = streams(file);
+    text.split("start: ").nth(1).and_then(|r| r.split(',').next()).and_then(|v| v.trim().parse().ok()).unwrap_or(-1.0)
+}
+
+/// A GET whose body is kept, for the segment to be read back.
+async fn download(url: &str, to: &Path) -> u16 {
+    let res = reqwest::Client::builder().no_proxy().build().unwrap().get(url).timeout(Duration::from_secs(30)).send().await.unwrap();
+    let status = res.status().as_u16();
+    std::fs::write(to, res.bytes().await.unwrap()).unwrap();
+    status
+}
+
+/// The conversion rung on Cast: a playlist of the whole film before a frame is encoded, the encode
+/// begun at the playhead's segment, a segment ahead held until it is made, one behind made by an
+/// encoder moved back to it, and every segment H.264 with stereo AAC on the film's own clock.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_cast_cannot_decode_is_converted_while_it_plays() {
+    let dir = scratch("convert-cast");
+    let Some(src) = xvid_clip(&dir, 30) else {
+        eprintln!("SKIPPED: no ffmpeg CLI");
+        return;
+    };
+    let Some(encoder) = convert::available_encoder() else {
+        eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
+        return;
+    };
+    let service = CastService::with_cache(dir.join("cache"));
+    let tv = fake::start(Fault::None).await;
+    connect(&service, tv.device()).unwrap();
+    state_is(&service, "connected").await;
+
+    let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Hls, position: 9.5, audio_index: 0 };
+    let info = convert::start(&service, args).await.unwrap();
+    assert_eq!((info.encoder, info.start, info.width, info.height, info.audio), (encoder, 8.0, 320, 240, "aac"));
+    let session = Path::new(&info.path).parent().unwrap().to_path_buf();
+    let text = std::fs::read_to_string(&info.path).unwrap();
+    assert!(text.contains("#EXT-X-PLAYLIST-TYPE:VOD") && text.ends_with("#EXT-X-ENDLIST\n"), "{text}");
+    assert_eq!(text.matches("#EXTINF").count(), 8, "{text}");
+    // The encode began at the playhead's segment, not at the film's start.
+    assert!(session.join("seg00002.ts").is_file());
+    assert!(!session.join("seg00000.ts").exists());
+
+    load_converted(&service, 9.5, Some("T".into()), false).await.unwrap();
+    state_is(&service, "playing").await;
+    let sent = tv.log.lock().unwrap().loads[0].clone();
+    let url = sent["media"]["contentId"].as_str().unwrap().to_string();
+    assert!(url.ends_with("/index.m3u8"), "{url}");
+    assert_eq!(sent["media"]["contentType"], "application/x-mpegURL");
+    assert_eq!(sent["media"]["hlsVideoSegmentFormat"], "mpeg2_ts");
+    assert_eq!(sent["currentTime"], 9.5);
+    assert_eq!(sent["media"]["metadata"]["title"], "T");
+    let root = url.trim_end_matches("index.m3u8").to_string();
+
+    // Ahead of the encoder: held until it is there. Behind where it began: the encoder goes back.
+    let (ahead, behind) = (dir.join("ahead.ts"), dir.join("behind.ts"));
+    assert_eq!(download(&format!("{root}seg00006.ts"), &ahead).await, 200);
+    assert_eq!(download(&format!("{root}seg00000.ts"), &behind).await, 200);
+    for seg in [&ahead, &behind] {
+        let held = streams(seg);
+        assert!(held.contains("Video: h264") && held.contains("Audio: aac") && held.contains("stereo"), "{held}");
+        assert!(held.contains("yuv420p") && held.contains("320x240"), "{held}");
+    }
+    // Two runs, one clock: each segment's timestamps say where it is in the film.
+    let (a, b) = (start_of(&ahead), start_of(&behind));
+    assert!((a - b - 24.0).abs() < 0.2, "{a} {b}");
+    // Past the film's end there is nothing to wait for.
+    let past = fetch("GET", &format!("{root}seg00008.ts"), None, &[]).await;
+    assert_eq!(past.status, 503);
+    let st = convert::status(&service);
+    assert_eq!(st.info.as_ref().map(|i| i.encoder), Some(encoder));
+    assert!(st.speed > 1.0, "{}", st.speed);
+
+    // The end of the session ends the encoder and takes its files.
+    disconnect(&service);
+    wait_for("the conversion's directory to go", 5, || !session.exists()).await;
+    assert!(!convert::status(&service).running);
     let _ = std::fs::remove_dir_all(&dir);
 }
 

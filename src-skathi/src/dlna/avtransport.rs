@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::control::{http, soap};
-use super::metadata::{didl, extension_of, negotiate_mime};
+use super::metadata::{didl, didl_live, extension_of, negotiate_mime};
 use super::xml::{escape_text, tag};
 use super::{set_state, DlnaService, DlnaState, AVTRANSPORT, PLAY_BUDGET, PLAY_RETRY};
 
@@ -81,6 +81,7 @@ pub(super) async fn load_url(
     position: f64,
     title: Option<String>,
     caption: Option<(String, &'static str)>,
+    live: bool,
 ) -> Result<(), String> {
     let (control, state, advertised) = {
         let inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
@@ -93,7 +94,8 @@ pub(super) async fn load_url(
     };
     // The torrent path arrives with a MIME the frontend picked from its own
     // table; the renderer's list still gets the last word on how to spell it.
-    let mime = negotiate_mime(&advertised, &extension_of(&url), &mime);
+    // A conversion's stream was spelled from that list already.
+    let mime = if live { mime } else { negotiate_mime(&advertised, &extension_of(&url), &mime) };
     set_state(&state, |s| {
         s.state = "loading".into();
         s.error = None;
@@ -119,14 +121,11 @@ pub(super) async fn load_url(
     let args = format!(
         "<CurrentURI>{}</CurrentURI><CurrentURIMetaData>{}</CurrentURIMetaData>",
         escape_text(&url),
-        didl(
-            &url,
-            &mime,
-            &name,
-            size,
-            duration,
-            caption.as_ref().map(|(u, m)| (u.as_str(), *m))
-        )
+        if live {
+            didl_live(&url, &mime, &name, duration)
+        } else {
+            didl(&url, &mime, &name, size, duration, caption.as_ref().map(|(u, m)| (u.as_str(), *m)))
+        }
     );
     if let Err(e) = soap(client, &control, AVTRANSPORT, "SetAVTransportURI", &args).await {
         eprintln!("[dlna] {e}");

@@ -56,6 +56,7 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 
 mod castv2;
+pub mod convert;
 pub mod discovery;
 mod prepare;
 mod server;
@@ -66,8 +67,8 @@ pub use prepare::TrackSource;
 pub(crate) use castv2::probe_receiver;
 pub(crate) use prepare::{ffmpeg_bin, ffmpeg_command, run_ffmpeg_job, HLS_DIR};
 pub(crate) use server::{
-    attach_caption, caption_mime, cast_mime_for, lan_ip_for_device, release_server, serve_dir, serve_one_file,
-    server_hits, server_peers, server_remote_hits, CAPTION_DIR,
+    attach_caption, caption_mime, cast_mime_for, lan_ip_for_device, release_server, serve_conversion, serve_dir,
+    serve_one_file, server_hits, server_peers, server_remote_hits, CAPTION_DIR, LIVE_FEATURES,
 };
 
 use castv2::{run_session, Cmd, StatusInner};
@@ -120,6 +121,10 @@ pub struct CastService {
     progress: Mutex<Option<Progress>>,
     /// The casting cache, when it is not the player's own (a test's).
     cache: Option<PathBuf>,
+    /// The conversion a session is playing (`convert.rs`), and the speed of the last ffmpeg run
+    /// (× real time) as its `-progress` says it.
+    convert: Mutex<Option<Arc<convert::Conversion>>>,
+    speed: Mutex<f64>,
 }
 
 #[derive(Default)]
@@ -145,6 +150,10 @@ impl CastService {
         if let Some(listener) = listener {
             listener(fraction);
         }
+    }
+
+    pub(crate) fn report_speed(&self, speed: f64) {
+        *self.speed.lock().unwrap_or_else(|p| p.into_inner()) = speed;
     }
 
     /// `<data>/cache/cast`: prepared copies, and the transient `.hls` and `.subs` under it.
@@ -325,6 +334,37 @@ pub async fn load(
     }
     cmd_tx
         .send(Cmd::Load { url, mime, title: if hidden { None } else { title }, position, hls_format: hls })
+        .map_err(|_| "session ended".to_string())
+}
+
+/// Hand the receiver the running conversion (`convert.rs`): its playlist, registered with the LAN
+/// server so that a segment not made yet is held until it is. The same privacy rule as `load`: a
+/// file under a private root goes without its title (the URL never carries a name here).
+pub async fn load_converted(service: &Arc<CastService>, position: f64, title: Option<String>, hidden: bool) -> Result<(), String> {
+    let conversion = service.convert.lock().unwrap_or_else(|p| p.into_inner()).clone().ok_or("no conversion")?;
+    if conversion.info.target != convert::Target::Hls {
+        return Err("not a conversion for this transport".into());
+    }
+    let (device_ip, cmd_tx) = {
+        let inner = service.lock();
+        let session = inner.session.as_ref().ok_or("not connected")?;
+        (session.device.ip.clone(), session.cmd_tx.clone())
+    };
+    let device_ip: IpAddr = device_ip.parse().map_err(|_| "bad device ip".to_string())?;
+    let url = serve_conversion(service, device_ip, conversion, "application/x-mpegURL").await?;
+    let current = service.lock().session.as_ref().is_some_and(|s| s.cmd_tx.same_channel(&cmd_tx));
+    if !current {
+        release_server(service);
+        return Err("session ended".into());
+    }
+    cmd_tx
+        .send(Cmd::Load {
+            url,
+            mime: "application/x-mpegURL",
+            title: if hidden { None } else { title },
+            position,
+            hls_format: Some("ts".into()),
+        })
         .map_err(|_| "session ended".to_string())
 }
 

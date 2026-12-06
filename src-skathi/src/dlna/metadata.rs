@@ -56,6 +56,26 @@ pub(super) fn didl(
     caption: Option<(&str, &str)>,
 ) -> String {
     let flags = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+    didl_with(url, mime, title, flags, Some(size), duration, caption)
+}
+
+/// The same for a stream that is being converted while it plays: **not seekable** (`OP=00`, and no
+/// `size`, which a renderer would take for the length), and marked as converted content (`CI=1`).
+/// A seek from the player starts a new stream at the target instead.
+pub(super) fn didl_live(url: &str, mime: &str, title: &str, duration: Option<f64>) -> String {
+    didl_with(url, mime, title, crate::cast::LIVE_FEATURES, None, duration, None)
+}
+
+fn didl_with(
+    url: &str,
+    mime: &str,
+    title: &str,
+    flags: &str,
+    size: Option<u64>,
+    duration: Option<f64>,
+    caption: Option<(&str, &str)>,
+) -> String {
+    let size_attr = size.map(|s| format!(r#" size="{s}""#)).unwrap_or_default();
     let duration_attr = duration
         .map(|d| format!(r#" duration="{}""#, didl_duration(d)))
         .unwrap_or_default();
@@ -75,7 +95,7 @@ pub(super) fn didl(
         None => ("", String::new()),
     };
     let item = format!(
-        r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"{sec_ns}><item id="0" parentID="-1" restricted="1"><dc:title>{}</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="{}" size="{size}"{duration_attr}>{}</res>{caption_xml}</item></DIDL-Lite>"#,
+        r#"<DIDL-Lite xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"{sec_ns}><item id="0" parentID="-1" restricted="1"><dc:title>{}</dc:title><upnp:class>object.item.videoItem</upnp:class><res protocolInfo="{}"{size_attr}{duration_attr}>{}</res>{caption_xml}</item></DIDL-Lite>"#,
         escape_text(title),
         escape_attr(&format!("http-get:*:{mime}:{flags}")),
         escape_text(url),
@@ -221,6 +241,14 @@ mod tests {
         assert!(x.contains("0:01:00.000"));
         // No subtitle, no trace of one: the metadata every other file gets.
         assert!(!x.contains("sec:") && !x.contains("text/srt"));
+    }
+
+    #[test]
+    fn a_converted_stream_is_not_seekable_and_has_no_size() {
+        let x = didl_live("http://h/c/t/t.ts", "video/mp2t", "t", Some(60.0));
+        assert!(x.contains("DLNA.ORG_OP=00;DLNA.ORG_CI=1"), "{x}");
+        assert!(!x.contains("size="), "{x}");
+        assert!(x.contains("0:01:00.000"), "{x}");
     }
 
     #[test]

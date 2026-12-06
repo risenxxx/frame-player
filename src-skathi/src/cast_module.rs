@@ -281,6 +281,43 @@ impl CastModule {
         job(id, async move { cast::hls_prepare(cast::service(), parse("prepare", args)?).await });
     }
 
+    // ---- Converting the picture for a television that cannot decode it (`cast/convert.rs`).
+
+    /// The hardware encoder this machine converts with (`h264_videotoolbox`, …), or null: found
+    /// once, by one frame through each candidate, which is why it is a job.
+    pub fn cast_convert_encoder(&self, id: f64) {
+        job(id, async move {
+            crate::net_runtime::spawn_blocking(cast::convert::available_encoder).await.map_err(|e| e.to_string())
+        });
+    }
+
+    /// `args`: `{path, target: "hls" | "ts", position, audio_index}`. Answers once the television
+    /// can be given it: `{path, encoder, target, start, duration, width, height, bitrate, audio}`.
+    /// A refusal is an id: `too_large`, `hdr`, `no_encoder`.
+    pub fn cast_convert_start(&self, id: f64, args: Value) {
+        job(id, async move { cast::convert::start(cast::service(), parse("convert", args)?).await });
+    }
+
+    /// The running conversion and the encoder's speed.
+    pub fn cast_convert_status(&self) -> Value {
+        serde_json::to_value(cast::convert::status(cast::service())).unwrap_or(Value::Null)
+    }
+
+    #[task]
+    pub fn cast_convert_stop(&self) {
+        cast::convert::stop(cast::service())
+    }
+
+    /// The Cast session is given the running conversion.
+    pub fn cast_load_converted(&self, id: f64, position: f64, title: Option<String>, hidden: bool) {
+        job(id, async move { cast::load_converted(cast::service(), position, title, hidden).await });
+    }
+
+    /// The DLNA session is given the running conversion; answers the MIME type it was sent as.
+    pub fn dlna_load_converted(&self, id: f64, title: Option<String>, hidden: bool) {
+        job(id, async move { dlna::load_converted(dlna::service(), cast::service(), title, hidden).await });
+    }
+
     #[task]
     pub fn cast_prepare_cancel(&self) {
         cast::prepare_cancel(cast::service())

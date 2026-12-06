@@ -466,7 +466,7 @@ pub async fn load(
     let caption = attach_subtitle(cast_service, subtitle).await;
     // The privacy gate, as in `cast::load`: a hidden file's title stays here.
     let title = if hidden { None } else { title };
-    let loaded = avtransport::load_url(service, url, mime, size, duration, position, title, caption).await;
+    let loaded = avtransport::load_url(service, url, mime, size, duration, position, title, caption, false).await;
     // The session may have ended while the file was being registered (see `cast::load`): the server
     // made for it must not outlive it.
     if loaded.is_err() && service.inner.lock().unwrap_or_else(|p| p.into_inner()).session.is_none() {
@@ -492,7 +492,50 @@ pub async fn load_url(
 ) -> Result<(), String> {
     let duration = (duration > 0.0).then_some(duration);
     let caption = attach_subtitle(cast_service, subtitle).await;
-    avtransport::load_url(service, url, mime, size, duration, position, title, caption).await
+    avtransport::load_url(service, url, mime, size, duration, position, title, caption, false).await
+}
+
+/// The spellings of MPEG-TS a renderer lists, in the order we would rather send them; `video/mpeg`
+/// last, since a renderer that lists only it often means a program stream.
+const TS_MIMES: [&str; 5] = ["video/mp2t", "video/vnd.dlna.mpeg-tts", "video/mp2ts", "video/x-mpegts", "video/mpeg"];
+
+/// How this renderer spells MPEG-TS: its own spelling if it lists one, `video/mp2t` otherwise.
+pub(crate) fn ts_mime(advertised: &[String]) -> &'static str {
+    TS_MIMES
+        .iter()
+        .find(|m| advertised.iter().any(|a| a.eq_ignore_ascii_case(m)))
+        .copied()
+        .unwrap_or(TS_MIMES[0])
+}
+
+/// Hand the renderer the running conversion (`cast/convert.rs`): one MPEG-TS that grows while it is
+/// encoded, announced as not seekable, its duration what is left of the film from where it begins.
+/// The renderer's position is then counted from that point, which the page adds back.
+pub async fn load_converted(
+    service: &Arc<DlnaService>,
+    cast_service: &Arc<crate::cast::CastService>,
+    title: Option<String>,
+    hidden: bool,
+) -> Result<String, String> {
+    let (ip, advertised) = {
+        let inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let device = &inner.session.as_ref().ok_or("not connected")?.device;
+        (device.ip.clone(), device.mimes.clone())
+    };
+    let conversion = crate::cast::convert::current(cast_service).ok_or("no conversion")?;
+    if conversion.info.target != crate::cast::convert::Target::Ts {
+        return Err("not a conversion for this transport".into());
+    }
+    let ip: std::net::IpAddr = ip.parse().map_err(|_| "bad device address".to_string())?;
+    let mime = ts_mime(&advertised);
+    let left = (conversion.info.duration - conversion.info.start).max(1.0);
+    let url = crate::cast::serve_conversion(cast_service, ip, conversion, mime).await?;
+    let title = if hidden { None } else { title };
+    let loaded = avtransport::load_url(service, url, mime.to_string(), 0, Some(left), 0.0, title, None, true).await;
+    if loaded.is_err() && service.inner.lock().unwrap_or_else(|p| p.into_inner()).session.is_none() {
+        crate::cast::release_server(cast_service);
+    }
+    loaded.map(|_| mime.to_string())
 }
 
 pub fn status(service: &Arc<DlnaService>, cast_service: &Arc<crate::cast::CastService>) -> DlnaStatus {

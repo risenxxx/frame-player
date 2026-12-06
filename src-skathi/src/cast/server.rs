@@ -1,8 +1,10 @@
 //! Version 2's own copy. It began as version 1's `src-tauri/src/cast/server.rs`; the two are
 //! maintained separately since, and a fix both players need is made in both files. What differs:
 //! the tasks run on `net_runtime.rs`, a device on loopback is served on loopback (the tests' fake
-//! receivers), a stopped server takes its open connections with it, and a torrent source is read
-//! through the process's one torrent service (`torrent::service()`) rather than one handed in.
+//! receivers), a stopped server takes its open connections with it, a torrent source is read
+//! through the process's one torrent service (`torrent::service()`) rather than one handed in, and a
+//! conversion (`convert.rs`) is served while it is made: a segment is held until it exists, and the
+//! DLNA stream grows under its reader (`serve_conversion`).
 //!
 //! The LAN file server: one registered file (or HLS directory) behind a
 //! random token, for every transport that hands a television a URL.
@@ -80,6 +82,9 @@ pub(super) struct ServeShared {
     /// master playlist — and a receiver that refuses a variant fetches the
     /// master and nothing else (measured), which is the whole signal.
     pub(super) remote_hits: AtomicU64,
+    /// The conversion behind a registration, by its token: what makes a segment wait for the
+    /// encoder and the DLNA stream grow. Inert once another file is registered (the token differs).
+    pub(super) live: Mutex<Option<(String, Arc<super::convert::Conversion>)>>,
 }
 
 pub(super) struct Server {
@@ -259,6 +264,19 @@ async fn serve_cast_inner(shared: Arc<ServeShared>, req: Request<hyper::body::In
         }
         return res;
     }
+    let live = shared
+        .live
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .filter(|(t, _)| t == token)
+        .map(|(_, c)| c.clone());
+    if let Some(conversion) = &live {
+        if !is_dir {
+            shared.hits.fetch_add(1, Ordering::Relaxed);
+            return serve_growing(conversion.clone(), base, base_mime, &req).await;
+        }
+    }
     let (file_path, mime) = if is_dir {
         // One flat component inside the session dir, nothing else: no dots at
         // the front (`..` included), no separators — a token-scoped directory
@@ -271,6 +289,13 @@ async fn serve_cast_inner(shared: Arc<ServeShared>, req: Request<hyper::body::In
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-');
         if !legal {
             return simple(StatusCode::NOT_FOUND);
+        }
+        // A segment of a conversion that is not made yet is waited for (and the encoder moved to it
+        // when it is far), so the receiver sees a film that is all there.
+        if let (Some(conversion), Some(index)) = (&live, super::convert::segment_index(name)) {
+            if !conversion.wait_segment(index).await {
+                return simple(StatusCode::SERVICE_UNAVAILABLE);
+            }
         }
         (base.join(name), hls_mime(name))
     } else {
@@ -529,6 +554,134 @@ pub(crate) async fn serve_one_file(
     Ok(url)
 }
 
+/// Register a running conversion behind a fresh token and answer its URL: the playlist of a Cast
+/// conversion (a directory, as a rendition is), or the DLNA stream, named by its token alone.
+pub(crate) async fn serve_conversion(
+    service: &Arc<CastService>,
+    device_ip: IpAddr,
+    conversion: Arc<super::convert::Conversion>,
+    mime: &'static str,
+) -> Result<String, String> {
+    use super::convert::{Target, PLAYLIST, STREAM};
+    let (ip, port, shared) = ensure_server(service, device_ip).await?;
+    let token = format!("{:032x}", rand::random::<u128>());
+    let hls = conversion.info.target == Target::Hls;
+    let (path, url) = if hls {
+        (conversion.dir.clone(), format!("http://{ip}:{port}/c/{token}/{PLAYLIST}"))
+    } else {
+        (conversion.dir.join(STREAM), format!("http://{ip}:{port}/c/{token}/{token}.ts"))
+    };
+    {
+        let mut reg = shared.reg.lock().unwrap_or_else(|p| p.into_inner());
+        *reg = Some(Registered { token: token.clone(), path, mime, dir: hls, caption: None, torrent: None });
+        *shared.live.lock().unwrap_or_else(|p| p.into_inner()) = Some((token, conversion));
+        shared.hits.store(0, Ordering::Relaxed);
+        shared.peers.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        shared.remote_hits.store(0, Ordering::Relaxed);
+    }
+    Ok(url)
+}
+
+/// What a growing stream's answer says about itself: streamed, not seekable by bytes (`OP=00`),
+/// converted content (`CI=1`).
+pub(crate) const LIVE_FEATURES: &str = "DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+
+/// The DLNA stream while it is encoded: no length, since there is none yet, and a body that waits
+/// for the file to grow until the encoder has finished. A range is answered for what exists now
+/// (`bytes a-b/*`: the whole length is not known); `bytes=0-` is the stream from its start.
+async fn serve_growing(
+    conversion: Arc<super::convert::Conversion>,
+    file: PathBuf,
+    mime: &'static str,
+    req: &Request<hyper::body::Incoming>,
+) -> Response<Body> {
+    let have = conversion.stream_len();
+    let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(parse_live_range);
+    let builder = with_cors(
+        Response::builder()
+            .header(header::CONTENT_TYPE, mime)
+            .header("transferMode.dlna.org", "Streaming")
+            .header("contentFeatures.dlna.org", LIVE_FEATURES),
+    );
+    // `None`: to the end of the stream, whenever that is.
+    let (builder, start, limit) = match range {
+        Some((0, None)) | None => (builder.status(StatusCode::OK), 0, None),
+        Some((start, end)) => {
+            let last = end.unwrap_or(u64::MAX).min(have.saturating_sub(1));
+            if start >= have || last < start {
+                return with_cors(Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE).header(header::CONTENT_RANGE, "bytes */*"))
+                    .body(empty())
+                    .unwrap();
+            }
+            let len = last - start + 1;
+            (
+                builder
+                    .status(StatusCode::PARTIAL_CONTENT)
+                    .header(header::CONTENT_RANGE, format!("bytes {start}-{last}/*"))
+                    .header(header::CONTENT_LENGTH, len),
+                start,
+                Some(len),
+            )
+        }
+    };
+    if req.method() == Method::HEAD {
+        return builder.body(empty()).unwrap();
+    }
+    let Ok(mut handle) = tokio::fs::File::open(&file).await else {
+        return simple(StatusCode::NOT_FOUND);
+    };
+    if start > 0 && handle.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return simple(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    // (file, bytes left to send if bounded, when the file last grew)
+    let state = (handle, limit, std::time::Instant::now(), conversion);
+    let body = futures_util::stream::unfold(state, |(mut handle, left, mut grew, conversion)| async move {
+        let mut buf = vec![0u8; STREAM_CHUNK];
+        loop {
+            if left == Some(0) {
+                return None;
+            }
+            let want = left.map_or(STREAM_CHUNK, |l| l.min(STREAM_CHUNK as u64) as usize);
+            match handle.read(&mut buf[..want]).await {
+                Ok(0) => {
+                    // At the end of what exists: done if the encoder is, else wait for more. A
+                    // stream that stops growing for a minute is over, whatever the encoder says.
+                    if conversion.ended() || grew.elapsed() > std::time::Duration::from_secs(60) {
+                        // One more read: the encoder's last bytes may have landed after the first.
+                        let n = handle.read(&mut buf[..want]).await.unwrap_or(0);
+                        if n == 0 {
+                            return None;
+                        }
+                        buf.truncate(n);
+                        return Some((Ok(Frame::data(Bytes::from(buf))), (handle, left.map(|l| l - n as u64), grew, conversion)));
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                Ok(n) => {
+                    grew = std::time::Instant::now();
+                    buf.truncate(n);
+                    return Some((Ok(Frame::data(Bytes::from(buf))), (handle, left.map(|l| l - n as u64), grew, conversion)));
+                }
+                Err(e) => return Some((Err(e), (handle, Some(0), grew, conversion))),
+            }
+        }
+    });
+    builder.body(BoxBody::new(StreamBody::new(body))).unwrap()
+}
+
+/// `bytes=a-` or `bytes=a-b` of a stream whose length is not known: `(a, b)`. A suffix range
+/// (`bytes=-n`) needs the length and is not one.
+fn parse_live_range(value: &str) -> Option<(u64, Option<u64>)> {
+    let spec = value.trim().strip_prefix("bytes=")?;
+    let (a, b) = spec.split(',').next()?.split_once('-')?;
+    let start = a.trim().parse().ok()?;
+    let end = match b.trim() {
+        "" => None,
+        b => Some(b.parse().ok()?),
+    };
+    Some((start, end))
+}
+
 pub(super) async fn ensure_server(
     service: &Arc<CastService>,
     device_ip: IpAddr,
@@ -569,6 +722,7 @@ pub(super) async fn ensure_server(
         peers: Mutex::new(Vec::new()),
         own_ip: lan_ip,
         remote_hits: AtomicU64::new(0),
+        live: Mutex::new(None),
     });
     let serve_shared = shared.clone();
     let task = crate::net_runtime::spawn(async move {
@@ -627,6 +781,10 @@ pub(super) fn stop_server(server: Option<Server>) {
         .unwrap_or_else(|p| p.into_inner())
         .take();
     server.task.abort();
+    // A conversion dies with the server that served it: no encoder goes on for nobody.
+    if let Some((_, conversion)) = server.shared.live.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        conversion.stop();
+    }
     // HLS segments are transient by contract — they die with the session, and
     // so does a subtitle converted for a DLNA renderer (never the viewer's own
     // file, which is served from where it lies).

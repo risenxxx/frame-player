@@ -222,3 +222,60 @@ async fn the_device_check_asks_and_starts_nothing() {
     // The name the renderer gave is one a report must not carry.
     assert!(crate::logs::secrets().iter().any(|s| s["kind"] == "device" && s["value"] == "Test renderer"));
 }
+
+/// The conversion rung on DLNA: one MPEG-TS from the playhead, served while it grows and announced
+/// as not seekable, its audio carried as it is (AC-3 is what a television's own player takes), and
+/// nothing left of it once the session ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_the_renderer_cannot_open_is_converted_into_one_stream() {
+    use crate::cast::convert;
+    use crate::cast::tests::{start_of, streams, xvid_clip};
+    let dir = scratch("dlna-convert");
+    let Some(src) = xvid_clip(&dir, 20) else {
+        eprintln!("SKIPPED: no ffmpeg CLI");
+        return;
+    };
+    if convert::available_encoder().is_none() {
+        eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
+        return;
+    }
+    let tv = fake::start(Habits::default()).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    connect(&service, tv.device()).unwrap();
+
+    let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Ts, position: 5.6, audio_index: 0 };
+    let info = convert::start(&cast, args).await.unwrap();
+    assert_eq!((info.start, info.audio), (5.0, "copy"));
+    let stream = std::path::PathBuf::from(&info.path);
+    // Ready once it has its lead, long before the encode is done.
+    assert!(stream.is_file());
+
+    let mime = load_converted(&service, &cast, Some("T".into()), false).await.unwrap();
+    // The fake lists no MPEG-TS spelling: the standard one.
+    assert_eq!(mime, "video/mp2t");
+    state_is(&service, &cast, "playing").await;
+    let (uri, didl, got) = {
+        let log = tv.log.lock().unwrap();
+        (log.uris[0].clone(), log.didl[0].clone(), log.fetches.clone())
+    };
+    assert!(uri.ends_with(".ts") && !uri.contains("clip"), "{uri}");
+    assert!(didl.contains("http-get:*:video/mp2t:DLNA.ORG_OP=00;DLNA.ORG_CI=1"), "{didl}");
+    assert!(!didl.contains("size="), "{didl}");
+    // What is left of the film from where the stream begins: 15 s.
+    assert!(didl.contains(r#"duration="0:00:15."#), "{didl}");
+    // The head says what it is and no length; a range is what exists; the whole is all of it.
+    assert_eq!((got[0].status, got[0].content_length, got[0].content_type.as_deref()), (200, None, Some("video/mp2t")));
+    assert_eq!((got[1].status, got[1].content_range.as_deref(), got[1].bytes), (206, Some("bytes 0-99/*"), 100));
+    assert_eq!(got[2].status, 200);
+    let full = std::fs::read(&stream).unwrap();
+    assert_eq!((got[2].bytes, got[2].hash), (full.len(), crate::cast::fake::fnv(&full)));
+    let held = streams(&stream);
+    assert!(held.contains("Video: h264") && held.contains("Audio: ac3") && held.contains("5.1"), "{held}");
+    // The stream's clock starts at its own zero (the muxer's lead of 1.4 s aside): the renderer
+    // counts from where it begins, and the page adds `start` back.
+    assert!((start_of(&stream) - 1.4).abs() < 0.3, "{}", start_of(&stream));
+
+    disconnect(&service, &cast).await.unwrap();
+    wait_for("the conversion's directory to go", 5, || !stream.exists()).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
