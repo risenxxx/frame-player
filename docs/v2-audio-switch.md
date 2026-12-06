@@ -3,9 +3,14 @@
 Steps 1 and 2 of [ROADMAP-v2.md](ROADMAP-v2.md) V2-18: how long a switch of the audio track takes, version 2's mpv
 against version 1's, and where the time goes. Measured on 2026-12-07 on macOS only; Windows is still planned.
 
-**The short answer.** Switching is not slower in version 2. Over 280 switches each, the median is 103 ms in version 1
-and 104 ms in version 2, and the slowest is 245 ms against 246 ms. Every cell of the matrix is within noise of the
-other version, in both directions. The time is mpv's own and the same in both builds:
+**The short answer.** Switching is not slower in version 2 overall. Over 280 switches each, the median is 103 ms in
+version 1 and 104 ms in version 2, and the slowest is 245 ms against 246 ms. Cell by cell the medians differ more:
+by up to 37 ms, in both directions. 18 of the 28 cells are within 10 ms; of the other 10, version 2 is faster in 5
+and slower in 5. The slower ones lean one way: all 5 are cold or empty-cache cells, and with levelling off and right
+after a seek version 2's median is 19–31 ms slower in 4 of the 7 cells (and 26 ms faster in one). Pooled, the
+reopened switches with levelling off have a median of 126 ms in version 2 against 109 ms, with the p90 at 143
+against 146 ms. A cell is 10 switches that mix kept and reopened outputs, too few to tell whether that lean is real;
+more switches per cell in those conditions would settle it. The time is mpv's own and the same in both builds:
 
 - about 1–2 ms to select the track in the demuxer and open the decoder;
 - about 45 ms to close the old audio output, when the new track decodes to another channel layout or sample rate;
@@ -193,18 +198,20 @@ Each case ran 3 trials per source per version. Times are from unpausing to the f
 
 ## Recommendation for step 3
 
-**Accept on macOS; nothing to fix in our build or options.** There is no regression: version 2's mpv 0.42 switches
-in the same time as version 1's 0.41 in every condition, and both are under a quarter of a second at worst. What the
-time is spent on belongs to mpv and the output device:
+**Accept today's behaviour on macOS; nothing to fix in our build or options, and `gapless-audio` is not set.** There
+is no regression overall: over 280 switches each, version 2's mpv 0.42 has the median and the slowest switch of
+version 1's 0.41 within 1 ms. The cells that differ by 17–37 ms go either way, with a possible lean of 19–31 ms
+against version 2 right after a seek with levelling off that 10 switches a cell cannot confirm (see the short
+answer); on switches of 100–140 ms it does not change the decision. Both are under a quarter of a second at worst. What the time is spent on belongs to mpv and the output device:
 
 - closing and reopening the output when the format changes (about 45 + 3 ms);
 - the output's latency (30–40 ms);
 - the levelling filter's window (10–70 ms).
 
 The one workaround that removes the reopen, `gapless-audio=yes`, keeps one format for the whole session. That is
-worse than 60–90 ms saved, so it is not recommended as a standing option. Setting it only around a switch would
-leave the new track in the old track's format, a stereo output for a 5.1 track on a surround device, and is not
-recommended either.
+worse than 60–90 ms saved, so it is not set as a standing option. Setting it only around a switch would leave the
+new track in the old track's format, a stereo output for a 5.1 track on a surround device, so it is not set there
+either.
 
 If a switch still feels slow in the app, the cause is outside what was measured here. The candidates, none of them
 measured:
@@ -217,6 +224,8 @@ measured:
 The page's side was not timed here. The `aid` write itself returned in under 5 ms in 99 % of trials in process.
 
 **Answer to the open question: a switch while paused should not seek.** mpv already refreshes the new track while
-paused and plays it in sync on unpause, at the speed of an ordinary unpause. A seek sent with the switch moves the
+paused and plays it in sync on unpause: as fast as an ordinary unpause (30–36 ms) when the new track keeps the
+output, and about 62 ms, some 25–30 ms more, when its format reopens it (the MKV and the external file
+locally, the MKV over the link). A seek sent with the switch moves the
 picture to the next keyframe, up to a whole keyframe interval forward. That is also a rule for anything else: **no
 seek may follow an `aid` write until the switch's own refresh has finished** (300 ms was enough in every trial).
