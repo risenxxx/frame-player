@@ -24,7 +24,7 @@
 </script>
 
 <div class="error-line">
-  <span class="link-error error-text">{text}</span>
+  <span class="link-error error-text" data-selectable>{text}</span>
   <button
     class="iconbtn sm error-copy"
     data-tip={t(copied ? 'error.copied' : 'error.copy')}

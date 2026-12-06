@@ -26,25 +26,28 @@ export function copiesSelection(chord: string, mac: boolean, sel: { toString(): 
   return chord === (mac ? 'meta+KeyC' : 'ctrl+KeyC') && !!sel && sel.toString() !== '';
 }
 
-/// A press outside the selected text lets that selection go. Every surface but a
-/// few texts is `user-select: none`, and a press there leaves an old selection
-/// in place (the room code selected once, then the picture clicked), which would
-/// keep taking the copy chord from the player's key (`copiesSelection`).
-type Box = { nodeType: number; parentNode: Box | null; contains(other: unknown): boolean };
-type Sel = {
-  toString(): string;
-  rangeCount: number;
-  getRangeAt(i: number): { commonAncestorContainer: Box };
-  removeAllRanges(): void;
-};
+/// The texts a viewer may select carry `data-selectable` beside their
+/// `user-select: text` (the media info, the room code, the report, a license, an
+/// error line); Skathi's `getComputedStyle` does not report `user-select`, so the
+/// attribute is what script can ask. Text fields select by themselves.
+export const SELECTABLE = '[data-selectable], input, textarea, [contenteditable="true"]';
+
+/// A press on something that cannot be selected lets the selection go. Every
+/// surface but a few texts is `user-select: none`, and a press there leaves an
+/// old selection in place (the room code selected once, then the picture
+/// clicked), which would keep taking the copy chord from the player's key
+/// (`copiesSelection`). A press on selectable text is the engine's: it starts a
+/// selection there, or extends the one there is with Shift held, and clearing
+/// it first would turn that Shift+click into a new selection. The selection's
+/// own extent is not the test: Ctrl+A makes a range over the whole page, the
+/// picture inside it.
+type Press = { closest?(selector: string): unknown } | null | undefined;
+type Sel = { toString(): string; removeAllRanges(): void };
 export function dropStraySelection(target: unknown, sel: Sel | null | undefined) {
   if (!sel || sel.toString() === '') return;
+  const el = target as Press;
+  if (typeof el?.closest === 'function' && el.closest(SELECTABLE)) return;
   try {
-    if (sel.rangeCount > 0 && target) {
-      const anc = sel.getRangeAt(0).commonAncestorContainer;
-      const box = anc.nodeType === 3 ? anc.parentNode : anc;
-      if (box?.contains(target)) return;
-    }
     sel.removeAllRanges();
   } catch {
     // an engine without ranges keeps the selection; the copy chord then waits for it to go
