@@ -272,10 +272,15 @@ impl Measure {
             Timing::Pending => return None,
             // The timing's seeks choose the decoder; the wait is what the rests on it took, where there
             // are any. The timing lands near where the core already was (57 ms of median on a file whose
-            // rests took 77 to 262), so the larger of the two medians is kept.
+            // rests took 77 to 262), so the larger of the two medians is kept. A core that took its
+            // decoder from an earlier file of the session (same codec, size and rate, which a kind's
+            // keyframe spacing is not part of) timed nothing: then the rests are the time, as with none.
             Timing::Done { hardware, ms } => {
                 let rests: Vec<f64> = of(*hardware).collect();
-                let slower = median(ms)?.max(median(&rests).unwrap_or(0.0));
+                if ms.is_empty() && rests.len() < MIN_SAMPLES {
+                    return None;
+                }
+                let slower = median(ms).unwrap_or(0.0).max(median(&rests).unwrap_or(0.0));
                 return Some((*hardware, slower + dev_slow_ms()));
             }
             Timing::Off => {
@@ -458,6 +463,12 @@ mod tests {
         // The rests on the kept decoder took longer than its timing: theirs is the wait.
         let f = m(&[(true, 240.0), (true, 260.0)]).finish(&Timing::Done { hardware: true, ms: vec![50.0, 55.0, 60.0] }, Counters::default(), true, &base).unwrap();
         assert_eq!((f.entry.median_ms, f.entry.exact(200.0)), (250.0, false));
+        // A decoder the core took from an earlier file, with no timing of its own: the rests on it, as
+        // with no timing at all (three are enough, two are not).
+        let reused = |hw| Timing::Done { hardware: hw, ms: Vec::new() };
+        assert!(m(&[(true, 90.0), (true, 110.0)]).finish(&reused(true), Counters::default(), true, &base).is_none());
+        let f = m(&[(true, 90.0), (true, 110.0), (true, 300.0), (false, 20.0)]).finish(&reused(true), Counters::default(), true, &base).unwrap();
+        assert_eq!((f.entry.hardware, f.entry.median_ms), (true, 110.0));
         // Software from the start: three hovers are enough, two are not.
         assert!(m(&[(false, 500.0), (false, 450.0)]).finish(&Timing::Off, Counters::default(), true, &base).is_none());
         let f = m(&[(false, 500.0), (false, 450.0), (false, 420.0)]).finish(&Timing::Off, Counters::default(), true, &base).unwrap();
