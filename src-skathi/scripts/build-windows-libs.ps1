@@ -296,6 +296,10 @@ $muxers = @(
 # demo's picture and sound), and casting's encoder check and test clips (`-f lavfi`).
 $ff = @(
   '-Dffmpeg:default_library=shared',
+  # FFmpeg's own subprojects take its default_library unless told otherwise: without these zlib,
+  # dav1d and libxml2 came out as DLLs nothing ships.
+  '-Ddav1d:default_library=static', '-Dcheckasm:default_library=static', '-Dlibxml2:default_library=static',
+  '-Dwin-iconv:default_library=static', '-Dzlib:default_library=static', '-Dbzip2:default_library=static',
   '-Dffmpeg:version3=disabled', '-Dffmpeg:nonfree=disabled',
   '-Dffmpeg:tests=disabled',
   '-Dffmpeg:programs=enabled', '-Dffmpeg:ffmpeg=enabled', '-Dffmpeg:ffplay=disabled', '-Dffmpeg:ffprobe=disabled',
@@ -313,7 +317,8 @@ $ff = @(
 
 # --- configure and build ----------------------------------------------------------------------------
 # default_library: static for every subproject, shared for mpv itself (`:`, the top project) and for
-# FFmpeg. mpv's CI builds mpv.exe; this builds libmpv, and no tests.
+# FFmpeg (but not FFmpeg's own subprojects, above). mpv's CI builds mpv.exe; this builds libmpv, and
+# no tests.
 Push-Location $src
 try {
   meson setup build `
@@ -338,8 +343,10 @@ try {
     -Damf=enabled -Dd3d11=enabled -Djavascript=enabled -Dwin32-smtc=enabled -Dlua=luajit `
     -Dvulkan=disabled -Dsubrandr=disabled -Dvapoursynth=disabled -Dlibarchive=disabled `
     -Ddrm=disabled -Drubberband=disabled -Dwayland=disabled -Dx11=disabled
-  # -k0: every target that fails is in one log, not one per run.
-  meson compile -C build --ninja-args=-k0
+  # Only what the set is made of: libmpv and ffmpeg.exe, which links the seven FFmpeg DLLs. Every
+  # subproject's own programs, tests and examples are left unbuilt (curl's and zstd's tools, xz,
+  # libuv's tests do not compile here and ship nowhere). -k0: every failure in one log.
+  ninja -C build -k0 mpv-2.dll subprojects/ffmpeg/ffmpeg.exe
 } finally { Pop-Location }
 
 # --- the lock, when this run chose the commits ----------------------------------------------------------
