@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::control::{http, soap};
-use super::metadata::{didl, extension_of, negotiate_mime};
+use super::metadata::didl;
 use super::xml::{escape_text, tag};
 use super::{set_state, DlnaService, DlnaState, AVTRANSPORT, PLAY_BUDGET, PLAY_RETRY};
 
@@ -71,9 +71,14 @@ pub(super) async fn seek_to(
     Err(last.unwrap_or_else(|| "Seek: no unit accepted".into()))
 }
 
+/// Set and play `url` on the renderer of the session `control` names. `mime` is final: the caller
+/// negotiated it against that renderer's list (`renderer_snapshot` in mod.rs), and for a local file the LAN
+/// server already answers with it, so it is not decided a second time here, from another reading
+/// of the URL or of the session. A session that is no longer that renderer's is refused.
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn load_url(
     service: &Arc<DlnaService>,
+    control: &str,
     url: String,
     mime: String,
     size: u64,
@@ -82,18 +87,14 @@ pub(super) async fn load_url(
     title: Option<String>,
     caption: Option<(String, &'static str)>,
 ) -> Result<(), String> {
-    let (control, state, advertised) = {
+    let state = {
         let inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
         let session = inner.session.as_ref().ok_or("not connected")?;
-        (
-            session.device.control_url.clone(),
-            session.state.clone(),
-            session.device.mimes.clone(),
-        )
+        if session.device.control_url != control {
+            return Err("the renderer changed during the load".into());
+        }
+        session.state.clone()
     };
-    // The torrent path arrives with a MIME the frontend picked from its own
-    // table; the renderer's list still gets the last word on how to spell it.
-    let mime = negotiate_mime(&advertised, &extension_of(&url), &mime).to_string();
     set_state(&state, |s| {
         s.state = "loading".into();
         s.error = None;
@@ -111,7 +112,7 @@ pub(super) async fn load_url(
     // session this player did not end cleanly, or another sender on the same
     // television. The Stop is best-effort by design; on an idle renderer it is
     // a no-op, and its failure says nothing about whether the load will work.
-    let _ = soap(client, &control, AVTRANSPORT, "Stop", "").await;
+    let _ = soap(client, control, AVTRANSPORT, "Stop", "").await;
     let name = title.unwrap_or_else(|| "Frame Player 2".into());
     // The URL is percent-encoded by the server that issued it, so nothing in it
     // needs escaping today; escaping anyway is what keeps that a property of
@@ -128,7 +129,7 @@ pub(super) async fn load_url(
             caption.as_ref().map(|(u, m)| (u.as_str(), *m))
         )
     );
-    if let Err(e) = soap(client, &control, AVTRANSPORT, "SetAVTransportURI", &args).await {
+    if let Err(e) = soap(client, control, AVTRANSPORT, "SetAVTransportURI", &args).await {
         eprintln!("[dlna] {e}");
         set_state(&state, |s| {
             s.state = "error".into();
@@ -161,7 +162,7 @@ pub(super) async fn load_url(
     let mut refusal: Option<String> = None;
     let deadline = std::time::Instant::now() + PLAY_BUDGET;
     loop {
-        match soap(client, &control, AVTRANSPORT, "Play", "<Speed>1</Speed>").await {
+        match soap(client, control, AVTRANSPORT, "Play", "<Speed>1</Speed>").await {
             Ok(_) => {
                 playing = true;
                 break;
@@ -175,7 +176,7 @@ pub(super) async fn load_url(
                 refusal = Some(e);
             }
         }
-        if let Ok(info) = soap(client, &control, AVTRANSPORT, "GetTransportInfo", "").await {
+        if let Ok(info) = soap(client, control, AVTRANSPORT, "GetTransportInfo", "").await {
             match tag(&info, "CurrentTransportState").unwrap_or("") {
                 "PLAYING" => {
                     playing = true;
@@ -218,7 +219,7 @@ pub(super) async fn load_url(
         // from it would pin the whole session to the fallback. `seek_to` only
         // remembers what succeeded, so a failure at this point leaves the
         // ladder untouched for the viewer's first real seek.
-        let _ = seek_to(client, &control, &state, position).await;
+        let _ = seek_to(client, control, &state, position).await;
     }
     // **Not "playing" — "buffering".** A renderer accepting `Play` says nothing
     // about it managing to decode what it fetched, and claiming playback here

@@ -448,11 +448,7 @@ pub async fn load(
     hidden: bool,
     subtitle: Option<String>,
 ) -> Result<(), String> {
-    let (ip, advertised) = {
-        let inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
-        let device = &inner.session.as_ref().ok_or("not connected")?.device;
-        (device.ip.clone(), device.mimes.clone())
-    };
+    let (ip, advertised, control) = renderer_snapshot(service)?;
     let file = std::path::PathBuf::from(&path);
     if !file.is_file() {
         return Err("no such file".into());
@@ -461,11 +457,11 @@ pub async fn load(
     // `cast_mime_for` answers for the Cast ladder, where anything but MP4 and
     // WebM is prepared first — so its spelling for a container only this
     // transport carries is a preference at most. Ask the renderer instead.
-    let mime = negotiate_mime(
-        &advertised,
-        &extension_of(&path),
-        crate::cast::cast_mime_for(&file),
-    );
+    // **One decision, from the file's own extension, against one reading of
+    // the session**: the server's `Content-Type` and the DIDL are both this
+    // answer. The extension is the file system's (`clip.mov#1.mp4` is an MP4),
+    // never one parsed from a string that might hold a `#` or a `?`.
+    let mime = negotiate_mime(&advertised, &local_extension(&file), crate::cast::cast_mime_for(&file));
     // **The server answers with the type the metadata names.** A renderer that
     // is told `video/avi` in the DIDL and then gets another `Content-Type` on
     // the fetch can take the mismatch for a file it does not play.
@@ -476,7 +472,7 @@ pub async fn load(
     let caption = attach_subtitle(cast_service, subtitle).await;
     // The privacy gate, as in `cast::load`: a hidden file's title stays here.
     let title = if hidden { None } else { title };
-    let loaded = avtransport::load_url(service, url, mime, size, duration, position, title, caption).await;
+    let loaded = avtransport::load_url(service, &control, url, mime, size, duration, position, title, caption).await;
     // The session may have ended while the file was being registered (see `cast::load`): the server
     // made for it must not outlive it.
     if loaded.is_err() && service.inner.lock().unwrap_or_else(|p| p.into_inner()).session.is_none() {
@@ -500,9 +496,27 @@ pub async fn load_url(
     title: Option<String>,
     subtitle: Option<String>,
 ) -> Result<(), String> {
+    let (_, advertised, control) = renderer_snapshot(service)?;
+    // The torrent path arrives with a MIME the frontend picked from its own
+    // table; the renderer's list still gets the last word on how to spell it.
+    let mime = negotiate_mime(&advertised, &extension_of(&url), &mime).to_string();
     let duration = (duration > 0.0).then_some(duration);
     let caption = attach_subtitle(cast_service, subtitle).await;
-    avtransport::load_url(service, url, mime, size, duration, position, title, caption).await
+    avtransport::load_url(service, &control, url, mime, size, duration, position, title, caption).await
+}
+
+/// The session's renderer, read once: its address, the types it advertised and its control URL,
+/// which names it to `avtransport::load_url` so a load cannot negotiate with one renderer and
+/// send to another.
+fn renderer_snapshot(service: &Arc<DlnaService>) -> Result<(String, Vec<String>, String), String> {
+    let inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
+    let device = &inner.session.as_ref().ok_or("not connected")?.device;
+    Ok((device.ip.clone(), device.mimes.clone(), device.control_url.clone()))
+}
+
+/// A local file's extension as the file system has it, lower case (`""` for none).
+fn local_extension(file: &std::path::Path) -> String {
+    file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()
 }
 
 pub fn status(service: &Arc<DlnaService>, cast_service: &Arc<crate::cast::CastService>) -> DlnaStatus {

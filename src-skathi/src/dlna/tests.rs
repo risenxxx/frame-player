@@ -325,3 +325,30 @@ async fn the_served_type_is_the_negotiated_one() {
     disconnect(&service, &cast).await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One extension for both answers: a file whose name holds a `#` (`clip.mov#1.mp4`, an MP4 to the
+/// file system) was negotiated as `mov` from the path cut at the `#` and as `mp4` from the encoded
+/// URL, so the server and the DIDL named two types.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_with_a_hash_is_one_type() {
+    let dir = scratch("dlna-hash");
+    let file = dir.join("clip.mov#1.mp4");
+    blob(&file, 4000);
+    let tv = fake::start(Habits::default()).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    let mut device = tv.device();
+    device.mimes = vec!["video/quicktime".into(), "video/mp4".into()];
+    connect(&service, device).unwrap();
+    load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap();
+    let (didl, fetches) = {
+        let log = tv.log.lock().unwrap();
+        (log.didl[0].clone(), log.fetches.clone())
+    };
+    assert!(didl.contains("http-get:*:video/mp4:"), "{didl}");
+    assert!(!fetches.is_empty());
+    for f in &fetches {
+        assert_eq!(f.content_type.as_deref(), Some("video/mp4"), "{:?}", f.status);
+    }
+    disconnect(&service, &cast).await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}

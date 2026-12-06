@@ -185,7 +185,7 @@ fn loopback_only(all: serde_json::Value) -> serde_json::Value {
             // The LOCATION is a URL the device check fetches, so it is one of them (empty: not given).
             let urls = ["control_url", "rendering_url", "location"].iter().all(|k| match d[*k].as_str() {
                 Some("") if *k == "location" => true,
-                Some(url) => url.starts_with("http://127.0.0.1:") || url.starts_with("http://[::1]:"),
+                Some(url) => url_on_loopback(url),
                 None => true,
             });
             own && urls
@@ -193,6 +193,20 @@ fn loopback_only(all: serde_json::Value) -> serde_json::Value {
         all[kind].as_array().map(|list| list.iter().filter(on_loopback).cloned().collect()).unwrap_or_default()
     };
     serde_json::json!({ "cast": keep("cast"), "dlna": keep("dlna") })
+}
+
+/// An `http` URL whose host, as a client resolves it, is a loopback address. Parsed, not read
+/// by its prefix: `http://127.0.0.1:5@192.0.2.7/` starts like loopback and is a request to
+/// 192.0.2.7 (`127.0.0.1` and `5` the credentials). Credentials are refused outright, and a name
+/// (`localhost` included) is not an address.
+fn url_on_loopback(url: &str) -> bool {
+    let Ok(parsed) = reqwest::Url::parse(url) else { return false };
+    if parsed.scheme() != "http" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    let host = parsed.host_str().unwrap_or_default();
+    let host = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')).unwrap_or(host);
+    host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
 // ---- Commands --------------------------------------------------------------
