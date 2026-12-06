@@ -1,0 +1,7 @@
+# CodeRabbit reviews pull requests into the default branch by itself; version 2 is
+# developed on `v2`, through pull requests too, so that branch is reviewed as well.
+reviews:
+  auto_review:
+    enabled: true
+    base_branches:
+      - v2
