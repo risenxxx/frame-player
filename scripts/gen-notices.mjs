@@ -653,14 +653,19 @@ function renderV2() {
   w('[Windows](#windows) below.');
   w();
   w('**Source code.** Every component below is unmodified upstream code except mpv');
-  w('and libplacebo, whose changes are listed next. The "Source" link for each goes');
-  w('to the project that publishes it. `scripts/build-macos-libs.sh --v2` in Frame');
-  w("Player's repository, <https://github.com/risenxxx/frame-player>, fetches and builds");
-  w('the macOS set and records the exact versions, checksums and configure flags.');
+  w('and libplacebo, whose changes are listed next, and the build files of FFmpeg,');
+  w('nv-codec-headers and libvpl on Windows, also listed. The "Source" link for each');
+  w("goes to the project that publishes it. In Frame Player's repository,");
+  w('<https://github.com/risenxxx/frame-player>, `scripts/build-macos-libs.sh --v2`');
+  w('fetches and builds the macOS set and records the exact versions, checksums and');
+  w('configure flags, and `src-skathi/scripts/build-windows-libs.ps1` builds the');
+  w('Windows set from the sources `src-skathi/patches/windows-libmpv.txt` and');
+  w('`src-skathi/patches/windows/libs.lock` pin.');
   w();
-  w('**Modifications to mpv.** mpv is built from the head of its pull request #18845,');
-  w('with one patch of ours per platform, published in `src-skathi/patches/` of the');
-  w('repository:');
+  w('**Modifications to mpv and to the build of FFmpeg.** mpv is built from the head');
+  w('of its pull request #18845, with one patch of ours per platform; on Windows the');
+  w("meson build of FFmpeg is given one change to its build file. All of them are");
+  w('published in `src-skathi/patches/` of the repository:');
   w();
   for (const x of spec.patches) {
     w(`- \`${x.file}\` (${x.platform}), against ${x.base}; ${x.build}. ${x.summary} Files changed: ${filesOf(x.file)
@@ -672,11 +677,9 @@ function renderV2() {
     w(`**Modifications to ${e.project}.** \`${e.file}\`, by \`${e.build}\`: ${e.summary}`);
     w();
   }
-  w('**Which version of the LGPL.** Version 2.1 or later, with one exception: on');
-  w('Windows the FFmpeg DLLs and `ffmpeg.exe` beside the executable are a build');
-  w('configured with `--enable-version3`, which makes that build LGPL **version 3 or');
-  w('later**. The FFmpeg linked into `libmpv-2.dll` and the FFmpeg of the macOS');
-  w('package are version 2.1 or later. Both texts are under "License texts".');
+  w('**Which version of the LGPL.** Version 2.1 or later, on both systems: FFmpeg is');
+  w('built without `--enable-version3` on macOS and with its `version3` option');
+  w('disabled on Windows. The text is under "License texts".');
   w();
   w('**GPL.** FFmpeg and mpv are built with their GPL parts off (`--disable-gpl`,');
   w('`-Dgpl=false`), and no component is licensed under the GNU General Public');
