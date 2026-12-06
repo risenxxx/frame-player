@@ -589,12 +589,14 @@ pub(crate) const LIVE_FEATURES: &str = "DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FL
 /// The DLNA stream while it is encoded: no length, since there is none yet, and a body that waits
 /// for the file to grow until the encoder has finished.
 ///
-/// - `bytes=0-` (or no range) is the stream from its start, to the end of the encode.
-/// - `bytes=a-` (a renderer reconnecting part-way) is the stream from `a` **to the end of the
-///   encode**, not to what exists now: answered `206` with `bytes a-<last now>/*`, the only
-///   `Content-Range` the grammar allows without a length, and no `Content-Length`, so a reader that
-///   trusts the range asks again from its end and one that reads to the close gets the rest.
-/// - `bytes=a-b` is what exists of it, waited for when `a` is not there yet.
+/// - `bytes=0-` (or no range) is the whole stream: `200`, no `Content-Length`, a body that follows
+///   the encoder to the end of the encode.
+/// - `bytes=a-` or `bytes=a-b` (a renderer reconnecting part-way) is a `206` whose body is exactly
+///   the bytes its `Content-Range` names, with their `Content-Length`: from `a` to `b`, or to the
+///   last byte written when the answer starts. A `206` cannot say "to an end not yet known" (RFC
+///   9110, 14.4: the range describes the bytes enclosed), so a reader that wants more asks again
+///   from the next byte. The complete length is `*` while the encode runs and the real one once
+///   it has finished. A start that is not there yet is waited for while the encoder may reach it.
 ///
 /// The end of the body says how the encode ended: a clean end only after a run that finished; a
 /// run that failed or stalled ends the body with an error, so the renderer sees a broken stream and
@@ -627,20 +629,28 @@ async fn serve_growing(
     let (builder, start, limit) = match range {
         Some((0, None)) | None => (builder.status(StatusCode::OK), 0, None),
         Some((start, end)) => {
+            // Finished: the length is known, and read after the phase so no last bytes are missed.
+            let done = conversion.phase() == Phase::Done;
+            if done {
+                have = conversion.stream_len();
+            }
+            let complete = if done { have.to_string() } else { "*".to_string() };
             let last = end.unwrap_or(u64::MAX).min(have.saturating_sub(1));
             if start >= have || last < start {
-                return with_cors(Response::builder().status(StatusCode::RANGE_NOT_SATISFIABLE).header(header::CONTENT_RANGE, "bytes */*"))
-                    .body(empty())
-                    .unwrap();
+                return with_cors(
+                    Response::builder()
+                        .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                        .header(header::CONTENT_RANGE, format!("bytes */{complete}")),
+                )
+                .body(empty())
+                .unwrap();
             }
-            let builder = builder.status(StatusCode::PARTIAL_CONTENT).header(header::CONTENT_RANGE, format!("bytes {start}-{last}/*"));
-            match end {
-                Some(_) => {
-                    let len = last - start + 1;
-                    (builder.header(header::CONTENT_LENGTH, len), start, Some(len))
-                }
-                None => (builder, start, None),
-            }
+            let len = last - start + 1;
+            let builder = builder
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header(header::CONTENT_RANGE, format!("bytes {start}-{last}/{complete}"))
+                .header(header::CONTENT_LENGTH, len);
+            (builder, start, Some(len))
         }
     };
     if req.method() == Method::HEAD {

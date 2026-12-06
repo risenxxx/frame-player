@@ -287,9 +287,10 @@ async fn a_picture_the_renderer_cannot_open_is_converted_into_one_stream() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The growing stream to a reader that comes back part-way (`bytes=N-`): everything from N to the
-/// end of the encode, not what happened to exist when it asked; and a conversion that ends badly
-/// ends the body with an error, never as if the film were over.
+/// The growing stream to a reader that comes back part-way (`bytes=N-`): each `206` carries exactly
+/// the bytes its `Content-Range` names, and asking again from the next byte reaches the end of the
+/// encode, where the complete length is said; and a conversion that ends badly ends the body with
+/// an error, never as if the film were over.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_growing_stream_follows_the_encoder_to_its_end() {
     use crate::cast::convert;
@@ -311,15 +312,41 @@ async fn the_growing_stream_follows_the_encoder_to_its_end() {
     load_converted(&service, &cast, None, false).await.unwrap();
     let url = tv.log.lock().unwrap().uris[0].clone();
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let res = client.get(&url).header("Range", "bytes=1000-").send().await.unwrap();
-    assert_eq!(res.status().as_u16(), 206);
-    assert!(res.headers().get("content-length").is_none());
-    let range = res.headers().get("content-range").unwrap().to_str().unwrap().to_string();
-    assert!(range.starts_with("bytes 1000-") && range.ends_with("/*"), "{range}");
-    let body = res.bytes().await.unwrap();
-    assert!(!convert::status(&cast).running, "the body ended before the encoder did");
+    let mut body = Vec::new();
+    let mut at = 1000u64;
+    let mut answers = 0;
+    let complete = loop {
+        let res = client.get(&url).header("Range", format!("bytes={at}-")).send().await.unwrap();
+        let header = |name: &str| res.headers().get(name).map(|v| v.to_str().unwrap().to_string());
+        if res.status().as_u16() == 416 {
+            // Past the end: only once the encode has finished, and then with its length.
+            let range = header("content-range").unwrap();
+            assert_ne!(range, "bytes */*", "416 while the encoder still runs");
+            break range.trim_start_matches("bytes */").parse::<u64>().unwrap();
+        }
+        assert_eq!(res.status().as_u16(), 206);
+        let range = header("content-range").unwrap();
+        let length: u64 = header("content-length").unwrap().parse().unwrap();
+        let (span, total) = range.strip_prefix("bytes ").unwrap().split_once('/').unwrap();
+        let (first, last) = span.split_once('-').unwrap();
+        let (first, last): (u64, u64) = (first.parse().unwrap(), last.parse().unwrap());
+        assert_eq!(first, at, "{range}");
+        assert_eq!(length, last - first + 1, "{range}");
+        let chunk = res.bytes().await.unwrap();
+        // The body is the range it names: no byte past `last`.
+        assert_eq!(chunk.len() as u64, length, "{range}");
+        body.extend_from_slice(&chunk);
+        at = last + 1;
+        answers += 1;
+        if total != "*" {
+            assert_eq!(total.parse::<u64>().unwrap(), at, "{range}");
+            break at;
+        }
+        assert!(answers < 10_000, "the reader never reached the end of the encode");
+    };
+    assert!(!convert::status(&cast).running, "the end was said before the encoder finished");
     let full = std::fs::read(&info.path).unwrap();
-    assert_eq!(body.len(), full.len() - 1000);
+    assert_eq!(complete, full.len() as u64);
     assert_eq!(&body[..], &full[1000..]);
 
     // Begun again, and ended from under its reader: a broken body, not the end of the film.

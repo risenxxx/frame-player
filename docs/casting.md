@@ -321,7 +321,7 @@ playlist cannot be written without one.
   `temp_file` makes a segment's existence mean it is complete. The receiver is
   given the playlist with `hlsVideoSegmentFormat: ts`, the cell measured to play.
 - **DLNA: one MPEG-TS from the playhead, served while it grows.** No length
-  (chunked), a range answered `bytes a-b/*`, the DIDL says `DLNA.ORG_OP=00`
+  (chunked), a part-way range answered with what exists, the DIDL says `DLNA.ORG_OP=00`
   (no seeking by the renderer) with `DLNA.ORG_CI=1` (converted) and the
   remaining duration, and the MIME is the renderer's own spelling of TS. Its
   clock begins at zero where the conversion began, so the remote adds the start;
@@ -329,12 +329,22 @@ playlist cannot be written without one.
   — the "restart at the offset" rejected above for prepared copies, accepted
   here because a renderer cannot seek a stream that is still being made.
 
-- **The growing stream** answers an open range (`bytes=a-`) with `206`,
-  `bytes a-<written>/*` and a body that follows the encoder to the end of the
-  encode; a range starting past what exists waits up to 30 s for it. When the
-  file stops growing, the body ends cleanly only if the encode finished; an
-  encode that failed, or one that wrote nothing for a minute, ends the body with
-  an error, so the renderer sees a broken stream and not a film that ended early.
+- **The growing stream** answers the whole stream (`bytes=0-`, or no range)
+  with `200`, no length and a body that follows the encoder to the end of the
+  encode. A range from part-way (`bytes=a-`) gets `206` with
+  `bytes a-<written>/*` and a body of exactly those bytes, with their
+  `Content-Length`; the renderer asks again from the next byte, and once the
+  encode has finished the range carries the real length. An earlier version sent
+  the same header with a body that ran on to the end of the encode: no
+  `Content-Range` can say "to an end not yet known", and RFC 9110 has the
+  range describe the bytes enclosed, so a receiver may stop at the named last
+  byte or take the extra bytes for an error. A renderer that reconnects
+  part-way has not been seen yet (`OP=00` asks it not to seek by bytes); the
+  framing is the one the standard allows. A range starting past what exists
+  waits up to 30 s for it. When the file stops growing, the body ends cleanly
+  only if the encode finished; an encode that failed, or one that wrote nothing
+  for a minute, ends the body with an error, so the renderer sees a broken stream
+  and not a film that ended early.
 
 **Who owns an encode.** One conversion at a time, behind an epoch: a start takes
 a new number **before it probes**, and checks it again before it installs its
