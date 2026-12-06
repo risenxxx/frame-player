@@ -94,8 +94,10 @@ struct Rendered {
     start_ns: u64,
     done_ns: u64,
     slot: usize,
-    /// The slot's IOSurfaceRef, by which the control thread finds it still in the ring.
+    /// The slot's IOSurfaceRef, and the ring it is of ([`Shared::ring`]): an address alone can be a
+    /// surface of a ring made since.
     surface: usize,
+    ring: u64,
     size: (u32, u32),
     hdr: bool,
     /// mpv drew the picture it already had (a seek's start redraws the old one, vo.c `do_redraw`),
@@ -129,6 +131,8 @@ struct Shared {
     renders: AtomicU64,
     /// The surfaces a render went into, for whoever shows or reads them.
     surfaces: Mutex<Vec<usize>>,
+    /// Counts the rings, changed under `surfaces`' lock with them.
+    ring: AtomicU64,
     on_frame: Mutex<Option<OnFrame>>,
     /// Counts the requests: a waiting one learns that a newer one took its place.
     asks: AtomicU64,
@@ -237,6 +241,12 @@ impl Preview {
     /// Starts the core and begins opening `path`. Returns once the render context exists; the first
     /// frame arrives later ([`Preview::wait_loaded`]).
     pub(super) fn open(api: Arc<Api>, path: &str, settings: Settings) -> Result<Self, String> {
+        Self::open_or(api, path, settings, &AtomicBool::new(false))
+    }
+
+    /// [`open`](Self::open), given up as soon as `cancel` is set while it waits for the render context:
+    /// the keeper opens a core outside its lock, and playback's close sets it.
+    pub(super) fn open_or(api: Arc<Api>, path: &str, settings: Settings, cancel: &AtomicBool) -> Result<Self, String> {
         let opened = Instant::now();
         let handle = Raw(unsafe { (api.create)() });
         if handle.0.is_null() {
@@ -324,6 +334,7 @@ impl Preview {
             failed: AtomicBool::new(false),
             renders: AtomicU64::new(0),
             surfaces: Mutex::new(Vec::new()),
+            ring: AtomicU64::new(0),
             on_frame: Mutex::new(None),
             asks: AtomicU64::new(0),
             tuned: AtomicU32::new(0),
@@ -334,7 +345,7 @@ impl Preview {
             std::thread::Builder::new().name("mpv-preview-render".into()).spawn(move || render_thread(api, handle, shared, env, play)).unwrap()
         };
         // vo=libmpv needs the render context before a file opens.
-        while shared.phase.load(Ordering::Acquire) == 0 && opened.elapsed() < Duration::from_secs(5) {
+        while shared.phase.load(Ordering::Acquire) == 0 && opened.elapsed() < Duration::from_secs(5) && !cancel.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(1));
         }
         if shared.phase.load(Ordering::Acquire) != 1 {
@@ -343,7 +354,13 @@ impl Preview {
             let _ = render.join();
             unsafe { (api.terminate_destroy)(handle.0) };
             let e = shared.error.lock().unwrap().clone();
-            return Err(if e.is_empty() { "the preview's render context did not start".into() } else { e });
+            return Err(if !e.is_empty() {
+                e
+            } else if cancel.load(Ordering::Acquire) {
+                "playback opened another file".into()
+            } else {
+                "the preview's render context did not start".into()
+            });
         }
         let context = opened.elapsed() - initialized;
         let control = {
@@ -393,7 +410,7 @@ impl Preview {
     /// holds the core does not keep its decoder busy while playback opens another file; the handle and
     /// the decoder session go with the last owner.
     pub fn retire(&self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
+        self.shared.stop.store(true, Ordering::Release);
         self.shared.wake_render();
         unsafe { (self.api.wakeup)(self.handle.0) };
         let shots = self.shared.shots.lock().unwrap();
@@ -425,6 +442,11 @@ impl Preview {
         loop {
             if let Some(s) = shots[before.min(shots.len())..].iter().rev().find(|s| s.pos == pos) {
                 return Ok(s.clone());
+            }
+            // Under the lock `retire` notifies under: a retire between the check above and `request` is
+            // seen here, not after `timeout`.
+            if self.shared.stop.load(Ordering::Acquire) {
+                return Err("the preview core was closed".into());
             }
             if self.shared.asks.load(Ordering::Acquire) != ask {
                 return Err("superseded".into());
@@ -544,7 +566,10 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
                 return;
             }
             (api.render_set_parameter)(ctx, RenderParam { kind: vk::PARAM_VULKAN_RETIRE, data: std::ptr::null_mut() });
-            shared.surfaces.lock().unwrap().clear();
+            let mut surfaces = shared.surfaces.lock().unwrap();
+            surfaces.clear();
+            shared.ring.fetch_add(1, Ordering::AcqRel);
+            drop(surfaces);
             for slot in slots.drain(..) {
                 env.destroy(slot);
             }
@@ -591,7 +616,10 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
                         }
                     }
                 }
-                *shared.surfaces.lock().unwrap() = slots.iter().map(|s| s.surface.0 as usize).collect();
+                let mut surfaces = shared.surfaces.lock().unwrap();
+                *surfaces = slots.iter().map(|s| s.surface.0 as usize).collect();
+                shared.ring.fetch_add(1, Ordering::AcqRel);
+                drop(surfaces);
                 made = want;
                 next = 0;
             }
@@ -633,7 +661,7 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
             let surface = slot.surface.0 as usize;
             seq += 1;
             shared.renders.store(seq, Ordering::Relaxed);
-            *shared.rendered.lock().unwrap() = Rendered { seq, cb_ns, start_ns, done_ns: shared.now(), slot: i, surface, size: made.0, hdr: made.1, redraw };
+            *shared.rendered.lock().unwrap() = Rendered { seq, cb_ns, start_ns, done_ns: shared.now(), slot: i, surface, ring: shared.ring.load(Ordering::Acquire), size: made.0, hdr: made.1, redraw };
             if !play {
                 (api.wakeup)(mpv.0);
             }
@@ -948,7 +976,7 @@ fn control_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, settings: Settin
                             hwdec: hwdec.clone(),
                         };
                         let step = f.step;
-                        flight = None;
+                        let held = flight.take();
                         let now = Instant::now();
                         let own = |pos: f64, step| Some(Flight { pos, asked: now, sent: now, restart: None, outstanding: 1, step: Some(step) });
                         match step {
@@ -956,13 +984,18 @@ fn control_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, settings: Settin
                             None => {
                                 // The answer's picture to whoever shows it, before the answer itself. The
                                 // ring is held through the call (the render thread retires a ring only
-                                // under this lock, and the callback retains what it keeps), and the surface
-                                // must still be in it: a ring made since has other surfaces of another size.
+                                // under this lock, and the callback retains what it keeps), and the render
+                                // must be of this ring: one made since has other surfaces of another size,
+                                // and may have one at the same address. A render of a ring gone is no
+                                // answer: the hover waits for the next one, drawn into the new ring.
                                 let surfaces = shared.surfaces.lock().unwrap();
-                                if surfaces.contains(&r.surface) {
-                                    if let Some(f) = shared.on_frame.lock().unwrap().as_mut() {
-                                        f(&Frame { surface: r.surface as *mut c_void, size: r.size, hdr: r.hdr });
-                                    }
+                                if shared.ring.load(Ordering::Acquire) != r.ring || !surfaces.contains(&r.surface) {
+                                    drop(surfaces);
+                                    flight = held;
+                                    continue;
+                                }
+                                if let Some(f) = shared.on_frame.lock().unwrap().as_mut() {
+                                    f(&Frame { surface: r.surface as *mut c_void, size: r.size, hdr: r.hdr });
                                 }
                                 drop(surfaces);
                                 answered = Some((shot.pos, now));

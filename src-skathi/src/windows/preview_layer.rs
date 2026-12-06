@@ -55,6 +55,9 @@ struct Tip {
     /// The chain is the visual's content: a new chain is not until its first picture is presented and
     /// `SetContent` took it, so a chain whose first present failed is attached by the next one.
     attached: bool,
+    /// The chain holds a presented picture: `attach` puts it on a visual made since (the page mounts the
+    /// element after the first cell of an HDR file is presented), whether or not it was on one before.
+    presented: bool,
     /// The element's last placement, `None` hidden.
     placed: Option<skathi::LayerPlacement>,
     /// The core this chain's device belongs to has closed: let the chain go once hidden.
@@ -198,8 +201,8 @@ impl Tip {
             f.gpu.context().CopyResource(&buf, f.texture);
             chain.Present(0, DXGI_PRESENT(0)).ok().map_err(|e| format!("Present: {e}"))?;
         }
-        self.show_chain(same);
-        Ok(())
+        self.presented = true;
+        self.show_chain(same)
     }
 
     /// A cell's words into the chain (HDR10, made on the cells' device if it is not), presented.
@@ -212,8 +215,8 @@ impl Tip {
             gpu.context().UpdateSubresource(&buf, 0, None, words.as_ptr().cast(), w * 4, 0);
             chain.Present(0, DXGI_PRESENT(0)).ok().map_err(|e| format!("Present: {e}"))?;
         }
-        self.show_chain(same);
-        Ok(())
+        self.presented = true;
+        self.show_chain(same)
     }
 
     /// The chain for a picture of this size and kind on `gpu`'s device: the one there is, or a new one.
@@ -247,6 +250,7 @@ impl Tip {
             }
             self.chain = Some(chain);
             self.attached = false;
+            self.presented = false;
             self.chain_dev = Some(gpu.dev.clone());
             self.size = (w, h);
             self.hdr = hdr;
@@ -255,17 +259,22 @@ impl Tip {
     }
 
     /// A new chain goes on the visual, with the scale for its size, in one commit; so does one that is not
-    /// on it yet (its first present failed, or the visual was not there).
-    unsafe fn show_chain(&mut self, same: bool) {
-        if !same || !self.attached {
-            if let (Some(v), Some(chain)) = (&self.visual, &self.chain) {
-                self.attached = v.SetContent(chain).is_ok();
-            }
-            self.apply();
-            if let Some(d) = &self.device {
-                let _ = d.Commit();
-            }
+    /// on it yet (its first present failed, or the visual was not there). An error when the visual refused
+    /// it: the picture is not on screen. With no visual yet, `attach` puts the chain on the one it makes.
+    unsafe fn show_chain(&mut self, same: bool) -> Result<(), String> {
+        if same && self.attached {
+            return Ok(());
         }
+        let set = match (&self.visual, &self.chain) {
+            (Some(v), Some(chain)) => Some(v.SetContent(chain).map_err(|e| format!("SetContent: {e}"))),
+            _ => None,
+        };
+        self.attached = matches!(set, Some(Ok(())));
+        self.apply();
+        if let Some(d) = &self.device {
+            let _ = d.Commit();
+        }
+        set.unwrap_or(Ok(()))
     }
 
     /// The visuals as the last placement says; no commit (Skathi's, or `present`'s).
@@ -326,6 +335,7 @@ impl Tip {
         }
         self.chain = None;
         self.attached = false;
+        self.presented = false;
         self.chain_dev = None;
         self.size = (0, 0);
         self.orphan = false;
@@ -369,8 +379,9 @@ impl skathi::Layer for PreviewLayer {
                 eprintln!("[fpui preview] t={:.0}ms attach {}: window {}, visuals made {}", ms(), t.attaches, host.window, made.is_some());
             }
             let Some((frame, clip, visual, fade)) = made else { return };
-            // A chain whose first present failed is not shown yet: the next present attaches it.
-            if let Some(chain) = t.chain.clone().filter(|_| t.attached) {
+            // A chain with a picture goes on the new visual, also one that had no visual to go on when it was
+            // presented; one whose first present failed is not shown yet: the next present attaches it.
+            if let Some(chain) = t.chain.clone().filter(|_| t.presented) {
                 t.attached = visual.SetContent(&chain).is_ok();
             }
             (t.device, t.underlay, t.frame, t.clip, t.fade, t.visual) = (device, underlay, Some(frame), Some(clip), fade, Some(visual));

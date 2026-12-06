@@ -415,6 +415,12 @@ impl Preview {
     /// Starts the core and begins opening `path`. Returns once the render context exists; the first
     /// frame arrives later ([`Preview::wait_loaded`]).
     pub(super) fn open(api: Arc<Api>, path: &str, settings: Settings) -> Result<Self, String> {
+        Self::open_or(api, path, settings, &AtomicBool::new(false))
+    }
+
+    /// [`open`](Self::open), given up as soon as `cancel` is set while it waits for the render context:
+    /// the keeper opens a core outside its lock, and playback's close sets it.
+    pub(super) fn open_or(api: Arc<Api>, path: &str, settings: Settings, cancel: &AtomicBool) -> Result<Self, String> {
         let opened = Instant::now();
         let handle = Raw(unsafe { (api.create)() });
         if handle.0.is_null() {
@@ -513,7 +519,7 @@ impl Preview {
             std::thread::Builder::new().name("mpv-preview-render".into()).spawn(move || render_thread(api, handle, shared, gpu, adapter, luid, play)).unwrap()
         };
         // vo=libmpv needs the render context before a file opens.
-        while shared.phase.load(Ordering::Acquire) == 0 && opened.elapsed() < Duration::from_secs(5) {
+        while shared.phase.load(Ordering::Acquire) == 0 && opened.elapsed() < Duration::from_secs(5) && !cancel.load(Ordering::Acquire) {
             std::thread::sleep(Duration::from_millis(1));
         }
         if shared.phase.load(Ordering::Acquire) != 1 {
@@ -522,7 +528,13 @@ impl Preview {
             let _ = render.join();
             unsafe { (api.terminate_destroy)(handle.0) };
             let e = shared.error.lock().unwrap().clone();
-            return Err(if e.is_empty() { "the preview's render context did not start".into() } else { e });
+            return Err(if !e.is_empty() {
+                e
+            } else if cancel.load(Ordering::Acquire) {
+                "playback opened another file".into()
+            } else {
+                "the preview's render context did not start".into()
+            });
         }
         let context = opened.elapsed() - initialized;
         let control = {
@@ -572,7 +584,7 @@ impl Preview {
     /// holds the core does not keep its decoder busy while playback opens another file; the handle and
     /// the decoder session go with the last owner.
     pub fn retire(&self) {
-        self.shared.stop.store(true, Ordering::Relaxed);
+        self.shared.stop.store(true, Ordering::Release);
         self.shared.wake_render();
         unsafe { (self.api.wakeup)(self.handle.0) };
         let shots = self.shared.shots.lock().unwrap();
@@ -604,6 +616,11 @@ impl Preview {
         loop {
             if let Some(s) = shots[before.min(shots.len())..].iter().rev().find(|s| s.pos == pos) {
                 return Ok(s.clone());
+            }
+            // Under the lock `retire` notifies under: a retire between the check above and `request` is
+            // seen here, not after `timeout`.
+            if self.shared.stop.load(Ordering::Acquire) {
+                return Err("the preview core was closed".into());
             }
             if self.shared.asks.load(Ordering::Acquire) != ask {
                 return Err("superseded".into());
@@ -829,8 +846,15 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
                 continue;
             }
             // The preview's answer is a picture that is there: wait for the GPU. Playback's stand-in does not.
+            // The event is one for every value: a render that timed out leaves its registration behind,
+            // and its late signal wakes this wait too. Only the fence's own value says this one is done.
             if !play && fence.GetCompletedValue() < fenced {
-                let done = fence.SetEventOnCompletion(fenced, event).is_ok() && WaitForSingleObject(event, 2000) == WAIT_OBJECT_0;
+                let until = Instant::now() + Duration::from_secs(2);
+                let mut done = fence.SetEventOnCompletion(fenced, event).is_ok();
+                while done && fence.GetCompletedValue() < fenced {
+                    let left = until.saturating_duration_since(Instant::now()).as_millis() as u32;
+                    done = left > 0 && WaitForSingleObject(event, left) == WAIT_OBJECT_0;
+                }
                 if !done {
                     // Not an answer: the hover waits, then is the page's to answer another way.
                     eprintln!("[fpui preview] the GPU did not finish a frame within 2 s");

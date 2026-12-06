@@ -49,6 +49,11 @@ pub const MIN_SAMPLES: usize = 3;
 /// storyboard's frame and asks no more for this file. The page knows it by this text (thumbs.svelte.ts).
 pub const AUTO_OFF: &str = "auto: the exact frame is off for this kind of file";
 
+/// The start of a keeper's error that is the hover's alone (a newer hover took its place, the core was
+/// closed or is being opened, its picture could not go up): the page asks the core again at the next rest
+/// instead of leaving the file to the frame service. The page knows it by this text (`exact-mode.ts`).
+pub const TRANSIENT: &str = "this hover: ";
+
 /// The kind a verdict is kept for: the codec, the size class of the coded picture, its bit depth,
 /// whether it is a high frame rate (4K60 VP9 and 4K30 VP9 differed by more than two times on the same
 /// machine), and whether its keyframes are sparse (`gap`, [`keyframe_gap`]: an exact seek decodes from

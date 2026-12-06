@@ -1844,8 +1844,8 @@ impl Core {
     /// under `<sk-layer name="preview">`: the frame's time once it is there. An error is the page's
     /// word to ask `thumbs.rs` instead.
     pub fn preview_frame(&self, path: &str, source: &str, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
-        let (api, handle) = self.handle()?;
-        self.preview.frame(api, handle, path, source, pos, width, always, limit_ms)
+        let (api, _) = self.handle()?;
+        self.preview.frame(api, path, source, pos, width, always, limit_ms)
     }
 
     pub fn command(&self, name: &str, args: &[Value]) -> Result<(), String> {

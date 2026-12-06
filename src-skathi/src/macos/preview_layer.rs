@@ -13,8 +13,8 @@
 //! behaves as it did without them.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::{mpsc, Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use objc2::rc::Retained;
@@ -59,7 +59,8 @@ static OPACITY: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static PLACED: AtomicBool = AtomicBool::new(false);
 /// How long a request waits for the main thread to say whether its picture went up: it answers the page
 /// only then, so that a picture that could not be shown (no drawable) sends the page to its own frame. A
-/// main thread busier than this leaves the answer a success, as before the wait.
+/// main thread busier than this is a failure too, and the picture is then never put up
+/// ([`on_main_in_time`]): it would cover what the page showed in its place.
 const SHOWN_WITHIN: Duration = Duration::from_millis(100);
 /// Why the core's last frame is not on the layer, if it is not ([`shown`]).
 static FAILED: Mutex<Option<String>> = Mutex::new(None);
@@ -70,6 +71,27 @@ const FADE_S: f64 = 0.14;
 extern "C" {
     fn CFRetain(cf: *const c_void) -> *const c_void;
     fn CFRelease(cf: *const c_void);
+}
+
+/// `work` on the main thread, waited for at most `within`: `None` when it had not started by then, and it
+/// then never runs. Once it has started it is waited for to its end, so its answer is never lost.
+fn on_main_in_time<T: Send + 'static>(within: Duration, work: impl FnOnce() -> T + Send + 'static) -> Option<T> {
+    const WAITING: u8 = 0;
+    const STARTED: u8 = 1;
+    const GIVEN_UP: u8 = 2;
+    let state = Arc::new(AtomicU8::new(WAITING));
+    let (tx, rx) = mpsc::channel();
+    let run = state.clone();
+    crate::sys::on_main(Duration::ZERO, move || {
+        if run.compare_exchange(WAITING, STARTED, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+            let _ = tx.send(work());
+        }
+    });
+    match rx.recv_timeout(within) {
+        Ok(v) => Some(v),
+        Err(_) if state.compare_exchange(WAITING, GIVEN_UP, Ordering::AcqRel, Ordering::Acquire).is_ok() => None,
+        Err(_) => rx.recv().ok(),
+    }
 }
 
 /// Whether a frame can be shown: the video has its layer, which this one goes over.
@@ -86,12 +108,13 @@ pub fn show(surface: *mut c_void, size: (u32, u32), hdr: bool) {
         return;
     }
     let held = unsafe { CFRetain(surface) } as usize;
-    let done = crate::sys::on_main(SHOWN_WITHIN, move || unsafe {
-        let done = present(held as *mut c_void, size, hdr);
-        CFRelease(held as *const c_void);
-        done
-    });
-    *FAILED.lock().unwrap() = done.and_then(Result::err);
+    let done = on_main_in_time(SHOWN_WITHIN, move || unsafe { present(held as *mut c_void, size, hdr) });
+    // Released here whether or not the main thread took it: a turn given up never runs.
+    unsafe { CFRelease(held as *const c_void) };
+    *FAILED.lock().unwrap() = match done {
+        Some(done) => done.err(),
+        None => Some("the main thread did not take the picture in time".into()),
+    };
 }
 
 /// Whether the core's last frame is on the layer (or was left off on purpose: the cursor moved on).
@@ -120,7 +143,7 @@ pub fn show_cell(words: Vec<u32>, size: (u32, u32), seq: u64, exact: bool) -> Re
     if size.0 == 0 || size.1 == 0 || words.len() < (size.0 * size.1) as usize {
         return Err("the cell's picture is incomplete".into());
     }
-    let done = crate::sys::on_main(SHOWN_WITHIN, move || unsafe {
+    let done = on_main_in_time(SHOWN_WITHIN, move || unsafe {
         if seq < EXACT_SEQ.load(Ordering::Acquire) || NEWEST.fetch_max(seq, Ordering::AcqRel) > seq {
             return true;
         }
@@ -151,8 +174,9 @@ pub fn show_cell(words: Vec<u32>, size: (u32, u32), seq: u64, exact: bool) -> Re
         true
     });
     match done {
+        Some(true) => Ok(()),
         Some(false) => Err("the cell could not be drawn on the preview layer".into()),
-        _ => Ok(()),
+        None => Err("the main thread did not take the cell in time".into()),
     }
 }
 

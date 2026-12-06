@@ -3636,11 +3636,11 @@ impl Core {
         if self.route != Route::SkLayer {
             return Err("the preview core is shown on the sklayer route only".into());
         }
-        let (api, handle) = self.handle()?;
+        let (api, _) = self.handle()?;
         let shown_on = (*self.display.lock().unwrap()).ok_or("the window's display is not known yet")?;
         let display = layer_display(&shown_on).ok_or("the window's display is not known yet")?;
         let adapter = (*SKATHI_ADAPTER.lock().unwrap()).ok_or("playback has no device yet")?;
-        self.preview.frame(api, handle, path, source, pos, width, display, adapter, always, limit_ms)
+        self.preview.frame(api, path, source, pos, width, display, adapter, always, limit_ms)
     }
 
     pub fn command(&self, name: &str, args: &[Value]) -> Result<(), String> {

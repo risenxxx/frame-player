@@ -18,7 +18,7 @@ import { torrentLocalPath } from '$host/torrents';
 import { crop } from './crop.svelte';
 import { parseRect } from './crop-geometry';
 import { isDemoSource } from './demo.svelte';
-import { EXACT_LIMIT_DEFAULT, EXACT_LIMIT_MAX, EXACT_LIMIT_MIN, isAutoOff, parseExactLimit, parseExactPrefs, type ExactMode } from './exact-mode';
+import { EXACT_LIMIT_DEFAULT, EXACT_LIMIT_MAX, EXACT_LIMIT_MIN, isAutoOff, isTransient, parseExactLimit, parseExactPrefs, type ExactMode } from './exact-mode';
 import { isNetworkSource, player } from './player.svelte';
 import { parseTorrentUrl } from './source';
 import { positionBuffered } from './torrent.svelte';
@@ -365,7 +365,9 @@ function fireExactThumb() {
 const LIVE_W = 180;
 
 /// A file the preview core refused (a link's local copy it cannot open, no
-/// device to share): asked once, then left to the frame service.
+/// device to share): asked once, then left to the frame service. A failure of
+/// one rest (`isTransient`: a newer hover, a picture that could not go up)
+/// leaves the file to the core.
 let liveRefused: string | null = null;
 
 /// The frame under a resting cursor: from the host's preview core where there
@@ -399,6 +401,7 @@ async function issueExact(pos: number) {
   } catch (e) {
     if (thumbPath !== path) return;
     if (isAutoOff(e)) autoOff = path;
+    else if (isTransient(e)) console.warn('preview core, this rest:', e);
     else {
       liveRefused = path;
       console.warn('preview core:', e);

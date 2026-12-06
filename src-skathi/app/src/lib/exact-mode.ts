@@ -15,6 +15,8 @@ export const EXACT_MODES: readonly ExactMode[] = ['auto', 'always', 'off'];
 
 /** The host's answer to a rest over a kind of file whose verdict is "off" (preview_verdict.rs `AUTO_OFF`). */
 export const AUTO_OFF = 'auto: the exact frame is off for this kind of file';
+/** The start of the host's rejection that is one rest's failure, not the file's (preview_verdict.rs `TRANSIENT`). */
+export const TRANSIENT = 'this hover: ';
 
 /**
  * Auto's limit on the time to the exact frame, ms (preview_verdict.rs `DEFAULT_LIMIT_MS`, `LIMIT_MS`):
@@ -60,4 +62,10 @@ export function parseExactPrefs(raw: string | null): ExactMode {
 export function isAutoOff(e: unknown): boolean {
   const text = e instanceof Error ? e.message : String(e);
   return text.includes(AUTO_OFF);
+}
+
+/** Whether a rejection of the host's `previewFrame` fails this rest only: the next rest asks the core again. */
+export function isTransient(e: unknown): boolean {
+  const text = e instanceof Error ? e.message : String(e);
+  return text.includes(TRANSIENT);
 }
