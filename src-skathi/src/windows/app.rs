@@ -23,8 +23,9 @@ struct MpvModule {
 /// `fullscreen` and `topbar` are macOS' (never sent here), `overlay` is Windows', `resizing` both (here from sys.rs's
 /// subclass). `open` is macOS' too: a file that arrives here while running comes through Skathi's
 /// `appLaunch` (a second launch handed to this one). An event the page subscribes to and the module
-/// lacks stops the app at start.
-#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value))]
+/// lacks stops the app at start: `render-busy` (render_watch.rs, both systems) is one the page
+/// subscribes to at start.
+#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, "render-busy" = Value))]
 impl MpvModule {
     /// The plugin's `init`: options in order, then `[name, format]` pairs to observe.
     pub fn init(&self, options: Vec<(String, Value)>, observed: Vec<(String, String)>) -> Result<(), String> {
