@@ -104,3 +104,44 @@ test("a file's name is checked too", () => {
     r.done();
   }
 });
+
+test('a staged name with no patch header of its own is checked: empty, binary, renamed', () => {
+  for (const [files, stage, after] of [
+    [{}, { 'PRIVATE_SENTINEL.md': '' }, null],
+    [{}, { 'PRIVATE_SENTINEL.bin': Buffer.from([0, 1, 2, 0]) }, null],
+    [{ 'plain.txt': 'clean\n' }, {}, ['mv', 'plain.txt', 'PRIVATE_SENTINEL.txt']],
+  ]) {
+    const r = repo(files, stage);
+    try {
+      if (after) execFileSync('git', after, { cwd: r.dir, stdio: 'pipe' });
+      const { code, err } = check(r.dir, ['--staged']);
+      assert.equal(code, 1, JSON.stringify({ stage: Object.keys(stage), after }));
+      assert.match(err, /PRIVATE_SENTINEL\.\w+:0: a pattern of info\/private-patterns/);
+    } finally {
+      r.done();
+    }
+  }
+});
+
+test('a name outside ASCII is checked as it is written, not as git quotes it', () => {
+  const r = repo({}, { 'café-note.txt': 'clean\n' });
+  try {
+    writeFileSync(path.join(r.dir, '.git', 'info', 'private-patterns'), 'café\n');
+    const { code, err } = check(r.dir, ['--staged']);
+    assert.equal(code, 1);
+    assert.match(err, /café-note\.txt:0:/);
+  } finally {
+    r.done();
+  }
+});
+
+test('content outside ASCII is reported under the name as it is written', () => {
+  const r = repo({}, { 'café-note.txt': 'clean\nPRIVATE_SENTINEL\n' });
+  try {
+    const { code, err } = check(r.dir, ['--staged']);
+    assert.equal(code, 1);
+    assert.match(err, /café-note\.txt:2:/);
+  } finally {
+    r.done();
+  }
+});

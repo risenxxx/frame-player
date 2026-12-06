@@ -70,17 +70,22 @@ const look = (file, n, text) => {
 };
 
 if (staged) {
+  // A file's name is published too, and it is read on its own, NUL-separated and unquoted: a patch
+  // has no `+++ ` header for an empty file, a rename alone or a binary one, and quotes a name
+  // outside ASCII in octal escapes (`caf\303\251`), which a pattern written as text never matches.
+  for (const name of git('diff', '--cached', '--name-only', '--diff-filter=ACMRT', '-z').split('\0')) {
+    if (name) look(name, 0, name);
+  }
   let file = '';
   let n = 0;
-  // A file's header runs from `diff --git` to its first `@@`; only there is `+++ ` the new name.
-  // Inside a hunk an added line `++ x` reads `+++ x` too, and it is content to check.
+  // A file's header runs from `diff --git` to its first `@@`; only there is `+++ ` the new name,
+  // kept only to say where a line is. Inside a hunk an added line `++ x` reads `+++ x` too, and it
+  // is content to check.
   let header = false;
-  for (const line of git('diff', '--cached', '-U0', '--no-color', '--no-ext-diff').split('\n')) {
+  const patch = git('-c', 'core.quotePath=false', 'diff', '--cached', '-U0', '--no-color', '--no-ext-diff');
+  for (const line of patch.split('\n')) {
     if (line.startsWith('diff --git ')) header = true;
-    else if (header && line.startsWith('+++ ')) {
-      file = line.slice(4).replace(/^"?b\//, '').replace(/"$/, '');
-      if (file !== '/dev/null') look(file, 0, file); // a file's name is published too
-    }
+    else if (header && line.startsWith('+++ ')) file = line.slice(4).replace(/^"?b\//, '').replace(/"$/, '');
     else if (line.startsWith('@@')) {
       header = false;
       n = Number(/\+(\d+)/.exec(line)?.[1] ?? 0);
