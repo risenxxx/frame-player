@@ -23,6 +23,7 @@ import {
   dlnaLoad,
   dlnaLoadConverted,
   dlnaLoadUrl,
+  transportControl,
   transportStatus,
 } from '$host/cast';
 import { torrentStatus } from '$host/torrents';
@@ -877,8 +878,18 @@ export async function restartConversion(time: number, audioIndex?: number): Prom
   const device = session.currentDevice;
   const target = session.conversion?.target;
   if (!device || !target || !cast.active) return false;
-  return castConverted(device, target, true, { at: time, audioIndex });
+  return castConverted(device, target, true, { at: time, audioIndex, paused: pausedThrough() });
 }
+
+/// Whether the television is to stand paused once a restarted conversion plays: it is paused now,
+/// or a restart that began paused has not reached it yet.
+function pausedThrough(): boolean {
+  return cast.paused || (cast.state === 'loading' && pauseAfterLoad);
+}
+
+/// The conversion being loaded is to be paused once the television takes it (a seek or a change
+/// of sound while it was paused): the reload plays it, which the viewer did not ask for.
+let pauseAfterLoad = false;
 
 /**
  * Cast over the conversion: the picture re-encoded on this machine while the television plays it,
@@ -893,10 +904,11 @@ async function castConverted(
   device: TvDevice,
   target: 'hls' | 'ts',
   keep: boolean,
-  opts: { at?: number; audioIndex?: number } = {},
+  opts: { at?: number; audioIndex?: number; paused?: boolean } = {},
 ): Promise<boolean> {
   const mine = beginAttempt();
   session.convertAttempt = mine;
+  pauseAfterLoad = opts.paused === true;
   const path = player.filePath;
   if (!path) return false;
   const resolved = await resolveCastSource(path);
@@ -942,7 +954,7 @@ async function castConverted(
   // the first wait and kept through a restart, so a second seek while one is starting begins yet
   // another (which supersedes this one) rather than reaching the renderer raw, on a clock that
   // counts from where the stream begins.
-  session.convertSeek = dlna ? (time) => void castConverted(device, 'ts', true, { at: time }) : null;
+  session.convertSeek = dlna ? (time) => void castConverted(device, 'ts', true, { at: time, paused: pausedThrough() }) : null;
   const position = opts.at ?? player.timePos;
   cast.time = position;
   noteSession({ state: cast.state, error: null, fetches: 0 });
@@ -994,6 +1006,13 @@ async function castConverted(
     return false;
   }
   if (!live(mine)) return false;
+  // A seek begins the stream again with Play; the television stays as the viewer left it, as the
+  // transport's own seek keeps it (resume, seek, pause again).
+  if (pauseAfterLoad) {
+    await transportControl(cast.transport, { action: 'pause', value: null }).catch((e) => console.warn('convert pause failed:', e));
+    if (!live(mine)) return false;
+    cast.state = 'paused';
+  }
   startPoll();
   return true;
 }

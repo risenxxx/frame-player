@@ -155,6 +155,24 @@ describe('one attempt in charge', () => {
     expect(session.conversion).toBeNull();
   });
 
+  it('a Cast conversion accepted inside a DLNA session connects over Cast', async () => {
+    const both: TvDevice = { ...renderer, cast: chromecast.cast };
+    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const first = acceptConversion();
+    await settle();
+    host.convertStart[0].answer.resolve(info('ts', 30));
+    expect(await first).toBe(true);
+    expect(cast.transport).toBe('dlna');
+    // The queue reached a file that only the Cast conversion takes.
+    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    const second = acceptConversion();
+    await settle();
+    expect(hostCast.castConnect).toHaveBeenCalledTimes(1);
+    host.convertStart[1].answer.resolve(info('hls'));
+    expect(await second).toBe(true);
+    expect(cast.transport).toBe('cast');
+  });
+
   it('an offer is for the file it was made for', async () => {
     cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
     player.filePath = '/f/another.avi';
@@ -247,5 +265,28 @@ describe('tracks while the picture is converted', () => {
     await settle();
     expect(hostCast.transportControl).not.toHaveBeenCalled();
     expect(host.convertStart.slice(-2).map((c) => c.arg.position)).toEqual([200, 300]);
+  });
+
+  it('a seek while the television is paused leaves it paused, through a second seek as well', async () => {
+    await converting(renderer, 'ts');
+    cast.state = 'paused';
+    castSeek(200);
+    await settle();
+    // A second seek while the first restart still starts: it is still the viewer's pause.
+    castSeek(300);
+    await settle();
+    host.convertStart.at(-1)!.answer.resolve(info('ts', 300));
+    await settle();
+    expect(hostCast.transportControl).toHaveBeenCalledWith('dlna', { action: 'pause', value: null });
+    expect(cast.state).toBe('paused');
+  });
+
+  it('a seek while it plays does not pause it', async () => {
+    await converting(renderer, 'ts');
+    castSeek(200);
+    await settle();
+    host.convertStart.at(-1)!.answer.resolve(info('ts', 200));
+    await settle();
+    expect(hostCast.transportControl).not.toHaveBeenCalled();
   });
 });

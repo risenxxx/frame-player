@@ -213,6 +213,10 @@
   </SettingsHost>
 {/if}
 
+<!-- What the settings raise, in the player's window: over the sheet, and under the two questions
+     below, which wait on an answer and which Escape (`closeTopmost`) takes before them. -->
+{#if !overlays.settingsApart}{@render settingsLayers()}{/if}
+
 <!-- The one dialog an open *waits on*: `addTorrent` holds the resolve until
      it is answered, so it sits above everything, including the link box
      that may have raised it. -->
@@ -230,9 +234,8 @@
   <CastConvertDialog
     device={cast.offer.device.name}
     reason={cast.offer.reason}
-    subtitles={player.subTracks.some((track) => track.selected)}
+    subtitles={player.subTracks.some((track) => track.selected || track.secondary)}
     onAnswer={(convert) => (convert ? void acceptConversion() : declineConversion())}
   />
 {/if}
 
-{#if !overlays.settingsApart}{@render settingsLayers()}{/if}
