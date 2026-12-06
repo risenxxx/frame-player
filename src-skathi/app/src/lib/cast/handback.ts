@@ -19,6 +19,17 @@ export function stopPoll() {
   }
 }
 
+/// The end of a session still under way: from the moment the session stops being active to the
+/// moment its connection is let go and its fields are cleared. A start waits for it
+/// (`endSettled`), or that end would disconnect the new session's connection — the same transport
+/// is one connection on the host — and clear what the new session had just set.
+let ending: Promise<void> = Promise.resolve();
+
+/// Resolves once no end of a session is under way.
+export function endSettled(): Promise<void> {
+  return ending;
+}
+
 /**
  * End the session and hand playback back to mpv.
  *
@@ -37,6 +48,10 @@ export async function endCast(opts: {
   // A session that failed before its first poll still gets a record.
   if (!castRecord || castRecord.endedAt !== null) noteSession({ state: cast.state, error: null, fetches: 0 });
   noteSession(null, opts.osd);
+  let ended!: () => void;
+  const previous = ending;
+  // Chained: two ends under way at once are both waited for.
+  ending = new Promise<void>((resolve) => (ended = resolve)).then(() => previous);
   const wasActive = cast.active;
   cast.active = false;
   cast.state = 'idle';
@@ -74,6 +89,8 @@ export async function endCast(opts: {
   session.airplayReceiver = null;
   session.currentDevice = null;
   cast.transport = 'cast';
+  // Let go and cleared: a start waiting for this end may begin.
+  ended();
   showOsd(opts.osd);
   if (!wasActive || !opts.resumeLocal || !player.hasFile) return;
 

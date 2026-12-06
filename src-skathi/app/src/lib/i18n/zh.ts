@@ -466,6 +466,7 @@ export const zh = {
   'cast.convert_what': '画面将从当前位置开始重新编码为所有电视都能播放的 H.264，声音以电视支持的格式发送。',
   'cast.convert_cost': '这台电脑会满负荷转换影片，速度是播放的数倍，并在投屏结束前保留一份与影片大小相当的临时副本。整个播放期间电视都从这台电脑获取视频，请保持开机且不要休眠。',
   'cast.convert_no_subs': '字幕不会发送到电视。',
+  'cast.convert_external_audio': '来自单独文件的音轨无法随转换后的画面一起发送',
   'cast.convert_accept': '转换',
   'cast.convert_cancel': '取消',
   'cast.converting': '正在为电视转换…',

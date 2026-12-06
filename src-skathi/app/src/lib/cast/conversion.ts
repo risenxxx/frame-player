@@ -8,7 +8,16 @@
 import type { ConvertInfo } from '$host/cast';
 
 import { t } from '../i18n.svelte';
+import type { Track } from '../player.svelte';
 import type { TvDevice } from './state.svelte';
+
+/// The sound track a conversion is asked for, by its place among the file's own tracks — the host
+/// reads the film's file and nothing else. `null`: a track from another file (a dub beside the
+/// film), which a conversion cannot carry.
+export function convertAudioIndex(audioTracks: readonly Track[], track: Track): number | null {
+  if (track.external) return null;
+  return Math.max(0, audioTracks.filter((tr) => !tr.external).indexOf(track));
+}
 
 /// Why a picture is not converted: larger than 1080p, or HDR / more than 8 bits (the encode is
 /// 8-bit SDR and nothing here maps HDR down). `null`: it can be.

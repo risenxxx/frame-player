@@ -23,6 +23,12 @@ function reportControlFailure(e: unknown) {
 }
 
 export function castTogglePause() {
+  // A conversion being loaded (begun, or begun again by a seek or another sound track) has no poll
+  // and nothing on the television to pause yet: the choice is kept, and the load ends as it says.
+  if (cast.converting && cast.state === 'loading' && session.pollTimer === null) {
+    session.pauseAfterLoad = !session.pauseAfterLoad;
+    return;
+  }
   void transportControl(cast.transport, { action: cast.paused ? 'play' : 'pause', value: null }).catch(
     reportControlFailure,
   );

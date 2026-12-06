@@ -7,7 +7,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { setLocale } from '../i18n.svelte';
-import { cannotOpenText, codecName, conversionText, convertFailureText, convertTarget, pictureLimit } from './conversion';
+import type { Track } from '../player.svelte';
+import { cannotOpenText, codecName, conversionText, convertAudioIndex, convertFailureText, convertTarget, pictureLimit } from './conversion';
 import type { TvDevice } from './state.svelte';
 
 beforeEach(() => setLocale('en'));
@@ -88,5 +89,18 @@ describe('the sentences', () => {
       'h264_videotoolbox → H.264 704×400 2500 kbit/s, HLS (TS segments) from 61 s, audio aac, 21.0× real time',
     );
     expect(conversionText({ ...info, target: 'ts' }, 0)).not.toMatch(/real time/);
+  });
+});
+
+describe('convertAudioIndex', () => {
+  const track = (id: number, external: boolean) => ({ id, external }) as unknown as Track;
+
+  it('counts a track among the file\'s own, and refuses one from another file', () => {
+    const [a, dub, b] = [track(1, false), track(2, true), track(3, false)];
+    const tracks = [a, dub, b];
+    expect(convertAudioIndex(tracks, a)).toBe(0);
+    // The host reads the film's second sound track, not the list's third entry.
+    expect(convertAudioIndex(tracks, b)).toBe(1);
+    expect(convertAudioIndex(tracks, dub)).toBeNull();
   });
 });

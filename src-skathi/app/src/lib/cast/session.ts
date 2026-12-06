@@ -48,7 +48,7 @@ import { IS_MAC } from '../platform';
 import { neighbour, playEntry, playlist, type PlaylistEntry } from '../playlist.svelte';
 import { airplayFallback, airplayNeedsCopy, airplaySelection, prepareAirPlayCopy, prepareAirPlayHls } from './airplay';
 import { deviceKind, dlnaRefusal, dlnaRefused, extensionOf, mimeAdvertised, refusedKey, transportFor } from './devices';
-import { endCast, stopPoll } from './handback';
+import { endCast, endSettled, stopPoll } from './handback';
 import { cannotOpenText, convertFailureText, convertTarget } from './conversion';
 import { airplayVerdict, castVerdict, conversionLimit, resolveCastSource } from './ladder';
 import { castMode } from './prefs';
@@ -106,6 +106,9 @@ export async function castCurrentFile(
   if (!keep && !opts.forceTransport) fellBack = false;
   if (device.airplay) return castOverAirPlay(null, keep);
   const mine = beginAttempt();
+  // An end still under way would let go of this start's connection and clear what it sets.
+  await endSettled();
+  if (!live(mine)) return false;
   // A conversion offered for another device or file is not the question any more.
   if (!keep) cast.offer = null;
   session.currentDevice = device;
@@ -493,6 +496,7 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
   if (!keep) fellBack = false;
   // In charge from here: a start still waiting for another device ends where it is.
   beginAttempt();
+  await endSettled();
   const path = player.filePath;
   if (!path) return false;
   const resolved = await resolveCastSource(path);
@@ -814,6 +818,8 @@ async function fallbackToCast(reason: 'refused' | 'silent'): Promise<boolean> {
   const src = session.castSrcPath;
   if (!device || !src || fellBack) return false;
   fellBack = true;
+  // The file the renderer refused: the offer after the session ends is about this one only.
+  const file = player.filePath;
   // Before the first wait: no further poll reads the same failure while this one answers it.
   stopPoll();
   const mine = session.attempt;
@@ -829,7 +835,7 @@ async function fallbackToCast(reason: 'refused' | 'silent'): Promise<boolean> {
     if (!live(mine)) return true;
     const why = cannotOpenText(video, extensionOf(src));
     await endCast({ osd: why, resumeLocal: true });
-    if (convertible) await offerConversion(device, why, false);
+    if (convertible) await offerConversion(device, why, false, file);
     return true;
   }
 
@@ -838,10 +844,12 @@ async function fallbackToCast(reason: 'refused' | 'silent'): Promise<boolean> {
   if (!live(mine)) return true;
   showOsd(t(reason === 'silent' ? 'cast.dlna_silent' : 'cast.dlna_refused'), { sticky: true });
   lastFailure = null;
+  // The start below takes the next attempt number; a newer start than that one has spoken.
+  const child = session.attempt + 1;
   const ok = await castCurrentFile(device, { forceTransport: 'cast' });
   // A start that failed without ending the session (the receiver did not answer) is ended here,
-  // with what it said.
-  if (!ok && cast.active) await endCast({ osd: lastFailure ?? t('cast.dlna_refused_failed'), resumeLocal: true });
+  // with what it said — unless another start replaced it meanwhile, whose session this is not.
+  if (!ok && live(child) && cast.active) await endCast({ osd: lastFailure ?? t('cast.dlna_refused_failed'), resumeLocal: true });
   return true;
 }
 
@@ -856,10 +864,12 @@ let lastFailure: string | null = null;
  * encoder (a computer without one is told so instead). `speak`: the reason is said on the OSD as
  * well, when nothing else said it.
  */
-async function offerConversion(device: TvDevice, reason: string, speak: boolean): Promise<false> {
+async function offerConversion(device: TvDevice, reason: string, speak: boolean, file?: string | null): Promise<false> {
   const path = player.filePath;
   const target = convertTarget(device);
-  if (!path) return false;
+  // `file`: the file the reason is about, when the offer comes after a wait — another one open
+  // since is not offered with that file's reason.
+  if (!path || (file !== undefined && file !== path)) return false;
   const mine = session.attempt;
   const encoder = target ? await castConvertEncoder().catch(() => null) : null;
   // Another start, or another file, while the encoder was looked for: the question is stale.
@@ -889,12 +899,14 @@ export async function acceptConversion(): Promise<boolean> {
   // connection it has is used when it is the one the conversion goes over, and ended when not.
   const over = offer.target === 'ts' ? 'dlna' : 'cast';
   const same = cast.active && session.currentDevice === offer.device && cast.transport === over;
+  // The session ended here left mpv paused: the new one hands back to what was before it.
+  const resumeUnpaused = cast.active ? session.resumeUnpaused : undefined;
   if (cast.active && !same) {
     await endCast({ osd: t('cast.converting'), resumeLocal: false });
     // The file may have changed while the session ended; `castConverted` reads the one open now.
     if (stale()) return false;
   }
-  return castConverted(offer.device, offer.target, same);
+  return castConverted(offer.device, offer.target, same, { resumeUnpaused });
 }
 
 /// The viewer said no; the player stays as it was.
@@ -926,12 +938,8 @@ export async function restartConversion(time: number, audioIndex?: number): Prom
 /// Whether the television is to stand paused once a restarted conversion plays: it is paused now,
 /// or a restart that began paused has not reached it yet.
 function pausedThrough(): boolean {
-  return cast.paused || (cast.state === 'loading' && pauseAfterLoad);
+  return cast.paused || (cast.state === 'loading' && session.pauseAfterLoad);
 }
-
-/// The conversion being loaded is to be paused once the television takes it (a seek or a change
-/// of sound while it was paused): the reload plays it, which the viewer did not ask for.
-let pauseAfterLoad = false;
 
 /**
  * Cast over the conversion: the picture re-encoded on this machine while the television plays it,
@@ -946,11 +954,13 @@ async function castConverted(
   device: TvDevice,
   target: 'hls' | 'ts',
   keep: boolean,
-  opts: { at?: number; audioIndex?: number; paused?: boolean } = {},
+  opts: { at?: number; audioIndex?: number; paused?: boolean; resumeUnpaused?: boolean } = {},
 ): Promise<boolean> {
   const mine = beginAttempt();
   session.convertAttempt = mine;
-  pauseAfterLoad = opts.paused === true;
+  session.pauseAfterLoad = opts.paused === true;
+  await endSettled();
+  if (!live(mine)) return false;
   const path = player.filePath;
   if (!path) return false;
   const resolved = await resolveCastSource(path);
@@ -980,7 +990,9 @@ async function castConverted(
       return false;
     }
     if (!live(mine)) return false;
-    session.resumeUnpaused = !player.paused;
+    // A session this one replaced paused mpv itself: what the handback resumes to is what it was
+    // before that session began.
+    session.resumeUnpaused = opts.resumeUnpaused ?? !player.paused;
   }
   cast.transport = dlna ? 'dlna' : 'cast';
   if (dlna) suspendThumbs(true);
@@ -1050,7 +1062,7 @@ async function castConverted(
   if (!live(mine)) return false;
   // A seek begins the stream again with Play; the television stays as the viewer left it, as the
   // transport's own seek keeps it (resume, seek, pause again).
-  if (pauseAfterLoad) {
+  if (session.pauseAfterLoad) {
     await transportControl(cast.transport, { action: 'pause', value: null }).catch((e) => console.warn('convert pause failed:', e));
     if (!live(mine)) return false;
     cast.state = 'paused';

@@ -69,7 +69,7 @@ import { osd } from '../osd.svelte';
 import { player, type Track } from '../player.svelte';
 import { dlnaRefusal } from './devices';
 import { lastCastSession } from './record';
-import { castSeek } from './controls';
+import { castSeek, castTogglePause } from './controls';
 import { endCast } from './handback';
 import { acceptConversion, castCurrentFile } from './session';
 import { cast, session, type TvDevice } from './state.svelte';
@@ -173,6 +173,49 @@ describe('one attempt in charge', () => {
     host.convertStart[1].answer.resolve(info('hls'));
     expect(await second).toBe(true);
     expect(cast.transport).toBe('cast');
+  });
+
+  it('a start made while the last session is still being let go waits for it', async () => {
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const first = acceptConversion();
+    await settle();
+    host.convertStart[0].answer.resolve(info('ts', 30));
+    expect(await first).toBe(true);
+    let release!: () => void;
+    vi.mocked(hostCast.transportDisconnect).mockImplementationOnce(() => new Promise((r) => (release = () => r(0))));
+    const ending = endCast({ osd: '', resumeLocal: false });
+    await settle();
+    // The menu allows another start the moment the session is no longer active.
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const second = acceptConversion();
+    await settle();
+    expect(host.convertStart).toHaveLength(1);
+    release();
+    await ending;
+    await settle();
+    host.convertStart[1].answer.resolve(info('ts', 30));
+    expect(await second).toBe(true);
+    // Nothing of the end reached the new session.
+    expect(hostCast.transportDisconnect).toHaveBeenCalledTimes(1);
+    expect(cast.active && session.currentDevice === renderer && session.conversion !== null).toBe(true);
+  });
+
+  it('a conversion accepted in place of a live session hands back to what was before that one', async () => {
+    const both: TvDevice = { ...renderer, cast: chromecast.cast };
+    player.paused = false;
+    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const first = acceptConversion();
+    await settle();
+    host.convertStart[0].answer.resolve(info('ts', 30));
+    expect(await first).toBe(true);
+    // The session paused mpv; the replacement must not read that as the viewer's pause.
+    player.paused = true;
+    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    const second = acceptConversion();
+    await settle();
+    host.convertStart[1].answer.resolve(info('hls'));
+    expect(await second).toBe(true);
+    expect(session.resumeUnpaused).toBe(true);
   });
 
   it('an offer is for the file it was made for, and a dropped one is said', async () => {
@@ -314,6 +357,19 @@ describe('tracks while the picture is converted', () => {
     castSeek(300);
     await settle();
     host.convertStart.at(-1)!.answer.resolve(info('ts', 300));
+    await settle();
+    expect(hostCast.transportControl).toHaveBeenCalledWith('dlna', { action: 'pause', value: null });
+    expect(cast.state).toBe('paused');
+  });
+
+  it('a pause pressed while a restart is being made is what the television does once it plays', async () => {
+    await converting(renderer, 'ts');
+    castSeek(200);
+    await settle();
+    // Nothing on the television to pause yet: the choice waits for the load.
+    castTogglePause();
+    expect(hostCast.transportControl).not.toHaveBeenCalled();
+    host.convertStart.at(-1)!.answer.resolve(info('ts', 200));
     await settle();
     expect(hostCast.transportControl).toHaveBeenCalledWith('dlna', { action: 'pause', value: null });
     expect(cast.state).toBe('paused');

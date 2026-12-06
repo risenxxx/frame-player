@@ -10,6 +10,7 @@ import { player, type Track } from '../player.svelte';
 import { airplaySwitch } from './airplay';
 import { dlnaRefusal } from './devices';
 import { endCast } from './handback';
+import { convertAudioIndex } from './conversion';
 import { CAST_AUDIO_COPY } from './ladder';
 import { prepareForCast, prepareHls } from './prepare';
 import { noteMime, noteRefusal } from './record';
@@ -33,8 +34,13 @@ export async function castSwitchAudio(track: Track): Promise<void> {
   // transport: another is a conversion begun again from where the television is, with it. Never a
   // prepare, which copies the picture the television could not decode in the first place.
   if (session.conversion) {
+    const index = convertAudioIndex(player.audioTracks, track);
+    if (index === null) {
+      showOsd(t('cast.convert_external_audio'));
+      return;
+    }
     showOsd(track.parts ?? track.label);
-    await restartConversion(cast.time, Math.max(0, player.audioTracks.indexOf(track)));
+    await restartConversion(cast.time, index);
     return;
   }
   // Over DLNA the renderer got the original file with every track in it, so the

@@ -306,6 +306,10 @@ class Session {
   /// A seek on a transport that cannot seek a conversion (DLNA): the stream is begun again there.
   /// Set by the session, read by the remote's seek; null when the transport seeks itself.
   convertSeek: ((time: number) => void) | null = null;
+  /// The conversion being loaded is to stand paused once the television takes it: it was paused
+  /// when the restart began, or the viewer paused while it was being made (`castTogglePause`). The
+  /// reload plays it, which the viewer did not ask for.
+  pauseAfterLoad = false;
   /// Guard against the poll starting a second advance while one is in flight —
   /// the TV keeps reporting the old session as ended for the second or two the
   /// handover takes.
