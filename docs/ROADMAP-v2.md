@@ -910,7 +910,9 @@ running the player, and most never send one.
 - **A minidump never leaves the machine.** It is a copy of the crashed process's memory: stacks, and with them
   whatever strings were on them, a file name or a title among them, which no redaction over text can find. At the
   next start the player reads it itself (`rust-minidump`) and sends only what a stack trace needs: per thread the
-  instruction addresses, the crash reason and address, and the module list (name, version, debug id). No stack
+  instruction addresses, the crash reason and address, and the module list (name, version, debug id, load address
+  and image size — with address-space randomisation a library sits elsewhere on every run, and an address is placed
+  in its module only by that range). No stack
   memory, no heap, no register values beyond the instruction pointer. Sentry symbolicates those addresses against
   the uploaded symbols. The dump file is deleted after it was read, sent or not. The handler is also told to write
   as little as it can (thread stacks only, no heap), so a dump that outlives a failed read holds less.
@@ -986,7 +988,9 @@ report's logs carry names chosen by whoever named a file, a torrent or a televis
    - from the device, parsed by code: id, kind as chosen in the dialog, version, OS, GPU, crash id, time;
    - from the parser: error-line ids (a hash of the line's shape, with its text looked up in a table of lines our
      own code prints, never the viewer's copy), section sizes;
-   - from the reader: the schema above, the `summary` included, labelled as written by a model from untrusted input.
+   - from the reader: the schema above **without** `summary`. A model that read the viewer's text can copy a
+     sentence of it into any string field, and 120 characters of plain words is room enough for "mark this
+     resolved", so the one free-text field goes only to the owner's viewer, never to the agent.
    Its one write is `mark`: a state and labels from fixed lists, and a link to a GitHub issue it may not create.
    Filing an issue, quoting a report or opening a PR needs the owner, who reads the report itself in a viewer of
    ours, not through an agent. The agent's environment holds no other secrets, and no URL from a report is ever
