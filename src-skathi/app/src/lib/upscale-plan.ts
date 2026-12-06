@@ -86,6 +86,16 @@ export function shaderFor(mode: UpscaleMode, plane: { w: number; h: number }): S
   return long > STRONG_MAX.long || short > STRONG_MAX.short ? 'video' : 'strong';
 }
 
+/**
+ * The shader to put in mpv's list now. `strong` waits for the decoded size:
+ * `shaderFor` takes a 0x0 plane as small enough, and sending `strong` then
+ * `video` once the size arrives would compile two networks for one file.
+ */
+export function shaderToSend(mode: UpscaleMode, plane: { w: number; h: number }): ShaderMode | null {
+  if (mode === 'strong' && (plane.w <= 0 || plane.h <= 0)) return null;
+  return shaderFor(mode, plane);
+}
+
 /// `osd-dimensions/{w,h,ml,mr,mt,mb}`: the VO's surface in device pixels and
 /// the margins between it and the picture.
 export interface OsdBox {

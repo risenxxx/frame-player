@@ -101,6 +101,8 @@ declare module 'native:mpv' {
   export function on(event: 'accent', handler: (payload: { color?: string }) => void): () => void;
   /** macOS, FPUI_OVL_BAND=auto: the fraction of the height the overlay band should take. */
   export function on(event: 'band', handler: (band: { f?: number }) => void): () => void;
+  /** A render call has run past 300 ms (`since`, ms since the epoch), or it has returned (`done`). */
+  export function on(event: 'render-busy', handler: (payload: { since?: number; done?: boolean }) => void): () => void;
 }
 
 /**
