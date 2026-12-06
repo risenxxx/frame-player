@@ -99,8 +99,8 @@ pub fn cache_dir() -> PathBuf {
 
 /// Betas before [`cache_dir`] kept the thumbnails, the posters and the cast copies in the data
 /// folder's `cache/`. Moved once, at start, by a rename (the same volume on both systems); a folder
-/// that cannot be moved stays where it is and is simply not read again. Skathi's own `cache/http`
-/// and mpv's `cache/shaders` stay: they are theirs.
+/// that cannot be moved stays where it is and is simply not read again. mpv's compiled shaders
+/// (`cache/shaders`) moved later and go the same way; Skathi's own `cache/http` stays: it is its.
 pub fn move_old_caches() {
     if std::env::var_os("FPUI_DATA_DIR").is_some() {
         return;
@@ -109,7 +109,7 @@ pub fn move_old_caches() {
     if old == new {
         return;
     }
-    for name in ["thumbs", "posters", "cast"] {
+    for name in ["thumbs", "posters", "cast", "shaders"] {
         let from = old.join(name);
         let to = new.join(name);
         if from.is_dir() && !to.exists() && std::fs::create_dir_all(&new).is_ok() {
@@ -455,8 +455,10 @@ pub fn debug_log_set(on: bool) -> Value {
 }
 
 /// lib.rs `mpv_shader_cache_dir`: where mpv keeps compiled shaders (libmpv has none by default).
+/// With the other caches ([`cache_dir`]): a compiled pass is rebuilt when it is missing, so it
+/// belongs where the system may clear it and nothing backs it up or roams it.
 pub fn mpv_shader_cache_dir() -> Result<String, String> {
-    let dir = data_dir().join("cache/shaders");
+    let dir = cache_dir().join("shaders");
     std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     Ok(dir.to_string_lossy().into_owned())
 }
