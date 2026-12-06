@@ -41,9 +41,9 @@ $plUrl, $plCommit = Pin 'libplacebo'
 $nvUrl, $nvCommit = Pin 'ffnvcodec'
 $vplUrl, $vplCommit = Pin 'vpl'
 $amfUrl, $amfSha = Pin 'amf'
-$libxml2 = (Pin 'libxml2')[0]
-$mesonWant = (Pin 'meson')[0]
-$recipeOptions = Pin 'options'
+$libxml2 = @(Pin 'libxml2')[0]
+$mesonWant = @(Pin 'meson')[0]
+$recipeOptions = @(Pin 'options')
 
 $mesonHave = (& meson --version).Trim()
 if ($mesonHave -ne $mesonWant) { throw "meson $mesonHave; the recipe wants $mesonWant (pip install meson==$mesonWant)" }
@@ -92,7 +92,8 @@ $got = (Get-FileHash -Algorithm SHA256 $amfArchive).Hash.ToLower()
 if ($got -ne $amfSha) { throw "AMF headers: SHA-256 $got, the recipe says $amfSha" }
 $amf = Join-Path $Work 'amf'
 New-Item -ItemType Directory -Path $amf | Out-Null
-tar -xzf $amfArchive --strip-components=1 -C $amf
+# Windows' own tar (bsdtar): Git's GNU tar reads `C:\…` as a remote host.
+& "$env:SystemRoot\System32\tar.exe" -xzf $amfArchive --strip-components=1 -C $amf
 $amf = $amf -replace '\\', '/'
 
 # --- the wraps ------------------------------------------------------------------------------------
@@ -153,10 +154,10 @@ if ($Resolve) {
   if ($xml -notmatch "wrapdb_version\s*=\s*$([regex]::Escape($libxml2))-") { throw "WrapDB's libxml2 is not $libxml2" }
   $shadercCommit = (git ls-remote $shadercUrl HEAD).Split("`t")[0]
 } else {
-  if (-not (Test-Path $lockFile)) { throw "no $lockFile: run once with -Resolve" }
+  if (-not (Test-Path $lockFile)) { throw "no ${lockFile}: run once with -Resolve" }
   $shadercCommit = $null
   $current = $null; $body = @()
-  foreach ($line in (Get-Content $lockFile) + @('wrap <end>')) {
+  foreach ($line in @(Get-Content $lockFile) + @('wrap <end>')) {
     if ($line -match '^\s*(#|$)') { continue }
     if ($line -match '^git shaderc_cmake (\S+) ([0-9a-f]{40})$') { $shadercUrl = $Matches[1]; $shadercCommit = $Matches[2]; continue }
     if ($line -match '^wrap (\S+)$') {
@@ -372,6 +373,8 @@ if ($mpvDll.Count -ne 1) { throw "expected one mpv-*.dll in $build, found $($mpv
 # libmpv build for Windows is called.
 Copy-Item $mpvDll[0].FullName (Join-Path $libWin 'libmpv-2.dll')
 
+Write-Host 'FFmpeg build tree, what was linked:'
+Get-ChildItem $ffBuild -Recurse -File -Include '*.dll', '*.lib', '*.exe' | ForEach-Object { "  $($_.FullName.Substring($ffBuild.Length + 1))" }
 $ffLibs = @('avcodec', 'avdevice', 'avfilter', 'avformat', 'avutil', 'swresample', 'swscale')
 function One([string]$dir, [string]$filter) {
   $found = @(Get-ChildItem $dir -Filter $filter -File -Recurse)
@@ -387,8 +390,18 @@ foreach ($l in $ffLibs) {
   $inc = New-Item -ItemType Directory -Path "$sdk/include/lib$l"
   Get-ChildItem (Join-Path $ffSrc "lib$l") -Filter '*.h' -File | Copy-Item -Destination $inc
 }
-Copy-Item (One $ffBuild 'avconfig.h') "$sdk/include/libavutil/"
-Copy-Item (One $ffBuild 'ffversion.h') "$sdk/include/libavutil/"
+# The two headers the build generates (FFmpeg's `make install` puts them beside the others). Looked
+# for in the build tree, then the source tree; avconfig.h is included by the public headers.
+function Generated([string]$name, [bool]$required) {
+  foreach ($dir in @($ffBuild, $ffSrc)) {
+    $found = @(Get-ChildItem $dir -Filter $name -File -Recurse)
+    if ($found.Count -ge 1) { Copy-Item $found[0].FullName "$sdk/include/libavutil/"; return }
+  }
+  if ($required) { throw "no $name under $ffBuild or $ffSrc" }
+  Write-Warning "no ${name}: the SDK goes without it"
+}
+Generated 'avconfig.h' $true
+Generated 'ffversion.h' $false
 Copy-Item (One $ffBuild 'ffmpeg.exe') $libWin
 Copy-Item (Join-Path $ffSrc 'COPYING.LGPLv2.1') "$sdk/"
 
