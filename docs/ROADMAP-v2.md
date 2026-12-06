@@ -793,24 +793,29 @@ made). The whole of it is in `docs/casting.md`, "Converting the picture (version
 `docs/rules/casting.md`.
 
 **Decisions.**
-- **Offered, never by itself**, by "Convert for the TV?" (why it does not play, what is converted, that the computer
-  works for as long as the television plays). Escape and Cancel are "no"; neither button is the default.
+- **Offered, never by itself**, by "Convert for the TV?" (why it does not play, what is converted, what it costs: full
+  load, a temporary copy about the size of the film, the computer serving the television for the whole film). Escape and Cancel are "no"; neither button is the default.
 - **H.264 High 8-bit 4:2:0 from a hardware encoder only.** No GPL encoder ships (libx264 is out); VideoToolbox on
   macOS; on Windows NVENC, QSV, AMF, then Media Foundation, the first that the bundled ffmpeg lists and that encodes
   two frames in a trial. **Up to 1080p, SDR, 8-bit**; HDR and 4K are refused with their own sentence.
-- **Audio** copied when the transport takes it, native `aac` otherwise.
+- **Audio** encoded unless the conversion starts at zero (copied packets begin at the keyframe before the target, the
+  picture at the target): HLS always AAC stereo, the DLNA TS copied from zero when it takes the codec.
+- **No `-readrate`**: the encoder runs ahead as fast as it can, because the HLS restart rule and a renderer's buffer
+  need it; a free-space check before the start and a watchdog (low disk, budget, 30 s without output) while it runs.
 - **Cast: HLS written as the whole VOD** before the first frame (seekable at full length), 4 s segments on forced
   keyframes, the encoder restarted at a far seek. **DLNA: one growing MPEG-TS** from the playhead; a seek restarts it.
 - **Starts at the local playhead**, and the DLNA fallback that Cast refuses too now ends the session honestly first.
 
 **Measured** (this development Mac, VideoToolbox): 704×400 XviD at ~21–49× real time, 1080p MPEG-4 at ~9×, a restart
-at 60 s joining its neighbour within a frame.
+joining its neighbours up to ~41.5 ms apart (one frame at 23.976).
 
 **Open.**
 1. A real television playing both shapes: the Cast receiver over HLS, a DLNA renderer over the growing TS (the
    loopback receivers check requests, bytes and codecs, not a picture).
-2. Windows: the four encoders and their arguments, on machines with each GPU. The code compiles the same on both
-   systems (the choice is `cfg!`, not `#[cfg]`), and nothing of it has run on Windows.
+2. Windows: the four encoders and their arguments, on machines with each GPU — QSV's `-level 41`, AMF's
+   `-forced_idr 1`, and whether Media Foundation makes a forced keyframe an IDR are from the documentation only. The
+   code compiles the same on both systems (the choice is `cfg!`, not `#[cfg]`) except the free-space call, which was
+   compiled for Windows alone; nothing of it has run on Windows.
 3. The trim of the Windows FFmpeg ("One compact FFmpeg on Windows") must keep what this needs.
 4. Not done: a DLNA stream-copy repair with `mpeg4_unpack_bframes` (packed B-frames are one reason a renderer that
    lists AVI fails on XviD); it would be cheaper than an encode, but nothing measured says which renderers it rescues.

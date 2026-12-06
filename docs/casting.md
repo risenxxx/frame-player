@@ -245,8 +245,9 @@ The rung after "refuse": a picture the television cannot decode — MPEG-4 Part 
 in AVI is the common one, a renderer that lists `video/x-msvideo` and then
 cannot open XviD the case that started it — re-encoded on this machine while the
 television plays it. **It is offered, never taken by itself**: "Convert for the
-TV?" says why the file does not play, what is converted, and that the computer
-works for as long as the film runs. Two ways lead to it: the Cast ladder refuses
+TV?" says why the file does not play, what is converted, and what it costs: the
+computer at full load, a temporary copy about the size of the film, and the
+computer serving the television for as long as the film runs. Two ways lead to it: the Cast ladder refuses
 for the video codec, or a DLNA renderer took the file and could not open it and
 the Cast ladder refuses too. In the second case the session first **ends like any
 other** (`endCast`: local playback back where the television was, the storyboard
@@ -261,19 +262,42 @@ is the one that would fall behind real time anyway. On macOS
 `h264_videotoolbox -allow_sw 0`; on Windows the first of `h264_nvenc`,
 `h264_qsv`, `h264_amf`, `h264_mf` that the bundled ffmpeg lists **and** that
 encodes two frames in a trial (a listed encoder without its GPU or driver fails
-there, not in front of the television), chosen once per run. The bitrate is by
+there, not in front of the television). The trial is bounded (15 s, then the
+encoder is killed and counted as failed), only a success is remembered for the
+run, and an encoder that passed the trial but fails to start the real encode,
+with nothing written, is skipped for the next one in the list. The bitrate is by
 size (2.5 Mbit/s to 576 lines, 5 to 720p, 8 above; peak 1.5×, buffer 2×), the
-level 4.1, or 4.2 where the frame rate needs it. Interlaced sources are
+level 4.1, or 4.2 where the frame rate needs it (`-level 41`/`42` for QSV, which
+takes no dotted form). AMF is given `-forced_idr 1`, because a keyframe forced
+on the 4 s grid has to be an IDR for a segment to begin with one. Interlaced sources are
 deinterlaced (`bwdif`, only the frames flagged interlaced). Larger than 1080p, HDR
 (PQ, HLG) or more than 8 bits is refused, by the page before the offer and by the
 host again: an 8-bit SDR encode would ruin it, and 4K is where a hardware encoder
 stops being faster than real time on ordinary machines.
 
-**Sound.** Copied when the transport takes it — for HLS only AAC of at most two
-channels (5.1 AAC in TS kills the receiver app, AC-3 and E-AC-3 are refused,
-measured above), for the DLNA stream AAC, AC-3, E-AC-3, MP3 and MP2 — and AAC
-otherwise (ffmpeg's native `aac`, LGPL): stereo 192k for HLS with the same 5.1
-downmix as the HLS rendition, up to six channels at 384k for DLNA.
+**Sound.** A copied sound track does not start where the picture does: with
+`-ss` before the input, the picture is decoded from the keyframe before the
+target and cut at the target, while copied audio packets start at the keyframe
+— measured on a clip with a keyframe every 10 s, a conversion from 9.4 s began
+its picture at 9.4 and its copied sound at 1.4. So the sound is **encoded
+whenever the conversion does not start at zero**, and copied only from the very
+start. HLS encodes it always, because every restart is such a start: AAC
+stereo 192k (ffmpeg's native `aac`, LGPL) with the same 5.1 downmix as the HLS
+rendition. The DLNA stream copies AAC, AC-3, E-AC-3, MP3 or MP2 from zero; from
+anywhere else AC-3 and E-AC-3 become AC-3 5.1 at 448k, and the rest AAC (up to
+six channels at 384k). `a_conversion_from_the_middle_starts_its_sound_with_its_picture`
+holds the two first timestamps within one frame in both shapes.
+
+**Which stream, and how long.** The picture is the stream `av_find_best_stream`
+picks among those that are not a cover (`ATTACHED_PIC`), and the command maps
+that same index (`-map 0:<n>`), so the probe and the encode never describe two
+different streams (an MKV with two angles, an MP4 with a cover). The film's
+length is that stream's own end, not the container's — a file whose sound runs
+four seconds past its picture otherwise got a playlist of segments that would
+never be written — read from the stream's duration, or by reading the last
+minute's packets when the container does not record it; `-t` holds the encode
+to it. A length that cannot be read at all is refused (`no_duration`): a VOD
+playlist cannot be written without one.
 
 **Two shapes, one per transport.**
 
@@ -286,9 +310,14 @@ downmix as the HLS rendition, up to six channels at 384k for DLNA.
   (25 s at most, then 503); one behind the run's start, more than six segments
   past what is written, or after a run that ended without it **restarts the
   encoder there** (`-ss`, `-start_number`, `-output_ts_offset`), which is what a
-  seek far ahead costs: a few seconds of "buffering", not a reload. Measured:
-  segment 15 of a run restarted at 60 s begins at 61.44 s, of a run from zero at
-  61.38 s; segment 16 at 65.40 against 65.45 — the joins are inside one frame.
+  seek far ahead costs: a few seconds of "buffering", not a reload. The decision
+  is taken once per run under the conversion's lock (the requests waiting for
+  segments of the same run do not each restart it), the run it compares with is
+  the current one, and a restart **stops at the first segment that already
+  exists** (`-t` to it), so a seek back fills the gap and does not encode again
+  what was made. Measured: the joins between a restarted run and the segments
+  around it are up to ~41.5 ms apart, one frame at 23.976 fps — close to a
+  frame, not inside one; the tests hold them to one frame.
   `temp_file` makes a segment's existence mean it is complete. The receiver is
   given the playlist with `hlsVideoSegmentFormat: ts`, the cell measured to play.
 - **DLNA: one MPEG-TS from the playhead, served while it grows.** No length
@@ -300,9 +329,53 @@ downmix as the HLS rendition, up to six channels at 384k for DLNA.
   — the "restart at the offset" rejected above for prepared copies, accepted
   here because a renderer cannot seek a stream that is still being made.
 
-Subtitles are not sent with a converted picture (the dialog says so when one is
-on). The issue report records the conversion — encoder, size, bitrate, shape,
-start, audio, and the encoder's speed as ffmpeg reports it.
+- **The growing stream** answers an open range (`bytes=a-`) with `206`,
+  `bytes a-<written>/*` and a body that follows the encoder to the end of the
+  encode; a range starting past what exists waits up to 30 s for it. When the
+  file stops growing, the body ends cleanly only if the encode finished; an
+  encode that failed, or one that wrote nothing for a minute, ends the body with
+  an error, so the renderer sees a broken stream and not a film that ended early.
+
+**Who owns an encode.** One conversion at a time, behind an epoch: a start takes
+a new number **before it probes**, and checks it again before it installs its
+run and after it spawns ffmpeg, so a start that a newer one or a stop overtook
+kills what it made and installs nothing. `stop` bumps the number too. Restarts
+of one conversion are serialised under its lock (the replaced ffmpeg is killed
+and reaped before the next is spawned). A disconnect, quitting the player and a
+new conversion stop it and remove its directory; the start of the player sweeps
+the `conv-*` directories a crash left. The sweeps of the cast cache (a new
+prepare, "Clear cache") leave the live conversion's directory alone, the DLNA
+one included, which is served from a path the HLS sweep did not know. The page
+side is the same rule: every start has an attempt number compared after each
+wait (`beginAttempt`/`live` in `lib/cast/session.ts`), so a start, a poll or a
+failure that a newer session replaced says and ends nothing.
+
+**What it costs, and why there is no `-readrate`.** The encoder runs as fast as
+the hardware allows — several times real time — rather than at the film's pace:
+the HLS restart rule ("more than six segments past what is written") and a DLNA
+renderer's buffer both depend on it being ahead, and a paced encoder would turn
+every seek ahead into a restart and every stall of the encoder into a stall on
+screen. The price is a burst of full load at the start and a temporary copy
+that grows to the size of the converted film (about 1.2 GB an hour at 576 lines,
+3.7 GB at 1080p), which the dialog says. Before an encode starts the free space
+is checked against the estimate for the rest of the film plus 512 MiB
+(`no_space`); while it runs a watchdog kills it when the disk falls under half
+that margin, when the directory outgrows its budget (twice the estimate for the
+whole film, plus 64 MiB), or when ffmpeg writes nothing for 30 s. ffmpeg's stderr goes to the log with paths replaced by
+`<path>`, and the page gets a stable code (`unreadable`, `no_video`,
+`no_duration`, `no_space`, `stalled`, `encoder_failed`, …): the ones a viewer can
+act on have a sentence of their own, the rest the general "could not be
+converted".
+
+**Tracks.** Subtitles are not sent with a converted picture: choosing one while
+a conversion plays says so instead of sending the original file to the
+television. Another sound track begins the conversion again at the current
+position with that track. The issue report records the conversion — encoder,
+size, bitrate, shape, start, audio, and the encoder's speed as ffmpeg reports
+it. A DLNA renderer that refuses a load (`SetAVTransportURI` or `Play`) answers
+`refused:<phase>:<mime>:<what it said>`, which the page tells from a failure of
+its own: the record says where and as what, and a refused original goes on to
+the offer.
 
 Measured on this development Mac (Apple silicon, VideoToolbox, the whole HLS run
 including AAC):
@@ -315,8 +388,12 @@ including AAC):
 | the same, restarted at 60 s | 60 s | 3.76 s | ~16× |
 
 Not measured yet: a real television playing either shape (the tests play them
-to loopback receivers that check the requests, the bytes and the codecs), and
-any of the four Windows encoders.
+to loopback receivers that check the requests, the bytes and the codecs) — in
+particular how a renderer takes an open range answered without a length — and
+any of the four Windows encoders: the QSV level, AMF's forced IDR and whether
+Media Foundation makes a forced keyframe an IDR are written from the encoders'
+documentation, and only the free-space call of the Windows code has been
+compiled for Windows.
 
 ## The device check
 
