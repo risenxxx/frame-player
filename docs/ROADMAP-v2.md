@@ -868,8 +868,9 @@ after setup. It cannot be the trigger:
    buttons from here or as a step of its own is being researched (V2-11);
 3. preset (V2-7);
 4. file types: the player in Default apps on Windows, the handlers on macOS;
-5. what leaves this machine (the catalog, the install count, crash reports and
-   telemetry: V2-24, V2-25), stated before any of it happens.
+5. what leaves this machine (the catalog, the install count, crash reports,
+   telemetry and what a report sends when the viewer sends one: V2-24 to V2-26),
+   stated before any of it happens.
 
 **A version 1 viewer** keeps their settings (V2-3 migration) and the
 "Frame Player" preset. They see what is new and the theme choice, not the whole
@@ -902,17 +903,27 @@ Today a crash leaves nothing: the issue report (Settings → Report a problem) i
 running the player, and most never send one.
 
 - **What is caught:** the Rust host's panics (`sentry` crate, its panic integration); native crashes in libmpv, FFmpeg,
-  Skathi or the GPU driver as minidumps, written by an out-of-process handler (`crash-handler` + `minidumper`, or
-  Crashpad) and sent at the next start, since a crashed process cannot send anything; the page's uncaught errors and
-  rejections, which `console-log.ts` already collects, passed to the host and sent from there (the page has no
-  network of its own to Sentry, and one sender means one redaction).
+  Skathi or the GPU driver, written as a minidump by an out-of-process handler (`crash-handler` + `minidumper`, or
+  Crashpad), since a crashed process cannot send anything; the page's uncaught errors and rejections, which
+  `console-log.ts` already collects, passed to the host and sent from there (the page has no network of its own to
+  Sentry, and one sender means one redaction).
+- **A minidump never leaves the machine.** It is a copy of the crashed process's memory: stacks, and with them
+  whatever strings were on them, a file name or a title among them, which no redaction over text can find. At the
+  next start the player reads it itself (`rust-minidump`) and sends only what a stack trace needs: per thread the
+  instruction addresses, the crash reason and address, and the module list (name, version, debug id). No stack
+  memory, no heap, no register values beyond the instruction pointer. Sentry symbolicates those addresses against
+  the uploaded symbols. The dump file is deleted after it was read, sent or not. The handler is also told to write
+  as little as it can (thread stacks only, no heap), so a dump that outlives a failed read holds less.
 - **What goes with it:** version, OS and its version, GPU model and driver, the Skathi pin, the mpv/FFmpeg set's hash,
   the last ~100 lines of the interface and native logs as breadcrumbs — redacted, no file names, no titles, no
   addresses. `send_default_pii` off; the project set to drop IP addresses.
 - **Symbols:** the release workflow (`release-v2.yml`) uploads the PDBs and dSYMs with `sentry-cli`, so a stack from
   a viewer's machine has names. The libmpv set's symbols are uploaded when the set is built.
-- **Through our Worker** (Sentry's `tunnel` option): the DSN is not a public write key anyone can flood, and a
-  blocked `sentry.io` does not lose crashes.
+- **Through our Worker, and the player holds no DSN.** A DSN is a write key, and Sentry's `tunnel` option alone
+  does not hide it. So the player posts its events to the Worker without one; the Worker checks the shape (an event
+  of the kinds above, the fields above, size caps), rate-limits by the day's salted address, and forwards to Sentry
+  with the DSN it keeps as a secret. Anyone can still post to the Worker, but only events of our shape and at our
+  rate. A blocked `sentry.io` does not lose crashes either.
 - **Which Sentry:** sentry.io (the EU region; the free plan's 5,000 errors a month is enough for a beta, and its MCP
   server lets an agent read issues) or a self-hosted Sentry-compatible GlitchTip (no quota, ours to run). Recommended:
   sentry.io until the volume says otherwise.
@@ -962,14 +973,24 @@ report's logs carry names chosen by whoever named a file, a torrent or a televis
    version, OS, GPU, error lines and the crash id are taken out by a parser into fields. Free text (what the viewer
    wrote, log lines) stays a quoted string, length-capped, with control characters, invisible and bidirectional
    Unicode and tag characters removed.
-2. **A quarantined reader.** A model with no tools reads the free text and fills a fixed schema: kind, component
-   (from a list), steps, expected, actual, a severity guess, duplicates of (ids from a list it was given). Its output
-   is validated against the schema; a field that does not validate is dropped, not repaired.
-3. **The acting agent never sees raw text.** It reads through our own MCP server (`feedback` tools: `list`, `get`,
-   `search`, `mark`), which returns the parsed fields and the reader's schema, with free text only as clearly
-   delimited, escaped quotes. It has read access and `mark` (state, labels, links to issues); filing a GitHub issue
-   or opening a PR from a report needs the owner's approval in the session. Its environment holds no other secrets,
-   and it never fetches a URL found in a report.
+2. **A quarantined reader.** A model with no tools and no memory between reports reads the free text and fills a
+   fixed schema. Every field is an enum, a number, an id from a list it was given, or a short string from a narrow
+   alphabet: `kind` (problem, request), `component` (from the roadmap's list: playback, previews, casting, torrents,
+   subtitles, window, interface, other), `severity` (four values), `platform` and `version` (checked against the
+   parsed ones), `duplicates` (ids from the list), and `summary`: one line, at most 120 characters, letters, digits,
+   spaces and basic punctuation only. Steps, expected and actual are **not** carried as text: the reader answers
+   `has_steps`, `reproducible` (yes, no, unknown) and the parser's own error-line ids. Its output is validated against
+   the schema; a field that does not validate is dropped, not repaired.
+3. **The acting agent never receives the submission's text.** Quoting and escaping are not a boundary, so nothing
+   the viewer wrote, and no log line, reaches it. It reads through our own MCP server, whose tools return only:
+   - from the device, parsed by code: id, kind as chosen in the dialog, version, OS, GPU, crash id, time;
+   - from the parser: error-line ids (a hash of the line's shape, with its text looked up in a table of lines our
+     own code prints, never the viewer's copy), section sizes;
+   - from the reader: the schema above, the `summary` included, labelled as written by a model from untrusted input.
+   Its one write is `mark`: a state and labels from fixed lists, and a link to a GitHub issue it may not create.
+   Filing an issue, quoting a report or opening a PR needs the owner, who reads the report itself in a viewer of
+   ours, not through an agent. The agent's environment holds no other secrets, and no URL from a report is ever
+   fetched.
 4. **Grouping by code:** crash ids join V2-24's issues; identical parsed signatures (component, error line, version)
    group before any model reads them.
 
