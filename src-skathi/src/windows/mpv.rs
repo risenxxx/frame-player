@@ -2738,7 +2738,10 @@ fn render_thread(
                     RenderParam { kind: PARAM_BLOCK_FOR_TARGET_TIME, data: (&mut block as *mut c_int).cast() },
                     RenderParam { kind: PARAM_END, data: std::ptr::null_mut() },
                 ];
-                let e = (api.render_render)(rctx, params.as_mut_ptr());
+                let e = {
+                    let _busy = crate::render_watch::busy();
+                    (api.render_render)(rctx, params.as_mut_ptr())
+                };
                 crate::glass::DIRTY.store(false, Ordering::Relaxed);
                 if let (Some(gp), true) = (glass_pass.as_mut(), e >= 0) {
                     let place = *crate::glass::PLACE.lock().unwrap();
@@ -2970,7 +2973,10 @@ fn render_thread(
                 params.push(RenderParam { kind: PARAM_D3D11_OVERLAY_FBO, data: (ov as *mut D3d11OverlayFbo).cast() });
             }
             params.push(RenderParam { kind: PARAM_END, data: std::ptr::null_mut() });
-            let e = (api.render_render)(rctx, params.as_mut_ptr());
+            let e = {
+                let _busy = crate::render_watch::busy();
+                (api.render_render)(rctx, params.as_mut_ptr())
+            };
             if e < 0 {
                 stats.render_errors.fetch_add(1, Ordering::Relaxed);
                 if logged_errors < 5 {
@@ -3572,7 +3578,10 @@ impl Core {
                 })
                 .unwrap()
         };
-        *live = Some(Live { api, handle, stop, threads: vec![events, control], render: Some(render) });
+        // Says when one render call runs long (a shader compiling): render_watch.rs.
+        let mut threads = vec![events, control];
+        threads.extend(crate::render_watch::spawn(self.ui.get().cloned(), stop.clone()));
+        *live = Some(Live { api, handle, stop, threads, render: Some(render) });
         Ok(())
     }
 
