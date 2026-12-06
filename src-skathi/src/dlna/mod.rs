@@ -441,7 +441,7 @@ pub async fn load(
     title: Option<String>,
     hidden: bool,
     subtitle: Option<String>,
-) -> Result<(), String> {
+) -> Result<String, String> {
     let (ip, advertised) = {
         let inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
         let device = &inner.session.as_ref().ok_or("not connected")?.device;
@@ -466,13 +466,14 @@ pub async fn load(
     let caption = attach_subtitle(cast_service, subtitle).await;
     // The privacy gate, as in `cast::load`: a hidden file's title stays here.
     let title = if hidden { None } else { title };
-    let loaded = avtransport::load_url(service, url, mime, size, duration, position, title, caption, false).await;
+    let loaded = avtransport::load_url(service, url, mime.clone(), size, duration, position, title, caption, false).await;
     // The session may have ended while the file was being registered (see `cast::load`): the server
     // made for it must not outlive it.
     if loaded.is_err() && service.inner.lock().unwrap_or_else(|p| p.into_inner()).session.is_none() {
         crate::cast::release_server(cast_service);
     }
-    loaded
+    // The type it went as, for the issue report: what the renderer was told is half of why it refused.
+    loaded.map(|_| mime)
 }
 
 /// The same load for a URL somebody else registered — the torrent stream, where

@@ -146,6 +146,7 @@ impl CastModule {
         dlna::connect(dlna::service(), parse("device", device)?)
     }
 
+    /// Answers the MIME type the file was sent as.
     pub fn dlna_load(&self, id: f64, path: String, position: f64, title: Option<String>, hidden: bool, subtitle: Option<String>) {
         job(id, async move { dlna::load(dlna::service(), cast::service(), path, position, title, hidden, subtitle).await });
     }

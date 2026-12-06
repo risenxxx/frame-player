@@ -33,9 +33,11 @@ async fn a_session_serves_the_file_and_is_controlled() {
 
     assert_eq!(status(&service, &cast).state, "idle");
     connect(&service, tv.device()).unwrap();
-    load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, Some("Tom & Jerry <1>".into()), false, Some(sub.to_string_lossy().into_owned()))
+    let sent = load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, Some("Tom & Jerry <1>".into()), false, Some(sub.to_string_lossy().into_owned()))
         .await
         .unwrap();
+    // The type it went as, which the issue report records.
+    assert_eq!(sent, "video/mp4");
     // A refused Play is not a failed load: the renderer was already starting.
     assert_eq!(tv.actions()[..4], ["Stop", "SetAVTransportURI", "Play", "GetTransportInfo"]);
     state_is(&service, &cast, "playing").await;
