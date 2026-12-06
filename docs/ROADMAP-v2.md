@@ -340,15 +340,12 @@ back out of that list. The bar edited is the real one, since onboarding already
 uses the real interface as its preview; while the mode is on, its buttons do
 nothing else, and the seekbar and window dragging are off.
 
-Two ways in, to be compared as working prototypes:
-
-- a **step of its own** in onboarding (V2-9), after the controls layout;
-- a **"customize the buttons" button** on the appearance step, which enters the
-  mode and returns to the same step. The Appearance tab in settings needs this
-  button either way, so the mode is the same one in both places.
-
-A step costs every new viewer a decision about buttons they have not used yet;
-a button can go unnoticed. That is the question the prototypes answer.
+The way in is a **"customize the buttons" button** on the appearance step, which
+enters the mode and returns to the same step; the Appearance tab in settings has
+the same button, so the mode is the same one in both places. A step of its own in
+onboarding (V2-9) was the other candidate and is not built: a step costs every new
+viewer a decision about buttons they have not used yet, and the owner chose the
+button over it (below), so no prototype of the step is needed.
 
 **Decided (the owner, 2026-12-07), for when this is built — not now:** the way in is the "customize the buttons"
 button on the appearance step, not a step of its own; hiding is an action in the gear's list, not a second drop
