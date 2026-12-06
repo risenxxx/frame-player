@@ -8,9 +8,11 @@ import { t } from '../i18n.svelte';
 import { showOsd } from '../osd.svelte';
 import { player, type Track } from '../player.svelte';
 import { airplaySwitch } from './airplay';
+import { dlnaRefusal } from './devices';
 import { endCast } from './handback';
 import { CAST_AUDIO_COPY } from './ladder';
 import { prepareForCast, prepareHls } from './prepare';
+import { noteMime, noteRefusal } from './record';
 import { restartConversion } from './session';
 import { cast, session } from './state.svelte';
 
@@ -127,17 +129,21 @@ async function dlnaSwitchSub(track: Track | null): Promise<void> {
   // viewer stopping the film — the same guard as moving to the next episode.
   session.advancing = true;
   try {
-    await dlnaLoad({
+    const mime = await dlnaLoad({
       path: src,
       position: cast.time,
       title: hidden ? null : player.displayTitle,
       hidden,
       subtitle: next,
     });
+    noteMime(mime);
     showOsd(track!.parts ?? track!.label);
   } catch (e) {
     console.warn('dlna subtitle switch failed:', e);
     session.advancing = false;
+    // A reload the renderer refused says so in the report, with the MIME this load offered.
+    const refusal = dlnaRefusal(String(e));
+    if (refusal) noteRefusal(refusal.phase, refusal.mime);
     if (cast.active) await endCast({ osd: t('cast.err_load'), resumeLocal: true });
   } finally {
     session.advancing = false;

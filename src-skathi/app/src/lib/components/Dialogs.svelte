@@ -217,17 +217,6 @@
      below, which wait on an answer and which Escape (`closeTopmost`) takes before them. -->
 {#if !overlays.settingsApart}{@render settingsLayers()}{/if}
 
-<!-- The one dialog an open *waits on*: `addTorrent` holds the resolve until
-     it is answered, so it sits above everything, including the link box
-     that may have raised it. -->
-{#if net.ask}
-  <VpnRouteDialog
-    via={net.ask.via}
-    direct={net.ask.direct}
-    onAnswer={(choice, remember) => void answerVpnAsk(choice, remember)}
-  />
-{/if}
-
 <!-- "Convert for the TV?": raised by a cast that could not play the picture, answered before
      anything else is done with the player. -->
 {#if cast.offer}
@@ -236,6 +225,18 @@
     reason={cast.offer.reason}
     subtitles={player.subTracks.some((track) => track.selected || track.secondary)}
     onAnswer={(convert) => (convert ? void acceptConversion() : declineConversion())}
+  />
+{/if}
+
+<!-- The one dialog an open *waits on*: `addTorrent` holds the resolve until
+     it is answered, so it sits above everything, including the link box
+     that may have raised it and the conversion offer above. Painted last because Escape
+     (`closeTopmost`) answers it first. -->
+{#if net.ask}
+  <VpnRouteDialog
+    via={net.ask.via}
+    direct={net.ask.direct}
+    onAnswer={(choice, remember) => void answerVpnAsk(choice, remember)}
   />
 {/if}
 

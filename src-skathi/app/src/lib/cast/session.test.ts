@@ -65,6 +65,7 @@ vi.mock('$host/cast', async (orig) => ({
 import * as hostCast from '$host/cast';
 
 import { setLocale } from '../i18n.svelte';
+import { osd } from '../osd.svelte';
 import { player, type Track } from '../player.svelte';
 import { dlnaRefusal } from './devices';
 import { lastCastSession } from './record';
@@ -174,12 +175,35 @@ describe('one attempt in charge', () => {
     expect(cast.transport).toBe('cast');
   });
 
-  it('an offer is for the file it was made for', async () => {
+  it('an offer is for the file it was made for, and a dropped one is said', async () => {
     cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
     player.filePath = '/f/another.avi';
     expect(await acceptConversion()).toBe(false);
     expect(hostCast.castConvertStart).not.toHaveBeenCalled();
     expect(cast.offer).toBeNull();
+    expect(osd()?.text).toBe('Another file is open now, so nothing is converted');
+  });
+
+  it('a file changed while the session it replaces ends is not converted either', async () => {
+    const both: TvDevice = { ...renderer, cast: chromecast.cast };
+    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const first = acceptConversion();
+    await settle();
+    host.convertStart[0].answer.resolve(info('ts', 30));
+    expect(await first).toBe(true);
+    // The Cast conversion ends the DLNA session first; the player moves on while it ends.
+    const moveOn = async () => {
+      player.filePath = '/f/another.avi';
+      return 0;
+    };
+    vi.mocked(hostCast.transportDisconnect).mockImplementationOnce(moveOn);
+    vi.mocked(hostCast.dlnaDisconnect).mockImplementationOnce(moveOn);
+    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    expect(await acceptConversion()).toBe(false);
+    expect(player.filePath).toBe('/f/another.avi');
+    expect(host.convertStart).toHaveLength(1);
+    expect(hostCast.castConnect).not.toHaveBeenCalled();
+    expect(osd()?.text).toBe('Another file is open now, so nothing is converted');
   });
 
   it('a second poll does not start while the first still waits', async () => {
@@ -217,6 +241,19 @@ describe('a DLNA load the renderer refuses', () => {
     expect(record?.error).toBe('refused at set_uri');
     expect(record?.ending).toMatch(/could not open this file \(MPEG-4 in AVI\)/);
     expect(cast.offer).toMatchObject({ target: 'ts', path: '/f/film.avi' });
+  });
+
+  it('a subtitle reload the renderer refuses is written with the MIME that reload offered', async () => {
+    expect(await castCurrentFile(renderer)).toBe(true);
+    cast.state = 'playing';
+    expect(lastCastSession()?.mime).toBe('video/x-msvideo');
+    vi.mocked(hostCast.dlnaLoad).mockRejectedValueOnce('refused:play:video/avi:');
+    await castSwitchSub({ ...track(3, 'English'), external: true, path: '/f/film.srt', codec: 'subrip' } as unknown as Track);
+    await settle();
+    expect(cast.active).toBe(false);
+    const record = lastCastSession();
+    expect(record?.mime).toBe('video/avi');
+    expect(record?.error).toBe('refused at play');
   });
 
   it('a failure of our own is not a refusal and offers nothing', async () => {

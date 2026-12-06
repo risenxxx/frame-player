@@ -514,6 +514,7 @@ export const en = {
   'cast.convert_no_space': 'There is not enough free disk space to convert this film',
   'cast.convert_no_duration': 'The length of this video cannot be read, so it is not converted',
   'cast.convert_incomplete': 'The file is still downloading — it can be converted once it is complete',
+  'cast.convert_stale': 'Another file is open now, so nothing is converted',
   'cast.convert_title': 'Convert for the TV?',
   'cast.convert_what': 'The picture is re-encoded into H.264, which every TV plays, starting from where you are now. The sound goes in a format the TV takes.',
   'cast.convert_cost': 'This computer converts the film at full load, several times faster than it plays, and keeps a temporary copy about the size of the film until you stop casting. It serves the TV the whole time, so keep it on and awake.',

@@ -874,16 +874,26 @@ async function offerConversion(device: TvDevice, reason: string, speak: boolean)
 }
 
 /// The viewer said yes: the session over the conversion — of the file it was asked about, and
-/// nothing if the player has moved to another since.
+/// nothing if the player has moved to another since, which the viewer is told.
 export async function acceptConversion(): Promise<boolean> {
   const offer = cast.offer;
   cast.offer = null;
-  if (!offer || offer.path !== player.filePath) return false;
+  if (!offer) return false;
+  const stale = () => {
+    if (offer.path === player.filePath) return false;
+    showOsd(t('cast.convert_stale'));
+    return true;
+  };
+  if (stale()) return false;
   // Offered inside a live session (the queue reached a file the television cannot decode): the
   // connection it has is used when it is the one the conversion goes over, and ended when not.
   const over = offer.target === 'ts' ? 'dlna' : 'cast';
   const same = cast.active && session.currentDevice === offer.device && cast.transport === over;
-  if (cast.active && !same) await endCast({ osd: t('cast.converting'), resumeLocal: false });
+  if (cast.active && !same) {
+    await endCast({ osd: t('cast.converting'), resumeLocal: false });
+    // The file may have changed while the session ended; `castConverted` reads the one open now.
+    if (stale()) return false;
+  }
   return castConverted(offer.device, offer.target, same);
 }
 
