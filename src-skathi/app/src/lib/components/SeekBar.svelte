@@ -21,6 +21,7 @@
   import { onSeekCancel, onSeekDown, onSeekMove, onSeekUp, seek } from '$lib/seek.svelte';
   import { thumbLoaded, thumbs, thumbsClosed } from '$lib/thumbs.svelte';
   import { crop } from '$lib/crop.svelte';
+  import { hdrPicture } from '$lib/hdr-picture.svelte';
   import { positionBuffered, torrent } from '$lib/torrent.svelte';
   import { cutSpan, pieceAt, pieceEdges, readoutAside, type Cut } from '$lib/seek-segments';
 
@@ -225,6 +226,28 @@
   /// where the previous move had left it. Its width and height, which no move
   /// changes, come from the layout, and once more after the frame is painted, for
   /// a box that has just opened or whose text has just changed.
+  /// The outline the host's exact frame shows through (`thumbs.live`): its
+  /// inside is where `PreviewLayer` lays the native layer out, measured here
+  /// after whatever moved the popup, because the popup is placed by a
+  /// transform and a native layer follows layout alone.
+  let liveEl = $state<HTMLElement | null>(null);
+  $effect(() => {
+    void [seek.hoverX, seek.thumbW, seek.frameW, thumbs.layered, textRow, place];
+    if (!liveEl) {
+      thumbs.liveBox = null;
+      return;
+    }
+    const r = liveEl.getBoundingClientRect();
+    const edge = 2;
+    thumbs.liveBox = {
+      x: r.left + edge,
+      y: r.top + edge,
+      w: Math.max(0, r.width - 2 * edge),
+      h: Math.max(0, r.height - 2 * edge),
+      r: Math.max(0, Math.min(10, seek.frameW / 18) - edge),
+    };
+  });
+
   let hideTime = $state(false);
   let hideTotal = $state(false);
   $effect(() => {
@@ -281,6 +304,7 @@
     {#if hasFile}
       <div
         class="hovertip"
+        class:hdr={hdrPicture.on}
         class:closed={!previewOpen}
         class:held={seek.dragging}
         class:nochap={!hoverChapter}
@@ -308,9 +332,11 @@
              the box waits, unseen, for its picture. -->
         <div
           class="thumbwrap"
-          class:loading={thumbs.loading && previewable}
+          class:loading={thumbs.loading && previewable && thumbs.live === null}
           class:fresh={previewable && !!thumbs.src && !thumbs.base}
           class:away={frameAway}
+          class:live={previewable && thumbs.layered}
+          class:storyboard-hdr={previewable && thumbs.cell !== null}
           style:width={frameKept && !frameAway ? `${seek.frameW}px` : null}
           style:height={frameKept && !frameAway ? `${frameH}px` : null}
         >
@@ -347,7 +373,14 @@
               </svg>
             </div>
           {/if}
-          <div class="spinner" class:on={thumbs.loading && previewable}></div>
+          {#if previewable && thumbs.layered}
+            <!-- The exact frame, drawn by the host's preview core on a layer of
+                 its own under the page (and, for an HDR file playing as HDR,
+                 the storyboard's cells too): the page paints the outline and
+                 nothing inside it, and its own frames fade out over it. -->
+            <div class="thumb livebox" bind:this={liveEl}></div>
+          {/if}
+          <div class="spinner" class:on={thumbs.loading && previewable && thumbs.live === null}></div>
         </div>
         {/if}
         {#if seek.hoverTime !== null}
@@ -664,6 +697,13 @@
     text-shadow: none;
   }
 
+  /* Over an HDR picture shown as HDR, 72 % lets a highlight through brighter than the two lines. */
+  @media (dynamic-range: high) {
+    .hovertip.hdr:not([data-place='near']):not([data-place='overlap']) .tiptext {
+      background: rgba(16, 16, 22, 0.85);
+    }
+  }
+
   .hovertip:not([data-place='near']):not([data-place='overlap']) .hover-chapter {
     max-width: 100%;
     margin-top: 0;
@@ -704,6 +744,14 @@
     border-radius: 0;
     background: none;
     text-shadow: var(--ui-shadow);
+  }
+
+  /* The denser plate over an HDR picture (above) outranks the rule before this one; the classic bar's
+     row stays without a plate there too. */
+  @media (dynamic-range: high) {
+    .hovertip.hdr.row:not([data-place]) .tiptext {
+      background: none;
+    }
   }
 
   /* A readout the preview has come down over (`hideTime`). Its box stays. */
@@ -806,6 +854,39 @@
     background: rgba(16, 16, 22, 0.8);
   }
 
+  /* The host's layer lies UNDER the page, so it shows only where the page
+     paints nothing: the box is the outline alone, over the page's frames,
+     which fade out to uncover it (the same 0.14 s the exact frame used to
+     fade in over the grid one). Sized by the box it covers, as the floor is. */
+  .hovertip .thumb.livebox {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    z-index: 2;
+    box-shadow: none;
+  }
+
+  .hovertip .thumbwrap.live img.thumb {
+    animation: thumb-out 0.14s ease both;
+  }
+
+  /* No storyboard frame yet (a long 4K file's first seconds): the box that stands in for one is
+     dark, and over the layer it would be a dark glass on the frame. */
+  .hovertip .thumbwrap.live .thumb.placeholder {
+    background: none;
+  }
+
+  /* The storyboard drawn by the host too (an HDR file shown as HDR): the box
+     that stood in for the first cell fades out over the layer as the page's
+     frames do, so the layer's first placement, a frame or two after the
+     answer, never shows as a hole in the popup. */
+  .hovertip .thumbwrap.storyboard-hdr .thumb.placeholder {
+    background: rgba(16, 16, 22, 0.8);
+    animation: thumb-out 0.14s ease both;
+  }
+
   /* The exact frame fetched when the cursor comes to rest is a different scene
      from the grid frame it replaces in roughly 40% of hovers, so it crosses
      over instead of cutting: it fades in over the frame it replaces, which
@@ -888,6 +969,15 @@
     flex-basis: calc(100% - 12px);
     margin: 2px 6px 0;
   }
+  @keyframes thumb-out {
+    from {
+      opacity: 1;
+    }
+    to {
+      opacity: 0;
+    }
+  }
+
   @keyframes thumb-cross {
     from {
       opacity: 0;

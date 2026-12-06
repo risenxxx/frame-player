@@ -34,6 +34,12 @@ use crate::sys::{IoSurface, SharedEvent};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 
+/// The preview core: a second libmpv for the frame under a resting cursor (ROADMAP-v2 V2-12).
+#[path = "preview.rs"]
+pub mod preview;
+#[path = "preview_host.rs"]
+pub mod preview_host;
+
 const RING: usize = 3;
 /// The Vulkan routes' ring (`FPUI_RING` overrides).
 const VK_RING: usize = 2;
@@ -71,6 +77,14 @@ static HDR_NOW: AtomicBool = AtomicBool::new(false);
 /// peak) and was brighter than QuickTime elsewhere (measured, ui-port REPORT s39).
 pub fn hdr_pq() -> bool {
     std::env::var("FPUI_HDR").map_or(true, |v| v != "linear")
+}
+
+/// Whether the storyboard's cells go to the preview layer as PQ pictures (ROADMAP-v2 V2-12, step 5):
+/// the file plays as HDR, written as PQ into a 10-bit layer (`hdr_pq`, child.rs `configure`), and the
+/// layer can be shown. Then the exact frame under a resting cursor is PQ too, and a cell made the
+/// same way hands over to it with no change of brightness or colour. Otherwise the page's SDR JPEGs.
+pub fn storyboard_hdr() -> bool {
+    HDR_NOW.load(Ordering::Relaxed) && hdr_pq() && std::env::var("FPUI_HDR_FMT").map_or(true, |v| v != "16") && crate::preview_layer::ready()
 }
 
 /// The video's display size after rotation (control thread → render thread), 0 when unknown.
@@ -190,6 +204,7 @@ struct Api {
     observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     free: unsafe extern "C" fn(*mut c_void),
     command: unsafe extern "C" fn(Handle, *const *const c_char) -> c_int,
+    command_async: unsafe extern "C" fn(Handle, u64, *const *const c_char) -> c_int,
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut MpvEvent,
     wakeup: unsafe extern "C" fn(Handle),
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
@@ -226,6 +241,7 @@ impl Api {
                 observe_property: sym!("mpv_observe_property"),
                 free: sym!("mpv_free"),
                 command: sym!("mpv_command"),
+                command_async: sym!("mpv_command_async"),
                 wait_event: sym!("mpv_wait_event"),
                 wakeup: sym!("mpv_wakeup"),
                 error_string: sym!("mpv_error_string"),
@@ -804,7 +820,7 @@ fn render_thread_vk(
     let mut st_last = Instant::now();
     let t_start = Instant::now();
     unsafe {
-        let mut env = match VkEnv::new() {
+        let env = match VkEnv::new() {
             Ok(env) => env,
             Err(e) => return fail(format!("Vulkan: {e}")),
         };
@@ -1238,10 +1254,12 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
     unsafe {
         // Copy mode blits into the drawable; FPUI_CHILD_FBO=0 also asks for uncompressed drawables
         // CoreAnimation lets MoltenVK import (framebufferOnly drawables are '&BGA', lossless-compressed).
-        let mut env = match VkEnv::new() {
-            Ok(env) => env,
+        // A device a second render context may draw on too (the queue locked): the preview core's.
+        let env = match VkEnv::shared() {
+            Ok(env) => Arc::new(env),
             Err(e) => return fail(format!("Vulkan: {e}")),
         };
+        *preview_host::PLAYBACK_DEVICE.lock().unwrap() = Some(env.clone());
         eprintln!("[fpui mpv] section 26: child layer, {} ({})", env.description, if copy { "copy" } else { "direct" });
         let api_type = CString::new("vulkan").unwrap();
         let mut advanced: c_int = 1;
@@ -1535,6 +1553,7 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
         retire_all(&env, &mut slots, &mut own);
         (api.render_set_update_callback)(ctx, None, std::ptr::null_mut());
         (api.render_free)(ctx);
+        *preview_host::PLAYBACK_DEVICE.lock().unwrap() = None;
         drop(env);
     }
 }
@@ -1559,11 +1578,13 @@ pub struct Core {
     live: Mutex<Option<Live>>,
     /// `halt`'s pause, joined before the handle goes.
     halting: Mutex<Option<JoinHandle<()>>>,
+    /// The second core, for the frame under a resting cursor (preview_host.rs).
+    preview: preview_host::Host,
 }
 
 impl Core {
     pub fn new(lib_dir: String, mute: bool, route: Route) -> Self {
-        Self { lib_dir, mute, route, ui: OnceLock::new(), surface: OnceLock::new(), overlay: OnceLock::new(), live: Mutex::new(None), halting: Mutex::new(None) }
+        Self { lib_dir, mute, route, ui: OnceLock::new(), surface: OnceLock::new(), overlay: OnceLock::new(), live: Mutex::new(None), halting: Mutex::new(None), preview: preview_host::Host::default() }
     }
 
     fn handle(&self) -> Result<(Arc<Api>, Raw), String> {
@@ -1639,6 +1660,7 @@ impl Core {
                 }
             }
         }
+        self.preview.options(&all);
         for (k, v) in &all {
             let (kc, vc) = (cstr(k)?, cstr(v)?);
             let e = unsafe { (api.set_option_string)(handle.0, kc.as_ptr(), vc.as_ptr()) };
@@ -1812,12 +1834,26 @@ impl Core {
                 })
                 .unwrap()
         };
+        // Up for good (nothing below fails): the keeper may read playback's counters until `destroy`.
+        self.preview.start(api.clone(), handle);
         *live = Some(Live { api, handle, stop, threads: vec![events, control], render: Some(render) });
         Ok(())
     }
 
+    /// The frame a click at `pos` of `path` would land on, drawn by the preview core onto the layer
+    /// under `<sk-layer name="preview">`: the frame's time once it is there. An error is the page's
+    /// word to ask `thumbs.rs` instead.
+    pub fn preview_frame(&self, path: &str, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
+        let (api, handle) = self.handle()?;
+        self.preview.frame(api, handle, path, pos, width, always, limit_ms)
+    }
+
     pub fn command(&self, name: &str, args: &[Value]) -> Result<(), String> {
         let (api, handle) = self.handle()?;
+        // Another file: the preview core's decoder session is free before playback asks for one.
+        if matches!(name, "loadfile" | "loadlist" | "stop" | "playlist-next" | "playlist-prev" | "playlist-play-index") {
+            self.preview.close();
+        }
         let mut owned = vec![cstr(name)?];
         for a in args {
             if let Some(t) = text(a) {
@@ -1848,6 +1884,7 @@ impl Core {
         if e < 0 {
             return Err(format!("Failed to set property '{name}' to '{v}': {}", api.err(e)));
         }
+        self.preview.changed(name, &v);
         Ok(())
     }
 
@@ -1904,6 +1941,7 @@ impl Core {
         if let Some(h) = self.halting.lock().unwrap().take() {
             let _ = h.join();
         }
+        self.preview.detach();
         let Some(mut live) = self.live.lock().unwrap().take() else { return };
         live.stop.store(true, Ordering::Relaxed);
         // The render context goes before the handle it was made from.

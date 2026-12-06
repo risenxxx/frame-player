@@ -40,6 +40,7 @@ mod upnp;
 mod color;
 mod crop;
 mod power;
+mod preview_verdict;
 
 #[cfg(target_os = "macos")]
 #[path = "macos/airplay.rs"]
@@ -53,6 +54,9 @@ mod app;
 #[cfg(target_os = "macos")]
 #[path = "macos/child.rs"]
 mod child;
+#[cfg(target_os = "macos")]
+#[path = "macos/preview_layer.rs"]
+mod preview_layer;
 #[cfg(target_os = "macos")]
 #[path = "macos/glass.rs"]
 mod glass;

@@ -132,6 +132,7 @@ export const ROWS: readonly RowDef[] = [
     ['set.wheel_reverse_y', ['set.wheel_reverse_hint_mac', 'set.wheel_reverse_hint_win']],
     ['set.wheel_reverse_x'],
     ['set.thumb_exact', ['set.thumb_exact_hint']],
+    ['set.thumb_wait', ['set.thumb_wait_hint']],
   ]),
   ...card('playback', 'sec.queue', [
     ['set.queue', ['set.queue_hint']],

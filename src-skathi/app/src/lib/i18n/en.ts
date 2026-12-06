@@ -1070,7 +1070,13 @@ export const en = {
   'set.wheel_step_hint': 'Per notch of the wheel. Scrolling sideways — a tilted wheel or a swipe — still scrubs smoothly.',
   'set.thumb_exact': 'Exact frame in the preview',
   'set.thumb_exact_hint':
-    'When the cursor rests over the seekbar, the preview switches to the frame a click would land on. Off, it keeps the nearest storyboard frame — no switch, but up to a few seconds off.',
+    'When the cursor rests over the seekbar, the preview switches to the frame a click would land on. Auto checks on the first rests over each kind of video whether this computer shows that frame quickly and without making playback stutter; where it does not, the preview keeps the nearest storyboard frame — no switch, but up to a few seconds off. Always shows the exact frame on any video, Off never does.',
+  'set.thumb_exact_auto': 'Auto',
+  'set.thumb_exact_always': 'Always',
+  'set.thumb_exact_off': 'Off',
+  'set.thumb_wait': 'Longest wait for the exact frame',
+  'set.thumb_wait_hint':
+    'For Auto. A kind of video whose exact frame takes longer than this on this computer keeps the storyboard frame. Double-click to reset.',
   'set.queue': 'Queue from the folder',
   'set.queue_hint':
     'Opening one file queues the other videos in its folder, in name order.',

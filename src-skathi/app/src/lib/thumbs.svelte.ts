@@ -12,10 +12,13 @@
  * `scheduleDragSettle()` makes with the video itself.
  */
 
-import { thumbGet, thumbStart } from '$host/thumbs';
+import { hasPreviewCore, previewAsked, previewFrame, thumbGet, thumbLayered, thumbShow, thumbStart } from '$host/thumbs';
 import { torrentLocalPath } from '$host/torrents';
 
+import { crop } from './crop.svelte';
+import { parseRect } from './crop-geometry';
 import { isDemoSource } from './demo.svelte';
+import { EXACT_LIMIT_DEFAULT, EXACT_LIMIT_MAX, EXACT_LIMIT_MIN, isAutoOff, parseExactLimit, parseExactPrefs, type ExactMode } from './exact-mode';
 import { isNetworkSource, player } from './player.svelte';
 import { parseTorrentUrl } from './source';
 import { positionBuffered } from './torrent.svelte';
@@ -53,15 +56,40 @@ class Thumbs {
   /// (a JS timer rather than a CSS `transition-delay`, which not every engine
   /// honours), and dropped the moment a frame lands.
   loading = $state(false);
-  /// The viewer's choice: replace the storyboard frame with the exact one when
-  /// the cursor rests. Off by default (the change of picture under a resting
-  /// cursor read as a glitch to more viewers than it helped); a stored choice
-  /// wins. Off, the preview never changes under a
-  /// still cursor — at the price of showing the nearest grid frame (up to 5 s
-  /// away on a long film) rather than the one a click would land on. That
-  /// change of picture after the cursor stops is what some viewers read as a
-  /// glitch, and neither answer is wrong, so it is theirs to make.
-  exact = $state(false);
+  /// The viewer's choice: whether to replace the storyboard frame with the
+  /// exact one when the cursor rests (`exact-mode.ts`). Off, the preview never
+  /// changes under a still cursor — at the price of showing the nearest grid
+  /// frame (up to 5 s away on a long film) rather than the one a click would
+  /// land on. That change of picture after the cursor stops is what some
+  /// viewers read as a glitch, and neither answer is wrong, so it is theirs to
+  /// make. Auto, the default, leaves it to the host's measurements: on where
+  /// this machine answers a kind of file quickly and playback keeps its frames.
+  mode = $state<ExactMode>('auto');
+  /// Auto's limit on the time to the exact frame, ms: the viewer's own answer
+  /// to how long a wait for the switch is too long (`exact-mode.ts`).
+  limitMs = $state(EXACT_LIMIT_DEFAULT);
+  /// The position whose exact frame the host's preview core has drawn on its
+  /// own layer under the page (`<sk-layer name="preview">`), or null: the
+  /// popup then shows that layer instead of a picture of the page's. The core
+  /// is playback's own decoder and renderer a second time, so the frame is
+  /// the one a click lands on, in playback's colours, HDR included. Null
+  /// again the moment the cursor moves on.
+  live = $state<number | null>(null);
+  /// Where that layer goes: the inside of the popup's outline, in CSS px of
+  /// the window, measured by the seekbar and laid out by `PreviewLayer`.
+  liveBox = $state<{ x: number; y: number; w: number; h: number; r: number } | null>(null);
+  /// The storyboard cell the host has drawn on that same layer, by its grid
+  /// key, or null. Only for an HDR file playing as HDR (`thumbLayered`):
+  /// there the page's JPEGs are tone-mapped SDR, the exact frame on the layer
+  /// is HDR, and the two differed in brightness at every rest. So the cells
+  /// are HDR pictures on the layer too, and the popup shows the layer from
+  /// the first frame of a hover to its end. Null for an SDR file, whose
+  /// frames are the page's as before.
+  cell = $state<number | null>(null);
+  /// The popup shows the host's layer rather than a picture of the page's.
+  get layered(): boolean {
+    return this.live !== null || this.cell !== null;
+  }
 }
 
 export const thumbs = new Thumbs();
@@ -69,24 +97,49 @@ export const thumbs = new Thumbs();
 const PREFS_KEY = 'frameplayer.thumbs';
 
 export function loadThumbPrefs() {
+  let raw: string | null = null;
   try {
-    const raw = localStorage.getItem(PREFS_KEY);
-    if (!raw) return;
-    const saved = JSON.parse(raw) as { exact?: unknown };
-    if (typeof saved.exact === 'boolean') thumbs.exact = saved.exact;
+    raw = localStorage.getItem(PREFS_KEY);
   } catch {
-    // corrupt entry: the default stays
+    // no storage: the default stays
   }
+  thumbs.mode = parseExactPrefs(raw);
+  thumbs.limitMs = parseExactLimit(raw);
 }
 
-export function setExactThumbs(on: boolean) {
-  thumbs.exact = on;
-  if (!on) clearTimeout(settleTimer);
+function saveThumbPrefs() {
   try {
-    localStorage.setItem(PREFS_KEY, JSON.stringify({ exact: on }));
+    localStorage.setItem(PREFS_KEY, JSON.stringify({ mode: thumbs.mode, limitMs: thumbs.limitMs }));
   } catch {
     // not critical: the choice simply will not survive a restart
   }
+}
+
+export function setExactLimit(ms: number) {
+  thumbs.limitMs = Math.min(EXACT_LIMIT_MAX, Math.max(EXACT_LIMIT_MIN, ms));
+  // The host judges its kept time against the new limit: a file it had turned off is asked again.
+  autoOff = null;
+  saveThumbPrefs();
+}
+
+export function setExactMode(mode: ExactMode) {
+  thumbs.mode = mode;
+  if (mode === 'off') clearTimeout(settleTimer);
+  // A file Auto turned off is the host's verdict, which Always overrides: asked again from the next rest.
+  autoOff = null;
+  saveThumbPrefs();
+}
+
+/// A file whose kind the host's Auto turned the exact frame off for: not asked again while it is open.
+let autoOff: string | null = null;
+
+/// Whether a resting cursor asks for the exact frame. A file still downloading
+/// has no grid, so there the exact frame is the only preview there is and the
+/// setting does not get a say.
+function exactWanted(): boolean {
+  if (thumbs.partial) return true;
+  if (thumbs.mode === 'auto') return autoOff === null || autoOff !== thumbPath;
+  return thumbs.mode === 'always';
 }
 
 /// Grid cells, keyed by cell index. Exact frames are keyed by PTS and the two
@@ -247,9 +300,14 @@ export function requestThumb(pos: number, hoverTime: () => number | null) {
   // re-enters up to 85 ms later, and re-arming there pushed the exact frame a
   // further 85 ms out for nothing the user did.
   clearTimeout(settleTimer);
-  // A file still downloading has no grid, so there the exact frame is the only
-  // preview there is and the setting does not get a say.
-  if (thumbs.exact || thumbs.partial) settleTimer = setTimeout(fireExactThumb, SETTLE_MS);
+  if (thumbs.live !== null && Math.abs(thumbs.live - pos) > 1e-6) {
+    // Where the host draws the cells too, its layer keeps the exact frame until the next cell is
+    // there, so the popup goes on showing the layer (`HELD`): taking its element away and giving it
+    // back in one go can leave the layer hidden under an outline with nothing in it (measured).
+    if (thumbPath && !thumbs.partial && thumbLayered(thumbPath)) thumbs.cell ??= HELD;
+    thumbs.live = null;
+  }
+  if (exactWanted()) settleTimer = setTimeout(fireExactThumb, SETTLE_MS);
   // No grid exists for a file that is still downloading — there is no
   // storyboard behind it — so the moving-cursor request would only ever miss.
   if (!thumbs.partial) pumpGridThumb(pos, hoverTime);
@@ -283,6 +341,7 @@ function fireExactThumb() {
   // what is displayed.
   if (exactShownAt !== null && Math.abs(exactShownAt - t) < 1e-6 && thumbs.src === exactShownSrc)
     return;
+  if (thumbs.live !== null && Math.abs(thumbs.live - t) < 1e-6) return;
   if (exactInFlight) {
     exactPending = true;
     return;
@@ -292,13 +351,57 @@ function fireExactThumb() {
   // could land last and overwrite the exact frame.
   clearTimeout(trailing);
   exactInFlight = true;
-  void issueThumb(t, true).finally(() => {
+  void issueExact(t).finally(() => {
     exactInFlight = false;
     if (exactPending) {
       exactPending = false;
       fireExactThumb();
     }
   });
+}
+
+/// The device px the preview core draws at: the popup's picture at its widest
+/// (184 CSS px less the outline), so a narrower popup scales one frame down.
+const LIVE_W = 180;
+
+/// A file the preview core refused (a link's local copy it cannot open, no
+/// device to share): asked once, then left to the frame service.
+let liveRefused: string | null = null;
+
+/// The frame under a resting cursor: from the host's preview core where there
+/// is one, and from the frame service where there is not or it cannot. Not
+/// for a file still downloading (the core would decode the holes). A cropped
+/// picture is the core's to follow: it is made with playback's own crop and
+/// aspect, so its frame has the shape of the popup's box.
+///
+/// In Auto the frame service is not asked in the core's place: its exact frame
+/// is software decoding nobody measured on this machine (up to 1.9 s on 4K60
+/// VP9), which is what Auto exists to keep off a resting cursor. The popup
+/// then keeps the storyboard's frame. Always asks the service as it did.
+async function issueExact(pos: number) {
+  const path = thumbPath;
+  const fallback = () => (thumbs.mode === 'always' || thumbs.partial ? issueThumb(pos, true) : undefined);
+  if (!path || thumbs.partial) return issueThumb(pos, true);
+  if (!hasPreviewCore() || liveRefused === path) return fallback();
+  const seq = ++reqSeq;
+  previewAsked(seq, true);
+  try {
+    await previewFrame({ path, pos, width: LIVE_W * Math.max(1, window.devicePixelRatio || 1), always: thumbs.mode === 'always', limitMs: thumbs.limitMs });
+  } catch (e) {
+    if (thumbPath !== path) return;
+    if (isAutoOff(e)) {
+      autoOff = path;
+      return;
+    }
+    liveRefused = path;
+    console.warn('preview core:', e);
+    return fallback();
+  }
+  // The cursor has moved on, or the file has changed: the layer keeps this
+  // frame unseen, and the next rest asks again.
+  if (seq !== reqSeq || thumbPath !== path || hoverAt?.() !== pos) return;
+  loaderOff();
+  thumbs.live = pos;
 }
 
 async function issueThumb(pos: number, exact: boolean) {
@@ -310,6 +413,56 @@ async function issueThumb(pos: number, exact: boolean) {
     thumbs.src = null;
     return;
   }
+  if (!thumbs.partial && thumbLayered(thumbPath)) return issueCell(thumbPath, pos, exact);
+  thumbs.cell = null;
+  return issueJpeg(pos, exact);
+}
+
+/// `thumbs.cell` while the host's layer still shows the exact frame the cursor
+/// has just left, until the next cell replaces it.
+const HELD = -1;
+
+/// The part of the full frame the popup's box shows, as fractions of it: the
+/// picture inside a crop, which the page's JPEGs get from `object-position`.
+function cropFraction(): [number, number, number, number] {
+  const r = parseRect(player.videoCrop);
+  const f = crop.full;
+  if (!r || !f || f.w <= 0 || f.h <= 0) return [0, 0, 1, 1];
+  return [r.x / f.w, r.y / f.h, r.w / f.w, r.h / f.h];
+}
+
+/// The frame `issueJpeg` would show, drawn by the host as an HDR picture on
+/// its preview layer (an HDR file playing as HDR): the cell under a moving
+/// cursor, or the service's exact frame where the preview core does not
+/// answer. The host keeps the newest request's picture (`seq`), so an answer
+/// that comes late is never drawn over a newer one. A failure falls back to
+/// the JPEG, which is SDR but is a frame.
+async function issueCell(path: string, pos: number, exact: boolean) {
+  const seq = ++reqSeq;
+  if (!exact) {
+    clearTimeout(loaderTimer);
+    loaderTimer = setTimeout(() => {
+      if (seq === reqSeq) thumbs.loading = true;
+    }, LOADER_DELAY_MS);
+  }
+  previewAsked(seq, exact);
+  try {
+    const key = await thumbShow({ path, pos, exact, seq, crop: cropFraction() });
+    if (seq !== reqSeq || thumbPath !== path) return;
+    loaderOff();
+    if (exact) thumbs.live = pos;
+    else thumbs.cell = key;
+  } catch (e) {
+    if (seq !== reqSeq || thumbPath !== path) return;
+    loaderOff();
+    console.warn('thumb_show failed:', e);
+    thumbs.cell = null;
+    return issueJpeg(pos, exact);
+  }
+}
+
+async function issueJpeg(pos: number, exact: boolean) {
+  if (!thumbPath) return;
   const seq = ++reqSeq;
   // Only the grid request may raise the spinner. An exact request always has a
   // grid frame already on screen, and flashing a spinner over it every time the
@@ -423,6 +576,8 @@ export function thumbLoaded(url: string) {
 /// The popup closed: the time to give frames back, with none of them on
 /// screen.
 export function thumbsClosed() {
+  thumbs.live = null;
+  thumbs.cell = null;
   trim(KEPT_CLOSED);
 }
 
@@ -498,4 +653,8 @@ export function resetThumbCache() {
   exactShownSrc = null;
   exactPending = false;
   thumbs.src = null;
+  thumbs.live = null;
+  thumbs.cell = null;
+  liveRefused = null;
+  autoOff = null;
 }

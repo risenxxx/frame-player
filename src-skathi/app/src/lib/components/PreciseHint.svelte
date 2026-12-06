@@ -3,6 +3,7 @@
   /// the middle, on a slight shade, in the window and in the mini player alike (the owner, task 13 and
   /// after it). The popup by the track keeps the time, the chapter and nothing else; there the line
   /// stood beside them and pushed them up, in a mini player it had no room at all.
+  import { hdrPicture } from '$lib/hdr-picture.svelte';
   import { t } from '$lib/i18n.svelte';
   import { player } from '$lib/player.svelte';
   import { seek } from '$lib/seek.svelte';
@@ -10,7 +11,7 @@
 </script>
 
 {#if player.hasFile && seek.dragging}
-  <div class="precise-hint" class:mini={mini.on} aria-hidden="true">
+  <div class="precise-hint" class:mini={mini.on} class:hdr={hdrPicture.on} aria-hidden="true">
     <span class:on={seek.precise}>{t('seek.precise_hint')}</span>
   </div>
 {/if}
@@ -54,5 +55,13 @@
   /* Above the bar: the drag is the precise one. */
   .precise-hint > span.on {
     color: #fff;
+  }
+
+  /* Over an HDR picture shown as HDR, 45 % lets a highlight through brighter than the line. 82 % left
+     the resting line at 3.0 to 1 over a highlight in an 8-bit window; 90 % is counted to give 4.6. */
+  @media (dynamic-range: high) {
+    .precise-hint.hdr > span {
+      background: rgba(0, 0, 0, 0.9);
+    }
   }
 </style>

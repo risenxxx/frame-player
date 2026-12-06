@@ -350,3 +350,21 @@ systems.
 **Check before porting.** In version 1, open a magnet while a local file
 plays and watch whether `torrent_release` is called; open the next episode
 of a season from the queue.
+
+## 12. The title scrim: one curve instead of five stops
+
+**Version 2.** `TopBar.svelte` `.topscrim` (branch `v2-hdr-readability`).
+
+**What it is.** The gradient under the title bar was five stops, and each change
+of slope read as an edge: a dark band ending and a fading shadow beginning
+(reported by the owner on both versions). Version 2 draws one S-curve in 16
+steps, held for the first 8 % of the height, with the same density at the
+window's edge (0.66) and at the title's line (0.57).
+
+**Gain.** A scrim with no visible band. The denser HDR variant is version 2's
+alone: version 1 tone-maps HDR to SDR by default.
+
+**Risk.** Low: a style. WebView2 and WKWebView both paint multi-stop gradients.
+
+**Check before porting.** The title over a white picture still reads (4.5:1
+with its shadow) on both systems.

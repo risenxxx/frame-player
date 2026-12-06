@@ -17,6 +17,7 @@
   import PreciseHint from '$lib/components/PreciseHint.svelte';
   import MiniButton from '$lib/components/MiniButton.svelte';
   import Osc from '$lib/components/Osc.svelte';
+  import PreviewLayer from '$lib/components/PreviewLayer.svelte';
   import ResizeEdges from '$lib/components/ResizeEdges.svelte';
   import LoadingOverlay from '$lib/components/LoadingOverlay.svelte';
   import CastScreen from '$lib/components/CastScreen.svelte';
@@ -459,6 +460,7 @@
 
   {#if !startScreen.showEmpty}
   <Osc gone={oscGone.on} />
+  <PreviewLayer />
   {/if}
 
   <!-- After the bar, so it paints over it: its shield keeps the pointer off

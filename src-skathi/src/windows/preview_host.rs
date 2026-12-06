@@ -1,0 +1,480 @@
+//! The preview core's keeper (ROADMAP-v2 V2-12), Windows: when there is one, on which file, with which of
+//! playback's options, and when it goes. The rules are the macOS keeper's (macos/preview_host.rs):
+//!
+//! - Made by the first resting hover on a file, closed [`IDLE`] after the last one, and before
+//!   playback opens another file: its decoder session and its memory are held only while a viewer
+//!   is at the seekbar.
+//! - Local files only. A link or a torrent's loopback address is refused here, and the page asks
+//!   `thumbs.rs` as before (step 4 of the roadmap).
+//! - Playback first: the core asks for playback's own `hwdec`, and mpv itself falls back to software
+//!   when the hardware has no session left for it. Should playback be found without its hardware
+//!   decoder after the core opened, the core is made again in software and playback is asked to take
+//!   the decoder back.
+//! - Nothing is written anywhere: the frame goes from the core's texture to the layer
+//!   (preview_layer.rs), so a private file leaves no trace by construction.
+//! - Any failure is an error to the page, which then asks `thumbs.rs`.
+//! - Auto (the setting's default): the first rests on a kind of file are measured and the verdict is
+//!   kept in a file (preview_verdict.rs), keyed by the adapter and its driver's version; a kind whose
+//!   verdict is "off" is answered with [`AUTO_OFF`](crate::preview_verdict::AUTO_OFF), and the page keeps
+//!   the storyboard's frame. A kind with a verdict opens on the decoder it names, without timing the two
+//!   again. "Always" takes the decoder from the same file and ignores an "off".
+//!
+//! What is Windows' own: the core draws on a D3D11 device of its own on the adapter Skathi composes on
+//! (by the adapter's id, as playback's own device is made), not on playback's (the measurements in the
+//! roadmap: sharing buys ~45 ms once per file and puts the preview's renders in front of playback's
+//! presents); and the display the core draws for is the one Skathi's display-change callback last gave,
+//! as playback's `sklayer` target follows it. A display that changed since the core was made (HDR turned
+//! on or off, another SDR white or peak) makes the core again at the next hover.
+
+use std::ffi::CStr;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use windows::core::Interface;
+use windows::Win32::Foundation::LUID;
+use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory4};
+
+use super::preview::{Display, Preview, Settings};
+use super::preview_layer;
+use super::{Api, Raw};
+use crate::preview_verdict::{self as verdict, Baseline, Counters, Measure, Store, Timing};
+
+/// The core is closed this long after the last hover it answered.
+const IDLE: Duration = Duration::from_secs(6);
+/// A core that shows no first frame within this is given up.
+const OPEN_WITHIN: Duration = Duration::from_secs(8);
+/// A hover not answered within this is the page's to answer another way.
+const ANSWER_WITHIN: Duration = Duration::from_secs(10);
+/// A hover window ends this long after its last answered hover: playback's drops show up within a
+/// frame or two of the decode that caused them, and a second covers a 24 fps file's worst.
+const WINDOW_TAIL: Duration = Duration::from_secs(1);
+/// Playback's drops count towards its own rate ([`Baseline`]) only this long after the last hover.
+const QUIET: Duration = Duration::from_secs(2);
+
+/// What shapes playback's picture, which the page sets with commands: the core is made with the
+/// same, so its frame has the shape of the page's box (`dwidth`/`dheight`, which follow both). Not
+/// the viewer's rotation, which that box and the storyboard's frames do not follow either.
+const PICTURE: [&CStr; 2] = [c"video-crop", c"video-aspect-override"];
+
+struct Open {
+    path: String,
+    width: u32,
+    picture: [String; 2],
+    display: (bool, i64, i64),
+    preview: Arc<Preview>,
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        // The layer keeps the last picture on screen while it is shown, and lets it go once hidden.
+        preview_layer::core_closed();
+    }
+}
+
+#[derive(Default)]
+struct State {
+    /// Playback's options the preview draws with, in the order they were set.
+    options: Vec<(String, String)>,
+    hwdec: String,
+    /// Playback's SDR transfer (mpv.rs `Core::init`'s `sdr_trc`).
+    sdr_trc: String,
+    open: Option<Open>,
+    /// A file the core could not open: not tried again until another file was.
+    failed: Option<String>,
+    /// Playback lost its hardware decoder to a preview core once: software from then on.
+    software: bool,
+    used: Option<Instant>,
+    reaper: bool,
+    /// Auto: the verdicts file, read for the adapter it was read for; the kind being measured;
+    /// playback's own rate of drops on the file it plays, and the last look at its counters.
+    store: Option<((i32, u32), Store)>,
+    measure: Option<Measure>,
+    baseline: Baseline,
+    looked: Option<(Instant, Counters, bool)>,
+    /// The viewer's limit on the time to the exact frame, as the last hover gave it.
+    limit_ms: f64,
+    /// How far apart the keyframes of the last file asked about are: read once a file.
+    gap: Option<(String, Option<f64>)>,
+}
+
+#[derive(Default)]
+pub struct Host {
+    state: Arc<Mutex<State>>,
+    /// Playback's handle, for the keeper's own thread to read its frame counters: taken away (under
+    /// this lock) before the handle is destroyed.
+    playback: Arc<Mutex<Option<Playback>>>,
+}
+
+/// Playback's core: its functions and its handle.
+type Playback = (Arc<Api>, Raw);
+
+/// Whether the preview draws with this option of playback's: colour management, tone and gamut
+/// mapping, the scalers, dithering and debanding, the picture controls. Not the targets, which the
+/// core sets for its own texture, and not what shapes or filters the picture.
+fn carried(name: &str) -> bool {
+    const PREFIXES: [&str; 13] = [
+        "tone-mapping", "gamut-mapping", "inverse-tone-mapping", "hdr-", "icc-", "deband", "dither", "sigmoid-", "scale", "cscale", "dscale", "hwdec-", "vd-lavc-",
+    ];
+    const EXACT: [&str; 9] =
+        ["correct-downscaling", "linear-downscaling", "linear-upscaling", "brightness", "contrast", "saturation", "gamma", "hue", "video-output-levels"];
+    name != "hdr-compute-peak" && name != "hdr-reference-white" && name != "vd-lavc-threads" && (EXACT.contains(&name) || PREFIXES.iter().any(|p| name.starts_with(p)))
+}
+
+unsafe fn string(api: &Api, mpv: Raw, name: &CStr) -> String {
+    let mut p: *mut std::ffi::c_char = std::ptr::null_mut();
+    if (api.get_property)(mpv.0, name.as_ptr(), super::FORMAT_STRING, (&mut p as *mut *mut std::ffi::c_char).cast()) < 0 || p.is_null() {
+        return String::new();
+    }
+    let s = CStr::from_ptr(p).to_string_lossy().into_owned();
+    (api.free)(p.cast());
+    s
+}
+
+fn hardware(decoder: &str) -> bool {
+    !decoder.is_empty() && decoder != "no"
+}
+
+fn log() -> bool {
+    std::env::var_os("FPUI_PREVIEW_LOG").is_some()
+}
+
+/// The kind of `path` (preview_verdict.rs `kind`), read from playback, which has that file open: `None`
+/// for another file or one whose video is not known yet.
+unsafe fn kind_of(api: &Api, playback: Raw, path: &str, gap: Option<f64>) -> Option<String> {
+    if string(api, playback, c"path") != path {
+        return None;
+    }
+    let int = |name: &CStr| string(api, playback, name).parse::<i64>().unwrap_or(0);
+    let hw = string(api, playback, c"video-params/hw-pixelformat");
+    let pixfmt = if hw.is_empty() { string(api, playback, c"video-params/pixelformat") } else { hw };
+    let fps = string(api, playback, c"container-fps").parse::<f64>().unwrap_or(0.0);
+    verdict::kind(&string(api, playback, c"video-format"), int(c"video-params/w"), int(c"video-params/h"), &pixfmt, fps, gap)
+}
+
+/// Playback's frame counters, and whether it is playing (not paused, seeking or waiting for data).
+unsafe fn counters(api: &Api, playback: Raw) -> (Counters, bool) {
+    let int = |name: &CStr| string(api, playback, name).parse::<u64>().unwrap_or(0);
+    let drops = int(c"frame-drop-count") + int(c"decoder-frame-drop-count");
+    let playing = string(api, playback, c"core-idle") == "no";
+    (Counters { drops, delayed: int(c"vo-delayed-frame-count") }, playing)
+}
+
+/// The machine a verdict holds for: the adapter Skathi composes on (the core's own device is made on
+/// it) and its user-mode driver's version, which is what a driver update changes.
+fn machine(adapter: LUID) -> String {
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory4>() else { return "unknown adapter".into() };
+        let Ok(a) = factory.EnumAdapterByLuid::<IDXGIAdapter1>(adapter) else { return "unknown adapter".into() };
+        let name = a.GetDesc1().map_or_else(|_| "unknown adapter".into(), |d| String::from_utf16_lossy(&d.Description).trim_end_matches('\0').to_string());
+        // The UMD version, four 16-bit parts (DXGI's documented way to read it).
+        let driver = a.CheckInterfaceSupport(&IDXGIDevice::IID).map_or_else(
+            |_| "unknown".into(),
+            |v| format!("{}.{}.{}.{}", (v >> 48) & 0xffff, (v >> 32) & 0xffff, (v >> 16) & 0xffff, v & 0xffff),
+        );
+        format!("{name} / driver {driver}")
+    }
+}
+
+impl Host {
+    /// Playback's options at its start (mpv.rs `init`), and the SDR transfer playback draws an 8-bit layer with.
+    pub fn options(&self, all: &[(String, String)], sdr_trc: &str) {
+        let mut s = self.state.lock().unwrap();
+        s.options = all.iter().filter(|(k, _)| carried(k)).cloned().collect();
+        s.hwdec = all.iter().rev().find(|(k, _)| k == "hwdec").map_or_else(|| "no".into(), |(_, v)| v.clone());
+        s.sdr_trc = sdr_trc.to_string();
+    }
+
+    /// Playback's core is up: the keeper's thread starts watching its frame counters, so that its own
+    /// rate of drops is known before the first rest.
+    pub(super) fn start(&self, api: Arc<Api>, playback: Raw) {
+        *self.playback.lock().unwrap() = Some((api, playback));
+        let mut s = self.state.lock().unwrap();
+        self.reap(&mut s);
+    }
+
+    /// Playback's core goes: the core with it, and the keeper's thread stops reading its counters.
+    pub fn detach(&self) {
+        self.close();
+        *self.playback.lock().unwrap() = None;
+    }
+
+    /// The page set a property of playback's.
+    pub fn changed(&self, name: &str, value: &str) {
+        if name != "hwdec" && !carried(name) {
+            return;
+        }
+        let mut s = self.state.lock().unwrap();
+        if name == "hwdec" {
+            // The decoder is chosen when the core is made: the next one takes the new value.
+            s.hwdec = value.to_string();
+            return;
+        }
+        s.options.retain(|(k, _)| k != name);
+        s.options.push((name.to_string(), value.to_string()));
+        if let Some(o) = &s.open {
+            o.preview.set(name, value);
+        }
+    }
+
+    /// `path`'s keyframe distance for its kind, read from the container at the first rest on the file
+    /// (outside the lock: it opens the file).
+    fn keyframe_gap(&self, path: &str) -> Option<f64> {
+        if let Some((of, gap)) = &self.state.lock().unwrap().gap {
+            if of == path {
+                return *gap;
+            }
+        }
+        let gap = crate::thumbs::keyframe_gap(path);
+        self.state.lock().unwrap().gap = Some((path.to_string(), gap));
+        gap
+    }
+
+    /// The frame a click at `pos` would land on, on the preview layer: its time, once it is there.
+    /// `display`: what the core draws for (Skathi's display-change callback, as playback's target);
+    /// `adapter`: the adapter Skathi composes on; `always`: the setting is "Always", which ignores a
+    /// verdict of "off"; `limit_ms`: Auto's limit on the median time to the exact frame.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn frame(&self, api: Arc<Api>, playback: Raw, path: &str, pos: f64, width: u32, display: Display, adapter: LUID, always: bool, limit_ms: f64) -> Result<f64, String> {
+        let limit_ms = verdict::limit_ms(limit_ms);
+        if !preview_layer::ready() {
+            return Err("the preview has no layer: the window does not compose through DirectComposition".into());
+        }
+        if path.contains("://") || !Path::new(path).is_file() {
+            return Err("the preview core opens local files only".into());
+        }
+        let shown_for = (display.hdr, display.white.round() as i64, display.peak.round() as i64);
+        let picture = PICTURE.map(|name| unsafe { string(&api, playback, name) });
+        let kind = unsafe { kind_of(&api, playback, path, self.keyframe_gap(path)) };
+        let preview = {
+            let mut s = self.state.lock().unwrap();
+            let luid = (adapter.HighPart, adapter.LowPart);
+            if s.store.as_ref().is_none_or(|(l, _)| *l != luid) {
+                s.store = Some((luid, Store::load(&verdict::path(), &machine(adapter))));
+            }
+            let known = kind.as_deref().and_then(|k| s.store.as_ref().and_then(|(_, store)| store.get(k)));
+            s.limit_ms = limit_ms;
+            if known.is_some_and(|e| !e.exact(limit_ms)) && !always {
+                return Err(verdict::AUTO_OFF.into());
+            }
+            s.used = Some(Instant::now());
+            // The first rest on a kind is measured; so is one on a kind whose drops are still unjudged,
+            // while playback plays. Not after playback lost its decoder to a core: that is a session
+            // limit of the moment, not the machine's verdict.
+            if let Some(kind) = &kind {
+                if s.measure.as_ref().is_some_and(|m| m.path != path || &m.kind != kind) {
+                    s.measure = None;
+                }
+                let (now, playing) = unsafe { counters(&api, playback) };
+                if s.measure.is_none() && !s.software && known.is_none_or(|e| !e.drops_checked && playing) {
+                    s.measure = Some(Measure::new(path, kind, known, now, playing));
+                }
+            }
+            if s.open.as_ref().is_some_and(|o| o.path != path || o.width != width || o.display != shown_for || o.picture != picture) {
+                s.open = None;
+            }
+            if s.open.is_none() {
+                if s.failed.as_deref() == Some(path) {
+                    return Err("the preview core could not open this file".into());
+                }
+                match open(&mut s, &api, playback, path, width, &picture, display, adapter, known.map(|e| e.hardware)) {
+                    Ok(preview) => {
+                        s.failed = None;
+                        s.open = Some(Open { path: path.to_string(), width, picture, display: shown_for, preview });
+                    }
+                    Err(e) => {
+                        eprintln!("[fpui preview] {e}");
+                        s.failed = Some(path.to_string());
+                        return Err(e);
+                    }
+                }
+                self.reap(&mut s);
+            }
+            s.open.as_ref().unwrap().preview.clone()
+        };
+        wait_as_if_slow();
+        let shot = preview.frame(pos, ANSWER_WITHIN);
+        preview.dump(&format!("hover-{pos:.3}.png"));
+        {
+            let mut s = self.state.lock().unwrap();
+            s.used = Some(Instant::now());
+            if let Ok(shot) = &shot {
+                LAST_MS.store(shot.took.as_millis() as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+            if let (Ok(shot), Some(m)) = (&shot, s.measure.as_mut()) {
+                m.hover(hardware(&shot.hwdec), shot.took.as_secs_f64() * 1e3);
+            }
+        }
+        if log() {
+            match &shot {
+                Ok(s) => eprintln!(
+                    "[fpui preview] hover {pos:.3}: {:.1} ms (seek and decode {:.1}), frame {:.3}, {}x{} {}, decoder '{}'",
+                    s.took.as_secs_f64() * 1e3,
+                    s.seek.as_secs_f64() * 1e3,
+                    s.pts,
+                    s.size.0,
+                    s.size.1,
+                    if s.hdr { "HDR" } else { "SDR" },
+                    s.hwdec
+                ),
+                Err(e) => eprintln!("[fpui preview] hover {pos:.3}: {e}"),
+            }
+        }
+        let pts = shot?.pts;
+        // The answer's picture went to the layer from the core's control thread: it is there unless that failed.
+        preview_layer::shown().map(|()| pts)
+    }
+
+    /// Playback opens another file, or goes: the core's decoder session is free before it asks for one.
+    /// A measurement under way ends here with what it has; playback's rate of drops was this file's.
+    pub fn close(&self) {
+        let playback = self.playback.lock().unwrap();
+        let mut s = self.state.lock().unwrap();
+        if let Some((api, raw)) = playback.as_ref() {
+            settle(&mut s, api, *raw, true);
+        }
+        s.measure = None;
+        s.baseline = Baseline::default();
+        s.looked = None;
+        let open = s.open.take();
+        drop(s);
+        drop(playback);
+        drop(open);
+    }
+
+    /// One thread for the life of the process, started with playback or the first core: closes an idle
+    /// core, and for Auto looks at playback's frame counters once a second.
+    fn reap(&self, s: &mut State) {
+        if std::mem::replace(&mut s.reaper, true) {
+            return;
+        }
+        let (state, playback) = (self.state.clone(), self.playback.clone());
+        let _ = std::thread::Builder::new().name("mpv-preview-idle".into()).spawn(move || loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let idle = {
+                let playback = playback.lock().unwrap();
+                let mut s = state.lock().unwrap();
+                if let Some((api, raw)) = playback.as_ref() {
+                    settle(&mut s, api, *raw, false);
+                }
+                if s.open.is_some() && s.used.is_none_or(|t| t.elapsed() >= IDLE) { s.open.take() } else { None }
+            };
+            drop(idle);
+        });
+    }
+}
+
+/// A look at playback for Auto: playback's own rate of drops while nobody hovers, and the end of a hover
+/// window ([`WINDOW_TAIL`] after its last hover, or `closing`: the file or the core goes), whose verdict
+/// is kept. A window whose decoder timing has not answered waits for it while the core is open, and is
+/// dropped with the core: the next rest measures again. (The macOS keeper's, line for line.)
+fn settle(s: &mut State, api: &Api, playback: Raw, closing: bool) {
+    let (now, playing) = unsafe { counters(api, playback) };
+    let at = Instant::now();
+    if let Some(m) = s.measure.as_mut() {
+        m.look(playing);
+    } else if let Some((then, before, was)) = s.looked {
+        if was && playing && s.used.is_none_or(|t| t.elapsed() >= QUIET) {
+            s.baseline.add(before, now, at.duration_since(then).as_secs_f64());
+        }
+    }
+    s.looked = Some((at, now, playing));
+    let Some(m) = s.measure.as_ref() else { return };
+    if !closing && m.last.elapsed() < WINDOW_TAIL {
+        return;
+    }
+    let timing = match s.open.as_ref() {
+        Some(o) if o.path == m.path => o.preview.timing(),
+        // The core went before its timing answered: only a kind whose time is kept can finish.
+        _ => Timing::Off,
+    };
+    if timing == Timing::Pending && !closing {
+        return;
+    }
+    let Some(f) = m.finish(&timing, now, playing, &s.baseline) else {
+        if closing || s.open.is_none() {
+            s.measure = None;
+        }
+        return;
+    };
+    let m = s.measure.take().unwrap();
+    if log() {
+        eprintln!(
+            "[fpui preview] auto, {}: exact frame {}, {} decoder, median {:.0} ms; window {:.1} s {}, {} dropped ({:.1} expected from {:.0} s of playing with no hover), {} delayed: drops {:?}",
+            m.kind,
+            if f.entry.exact(s.limit_ms) { "on" } else { "off" },
+            if f.entry.hardware { "hardware" } else { "software" },
+            f.entry.median_ms,
+            f.window.secs,
+            if f.window.playing { "playing" } else { "not playing throughout" },
+            f.window.drops,
+            f.expected,
+            s.baseline.secs,
+            f.delayed,
+            f.drops
+        );
+    }
+    if let Some((_, store)) = s.store.as_mut() {
+        if let Err(e) = store.put(&m.kind, f.entry) {
+            eprintln!("[fpui preview] the verdict for {} was not kept: {e}", m.kind);
+        }
+    }
+}
+
+/// `decoder`: the one a kept verdict names (hardware or not), so the core does not time the two again.
+#[allow(clippy::too_many_arguments)]
+fn open(s: &mut State, api: &Arc<Api>, playback: Raw, path: &str, width: u32, picture: &[String; 2], display: Display, adapter: LUID, decoder: Option<bool>) -> Result<Arc<Preview>, String> {
+    let mut render = s.options.clone();
+    render.extend(PICTURE.iter().zip(picture).map(|(k, v)| (k.to_string_lossy().into_owned(), v.clone())));
+    let make = |hwdec: &str| -> Result<Preview, String> {
+        let settings = Settings {
+            hwdec: hwdec.to_string(),
+            render: render.clone(),
+            width,
+            display,
+            sdr_trc: Some(s.sdr_trc.clone()),
+            gpu: None,
+            adapter: None,
+            luid: Some(adapter),
+            play: None,
+            tune: decoder.is_none(),
+        };
+        let preview = Preview::open(api.clone(), path, settings)?;
+        if preview.wait_loaded(OPEN_WITHIN).is_none() {
+            let e = preview.error();
+            return Err(if e.is_empty() { "the preview core showed no first frame".into() } else { e });
+        }
+        Ok(preview)
+    };
+    let before = unsafe { string(api, playback, c"hwdec-current") };
+    let wanted = if s.software || decoder == Some(false) { "no".to_string() } else { s.hwdec.clone() };
+    if log() {
+        eprintln!("[fpui preview] opening with hwdec '{wanted}' (kept verdict: {decoder:?}) for {display:?} and playback's {:?}", s.options);
+    }
+    let mut preview = make(&wanted)?;
+    // Playback first.
+    if hardware(&before) && wanted != "no" && !hardware(&unsafe { string(api, playback, c"hwdec-current") }) {
+        eprintln!("[fpui preview] playback lost its hardware decoder ('{before}') to the preview core: software previews from here on");
+        drop(preview);
+        s.software = true;
+        let (name, value) = (c"hwdec", super::cstr(&s.hwdec)?);
+        unsafe { (api.set_property_string)(playback.0, name.as_ptr(), value.as_ptr()) };
+        preview = make("no")?;
+    }
+    if log() {
+        eprintln!("[fpui preview] core on {} (adapter {:08x}:{:08x})", preview.gpu().map_or_else(String::new, |g| g.name.clone()), adapter.HighPart, adapter.LowPart);
+    }
+    preview.on_frame(preview_layer::show);
+    Ok(Arc::new(preview))
+}
+
+/// What the last hover took, for [`wait_as_if_slow`].
+static LAST_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(80);
+
+/// `FPUI_PREVIEW_WAIT=<ms>`, a developer's switch: every hover is held back so that it takes about
+/// that long in all (the last hover's own time is taken off), to judge by eye what wait is too long.
+fn wait_as_if_slow() {
+    let Some(want) = std::env::var("FPUI_PREVIEW_WAIT").ok().and_then(|v| v.parse::<u64>().ok()) else { return };
+    let own = LAST_MS.load(std::sync::atomic::Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(want.saturating_sub(own)));
+}

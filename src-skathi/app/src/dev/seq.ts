@@ -65,6 +65,12 @@ export function installSeq(): void {
             const sc = window.screen as Screen & { availLeft?: number; availTop?: number };
             console.log(`[glass] room t=${Math.round(Number(at))} window ${b.x},${b.y} ${b.width}x${b.height} inner ${window.innerWidth}x${window.innerHeight} avail ${sc.availLeft ?? '?'},${sc.availTop ?? '?'} ${sc.availWidth}x${sc.availHeight} body ${body ? `${body.clientHeight}/${body.scrollHeight}` : '-'} panel ${panel ? `${Math.round(panel.top)}..${Math.round(panel.bottom)}` : '-'} osc-top ${Math.round(document.querySelector('.osc')?.getBoundingClientRect().top ?? -1)} fs ${appWindow.isFullscreen()} lang ${document.documentElement.lang} steps ${[...document.querySelectorAll('.onb-step, .onb-ghost')].map((el) => `${el.classList.contains('onb-step') ? '*' : ''}${(el as HTMLElement).getBoundingClientRect().height.toFixed(1)}`).join('/')}`);
           }
+          // picture:<property>:<value>: one of playback's picture properties, as the page sets them
+          // (`picture:video-crop:1920x800+0+140`, `picture:video-rotate:90`).
+          else if (act.startsWith('picture:')) void import('$host/mpv').then((p) => {
+            const [prop, ...rest] = act.slice(8).split(':');
+            return p.command('set', [prop, rest.join(':')]);
+          });
           else if (act.startsWith('seek:')) void import('$host/mpv').then(async (p) => {
             await p.command('set', ['pause', 'yes']);
             await p.command('seek', [act.slice(5), 'absolute+exact']);
@@ -683,7 +689,11 @@ export function installSeq(): void {
             else m.chooseAccent(choice as never);
             console.log(`[glass] accent ${JSON.stringify(m.accent.pick)} system ${m.accent.system ?? '-'} ${JSON.stringify(m.accent.colors)}`);
           });
-          else if (act === 'exact') void import('$lib/thumbs.svelte').then((m) => m.setExactThumbs(true));
+          // exact: the exact frame on every file (Always); exact:auto, exact:off, exact:always: that choice.
+          // exactlimit:<ms>: Auto's limit on the time to the exact frame.
+          else if (act.startsWith('exactlimit:')) void import('$lib/thumbs.svelte').then((m) => m.setExactLimit(Number(act.slice(11))));
+          else if (act === 'exact' || act.startsWith('exact:'))
+            void import('$lib/thumbs.svelte').then((m) => m.setExactMode(act === 'exact' ? 'always' : (act.slice(6) as never)));
           else if (act === 'unhover') {
             document.documentElement.removeAttribute('data-seek-hover');
             document.querySelector('.seekwrap')?.dispatchEvent(new MouseEvent('mouseleave'));
