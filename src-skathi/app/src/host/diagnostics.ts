@@ -42,7 +42,7 @@ export interface HostReport {
    * `capture` says why.
    */
   native: { lines: string[]; dropped: number; capture: string } | null;
-  /** The tail of mpv's log (the player's file, or the one the viewer's mpv.conf names); null without one. */
+  /** The tail of the log file mpv was started with (the player's, or the one the viewer's mpv.conf named then); null without one. */
   mpvLog: { source: 'player' | 'mpv.conf'; tail: string; total: number; shown: number } | null;
   /** The FFmpeg the previews decode with, which is not mpv's. */
   ffmpeg: string | null;
@@ -51,7 +51,7 @@ export interface HostReport {
   logFile: string | null;
 }
 
-export function diagCollect(arg: { confRefused: boolean }): Promise<HostReport> {
+export function diagCollect(): Promise<HostReport> {
   return call('diagnostics.collect', async () => {
     const user = os.homedir.split(/[\\/]/).filter(Boolean).pop() ?? '';
     const secrets: Secret[] = [
@@ -63,7 +63,7 @@ export function diagCollect(arg: { confRefused: boolean }): Promise<HostReport> 
       ...(cast?.castSecrets() ?? []),
     ];
     const system = os.platform === 'darwin' ? 'macOS' : os.platform === 'win32' ? 'Windows' : 'Linux';
-    const [native, mpvLog] = await Promise.all([mpv.diagNativeTail(), mpv.diagMpvTail(!!arg.confRefused)]);
+    const [native, mpvLog, logFile] = await Promise.all([mpv.diagNativeTail(), mpv.diagMpvTail(), mpv.diagLogFile()]);
     const build = mpv.diagBuild();
     return {
       os: `${system} ${os.release}`,
@@ -76,7 +76,7 @@ export function diagCollect(arg: { confRefused: boolean }): Promise<HostReport> 
       ffmpeg: build.ffmpeg || null,
       // Version 2 has no portable copy.
       copy: { installed: build.installed, portable: false },
-      logFile: mpv.diagLogFile(),
+      logFile,
     };
   });
 }

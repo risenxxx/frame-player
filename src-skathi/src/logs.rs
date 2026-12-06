@@ -5,8 +5,11 @@
 //!   reads it and handed to the page's redaction as a literal (`native:cast`'s `castSecrets`),
 //!   because a name is not a pattern.
 //! - mpv's log: a file in the cache folder (`logs/mpv.log`, last session's kept as `mpv.prev.log`),
-//!   which the page sets as `log-file` before `init`; a `log-file` in the viewer's mpv.conf wins, and
-//!   then that file is read instead, its path taken from mpv.conf here, never from the page.
+//!   which the page sets as `log-file` before `init`; a `log-file` in the viewer's mpv.conf wins.
+//!   Which file that was is recorded by the host when mpv has started ([`mpv_log_opened`]: mpv's own
+//!   `log-file`, expanded by mpv's own `expand-path`, so `~~/` is mpv's config folder as mpv has it),
+//!   and the report reads that file and no other: not one named by the page, and not one mpv.conf
+//!   names now, after an edit mpv has not seen.
 //! - The host's own log: an installed copy writes stderr to `frameplayer.log` in the data folder
 //!   (`velo.rs`); its tail is the report's native log. A run whose stderr is a terminal or a pipe
 //!   has no file, and the report says so. Version 1 captures stderr into a ring with a passthrough;
@@ -118,41 +121,30 @@ pub fn mpv_log_path() -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
-/// The last `log-file` the viewer's mpv.conf sets, `~/` taken as the home folder.
-fn log_file_in_conf(options: &[(String, String)], home: Option<&Path>) -> Option<PathBuf> {
-    let (_, v) = options.iter().rev().find(|(k, _)| k == "log-file")?;
-    if v.is_empty() {
-        return None;
-    }
-    Some(match v.strip_prefix("~/") {
-        Some(rest) => home?.join(rest),
-        None => PathBuf::from(v),
-    })
+/// The file mpv opened as its log at its start, as mpv expanded it; `None` before a start or when
+/// mpv writes no file.
+static MPV_LOG: Mutex<Option<PathBuf>> = Mutex::new(None);
+
+/// The host, right after `mpv_initialize` succeeded: mpv's `log-file` as mpv itself expanded it
+/// (`expand-path`), empty when there is none. Whatever the page or mpv.conf ask later, the report
+/// reads this file: the one the running mpv was started with.
+///
+/// The answer can be relative: libmpv runs without a config folder (`config=no`), and then mpv
+/// takes `~~/x.log` as `x.log` and opens it in the process's working folder (measured). It is made
+/// absolute here, against the folder mpv opened it in, so a later change of folder reads the same file.
+pub fn mpv_log_opened(expanded: Option<String>) {
+    let path = expanded.filter(|p| !p.is_empty()).map(PathBuf::from).map(|p| match std::env::current_dir() {
+        Ok(cwd) if p.is_relative() => cwd.join(p),
+        _ => p,
+    });
+    *MPV_LOG.lock().unwrap_or_else(|p| p.into_inner()) = path;
 }
 
-/// The file mpv is writing its log to, and whose it is (`player` or `mpv.conf`). A `log-file` in the
-/// viewer's mpv.conf wins over ours, as every line of theirs does, so that one is read: a report
-/// reads one of two files a person put there and nothing the page names. `conf_refused`: mpv
-/// started without the viewer's file, and ours is in force.
-fn mpv_log_in_force(conf_refused: bool, conf: Option<Vec<(String, String)>>) -> (PathBuf, &'static str) {
-    if !conf_refused {
-        let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
-        if let Some(path) = conf.as_deref().and_then(|o| log_file_in_conf(o, home.as_deref())) {
-            return (path, "mpv.conf");
-        }
-    }
-    (mpv_log_dir().join("mpv.log"), "player")
-}
-
-fn conf_options() -> Option<Vec<(String, String)>> {
-    let conf = crate::commands::user_mpv_conf().ok()?;
-    let options = conf.get("options")?.as_array()?;
-    Some(
-        options
-            .iter()
-            .filter_map(|o| Some((o.get(0)?.as_str()?.to_string(), o.get(1)?.as_str()?.to_string())))
-            .collect(),
-    )
+/// The recorded file and whose it is: `player` for ours, `mpv.conf` for anything else (a `log-file`
+/// of the viewer's, which wins over ours as every line of theirs does).
+fn mpv_log_in_force(recorded: Option<&Path>, ours: &Path) -> Option<(PathBuf, &'static str)> {
+    let path = recorded?;
+    Some((path.to_path_buf(), if path == ours { "player" } else { "mpv.conf" }))
 }
 
 /// The end of a file: at most `want` bytes, starting on a whole line when it does not start at the
@@ -185,9 +177,13 @@ fn want() -> u64 {
     }
 }
 
-/// `{ source, tail, total, shown }` of mpv's log, or null when there is no file to read.
-pub fn diag_mpv_tail(conf_refused: bool) -> Value {
-    let (path, source) = mpv_log_in_force(conf_refused, if conf_refused { None } else { conf_options() });
+/// `{ source, tail, total, shown }` of mpv's log, or null when there is no file to read: mpv has not
+/// started, writes no log, or could not open the one it was given.
+pub fn diag_mpv_tail() -> Value {
+    let recorded = MPV_LOG.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let Some((path, source)) = mpv_log_in_force(recorded.as_deref(), &mpv_log_dir().join("mpv.log")) else {
+        return Value::Null;
+    };
     match tail(&path, want()) {
         Some((text, total, shown)) => json!({ "source": source, "tail": text, "total": total, "shown": shown }),
         None => Value::Null,
@@ -285,27 +281,30 @@ mod tests {
     }
 
     #[test]
-    fn the_log_file_of_mpv_conf_wins_unless_mpv_refused_it() {
-        let opts = |v: &[(&str, &str)]| v.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
-        let conf = opts(&[("log-file", "/elsewhere/first.log"), ("hwdec", "auto"), ("log-file", "/elsewhere/mine.log")]);
-        let (path, source) = mpv_log_in_force(false, Some(conf.clone()));
-        assert_eq!((path, source), (PathBuf::from("/elsewhere/mine.log"), "mpv.conf"));
-
-        let (path, source) = mpv_log_in_force(true, Some(conf));
-        assert_eq!(source, "player");
-        assert!(path.ends_with("logs/mpv.log"));
-
-        let (_, source) = mpv_log_in_force(false, Some(opts(&[("hwdec", "auto")])));
-        assert_eq!(source, "player");
-        let (_, source) = mpv_log_in_force(false, None);
-        assert_eq!(source, "player");
+    fn the_report_reads_the_file_mpv_started_with() {
+        let ours = Path::new("/cache/logs/mpv.log");
+        assert_eq!(mpv_log_in_force(None, ours), None);
+        assert_eq!(mpv_log_in_force(Some(ours), ours), Some((ours.to_path_buf(), "player")));
+        // A `log-file` of the viewer's, `~~/` already expanded by mpv.
+        let theirs = Path::new("/home/anna/.config/mpv/mpv.log");
+        assert_eq!(mpv_log_in_force(Some(theirs), ours), Some((theirs.to_path_buf(), "mpv.conf")));
     }
 
     #[test]
-    fn a_home_relative_log_file_is_under_home() {
-        let o = vec![("log-file".to_string(), "~/logs/mpv.txt".to_string())];
-        assert_eq!(log_file_in_conf(&o, Some(Path::new("/h"))), Some(PathBuf::from("/h/logs/mpv.txt")));
-        assert_eq!(log_file_in_conf(&o, None), None);
-        assert_eq!(log_file_in_conf(&[("log-file".to_string(), String::new())], None), None);
+    fn the_recorded_file_is_what_the_tail_reads() {
+        let p = scratch("opened").join("theirs.log");
+        std::fs::write(&p, "[cplayer] v: hello\n").unwrap();
+        mpv_log_opened(Some(p.to_string_lossy().into_owned()));
+        let v = diag_mpv_tail();
+        assert_eq!(v["source"], "mpv.conf");
+        assert_eq!(v["tail"], "[cplayer] v: hello\n");
+        // A relative answer (no config folder) is the working folder's file, recorded whole.
+        mpv_log_opened(Some("rel.log".into()));
+        assert_eq!(*MPV_LOG.lock().unwrap(), Some(std::env::current_dir().unwrap().join("rel.log")));
+        // No log file: nothing to read, whatever mpv.conf says now.
+        mpv_log_opened(Some(String::new()));
+        assert_eq!(diag_mpv_tail(), Value::Null);
+        mpv_log_opened(None);
+        assert_eq!(diag_mpv_tail(), Value::Null);
     }
 }

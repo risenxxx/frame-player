@@ -245,7 +245,7 @@ export interface Report {
 
 export async function buildReport(): Promise<Report> {
   const [collected, version, mpvVersion, ffmpegVersion, vo, ao, hwdecSetting] = await Promise.all([
-    diagCollect({ confRefused: player.confError !== null }),
+    diagCollect(),
     getVersion().catch(() => '?'),
     prop('mpv-version'),
     prop('ffmpeg-version'),
