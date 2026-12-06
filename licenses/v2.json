@@ -7,7 +7,7 @@
     },
     {
       "from": "ffmpeg",
-      "note": "One version, FFmpeg 8.1, built twice, both times without its GPL parts, without version 3 and without nonfree: LGPL-2.1-or-later. macOS: built by scripts/build-macos-libs.sh --v2 with --disable-gpl --disable-version3 --disable-nonfree, the same version and configuration as version 1's. Windows: built by src-skathi/scripts/build-windows-libs.ps1 from GStreamer's meson port of FFmpeg (https://gitlab.freedesktop.org/gstreamer/meson-ports/ffmpeg, branch meson-8.1 at ff04763ef7cd858605cb118c5626070498f2c49c: FFmpeg 8.1.2 with meson build files added, the source itself FFmpeg's), with the two changes to its build file listed above, its gpl, version3 and nonfree options disabled, as DLLs: avcodec, avformat, avutil, swscale, swresample, avfilter and avdevice, which libmpv-2.dll and the thumbnail decoder both load. On both systems its command-line tool, ffmpeg, ships too (macOS: Contents/Helpers; Windows: ffmpeg.exe beside the executable), a small program over the same libraries that casting prepares a file with."
+      "note": "One version, FFmpeg 8.1, built twice, both times without its GPL parts, without version 3 and without nonfree: LGPL-2.1-or-later. macOS: built by scripts/build-macos-libs.sh --v2 with --disable-gpl --disable-version3 --disable-nonfree, the same version and configuration as version 1's. Windows: built by src-skathi/scripts/build-windows-libs.ps1 from GStreamer's meson port of FFmpeg (https://gitlab.freedesktop.org/gstreamer/meson-ports/ffmpeg, branch meson-8.1 at ff04763ef7cd858605cb118c5626070498f2c49c: FFmpeg 8.1.2 with meson build files added, the source itself FFmpeg's), with the three changes to its build file listed above, its gpl, version3 and nonfree options disabled, as DLLs: avcodec, avformat, avutil, swscale, swresample, avfilter and avdevice, which libmpv-2.dll and the thumbnail decoder both load. On both systems its command-line tool, ffmpeg, ships too (macOS: Contents/Helpers; Windows: ffmpeg.exe beside the executable), a small program over the same libraries that casting prepares a file with."
     },
     {
       "from": "libass"
@@ -403,7 +403,7 @@
       "project": "FFmpeg",
       "platform": "Windows",
       "base": "the meson port's meson-8.1 branch at ff04763ef7cd858605cb118c5626070498f2c49c",
-      "build": "src-skathi/scripts/build-windows-libs.ps1 applies it, before the next one",
+      "build": "src-skathi/scripts/build-windows-libs.ps1 applies it, first",
       "summary": "A change to the port's build file only: its check for the AMF headers stores 1 or 0, as its other checks do, instead of a boolean that the checks after it read as not found. No FFmpeg source is changed."
     },
     {
@@ -411,8 +411,16 @@
       "project": "FFmpeg",
       "platform": "Windows",
       "base": "the meson port's meson-8.1 branch at ff04763ef7cd858605cb118c5626070498f2c49c",
-      "build": "src-skathi/scripts/build-windows-libs.ps1 applies it",
+      "build": "src-skathi/scripts/build-windows-libs.ps1 applies it, second",
       "summary": "A change to the port's build file only: when libvpl is found it also enables FFmpeg's libmfx switch and its libraries, as FFmpeg's own configure script does, without which the port builds no QSV encoder. No FFmpeg source is changed."
+    },
+    {
+      "file": "ffmpeg-meson-static-deps.diff",
+      "project": "FFmpeg",
+      "platform": "Windows",
+      "base": "the meson port's meson-8.1 branch at ff04763ef7cd858605cb118c5626070498f2c49c",
+      "build": "src-skathi/scripts/build-windows-libs.ps1 applies it, third",
+      "summary": "A change to the port's build file only: a library it takes from a meson subproject is built static, so that it is linked into FFmpeg's DLLs instead of becoming a DLL of its own beside them. No FFmpeg source is changed."
     }
   ],
   "buildEdits": [

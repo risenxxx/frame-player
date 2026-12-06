@@ -83,7 +83,7 @@ $pkgFiles = Join-Path $sub 'packagefiles'
 New-Item -ItemType Directory -Path $pkgFiles | Out-Null
 Copy-Item -Recurse (Join-Path $patches 'windows/ffnvcodec') $pkgFiles
 Copy-Item -Recurse (Join-Path $patches 'windows/vpl') $pkgFiles
-foreach ($d in @('ffmpeg-meson-amf.diff', 'ffmpeg-meson-libvpl.diff')) { Copy-Item (Join-Path $patches $d) $pkgFiles }
+foreach ($d in @('ffmpeg-meson-amf.diff', 'ffmpeg-meson-libvpl.diff', 'ffmpeg-meson-static-deps.diff')) { Copy-Item (Join-Path $patches $d) $pkgFiles }
 
 # AMF's headers, outside subprojects/ (they are no meson project) and checked against the recipe.
 $amfArchive = Join-Path $Work 'amf-headers.tar.gz'
@@ -107,7 +107,7 @@ url = $ffUrl
 revision = $ffCommit
 depth = 1
 clone-recursive = true
-diff_files = ffmpeg-meson-amf.diff, ffmpeg-meson-libvpl.diff
+diff_files = ffmpeg-meson-amf.diff, ffmpeg-meson-libvpl.diff, ffmpeg-meson-static-deps.diff
 [provide]
 dependency_names = libavcodec, libavdevice, libavfilter, libavformat, libavutil, libswresample, libswscale
 program_names = ffmpeg
@@ -296,10 +296,6 @@ $muxers = @(
 # demo's picture and sound), and casting's encoder check and test clips (`-f lavfi`).
 $ff = @(
   '-Dffmpeg:default_library=shared',
-  # FFmpeg's own subprojects take its default_library unless told otherwise: without these zlib,
-  # dav1d and libxml2 came out as DLLs nothing ships.
-  '-Ddav1d:default_library=static', '-Dcheckasm:default_library=static', '-Dlibxml2:default_library=static',
-  '-Dwin-iconv:default_library=static', '-Dzlib:default_library=static', '-Dbzip2:default_library=static',
   '-Dffmpeg:version3=disabled', '-Dffmpeg:nonfree=disabled',
   '-Dffmpeg:tests=disabled',
   '-Dffmpeg:programs=enabled', '-Dffmpeg:ffmpeg=enabled', '-Dffmpeg:ffplay=disabled', '-Dffmpeg:ffprobe=disabled',
@@ -317,7 +313,7 @@ $ff = @(
 
 # --- configure and build ----------------------------------------------------------------------------
 # default_library: static for every subproject, shared for mpv itself (`:`, the top project) and for
-# FFmpeg (but not FFmpeg's own subprojects, above). mpv's CI builds mpv.exe; this builds libmpv, and
+# FFmpeg (but not FFmpeg's own subprojects: ffmpeg-meson-static-deps.diff). mpv's CI builds mpv.exe; this builds libmpv, and
 # no tests.
 Push-Location $src
 try {

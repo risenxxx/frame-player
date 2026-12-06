@@ -15,7 +15,7 @@
 //   ships beside the executable) and src-skathi/ffmpeg (the FFmpeg SDK the thumbnail decoder is built
 //   against), built by scripts/build-windows-libs.ps1 in .github/workflows/windows-libs-v2.yml. The name
 //   hashes every input of that build: patches/windows-libmpv.txt (the recipe and its pins), the script,
-//   patches/windows/ (the lock and the two meson files the build lays over other sources), and the three
+//   patches/windows/ (the lock and the two meson files the build lays over other sources), and the four
 //   patches it applies, each with whole-line comments taken out except the patches.
 //
 // The sets live beside version 1's in the libs bucket (FP_LIBS_URL, default its public address), under
@@ -58,7 +58,7 @@ const SETS = {
       ),
       // Verbatim, as a diff's lines are content; line ends normalised, so a checkout with CRLF
       // computes the same name.
-      ...['mpv-d3d11-overlay.diff', 'ffmpeg-meson-amf.diff', 'ffmpeg-meson-libvpl.diff'].map((f) =>
+      ...['mpv-d3d11-overlay.diff', 'ffmpeg-meson-amf.diff', 'ffmpeg-meson-libvpl.diff', 'ffmpeg-meson-static-deps.diff'].map((f) =>
         readFileSync(join(skathi, 'patches', f), 'utf8').replace(/\r\n/g, '\n'),
       ),
     ],
