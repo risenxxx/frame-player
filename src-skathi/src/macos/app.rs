@@ -339,6 +339,33 @@ impl MpvModule {
         commands::debug_log_set(on)
     }
 
+    /// logs.rs: the file mpv writes its log to this session (`log-file`), in the cache folder.
+    pub fn mpv_log_path(&self) -> Result<String, String> {
+        crate::logs::mpv_log_path()
+    }
+
+    /// logs.rs: the tail of mpv's log, `null` when there is no file.
+    #[task]
+    pub fn diag_mpv_tail(&self, conf_refused: bool) -> Value {
+        crate::logs::diag_mpv_tail(conf_refused)
+    }
+
+    /// logs.rs: the tail of the host's own log (`frameplayer.log`), or why there is none.
+    #[task]
+    pub fn diag_native_tail(&self) -> Value {
+        crate::logs::diag_native_tail()
+    }
+
+    /// logs.rs: the file the report's "Open log folder" shows.
+    pub fn diag_log_file(&self) -> Option<String> {
+        crate::logs::diag_log_file()
+    }
+
+    /// logs.rs: whether this copy is installed, and the previews' FFmpeg.
+    pub fn diag_build(&self) -> Value {
+        crate::logs::diag_build()
+    }
+
     pub fn subtitle_fonts_dir(&self) -> Result<String, String> {
         subtitle_fonts::subtitle_fonts_dir()
     }

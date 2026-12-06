@@ -433,7 +433,8 @@ pub fn trash_file(path: &str) -> Result<(), String> {
 }
 
 // ---- lib.rs `debug_log_state` / `debug_log_set`: the verbose switch, live and forgotten at
-// restart. Nothing in version 2 logs more when it is on yet.
+// restart. Libraries' debug lines (`logs::install_logger`), the protocol logs of casting and
+// the size of the report's log tails read it.
 
 static VERBOSE: AtomicBool = AtomicBool::new(false);
 static SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
