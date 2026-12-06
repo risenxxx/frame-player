@@ -2,7 +2,9 @@
 
 The player hands the television a **URL and lets it fetch the file itself**. Our
 machine serves bytes over the local network; the TV decodes. Nothing is
-re-encoded into a video stream and nothing is mirrored.
+mirrored, and a picture is re-encoded only in version 2, only when the
+television cannot decode it, and only when the viewer accepts
+("Converting the picture" below).
 
 That is the only model compatible with how the player renders — mpv draws into a
 child view, so there are no frames to capture and no OS casting API that could
@@ -72,9 +74,10 @@ codec, channel count:
 2. **Prepare** — remux into MP4 with `+faststart`, video always stream-copied,
    audio copied when the receiver can take it and re-encoded otherwise. A
    container-only remux of a film is ~10 s; with an audio transcode ~30 s.
-3. **Refuse, naming the offender** — incompatible *video*. There is no video
-   transcode rung: it is the one that would be slower than realtime on 4K and
-   needs hardware encoder selection.
+3. **Refuse, naming the offender** — incompatible *video*. Version 1 stops
+   here. **Version 2 then offers a conversion** (below): the owner's decision of
+   2026-12-06, limited to what a hardware encoder does faster than real time —
+   up to 1080p, SDR, 8-bit — and never started without the viewer's yes.
 
 Measured on a 120 s 1080p test file with video stream-copied throughout:
 
@@ -235,6 +238,85 @@ be reached, the receiver app would not launch, the load was rejected, or the
 load was accepted and nothing was ever fetched. The last is the firewall
 signature, and the picker warns about the platform's network prompt before the
 first bind rather than after the failure.
+
+## Converting the picture (version 2)
+
+The rung after "refuse": a picture the television cannot decode — MPEG-4 Part 2
+in AVI is the common one, a renderer that lists `video/x-msvideo` and then
+cannot open XviD the case that started it — re-encoded on this machine while the
+television plays it. **It is offered, never taken by itself**: "Convert for the
+TV?" says why the file does not play, what is converted, and that the computer
+works for as long as the film runs. Two ways lead to it: the Cast ladder refuses
+for the video codec, or a DLNA renderer took the file and could not open it and
+the Cast ladder refuses too. In the second case the session first **ends like any
+other** (`endCast`: local playback back where the television was, the storyboard
+released, the record closed) with the reason named — "The TV could not open this
+file (MPEG-4 in AVI)" — and the offer comes after; before this, the fallback
+disconnected and said it was "preparing a compatible copy" that nothing made.
+
+**What it makes.** H.264 High, 8-bit 4:2:0 — the one picture every Cast receiver
+and every DLNA renderer decodes — from a **hardware encoder only**: no
+GPL encoder may ship in an LGPL build, so libx264 is out, and a software encoder
+is the one that would fall behind real time anyway. On macOS
+`h264_videotoolbox -allow_sw 0`; on Windows the first of `h264_nvenc`,
+`h264_qsv`, `h264_amf`, `h264_mf` that the bundled ffmpeg lists **and** that
+encodes two frames in a trial (a listed encoder without its GPU or driver fails
+there, not in front of the television), chosen once per run. The bitrate is by
+size (2.5 Mbit/s to 576 lines, 5 to 720p, 8 above; peak 1.5×, buffer 2×), the
+level 4.1, or 4.2 where the frame rate needs it. Interlaced sources are
+deinterlaced (`bwdif`, only the frames flagged interlaced). Larger than 1080p, HDR
+(PQ, HLG) or more than 8 bits is refused, by the page before the offer and by the
+host again: an 8-bit SDR encode would ruin it, and 4K is where a hardware encoder
+stops being faster than real time on ordinary machines.
+
+**Sound.** Copied when the transport takes it — for HLS only AAC of at most two
+channels (5.1 AAC in TS kills the receiver app, AC-3 and E-AC-3 are refused,
+measured above), for the DLNA stream AAC, AC-3, E-AC-3, MP3 and MP2 — and AAC
+otherwise (ffmpeg's native `aac`, LGPL): stereo 192k for HLS with the same 5.1
+downmix as the HLS rendition, up to six channels at 384k for DLNA.
+
+**Two shapes, one per transport.**
+
+- **Cast: HLS as a VOD that is still being written.** The playlist is the whole
+  film — `#EXT-X-PLAYLIST-TYPE:VOD`, every 4 s segment, `#EXT-X-ENDLIST` —
+  written before the first frame is encoded, so the receiver sees a seekable
+  film of its full length from the start. Keyframes are forced on the 4 s grid
+  (`expr:gte(t,n_forced*4)`), so segment *n* covers the same seconds whichever
+  run made it. A request for a segment that does not exist yet waits for it
+  (25 s at most, then 503); one behind the run's start, more than six segments
+  past what is written, or after a run that ended without it **restarts the
+  encoder there** (`-ss`, `-start_number`, `-output_ts_offset`), which is what a
+  seek far ahead costs: a few seconds of "buffering", not a reload. Measured:
+  segment 15 of a run restarted at 60 s begins at 61.44 s, of a run from zero at
+  61.38 s; segment 16 at 65.40 against 65.45 — the joins are inside one frame.
+  `temp_file` makes a segment's existence mean it is complete. The receiver is
+  given the playlist with `hlsVideoSegmentFormat: ts`, the cell measured to play.
+- **DLNA: one MPEG-TS from the playhead, served while it grows.** No length
+  (chunked), a range answered `bytes a-b/*`, the DIDL says `DLNA.ORG_OP=00`
+  (no seeking by the renderer) with `DLNA.ORG_CI=1` (converted) and the
+  remaining duration, and the MIME is the renderer's own spelling of TS. Its
+  clock begins at zero where the conversion began, so the remote adds the start;
+  **a seek starts the conversion again at the target** and reloads the renderer
+  — the "restart at the offset" rejected above for prepared copies, accepted
+  here because a renderer cannot seek a stream that is still being made.
+
+Subtitles are not sent with a converted picture (the dialog says so when one is
+on). The issue report records the conversion — encoder, size, bitrate, shape,
+start, audio, and the encoder's speed as ffmpeg reports it.
+
+Measured on this development Mac (Apple silicon, VideoToolbox, the whole HLS run
+including AAC):
+
+| source | content | wall time | speed |
+|---|---|---|---|
+| 704×400 XviD + AC-3 5.1 | 5 s | 0.24 s | ~21× |
+| 704×400 XviD | 300 s | 6.06 s | ~49× |
+| 1920×1080 MPEG-4 Part 2 | 120 s | 13.39 s | ~9× |
+| the same, restarted at 60 s | 60 s | 3.76 s | ~16× |
+
+Not measured yet: a real television playing either shape (the tests play them
+to loopback receivers that check the requests, the bytes and the codecs), and
+any of the four Windows encoders.
 
 ## The device check
 

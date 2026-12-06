@@ -503,6 +503,10 @@ shared by libmpv, the decoder and the tool.
   and the BtbN SDK leaves the package. One FFmpeg, one configuration, one licence notice.
 - **Then trim it:** no `avdevice`, no encoders but E-AC-3 and `mov_text`, and whatever external libraries the set does
   not need — what playback needs decides, measured on real files, not guessed.
+- **The trim must keep what casting converts with (V2-22):** the hardware H.264 encoders `h264_nvenc`, `h264_qsv`,
+  `h264_amf` and `h264_mf` (with what each needs at run time: `ffnvcodec`, libvpl, AMF, Media Foundation), native
+  `aac`, the `bwdif`, `scale`, `format` and `pan` filters, and the `hls` and `mpegts` muxers. Without an encoder the
+  offer is replaced by "no hardware video encoder"; a missing filter or muxer fails only when a conversion starts.
 - **To measure:** the package size before and after, and that the same files still play, give thumbnails
   and casts.
 - **Not this:** the Rust side (`[profile.release]` is Skathi's size profile since 2026-12-06), which was the smaller
@@ -779,6 +783,38 @@ non-modal form: the dialog covers the picture and takes the pointer, so it canno
 
 **Open question.** Whether the menu entry and `I` open the overlay and the dialog is reached from it (recommended:
 the overlay is the quick look and the dialog stays one click away), or two entries and two keys.
+
+### V2-22. Convert for the TV (done on the host and the page, 2026-12-06; a real television and Windows open)
+
+**The owner's decision: casting gets a video conversion rung**, against the line in `docs/casting.md` that there would
+be none. The case is a renderer that lists AVI and cannot open XviD, and a Cast receiver that refuses MPEG-4 Part 2:
+until now both ended in a refusal (or, through the DLNA fallback, in a promise of a "compatible copy" that nothing
+made). The whole of it is in `docs/casting.md`, "Converting the picture (version 2)", and the rule in
+`docs/rules/casting.md`.
+
+**Decisions.**
+- **Offered, never by itself**, by "Convert for the TV?" (why it does not play, what is converted, that the computer
+  works for as long as the television plays). Escape and Cancel are "no"; neither button is the default.
+- **H.264 High 8-bit 4:2:0 from a hardware encoder only.** No GPL encoder ships (libx264 is out); VideoToolbox on
+  macOS; on Windows NVENC, QSV, AMF, then Media Foundation, the first that the bundled ffmpeg lists and that encodes
+  two frames in a trial. **Up to 1080p, SDR, 8-bit**; HDR and 4K are refused with their own sentence.
+- **Audio** copied when the transport takes it, native `aac` otherwise.
+- **Cast: HLS written as the whole VOD** before the first frame (seekable at full length), 4 s segments on forced
+  keyframes, the encoder restarted at a far seek. **DLNA: one growing MPEG-TS** from the playhead; a seek restarts it.
+- **Starts at the local playhead**, and the DLNA fallback that Cast refuses too now ends the session honestly first.
+
+**Measured** (this development Mac, VideoToolbox): 704×400 XviD at ~21–49× real time, 1080p MPEG-4 at ~9×, a restart
+at 60 s joining its neighbour within a frame.
+
+**Open.**
+1. A real television playing both shapes: the Cast receiver over HLS, a DLNA renderer over the growing TS (the
+   loopback receivers check requests, bytes and codecs, not a picture).
+2. Windows: the four encoders and their arguments, on machines with each GPU. The code compiles the same on both
+   systems (the choice is `cfg!`, not `#[cfg]`), and nothing of it has run on Windows.
+3. The trim of the Windows FFmpeg ("One compact FFmpeg on Windows") must keep what this needs.
+4. Not done: a DLNA stream-copy repair with `mpeg4_unpack_bframes` (packed B-frames are one reason a renderer that
+   lists AVI fails on XviD); it would be cheaper than an encode, but nothing measured says which renderers it rescues.
+5. Version 1 has none of this; what it would need is listed in the hand-over of this item, not done.
 
 ## Presets
 
