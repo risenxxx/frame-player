@@ -244,5 +244,26 @@ declare module 'native:torrents' {
   export function on(event: 'done', handler: (answer: { id: number; ok: boolean; value?: unknown; error?: string }) => void): () => void;
 }
 
+declare module 'native:catalog' {
+  /** Every call takes a `job` number and returns at once; its answer is the `done` event (catalog_module.rs). */
+  type Job = number;
+  type ReleaseQuery = { base: string; key: string; title: string; originalTitle: string | null; year: number | null; season: number | null };
+  /** Answers `{indexer, disabled, notice}`, empty on any failure. */
+  export function catalogConfig(job: Job, url: string): void;
+  /** Answers whether the metadata proxy's `/health` answered. */
+  export function catalogReady(job: Job, proxy: string): void;
+  export function catalogTrending(job: Job, proxy: string, locale: string): void;
+  export function catalogSearch(job: Job, proxy: string, query: string, locale: string): void;
+  /** `kind`: `movie` or `tv`; `id`: TMDB's. */
+  export function catalogDetails(job: Job, proxy: string, kind: string, id: number, locale: string): void;
+  export function catalogReleases(job: Job, query: ReleaseQuery): void;
+  /** Answers a newer release of the one on disk, or null. */
+  export function catalogFindUpdate(job: Job, query: ReleaseQuery, known: { url: string | null; hash: string; name: string | null; quality: number | null }): void;
+  /** Answers `{magnet, info_hash, name}`: the redirect's magnet, or the `.torrent`'s hash and name (cached). */
+  export function catalogTorrent(job: Job, url: string): void;
+
+  export function on(event: 'done', handler: (answer: { id: number; ok: boolean; value?: unknown; error?: string }) => void): () => void;
+}
+
 /** Build-time switch (vite.config.ts `define`): `always` opens onboarding at every start without a file. */
 declare const __FP_ONBOARDING__: string;

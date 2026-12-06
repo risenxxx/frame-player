@@ -9,7 +9,7 @@
   import { tick } from 'svelte';
   import { rightFolds, sliderFolds } from '$lib/bar-fit';
   import { cast } from '$lib/cast.svelte';
-  import { deferWhileResizing, forgetDeferred } from '$lib/chrome.svelte';
+  import { deferWhileResizing, forgetDeferred, holdBars } from '$lib/chrome.svelte';
   import { t } from '$lib/i18n.svelte';
   import { hintPair, withKey } from '$lib/keys.svelte';
   import { levelingHeard, toggleLeveling } from '$lib/leveling.svelte';
@@ -322,6 +322,13 @@
   }
 
   function dropVolume() {
+    // A popup drag cut short (the row found room, the mini player opened by
+    // key) must not leave its listeners or its hold behind.
+    releaseVolumeHold?.();
+    releaseVolumeHold = null;
+    window.removeEventListener('pointermove', dragVolume, true);
+    window.removeEventListener('pointerup', endVolumeDrag, true);
+    window.removeEventListener('pointercancel', endVolumeDrag, true);
     clearTimeout(closeTimer);
     clearTimeout(goneTimer);
     overButton = overPopup = keyOnButton = keyOnSlider = false;
@@ -355,9 +362,12 @@
   $effect(() => {
     if (!volShown) return;
     const reconcile = (e: MouseEvent) => pointerIsOver(e.target);
-    const away = () => {
+    const away = (e: Event) => {
       // The keyboard went to the settings' own window, not away from the player.
       if (settingsHaveKey()) return;
+      // A held drag goes on outside the window: its release ends it, wherever
+      // that is (V2-17). A blur still ends it, since that release may never come.
+      if (e.type === 'mouseleave' && volDragging) return;
       endVolumeDrag();
       overButton = overPopup = false;
       settleVolume();
@@ -394,9 +404,14 @@
     setVolume(volumeAt(e.clientY));
   }
 
+  /// Lets the bars go when the popup's drag ends (`holdBars`).
+  let releaseVolumeHold: (() => void) | null = null;
+
   function endVolumeDrag(e?: Event) {
     if (!volDragging) return;
     volDragging = false;
+    releaseVolumeHold?.();
+    releaseVolumeHold = null;
     // A drag that ended somewhere else left the popup without a leave (the
     // slider held the pointer): where the release happened is where it is.
     if (e instanceof PointerEvent) pointerIsOver(document.elementFromPoint(e.clientX, e.clientY));
@@ -415,6 +430,8 @@
     // Not the bar's press, and not the seekbar's under the popup.
     e.stopPropagation();
     volDragging = true;
+    releaseVolumeHold?.();
+    releaseVolumeHold = holdBars();
     // The drag is the slider's wherever the pointer goes: by capture where the
     // engine holds one, and by the window's own events either way.
     try {
@@ -444,6 +461,15 @@
     barPending = v;
   }
 
+  /// The row's bar is held from its press to its release, wherever the pointer
+  /// goes meanwhile: the bars stay up under it (V2-17). The engine's range
+  /// control keeps the drag itself; the page only needs to know it is held.
+  function pressBar(e: PointerEvent) {
+    if (e.button !== 0 || !playback.can.volume) return;
+    releaseVolumeHold?.();
+    releaseVolumeHold = holdBars();
+  }
+
   /// The keys a range control answers to, one unit a press as the horizontal
   /// bar's `step`. Stopped here: the arrows are the player's volume and seek.
   function keyVolume(e: KeyboardEvent) {
@@ -465,12 +491,7 @@
     setVolume(Math.min(VOLUME_SCALE, Math.max(0, next)));
   }
 
-  $effect(() => () => {
-    dropVolume();
-    window.removeEventListener('pointermove', dragVolume, true);
-    window.removeEventListener('pointerup', endVolumeDrag, true);
-    window.removeEventListener('pointercancel', endVolumeDrag, true);
-  });
+  $effect(() => () => dropVolume());
 
   // ---- The speed's menu ------------------------------------------------------
   // Up while the pointer is over the speed or its menu, or the keyboard is on either; down a moment
@@ -603,6 +624,7 @@
       disabled={!playback.can.volume}
       bind:this={barEl}
       value={volume}
+      onpointerdown={pressBar}
       oninput={(e) => barInput(Number(e.currentTarget.value))}
       onchange={(e) => e.currentTarget.blur()}
       style="--progress: {(volume / VOLUME_SCALE) * 100}%; --after: {VOLUME_BAR_AFTER}px"

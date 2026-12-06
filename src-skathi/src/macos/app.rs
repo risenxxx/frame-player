@@ -619,6 +619,7 @@ pub fn main() {
         .data_dir(commands::data_dir())
         .module("mpv", module)
         .module("cast", crate::cast_module::CastModule)
+        .module("catalog", crate::catalog_module::CatalogModule)
         .module("torrents", crate::torrent_module::TorrentModule);
     // The child route: the main window's backdrop pinned by the embedder (FPUI_PIN=0: the
     // payload's), the display heard from Skathi, mpv's layer under <sk-layer name="video">.
@@ -666,6 +667,7 @@ pub fn main() {
             }
             let _ = core.ui.set(host.handle());
             crate::cast_module::attach(host.handle());
+            crate::catalog_module::attach(host.handle());
             crate::torrent_module::attach(host.handle());
             // The green button and AppKit's menu item take the page's way in (fullscreen.rs).
             let ui2 = core.clone();

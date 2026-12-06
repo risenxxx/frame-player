@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { decodedShape, fitWindow, floorForShape, pictureShape, pinchResizes, placeAround, shapeFits, shapeKey, videoPixel } from './window-fit';
+import { decodedShape, fitWindow, floorForShape, pictureShape, pinchResizes, placeAround, shapeFits, shapeKey, shapeToggled, videoPixel } from './window-fit';
 
 const MIN = { w: 480, h: 320 };
 const HD = { w: 1920, h: 1080 };
@@ -223,5 +223,27 @@ describe('what 100 % of a video is', () => {
     expect(videoPixel(2, true)).toBe(2);
     expect(videoPixel(1.75, false)).toBe(1);
     expect(videoPixel(1, false)).toBe(1);
+  });
+});
+
+describe('shapeToggled', () => {
+  it('turns the shape on as aspect, the middle of the three', () => {
+    expect(shapeToggled('free')).toBe('shape');
+  });
+
+  it('turns it off from either mode that holds it', () => {
+    // "Size" holds the shape too, so the switch shows it as on and a press turns it off.
+    expect(shapeToggled('shape')).toBe('free');
+    expect(shapeToggled('size')).toBe('free');
+  });
+});
+
+describe('decodedShape under an aspect override', () => {
+  it('is the display size mpv reports, so a new aspect is a new shape', () => {
+    // 1920×1080 forced to 4:3: mpv keeps the height and narrows dw.
+    const forced = decodedShape({ w: 1920, h: 1080, dw: 1440, dh: 1080, rotate: 0 }, null);
+    const auto = decodedShape({ w: 1920, h: 1080, dw: 1920, dh: 1080, rotate: 0 }, null);
+    expect(forced).toEqual({ w: 1440, h: 1080 });
+    expect(shapeKey(forced!)).not.toBe(shapeKey(auto!));
   });
 });

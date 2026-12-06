@@ -72,6 +72,7 @@
   import {
     fitWindowToVideo,
     setWindowFit,
+    toggleWindowShape,
     windowFit,
     WINDOW_FIT_CHOICES,
     mini,
@@ -311,6 +312,19 @@
       </button>
     {/each}
   </div>
+  <!-- The window's own aspect beside the picture's (V2-20): the same setting
+       as the Window submenu's three-way row, as a switch — "size" holds the
+       shape too and shows as on. While it is on, an aspect chosen above
+       reshapes the window: the override changes the decoder's display size,
+       which is the shape the window follows (`decodedShape`). Closes like the
+       Window submenu's row: turning it on moves the window. -->
+  <button role={role}
+    class="menu-item"
+    class:active={windowFit() !== 'free'}
+    onclick={() => { close(); closeSubmenu(); toggleWindowShape(); }}
+  >
+    {t('ctx.aspect_window')} <span class="hint">{hint('win_fit')}</span>
+  </button>
   <div class="menu-title">{t('ctx.crop')}</div>
   {#if crop.playlist}
     <div class="crop-note">{t('crop.playlist_note')}</div>

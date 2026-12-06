@@ -1,38 +1,103 @@
-// Feature `catalog`: the metadata proxy and the indexer. None of it is ported.
-import { notYet } from './unavailable';
+// Feature `catalog`: every call the page's catalog code makes, into the host's `native:catalog`
+// (`src-skathi/src/catalog_module.rs`, over `catalog.rs`): the metadata proxy (trending, search, a
+// title's details), the remote configuration, the release search and a release's `.torrent`. The
+// answers are version 1's commands' results, field for field (snake_case, as version 1's page reads
+// them), and an error is the same short string (`indexer_key`, `indexer_unreachable`, …), so
+// `lib/catalog.svelte.ts` reads them unchanged.
+//
+// How a call is answered: as in `host/torrents.ts`. Each is a request to somebody else's server, so
+// each is *started*: the module's function takes a number and returns at once, and the answer comes
+// as the module's `done` event, `{id, ok, value | error}`; `job` below is that pair as a promise.
+import { call } from './calls';
+import { catalog } from './native';
 
-export function catalogConfig<R>(_arg: { url: string }): Promise<R> {
-  return notYet('catalog', 'catalog.config');
+type Module = NonNullable<typeof catalog>;
+
+const waiting = new Map<number, { resolve: (value: unknown) => void; reject: (message: string) => void }>();
+// From a random start, not 0: a call the page made before a reload (a release search can wait 45 s)
+// answers into the new page's numbering.
+let nextJob = Math.floor(Math.random() * 2 ** 40);
+let listening = false;
+
+function listen(module: Module): void {
+  if (listening) return;
+  listening = true;
+  module.on('done', (answer) => {
+    const asked = waiting.get(answer.id);
+    if (!asked) return;
+    waiting.delete(answer.id);
+    if (answer.ok) asked.resolve(answer.value ?? null);
+    else asked.reject(String(answer.error ?? 'failed'));
+  });
 }
-export function catalogReady<R = boolean>(_arg: { proxy: string }): Promise<R> {
-  return notYet('catalog', 'catalog.ready');
+
+/** What a host without the module (a stock workload) refuses a call that has to be answered with. */
+const ABSENT = 'no catalog in this host';
+
+/**
+ * A call the host answers later. `neutral` is what a host without the module answers: a value, or
+ * `ABSENT` as a refusal for the calls whose answer the page reads fields of.
+ */
+function job<R>(id: string, start: (module: Module, job: number) => void, neutral: unknown = null): Promise<R> {
+  return call(id, () => {
+    const module = catalog;
+    if (!module) return neutral === ABSENT ? Promise.reject(ABSENT) : (neutral as R);
+    listen(module);
+    const n = ++nextJob;
+    return new Promise<R>((resolve, reject) => {
+      waiting.set(n, { resolve: resolve as (value: unknown) => void, reject });
+      try {
+        start(module, n);
+      } catch (e) {
+        waiting.delete(n);
+        reject(e instanceof Error ? e.message : String(e));
+      }
+    });
+  });
 }
-export function catalogTrending<R>(_arg: { proxy: string; locale: string }): Promise<R> {
-  return notYet('catalog', 'catalog.trending', []);
-}
-export function catalogSearch<R>(_arg: { proxy: string; query: string; locale: string }): Promise<R> {
-  return notYet('catalog', 'catalog.search', []);
-}
-export function catalogDetails<R>(_arg: { proxy: string; kind: string; id: number; locale: string }): Promise<R> {
-  return notYet('catalog', 'catalog.details');
-}
-export function catalogReleases<R>(_arg: { base: string; key: string; title: string; originalTitle: string | null; year: number | null; season: number | null }): Promise<R> {
-  return notYet('catalog', 'catalog.releases', []);
-}
-export function catalogFindUpdate<R>(_arg: {
+
+/** What the release search is asked. */
+interface ReleaseQuery {
   base: string;
   key: string;
   title: string;
   originalTitle: string | null;
   year: number | null;
   season: number | null;
-  knownUrl: string | null;
-  knownHash: string;
-  knownName: string | null;
-  knownQuality: number | null;
-}): Promise<R> {
-  return notYet('catalog', 'catalog.findUpdate');
 }
-export function catalogTorrent<R>(_arg: { url: string }): Promise<R> {
-  return notYet('catalog', 'catalog.torrent');
+
+/** `catalog.json` beside the update feed: `{indexer, disabled, notice}`; empty on any failure. */
+export function catalogConfig<R>(arg: { url: string }): Promise<R> {
+  return job('catalog.config', (m, n) => m.catalogConfig(n, arg.url));
+}
+/** Whether the metadata proxy answers. */
+export function catalogReady<R = boolean>(arg: { proxy: string }): Promise<R> {
+  return job('catalog.ready', (m, n) => m.catalogReady(n, arg.proxy), false);
+}
+export function catalogTrending<R>(arg: { proxy: string; locale: string }): Promise<R> {
+  return job('catalog.trending', (m, n) => m.catalogTrending(n, arg.proxy, arg.locale), []);
+}
+export function catalogSearch<R>(arg: { proxy: string; query: string; locale: string }): Promise<R> {
+  return job('catalog.search', (m, n) => m.catalogSearch(n, arg.proxy, arg.query, arg.locale), []);
+}
+export function catalogDetails<R>(arg: { proxy: string; kind: string; id: number; locale: string }): Promise<R> {
+  return job('catalog.details', (m, n) => m.catalogDetails(n, arg.proxy, arg.kind, arg.id, arg.locale), ABSENT);
+}
+export function catalogReleases<R>(arg: ReleaseQuery): Promise<R> {
+  return job('catalog.releases', (m, n) => m.catalogReleases(n, arg), []);
+}
+export function catalogFindUpdate<R>(
+  arg: ReleaseQuery & {
+    knownUrl: string | null;
+    knownHash: string;
+    knownName: string | null;
+    knownQuality: number | null;
+  },
+): Promise<R> {
+  const { knownUrl, knownHash, knownName, knownQuality, ...query } = arg;
+  return job('catalog.findUpdate', (m, n) => m.catalogFindUpdate(n, query, { url: knownUrl, hash: knownHash, name: knownName, quality: knownQuality }));
+}
+/** A release's `.torrent` link fetched: `{magnet}`, or `{info_hash, name}` with the metadata cached. */
+export function catalogTorrent<R>(arg: { url: string }): Promise<R> {
+  return job('catalog.torrent', (m, n) => m.catalogTorrent(n, arg.url), ABSENT);
 }

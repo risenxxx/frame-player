@@ -11,11 +11,12 @@
 
 import { PREVIEW_PLACES, type PreviewPlace } from './appearance';
 import { loadDragPreview, previewShown } from './drag-preview';
+import { HoverRest } from './hover-rest';
 import { appearance, setAppearance } from './appearance.svelte';
 import { player } from './player.svelte';
 import { chapterIndexAt } from './seek-segments';
 import { resume } from './resume.svelte';
-import { seek } from './seek.svelte';
+import { refitHover, seek } from './seek.svelte';
 import { thumbs } from './thumbs.svelte';
 
 class SeekbarMarks {
@@ -77,6 +78,22 @@ class SeekbarMarks {
 }
 
 export const seekbar = new SeekbarMarks();
+
+/// How long a hover must rest on the bar before its preview opens: enough to skip a pass across the bar,
+/// short enough not to be felt. 60 ms, chosen by hand: 120 felt slow, 50 was good, 60 for a margin (ROADMAP-v2 V2-16; a
+/// constant, no setting).
+export const HOVER_REST_MS = 60;
+/// A return to the bar within this long after an open preview closed opens it again at once, so scanning
+/// back and forth never waits twice.
+export const HOVER_GRACE_MS = 300;
+
+/// The gate in front of the hover preview (`hover-rest.ts`), fed by `SeekBar.svelte` from `seek.hoverTime`
+/// and `seek.dragging`. Opening it fits the popup and makes the storyboard request the hover held back
+/// while it waited (`refitHover`).
+export const hoverRest = new HoverRest(HOVER_REST_MS, HOVER_GRACE_MS, (open) => {
+  seek.rested = open;
+  if (open) refitHover();
+});
 
 /// `lastAspect`'s standing effect. Call during a component's initialization —
 /// see the `$effect` rule in docs/rules/frontend.md.

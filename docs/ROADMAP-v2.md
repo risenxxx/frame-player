@@ -557,6 +557,229 @@ is the one that conflicts most with upstream).
 Done when a hover over an HDR film in an HDR window shows an HDR frame in playback's colour, a resting cursor gets its
 exact frame at hardware speed, a link has previews, and every card on the home screen has a poster.
 
+## The owner's proposals of 2026-12-06
+
+Seven proposals about the seekbar, the controls, audio, screenshots, the window's shape and the media information,
+each read against the code as it stands on `v2-unified`. An eighth, the interface shaking while a corner is dragged,
+is under "Considered", declined. The numbers start at V2-15: V2-13 and V2-14 are taken by drafts not committed yet.
+Paths are under `src-skathi/app/src/lib/` unless they say otherwise.
+
+### V2-15. Precise seeking: a threshold, and a switch per place (planned, 2026-12-06)
+
+**Priority: high (the owner). Size: small, two or three days with the tests.**
+
+Out of habit a viewer drags the seekbar with the pointer well above it, and then the handle stops following the
+pointer: the drag has become the precise one without being asked to. Wanted: precise seeking on by default only in
+the mini player, a threshold before it begins, a switch for the window and one for the mini player, and a way to
+see that it has begun.
+
+**Today.** `precise-seek.ts`: while the bar is held the drag is relative from the press, and the share of the
+pointer's movement the playhead takes falls from 1 at the bar to `PRECISE_MIN` (0.1) at `PRECISE_FULL_PX` (200 px)
+above it, evenly in log scale. It begins at the first pixel: `dragFrac` in `seek.svelte.ts` measures `lift` from the
+top of `.seekwrap`, and `seek.precise = lift > 0`. The hint (`PreciseHint.svelte`, `seek.precise_hint`, "Drag up to
+seek precisely") shows for every drag at the top of the picture, dim, and turns white while `seek.precise` is set;
+it does not say how fine the drag is. Neither the threshold nor the curve is a setting, and the window and the mini
+player behave the same.
+
+**Steps.**
+1. `preciseFactor(lift, start)`: 1 up to `start` px above the bar, then the same curve over the next
+   `PRECISE_FULL_PX`, so passing the threshold changes nothing at once (the drag is relative already, so it never
+   jumps). `seek.precise` becomes "past the threshold". Unit tests next to `precise-seek.test.ts`.
+2. Two switches and one threshold through V2-3's layers: *Precise seeking in the window* (default off), *in the mini
+   player* (default on), *Begins this far above the bar* (a slider in px, default to be chosen, see below). With
+   precise seeking off the drag is absolute again, the playhead under the pointer as in version 1, wherever the
+   pointer is.
+3. The hint follows the switch: no hint at all where precise seeking is off; where it is on, the dim line until the
+   threshold, then the scale itself ("×0.3", or a short bar that fills) in place of the sentence, so the viewer sees
+   both that it began and how fine it is. The line stays in the mini player's place of today.
+4. The rows in Settings → Appearance, beside the seekbar's other choices (`LookChoices.svelte`, `look.*` keys);
+   onboarding does not ask about it.
+5. Strings, in ru/en/zh: the two switch labels, the threshold's label and hint, and the scale's format if it is
+   text.
+
+**Open questions.**
+- The default for the window: off (recommended: it is the surprise the owner reported, and a viewer who wants it
+  finds it beside the preview's settings), or on with a 60–80 px threshold.
+- The threshold's default where it is on: 40 px in the mini player, whose bar is near the bottom of a small picture
+  (recommended), or the same as the window's.
+- The indicator: the scale as a number (recommended, one glance) or a filling bar (no digits to translate, but one
+  more thing to read).
+
+Touches the same pointer handlers as V2-12's hover work (`onSeekMove`, `onSeekHover`); built after V2-12's step 2
+or on the same branch, not beside it.
+
+### V2-16. The hover preview waits for a resting pointer (done, 2026-12-06; the on-screen check open)
+
+**Priority: medium (proposed). Size: small, a day.**
+
+A pointer passing over the seekbar on its way somewhere else opens the preview for a few frames, which blinks.
+Wanted: a minimum time the pointer must rest on the bar before the preview shows.
+
+**Today.** The popup opens on the first `pointermove` over `.seekwrap`: `onSeekHover` (`seek.svelte.ts`) sets
+`seek.hoverTime`, and `SeekBar.svelte`'s `previewOpen` is `previewShown(seek.hoverTime !== null …)`
+(`drag-preview.ts`). The 70 ms in `thumbs.svelte.ts` (`SETTLE_MS`) is something else: how long the pointer must stay
+still before the **exact** frame is decoded in place of the storyboard's; the popup, the time and the storyboard
+frame are there before it. Leaving the bar closes the popup at once (`onmouseleave`).
+
+**Steps.**
+1. A pure gate beside `previewShown`: open only once `seek.hoverTime` has been set continuously for `delay` ms;
+   leaving the bar resets it. Once open, moving along the bar keeps it open with no new wait, and a return within a
+   short grace (about 300 ms) opens it again at once, so scanning back and forth never waits twice.
+2. A press is never delayed: a drag and its popup (or none, by `dragPreview`) work as today, and the time readout
+   on the bar is not affected.
+3. The storyboard request (`requestThumb`) waits for the same gate, so a pass does no decoding work either.
+4. A setting only if the owner wants one (below); the constant in `seekbar.svelte.ts` otherwise.
+5. Tests: the gate's timings as a unit (no `$effect` in tests); the mini player's popup through the same gate.
+
+**Open questions.**
+- The delay: **decided 2026-12-06, 60 ms** (`HOVER_REST_MS`): built with 120 ms first, which the owner found slow on
+  screen; 50 ms felt right and 60 was chosen for a margin, by hand, not measured against recorded pointer passes.
+- A setting for it: no (recommended, a constant tuned once), or a slider in Appearance beside the preview's place.
+
+Overlaps V2-12, which replaces what the popup shows (the preview core's frame) but not when it opens; the gate is
+in front of both and should be built in the page, not the host.
+
+### V2-17. The volume slider keeps the controls up while it is held (steps 1 to 3 done, 2026-12-06; the in-process check of step 4 open)
+
+**Priority: high (proposed: a bug with a known cause). Size: small, half a day.**
+
+Dragging the volume and taking the pointer outside the window hides the interface under the drag. The seekbar's
+drag does not.
+
+**Why.** The bars stay while `chrome.pointerIdle` is false (`chrome.svelte.ts`), and that term has `!seek.dragging`
+in it, so a held seekbar keeps them wherever the pointer goes. There is no such term for the volume: what keeps the
+bars over it is `chrome.oscHover`, a hover flag reconciled against the target of every mouse move
+(`reconcileHover`). Outside the window the moves no longer land on `.osc`, the flag drops, and the hide countdown
+runs out under the held slider. The popup slider (`Controls.svelte`, `pressVolume`) has a second fault of the same
+kind: its `away` handler on the document's `mouseleave` calls `endVolumeDrag`, so the drag itself ends when the
+pointer leaves the window. The row's slider is a plain `<input type="range">` and the page does not know when it
+is held at all.
+
+**The fix, in a sentence:** a `chrome.sliderHeld` flag (or one `held` counter shared with the seekbar), set on the
+press of either volume slider and cleared on its release or `pointercancel`, added to `pointerIdle` beside
+`seek.dragging`, with the popup's `mouseleave` handler leaving a held drag alone.
+
+**Steps.**
+1. The flag, set by `pressVolume`/`endVolumeDrag` and by `pointerdown`/`pointerup` on the row's `.volumebar`; also
+   cleared on the window's blur, so a release outside the window that never arrives cannot pin the bars.
+2. The popup's `away` handler ignores `mouseleave` while the drag is held; the release outside ends it
+   (`pointerup` on the window by capture, as today).
+3. The same for any other slider on the bars, if one is added; the picture sliders keep `tuning`, which hides the
+   bars on purpose.
+4. Checked in process on both systems: drag out of the window and back, release outside, the mini player.
+
+### V2-18. Switching the audio track, measured (to measure, 2026-12-06)
+
+**Priority: medium (the owner). Size: the measurement a day; the fix unknown until then.**
+
+A switch of the audio track feels slow, perhaps more with some files. To find out whether it is a regression
+against version 1 and where the time goes.
+
+**Today.** The page's side is the same as version 1's: `selectTrack` in `tracks.svelte.ts` (ending a mix first
+through `clearMixGraph` when one is set) calls `selectTrack` in `player/tracks.ts`, which sends one
+`command('set', ['aid', id])`, shows the track's name on the OSD at once, and re-reads the track list 200 ms later.
+So the delay a viewer hears is mpv's: a new audio decoder, the audio chain (`af`, levelling) built again, the output
+reopened, and for most containers a seek of the demuxer to fetch the new track's packets from the current position
+(more for files whose audio is far from the video in the file, or that are read over a network or a torrent). What
+differs from version 1 is under the page: our own mpv builds, the audio output on each system, the levelling filter.
+
+**Steps.**
+1. A probe in process, both systems, version 2 against version 1 on the same machine and files: the time from the
+   `aid` write to the first audio sample of the new track (`audio-pts` moving after `aid` changes, and mpv's log at
+   `v` for the `ao`/decoder steps). Files: MKV with several AC-3/DTS/E-AC-3 tracks, MP4 with AAC, an audio track
+   external to the file, a torrent, a link.
+2. The same with levelling off, with the cache full and empty, and paused.
+3. From the numbers: a regression to fix in our build or options, an mpv behaviour to work around (for instance
+   keeping the output open across a switch), or a file property to accept.
+
+**Open question.** Whether a switch while paused should seek to refresh audio at all; recommended: decide after
+step 1, since it may be most of the delay.
+
+### V2-19. Screenshots in the right colours (to measure, 2026-12-06)
+
+**Priority: medium (proposed). Size: the check a day; fixes per finding.**
+
+To confirm that a saved or copied frame has the colours the viewer sees, HDR included.
+
+**Today.** `screenshot.ts`: *save* is `screenshot-to-file <path> video|subtitles` into the screenshots folder as
+PNG (compression 3 from `player/session.ts`, 16-bit for a 10-bit source); *copy* writes a temporary PNG with
+`screenshot-high-bit-depth no` and no compression, which the host decodes to RGBA and puts on the clipboard
+(`screenshot_to_clipboard`, `src/commands.rs`). The comment at the top says the file is "exactly what the VO
+decoded — including HDR tone mapping"; `picture-adjust.svelte.ts` says the picture adjustments reach a saved frame,
+measured on mpv 0.41 with gpu-next. Both were measured in version 1, whose mpv drew into its own window; version 2
+draws through the render API, where it is not known whether mpv renders the screenshot through gpu-next with
+playback's options or falls back to its software conversion. Nothing sets `screenshot-tag-colorspace` or the
+target options for the screenshot.
+
+**What to check, on both systems, against the frame on screen:**
+1. an SDR BT.709 file (the SDR colour mode of [sdr-color.md](sdr-color.md) on and off);
+2. an HDR10 file and a Dolby Vision profile 5 and 8 file, in an SDR window and in an HDR window: whether the PNG is
+   tone-mapped like the picture, or PQ data that looks washed out, and what colour space it says it is;
+3. the clipboard copy of the same frames, pasted into an editor that honours colour profiles;
+4. with brightness, contrast, gamma, crop, rotation and the aspect override set;
+5. the "with subtitles" variant, an ASS file and a bitmap one.
+
+**Then.** For an SDR window the expected answer is the screenshot as seen. For an HDR frame the choice is the
+owner's (below). Fixes go in `screenshot.ts` as options set around the command, as the clipboard's already are.
+
+**Open question.** What a screenshot of HDR content is: an SDR PNG tone-mapped as an SDR window would show it
+(recommended: it opens right everywhere), or an HDR file (PNG with a cICP chunk, or AVIF), which is faithful but
+looks wrong in most viewers; or both, the second as a setting.
+
+### V2-20. The window's shape beside the aspect-ratio rows (done, 2026-12-06)
+
+**Priority: low (proposed). Size: small, a day.**
+
+The owner's report: turning off "the window keeps the video's aspect ratio" means going to the settings. To decide
+whether it belongs with the aspect-ratio controls of the context menu.
+
+**Today.** The choice is `windowFit` (Off / Aspect / Size, `window-prefs.svelte.ts`), in Settings → General
+(`GeneralTab.svelte`, `ctx.win_fit`) **and** already in the context menu: Window → "Window to video", one row of
+three (`ContextRows.svelte`, `part === 'window'`); the app menu's `win_fit` (`app-menu.ts`) switches Off and
+Aspect. It has no hotkey. The picture's aspect rows (Auto, 16:9, 4:3, …, `ctx.aspect`) are in the Frame submenu, so
+the two things a viewer thinks of as "aspect" are in different submenus and the window's one is not found where the
+picture's is.
+
+**Steps (recommended shape).**
+1. Under the Frame submenu's aspect row, one toggle row "Window keeps this shape" bound to the same `windowFit`
+   (on = Aspect, off = Off; Size shows as on), so the two aspects are seen together. The Window submenu's row stays
+   as the full three-way choice.
+2. An action `win_fit` in `ACTIONS` (`keys.svelte.ts`), unbound by default, so it can have a key and appear in the
+   key editor.
+3. Strings: the row's label, in ru/en/zh; the OSD lines exist (`osd.window_fit_*`).
+
+**Open question.** Whether choosing an aspect override in that row while the window keeps the video's shape
+should reshape the window to the new aspect (recommended: yes, it is what "keeps this shape" says) or leave it.
+
+**Done.** The Frame submenu's row is `ctx.aspect_window` under the aspect row, and the action `win_fit` (group
+"view", unbound) is in the key editor; both, and the app menu's `win_fit`, go through `toggleWindowShape`
+(`shapeToggled` in `window-fit.ts`: off → aspect, aspect or size → off). The open question was decided yes, and
+needed no code: the window's shape is the decoder's display size (`video-params/dw`, `dh`, `decodedShape`), mpv
+applies `video-aspect-override` there, so an override is a new shape and is fitted once like any other.
+
+### V2-21. Media information as an overlay (considered, 2026-12-06)
+
+**Priority: low (the owner). Size: medium, three to four days.**
+
+To see what the file is (and how playback is doing) over the picture while it plays, or in a panel behind a
+button, turned off by the same context-menu entry or by a key.
+
+**Today, most of it exists.** `MediaInfoDialog.svelte` (data from `mediainfo.ts`) is a modal dialog with container,
+codecs, colour and HDR, decoder, bitrate, dropped frames, the worst A/V desync and the swarm for a torrent, read
+again every second. It is toggled by the context menu's "Media information" (`toggleInfo` in `overlays.svelte.ts`, so
+choosing it again closes it), the `I` key (`info` in `keys.svelte.ts`) and the app menu. What is missing is a
+non-modal form: the dialog covers the picture and takes the pointer, so it cannot be watched while the film plays.
+
+**Steps.**
+1. A compact overlay: a few lines in a corner of the picture (resolution and codec, HDR format, decoder, bitrate,
+   drops, cache), click-through, no shade over the picture, staying while the bars hide.
+2. The same toggle opens it; a link in it ("More…") opens today's dialog for the full list.
+3. Its corner and contents as a later setting, not the first version.
+4. Strings for any line not in the dialog already.
+
+**Open question.** Whether the menu entry and `I` open the overlay and the dialog is reached from it (recommended:
+the overlay is the quick look and the dialog stays one click away), or two entries and two keys.
+
 ## Presets
 
 ### V2-7. Presets: "close to VLC", "close to mpv", … (planned)
@@ -684,3 +907,11 @@ the installer or first run has to ask for an allow rule the way version 1's does
 - **Choosing the default theme by OS version**: Glass only where the system
   itself is Liquid Glass (macOS 26+). This is the current plan in V2-5; listed
   here in case the system look moves on again.
+- **Researching the interface's shake while a corner is dragged** (the owner, 2026-12-06; declined). Dragging
+  the left or top edge, most visibly the top-left corner, moves the window's origin a frame before the page is drawn
+  at the new size, so what should stand still steps and comes back. That is the compositor and the engine, not the
+  page: on Windows it was measured and fixed upstream for a growing window (argon-chat/skathi-gpui#2,
+  KNOWN-ISSUES 20 and 37), what is left is a shrinking window and macOS, where the fix is Skathi presenting inside
+  the window's own size step, and nearly every application shows the same. The bars are already away for the whole
+  of a resize (`chrome.unsteady`). Not worth research of our own; it moves with Skathi's live-resize work ("Live
+  resize at the display's rate everywhere") and is looked at again when that lands.

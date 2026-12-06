@@ -8,7 +8,7 @@
 //!
 //! Modules shared by both platforms sit at the top; each platform has its own renderer and its own
 //! `app.rs` (the `native:mpv` module and the start). `color`, `crop`, `power`, `lan_sweep`, `net_route`,
-//! `upnp`, `feed`, `torrent_storage` and what is under `cast/`, `dlna/` and `torrent/` began as version
+//! `upnp`, `feed`, `catalog`, `torrent_storage` and what is under `cast/`, `dlna/` and `torrent/` began as version
 //! 1's files and are this crate's own copies: a fix both versions need is made in both.
 
 // No console window for a Windows release build (an installed copy flashed one, and its errors went
@@ -19,6 +19,8 @@ mod airplay;
 mod airplay_hls;
 mod cast;
 mod cast_module;
+mod catalog;
+mod catalog_module;
 mod commands;
 mod dlna;
 mod feed;

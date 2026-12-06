@@ -269,3 +269,14 @@ export interface PinchMoment {
 export function pinchResizes(now: PinchMoment): boolean {
   return now.setting === 'resize' && !now.fullscreen && !now.resting && !now.mini && !now.covered;
 }
+
+/**
+ * Where "the window keeps the video's shape", as one switch, goes from a choice
+ * of three (`WindowFit`: off / aspect / size). Size is on — it holds the shape
+ * too — so a press from it, as from aspect, turns the shape off; from off it
+ * comes back as aspect, the middle of the three. The context menu's Frame row,
+ * the `win_fit` action and the macOS menu's check mark all go through it.
+ */
+export function shapeToggled(fit: 'free' | 'shape' | 'size'): 'free' | 'shape' {
+  return fit === 'free' ? 'shape' : 'free';
+}

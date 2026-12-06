@@ -82,6 +82,7 @@ export type ActionId =
   | 'show_time'
   | 'open_settings'
   | 'reset_zoom'
+  | 'win_fit'
   | 'picture_menu'
   | 'brightness_down'
   | 'brightness_up'
@@ -210,6 +211,10 @@ export const ACTIONS: ActionDef[] = [
   { id: 'show_time', group: 'view', def: ['KeyT'], noRepeat: true, quiet: true },
   { id: 'open_settings', group: 'view', def: ['ctrl+Comma'], defMac: [], noRepeat: true, menuMac: 'meta+Comma' },
   { id: 'reset_zoom', group: 'view', def: ['ctrl+Digit0'], quiet: true },
+  // The window keeps the video's shape, on or off (V2-20). Unbound: the
+  // context menu has it beside the aspect rows; a key is for who wants one.
+  // `quiet`: the OSD says which way it went.
+  { id: 'win_fit', group: 'view', def: [], noRepeat: true, quiet: true },
   // The picture panel is the only one with a default key: the ten steps below
   // are for somebody who adjusts often enough to want them, and mpv's own keys
   // for them (1–8) are the digit jumps here.

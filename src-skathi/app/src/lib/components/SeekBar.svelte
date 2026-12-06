@@ -12,7 +12,7 @@
   import { formatTime, timeEm } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
   import { playback } from '$lib/playback.svelte';
-  import { THICKNESS_PX, barIsPanel, previewShown, remainingSeconds, seekbarLook, timeReadout, toggleRemaining } from '$lib/seekbar.svelte';
+  import { THICKNESS_PX, barIsPanel, hoverRest, previewShown, remainingSeconds, seekbarLook, timeReadout, toggleRemaining } from '$lib/seekbar.svelte';
   import { untrack } from 'svelte';
   import { chrome } from '$lib/chrome.svelte';
   import { chapterTitle, player, positionNow, type Chapter } from '$lib/player.svelte';
@@ -60,9 +60,20 @@
   /// With the preview switched off for a drag (Settings → Appearance, `seekbarLook.dragPreview`) a press
   /// closes it, in every place and in the mini player, and it opens again at the next hover move after the
   /// release (`seek.held`). Closed, it is no box for the readouts to step aside from either.
+  ///
+  /// A hover opens it only once it has rested on the bar (`hoverRest`, ROADMAP-v2 V2-16): a pointer passing
+  /// over on its way elsewhere opens nothing. A press opens it at once.
   const previewOpen = $derived(
-    previewShown(seek.hoverTime !== null && hasFile && player.duration > 0, seek.held, seekbarLook.dragPreview),
+    previewShown(
+      seek.hoverTime !== null && (seek.rested || seek.dragging) && hasFile && player.duration > 0,
+      seek.held,
+      seekbarLook.dragPreview,
+    ),
   );
+  $effect(() => {
+    hoverRest.set(seek.hoverTime !== null, seek.dragging);
+  });
+  $effect(() => () => hoverRest.reset());
   $effect(() => {
     if (!previewOpen) thumbsClosed();
   });

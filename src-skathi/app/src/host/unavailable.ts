@@ -14,7 +14,6 @@ import { count } from './calls';
 export type Status = 'missing' | 'partial' | 'never';
 
 export const FEATURES = {
-  catalog: { status: 'missing', what: 'the catalog: the metadata proxy, search, releases from the indexer' },
   importV1: { status: 'missing', what: "version 1's data found on this computer and copied over (onboarding's import step)" },
   frameStep: { status: 'missing', what: 'the frame-step engine (the FFmpeg sidecar) and its GOP probe' },
   subtitleSearch: { status: 'missing', what: 'OpenSubtitles: the account, the search, downloads' },

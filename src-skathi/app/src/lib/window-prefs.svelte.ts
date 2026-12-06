@@ -35,6 +35,7 @@ import {
   placeAround,
   shapeFits,
   shapeKey,
+  shapeToggled,
   videoPixel,
   type PinchAction,
   type Rect,
@@ -1638,6 +1639,12 @@ export function setWindowFit(v: WindowFit) {
   // size for `size`, at the window's area — the window it is in — for `shape`.
   fittedFor = '';
   showOsd(t(`osd.window_fit_${v}`));
+}
+
+/// "The window keeps the video's shape" as one switch: the Frame submenu's row,
+/// the `win_fit` action, the app menu. See `shapeToggled`.
+export function toggleWindowShape() {
+  setWindowFit(shapeToggled(windowFit()));
 }
 
 export function toggleWindowPref(key: WindowSwitch) {

@@ -40,6 +40,7 @@ import { barsReturn, windowTransition } from './window-transition';
 import { FullscreenRequests } from './fullscreen-request';
 import { fadeFor } from './chrome-fade';
 import { HideCountdown, OpenQuiet } from './hide-countdown';
+import { holdUntilRelease } from './slider-hold';
 
 // Title bar height, and the width of the macOS traffic lights within it.
 //
@@ -89,6 +90,11 @@ class Chrome {
   /// a control that fades out from under a resting cursor cannot be clicked, and
   /// the chip is where you press to see who is in the room.
   chipHover = $state(false);
+  /// How many sliders on the bars are held (the volume's, in the row or in its
+  /// popup): `holdBars`. Like `seek.dragging`, a held slider keeps the bars
+  /// wherever the pointer goes, the outside of the window included, where no
+  /// hover flag can follow it (V2-17).
+  slidersHeld = $state(0);
   /// Parked on the title bar: like `oscHover`, keeps the UI from going idle.
   pointerInTitlebar = $state(false);
   cursorHidden = $state(false);
@@ -140,6 +146,7 @@ class Chrome {
   pointerIdle = $derived(
     player.hasFile &&
       !seek.dragging &&
+      this.slidersHeld === 0 &&
       !this.oscHover &&
       !this.barHover &&
       !this.chipHover &&
@@ -266,6 +273,18 @@ export function deferWhileResizing(measure: () => void): boolean {
 /// A measurement whose element went away (an effect's cleanup).
 export function forgetDeferred(measure: () => void) {
   afterResize.delete(measure);
+}
+
+/// A slider on the bars is pressed: the bars stay up until it is let go, on a
+/// release anywhere, a `pointercancel` or the window's blur (`slider-hold.ts`).
+/// The release counts as a mouse move, so the hide delay starts from there.
+/// Returns the way to let go by hand; calling it again does nothing.
+export function holdBars(): () => void {
+  chrome.slidersHeld++;
+  return holdUntilRelease(window, () => {
+    chrome.slidersHeld = Math.max(0, chrome.slidersHeld - 1);
+    pokeUi();
+  });
 }
 
 /// The host's report of a live resize by the pointer or a pinch (boot.ts).

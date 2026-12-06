@@ -738,6 +738,39 @@ export function installSeq(): void {
             const out = await f(arg ? JSON.parse(arg.replaceAll(';', ',')) : undefined).then((v) => `ok ${JSON.stringify(v)}`, (e) => `refused ${String(e)}`);
             console.log(`[torrent-seq] thost ${name} ${(performance.now() - t0).toFixed(0)}ms ${out.slice(0, 600)}`);
           });
+          // chost:<function of host/catalog.ts>|<its argument as JSON, `;` for a comma>: thost's twin for the
+          // catalog, one `[catalog-seq] chost` line. csearch:<text>: the query typed and run (`runSearch`),
+          // cpick:<n>: the n-th title of the grid opened (`pickTitle`), clog: one `[catalog-seq]` line of the
+          // page's catalog state (open with `open:catalog`).
+          else if (act.startsWith('chost:')) void import('$host/catalog').then(async (h) => {
+            const [name, arg] = act.slice(6).split('|');
+            const t0 = performance.now();
+            const f = (h as unknown as Record<string, (a?: unknown) => Promise<unknown>>)[name];
+            const out = await f(arg ? JSON.parse(arg.replaceAll(';', ',')) : undefined).then((v) => `ok ${JSON.stringify(v)}`, (e) => `refused ${String(e)}`);
+            console.log(`[catalog-seq] chost ${name} ${(performance.now() - t0).toFixed(0)}ms ${out.slice(0, 600)}`);
+          });
+          else if (act.startsWith('csearch:')) void import('$lib/catalog.svelte').then((m) => {
+            m.catalog.query = act.slice(8);
+            void m.runSearch();
+          });
+          else if (act.startsWith('cpick:')) void import('$lib/catalog.svelte').then((m) => {
+            const grid = m.catalog.query.trim() ? m.catalog.results : m.catalog.trending;
+            const item = grid[Number(act.slice(6))];
+            if (item) void m.pickTitle(item);
+            else console.log(`[catalog-seq] cpick: no title ${act.slice(6)} of ${grid.length}`);
+          });
+          else if (act === 'clog') void import('$lib/catalog.svelte').then((m) => {
+            const c = m.catalog;
+            const grid = c.query.trim() ? c.results : c.trending;
+            const p = c.picked;
+            console.log(
+              `[catalog-seq] open=${c.open} phase=${c.phase} error=${c.error ?? '-'} hasMeta=${c.hasMeta} hasIndexer=${c.hasIndexer} suppressed=${c.suppressed} ` +
+                `trending=${c.trending.length} query=${JSON.stringify(c.query)} results=${c.results.length} ` +
+                `grid=${grid.slice(0, 4).map((i) => `${i.kind}:${i.id}:${JSON.stringify(i.title)}(${i.year ?? '-'})${i.poster ? '+poster' : ''}`).join(' ')} poster0=${m.posterUrl(grid[0]?.poster ?? null) ?? '-'} ` +
+                `picked=${p ? `${p.kind}:${p.id}:${JSON.stringify(p.title)}/${JSON.stringify(p.original_title)} seasons=[${p.seasons.join(' ')}] runtime=${p.runtime ?? '-'} genres=${JSON.stringify(p.genres)} overview=${p.overview.length}ch` : '-'} ` +
+                `releasePhase=${c.releasePhase} releases=${c.releases.length}`,
+            );
+          });
           else if (act.startsWith('link:')) void import('$lib/open.svelte').then((m) => m.submitLink(act.slice(5)));
           else if (act.startsWith('tlog:')) void Promise.all([import('$lib/torrent.svelte'), import('$lib/player.svelte'), import('$host/mpv')]).then(([m, pl, p]) => {
             const t0 = performance.now();

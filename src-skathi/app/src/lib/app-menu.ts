@@ -16,6 +16,7 @@ import {
   setWindowFit,
   toggleMini,
   toggleWindowPref,
+  toggleWindowShape,
   windowFit,
 } from './window-prefs.svelte';
 
@@ -38,7 +39,7 @@ export function runMenuAction(id: string) {
     case 'win_remember': toggleWindowPref('remember'); break;
     // Two check marks over one choice of three (`WindowFit`): each one
     // unticked goes back to the middle of the three, or to nothing.
-    case 'win_fit': setWindowFit(windowFit() === 'free' ? 'shape' : 'free'); break;
+    case 'win_fit': toggleWindowShape(); break;
     case 'win_video_size': setWindowFit(windowFit() === 'size' ? 'shape' : 'size'); break;
     case 'win_ontop': toggleWindowPref('alwaysOnTop'); break;
     case 'win_snap': toggleWindowPref('snapMini'); break;

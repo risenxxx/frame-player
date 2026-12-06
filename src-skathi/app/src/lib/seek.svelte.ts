@@ -99,6 +99,10 @@ class Seek {
   /// (`seekbarLook.dragPreview`) the preview stays away for as long as this is set, so a release does not
   /// bring it back under a pointer that has not moved.
   held = $state(false);
+  /// The hover has rested on the bar long enough for its preview (ROADMAP-v2 V2-16): written by the gate
+  /// in `seekbar.svelte.ts` (`hoverRest`), read by the popup and before a storyboard request. A press opens
+  /// it at once; the bar's own time readout never waits for it.
+  rested = $state(false);
   /// The hover preview's width, outline included: 184px wherever the window has
   /// room, less in a mini player too small to hold that, and 0 when there is no
   /// room for a frame at all. See `onSeekHover`.
@@ -441,8 +445,26 @@ export function onSeekCancel() {
 /// the page.
 let previewAspect = 16 / 9;
 
+/// Where the last hover without a press was, so the popup can be fitted again when the rest gate opens
+/// under a pointer that has not moved since (`refitHover`).
+let lastHoverX: number | null = null;
+
+/// The rest gate has just opened (`hoverRest` in `seekbar.svelte.ts`): fit the popup, now in the document,
+/// to the hover it waited on and make the storyboard request the hover held back, as a move would have.
+export function refitHover() {
+  void tick().then(() => {
+    const wrap = seek.wrapEl;
+    if (!wrap || lastHoverX === null || seek.hoverTime === null || seek.dragging) return;
+    // A refit is not a new hover: the onboarding demo's press, held without a drag, stays held.
+    const held = seek.held;
+    onSeekHover({ currentTarget: wrap, clientX: lastHoverX } as unknown as MouseEvent);
+    seek.held = held;
+  });
+}
+
 export function onSeekHover(e: MouseEvent, at?: number) {
   if (player.duration <= 0) return;
+  if (at === undefined) lastHoverX = e.clientX;
   const wrap = seek.wrapEl ?? (e.currentTarget as HTMLElement);
   const rect = wrap.getBoundingClientRect();
   const frac = at !== undefined ? at / player.duration : Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
@@ -488,7 +510,9 @@ export function onSeekHover(e: MouseEvent, at?: number) {
       if (now) fit(now);
     });
   }
-  if (thumbs.available && !seek.dragging) requestThumb(seek.hoverTime, () => seek.hoverTime);
+  // A pointer passing over the bar decodes nothing: the request waits for the hover to rest (`seek.rested`),
+  // and the gate makes the first one when it opens.
+  if (thumbs.available && !seek.dragging && seek.rested) requestThumb(seek.hoverTime, () => seek.hoverTime);
 }
 
 export function showSeekOsd(target: number) {

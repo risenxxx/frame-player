@@ -4,6 +4,9 @@ paths:
   - "src/lib/catalog.svelte.ts"
   - "src/lib/components/CatalogDialog.svelte"
   - "services/tmdb/**"
+  - "src-skathi/src/catalog*.rs"
+  - "src-skathi/app/src/lib/catalog.svelte.ts"
+  - "src-skathi/app/src/host/catalog.ts"
 ---
 
 # catalog — the short form
@@ -15,7 +18,7 @@ Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
 
-**Version 1 only.** Version 2 (`src-skathi/`) does not have this yet: its page carries a copy of these modules, and each of their calls into the host answers a neutral value through `notYet` (`src-skathi/app/src/host/unavailable.ts`, the table of what is not ported). Nothing here is a rule for `src-skathi/` until the host has the feature.
+**Two generations.** Version 2's host has its own copy of `catalog.rs`, without Tauri (`src-skathi/src/catalog.rs`), behind `native:catalog` (`src-skathi/src/catalog_module.rs`: every call is started and answered by its `done` event on the host's network runtime, as `native:torrents` is), and its page carries a copy of the page side that reaches it through `src-skathi/app/src/host/catalog.ts`. Every rule here holds for both, and a fix to one of those files is made in both generations. What differs in version 2: a release's `.torrent` is cached in version 2's own torrent state folder (`torrent::cache_metadata` there), and a call that panics is answered as an error rather than never.
 
 ## Modules
 

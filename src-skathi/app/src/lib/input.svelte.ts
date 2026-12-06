@@ -61,7 +61,7 @@ import { cycleUpscale } from './upscale.svelte';
 import { stepBy } from './step-engine.svelte';
 import { trashCurrentFile } from './trash';
 import { cycleSubs, nudgeDelayHere, nudgeSubScale, toggleSecondSubs, toggleSubs } from './tracks.svelte';
-import { mini, toggleMini, windowPrefs } from './window-prefs.svelte';
+import { mini, toggleMini, toggleWindowShape, windowPrefs } from './window-prefs.svelte';
 import { isZoomed, panBy, resetZoom, zoomAt } from './zoom.svelte';
 import { zoomStep } from './zoom-step';
 import { SpeedWheel, WheelGesture, speedModHeld, systemInverted, unshiftSideways, wheelFeel, type WheelFeel, type WheelInput, type WheelMode } from './wheel';
@@ -599,6 +599,7 @@ export function runAction(id: ActionId) {
     case 'show_time': showTime(); break;
     case 'open_settings': openSettings(); break;
     case 'reset_zoom': resetZoom(); break;
+    case 'win_fit': toggleWindowShape(); break;
     case 'picture_menu': togglePictureMenu(); break;
     case 'brightness_down': nudgeAdjust('brightness', -ADJUST_KEY_STEP); break;
     case 'brightness_up': nudgeAdjust('brightness', ADJUST_KEY_STEP); break;
