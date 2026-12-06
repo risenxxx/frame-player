@@ -32,7 +32,7 @@ class Osd {
   leaving = $state<OsdState | null>(null);
 }
 
-/** The fade-out's length: `osd-out` in Osd.svelte. */
+/** The fade-out's length: the transition of `.osd.leaving` in Osd.svelte. */
 export const LEAVE_MS = 150;
 
 const state = new Osd();

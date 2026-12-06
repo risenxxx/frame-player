@@ -13,7 +13,7 @@
     /// Where there is no room under the title bar (the end screen in a low
     /// window): one line, in the title bar's own height.
     line?: boolean;
-    /// Fading out (`osdPlate`): the popup has ended and unmounts after `osd-out`.
+    /// Fading out (`osdPlate`): the popup has ended and unmounts after its transition.
     leaving?: boolean;
   }
 
@@ -166,20 +166,26 @@
     width: 90px;
   }
 
-  /* `LEAVE_MS` in osd.svelte.ts is this length: the plate unmounts when it ends. */
+  /* The way out is a transition, not an animation, and `animation` above is
+     never changed by it. `LEAVE_MS` in osd.svelte.ts is this length: the plate
+     unmounts when it ends. A `showOsd` during the fade takes the same plate
+     back by dropping `leaving`, and the transition runs back up from the
+     opacity it had reached. An `osd-out` animation would have been swapped for
+     `osd-in` there, and Skathi starts an animation whose name changes from its
+     first frame: the half-faded plate went to nothing and came in again. */
+  .osd {
+    transition:
+      opacity 0.15s ease,
+      transform 0.15s ease;
+  }
+
   .osd.leaving {
-    animation: osd-out 0.15s ease forwards;
+    opacity: 0;
+    transform: scale(0.95);
   }
 
   @keyframes osd-in {
     from {
-      opacity: 0;
-      transform: scale(0.95);
-    }
-  }
-
-  @keyframes osd-out {
-    to {
       opacity: 0;
       transform: scale(0.95);
     }
