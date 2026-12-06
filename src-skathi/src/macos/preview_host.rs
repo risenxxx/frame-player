@@ -372,7 +372,10 @@ impl Host {
                 Err(e) => eprintln!("[fpui preview] hover {pos:.3}: {e}"),
             }
         }
-        shot.map(|s| s.pts)
+        let pts = shot?.pts;
+        // The answer's picture went to the layer from the core's control thread: it is there unless that
+        // failed (the Windows keeper's own check).
+        crate::preview_layer::shown().map(|()| pts)
     }
 
     /// Playback opens another file, or goes: the core's decoder session is free before it asks for one.

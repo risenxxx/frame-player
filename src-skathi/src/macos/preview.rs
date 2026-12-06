@@ -11,8 +11,9 @@
 //! video output on its next turn (playloop.c `handle_playback_restart`, then `write_video`), so the
 //! frame's update callback fires after the event was sent, though perhaps before this thread reads
 //! it. A seek also redraws the old frame at its start (vo_libmpv.c `VOCTRL_RESET`). So the answer is
-//! the first render that took in an update callback no older than `SETTLE` before the event was read;
-//! if none comes (the callback was taken in by an earlier render), one is forced after `FORCE_AFTER`.
+//! the first render of a frame mpv decoded (not a redraw, by render.h's frame info) that took in an
+//! update callback no older than `SETTLE` before the event was read; if none comes (the callback was
+//! taken in by an earlier render), one is forced after `FORCE_AFTER`.
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -25,6 +26,18 @@ use super::{
     PARAM_ADVANCED_CONTROL, PARAM_API_TYPE, PARAM_BLOCK_FOR_TARGET_TIME, PARAM_END, PARAM_SKIP_RENDERING, UPDATE_FRAME,
 };
 use crate::vk::{self, Slot, VkEnv};
+
+/// render.h's `mpv_render_frame_info`, for [`PARAM_NEXT_FRAME_INFO`]: whether a render draws a frame
+/// decoded since the last one.
+#[repr(C)]
+#[derive(Default)]
+struct FrameInfo {
+    flags: u64,
+    target_time: i64,
+}
+const PARAM_NEXT_FRAME_INFO: c_int = 11;
+const INFO_PRESENT: u64 = 1;
+const INFO_REDRAW: u64 = 2;
 
 /// An update callback this much older than the read of `playback-restart` is still the new frame's.
 const SETTLE: Duration = Duration::from_millis(3);
@@ -81,8 +94,13 @@ struct Rendered {
     start_ns: u64,
     done_ns: u64,
     slot: usize,
+    /// The slot's IOSurfaceRef, by which the control thread finds it still in the ring.
+    surface: usize,
     size: (u32, u32),
     hdr: bool,
+    /// mpv drew the picture it already had (a seek's start redraws the old one, vo.c `do_redraw`),
+    /// not a frame it decoded since: never a seek's answer by itself.
+    redraw: bool,
 }
 
 struct Shared {
@@ -531,7 +549,7 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
                 env.destroy(slot);
             }
         };
-        while !shared.stop.load(Ordering::Relaxed) {
+        'run: while !shared.stop.load(Ordering::Relaxed) {
             {
                 let mut pending = shared.pending.lock().unwrap();
                 if !*pending {
@@ -567,8 +585,9 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
                     match slot {
                         Ok(s) => slots.push(s),
                         Err(e) => {
-                            retire(&mut slots);
-                            return shared.fail(format!("the preview's surface: {e}"));
+                            // Through the teardown below: the render context goes before the handle.
+                            shared.fail(format!("the preview's surface: {e}"));
+                            break 'run;
                         }
                     }
                 }
@@ -579,6 +598,11 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
             let i = next;
             next = (next + 1) % slots.len();
             let slot = &mut slots[i];
+            // Whether mpv draws a frame decoded since or the one it had (render.h's frame info): taken
+            // just before the render takes the frame in.
+            let mut info = FrameInfo::default();
+            let redraw = (api.render_get_info)(ctx, RenderParam { kind: PARAM_NEXT_FRAME_INFO, data: (&mut info as *mut FrameInfo).cast() }) >= 0
+                && (info.flags & INFO_PRESENT == 0 || info.flags & INFO_REDRAW != 0);
             let mut fbo = slot.fbo();
             let mut block: c_int = 0;
             let mut params = [
@@ -600,12 +624,16 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
             slot.used = true;
             slot.value = fbo.release_value;
             // The preview's answer is a picture that is there: wait for the GPU. Playback's stand-in does not.
+            // A frame the GPU has not finished is not an answer (the hover waits, then is the page's to
+            // answer another way); the slot's next render waits for this one on the GPU (its timeline).
             if !play && !env.wait(slot, slot.value, Duration::from_secs(2)) {
                 eprintln!("[fpui preview] the GPU did not finish a frame within 2 s");
+                continue;
             }
+            let surface = slot.surface.0 as usize;
             seq += 1;
             shared.renders.store(seq, Ordering::Relaxed);
-            *shared.rendered.lock().unwrap() = Rendered { seq, cb_ns, start_ns, done_ns: shared.now(), slot: i, size: made.0, hdr: made.1 };
+            *shared.rendered.lock().unwrap() = Rendered { seq, cb_ns, start_ns, done_ns: shared.now(), slot: i, surface, size: made.0, hdr: made.1, redraw };
             if !play {
                 (api.wakeup)(mpv.0);
             }
@@ -905,7 +933,8 @@ fn control_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, settings: Settin
                 }
                 Some((read, pts, forced)) => {
                     let r = *shared.rendered.lock().unwrap();
-                    let fresh = r.seq > 0 && r.cb_ns + SETTLE.as_nanos() as u64 >= shared.ns(*read);
+                    // A redraw of the old picture can land as close to the event as the new frame does.
+                    let fresh = r.seq > 0 && !r.redraw && r.cb_ns + SETTLE.as_nanos() as u64 >= shared.ns(*read);
                     let by_force = forced.is_some_and(|at| r.seq > 0 && r.start_ns >= shared.ns(at));
                     if fresh || by_force {
                         let done = shared.base + Duration::from_nanos(r.done_ns);
@@ -925,11 +954,17 @@ fn control_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, settings: Settin
                         match step {
                             None if shared.loaded_ns.load(Ordering::Relaxed) == 0 => shared.loaded_ns.store(r.done_ns.max(1), Ordering::Release),
                             None => {
-                                // The answer's picture to whoever shows it, before the answer itself.
-                                let surface = shared.surfaces.lock().unwrap().get(r.slot).copied();
-                                if let (Some(f), Some(surface)) = (shared.on_frame.lock().unwrap().as_mut(), surface) {
-                                    f(&Frame { surface: surface as *mut c_void, size: r.size, hdr: r.hdr });
+                                // The answer's picture to whoever shows it, before the answer itself. The
+                                // ring is held through the call (the render thread retires a ring only
+                                // under this lock, and the callback retains what it keeps), and the surface
+                                // must still be in it: a ring made since has other surfaces of another size.
+                                let surfaces = shared.surfaces.lock().unwrap();
+                                if surfaces.contains(&r.surface) {
+                                    if let Some(f) = shared.on_frame.lock().unwrap().as_mut() {
+                                        f(&Frame { surface: r.surface as *mut c_void, size: r.size, hdr: r.hdr });
+                                    }
                                 }
+                                drop(surfaces);
                                 answered = Some((shot.pos, now));
                                 shared.shots.lock().unwrap().push(shot);
                                 shared.shots_cv.notify_all();

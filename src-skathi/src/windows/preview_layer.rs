@@ -52,6 +52,9 @@ struct Tip {
     chain_dev: Option<ID3D11Device>,
     size: (u32, u32),
     hdr: bool,
+    /// The chain is the visual's content: a new chain is not until its first picture is presented and
+    /// `SetContent` took it, so a chain whose first present failed is attached by the next one.
+    attached: bool,
     /// The element's last placement, `None` hidden.
     placed: Option<skathi::LayerPlacement>,
     /// The core this chain's device belongs to has closed: let the chain go once hidden.
@@ -243,6 +246,7 @@ impl Tip {
                 eprintln!("[fpui preview] t={:.0}ms layer chain {w}x{h} {}", ms(), if hdr { "R10G10B10A2, HDR10" } else { "R8G8B8A8, sRGB (8-bit)" });
             }
             self.chain = Some(chain);
+            self.attached = false;
             self.chain_dev = Some(gpu.dev.clone());
             self.size = (w, h);
             self.hdr = hdr;
@@ -250,11 +254,12 @@ impl Tip {
         Ok(same)
     }
 
-    /// A new chain goes on the visual, with the scale for its size, in one commit.
+    /// A new chain goes on the visual, with the scale for its size, in one commit; so does one that is not
+    /// on it yet (its first present failed, or the visual was not there).
     unsafe fn show_chain(&mut self, same: bool) {
-        if !same {
+        if !same || !self.attached {
             if let (Some(v), Some(chain)) = (&self.visual, &self.chain) {
-                let _ = v.SetContent(chain);
+                self.attached = v.SetContent(chain).is_ok();
             }
             self.apply();
             if let Some(d) = &self.device {
@@ -320,6 +325,7 @@ impl Tip {
             let _ = v.SetContent(None::<&windows::core::IUnknown>);
         }
         self.chain = None;
+        self.attached = false;
         self.chain_dev = None;
         self.size = (0, 0);
         self.orphan = false;
@@ -363,8 +369,9 @@ impl skathi::Layer for PreviewLayer {
                 eprintln!("[fpui preview] t={:.0}ms attach {}: window {}, visuals made {}", ms(), t.attaches, host.window, made.is_some());
             }
             let Some((frame, clip, visual, fade)) = made else { return };
-            if let Some(chain) = &t.chain {
-                let _ = visual.SetContent(chain);
+            // A chain whose first present failed is not shown yet: the next present attaches it.
+            if let Some(chain) = t.chain.clone().filter(|_| t.attached) {
+                t.attached = visual.SetContent(&chain).is_ok();
             }
             (t.device, t.underlay, t.frame, t.clip, t.fade, t.visual) = (device, underlay, Some(frame), Some(clip), fade, Some(visual));
             t.apply();

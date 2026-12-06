@@ -21,7 +21,8 @@
 //! video output on its next turn (playloop.c `handle_playback_restart`, then `write_video`), so the
 //! frame's update callback fires after the event was sent, though perhaps before this thread reads
 //! it. A seek also redraws the old frame at its start (vo_libmpv.c `VOCTRL_RESET`). So the answer is
-//! the first render that took in an update callback no older than `SETTLE` before the event was read;
+//! the first render of a frame mpv decoded (not a redraw, by render.h's frame info) that took in an
+//! update callback no older than `SETTLE` before the event was read;
 //! if none comes (the callback was taken in by an earlier render), one is forced after `FORCE_AFTER`.
 //!
 //! The target follows the display, as playback's default `sklayer` route does, whatever the file. An SDR
@@ -50,6 +51,18 @@ use super::{
     cstr, Api, D3d11Fbo, D3d11Init, Handle, MpvEventEndFile, Raw, RenderParam, FORMAT_DOUBLE, FORMAT_FLAG, FORMAT_INT64, FORMAT_STRING,
     PARAM_API_TYPE, PARAM_BLOCK_FOR_TARGET_TIME, PARAM_D3D11_FBO, PARAM_D3D11_INIT_PARAMS, PARAM_END, PARAM_SKIP_RENDERING, UPDATE_FRAME,
 };
+
+/// render.h's `mpv_render_frame_info`, for [`PARAM_NEXT_FRAME_INFO`]: whether a render draws a frame
+/// decoded since the last one.
+#[repr(C)]
+#[derive(Default)]
+struct FrameInfo {
+    flags: u64,
+    target_time: i64,
+}
+const PARAM_NEXT_FRAME_INFO: c_int = 11;
+const INFO_PRESENT: u64 = 1;
+const INFO_REDRAW: u64 = 2;
 
 /// An update callback this much older than the read of `playback-restart` is still the new frame's.
 const SETTLE: Duration = Duration::from_millis(3);
@@ -272,6 +285,9 @@ struct Rendered {
     slot: usize,
     size: (u32, u32),
     hdr: bool,
+    /// mpv drew the picture it already had (a seek's start redraws the old one, vo.c `do_redraw`),
+    /// not a frame it decoded since: never a seek's answer by itself.
+    redraw: bool,
 }
 
 struct Shared {
@@ -733,7 +749,7 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
         let mut next = 0usize;
         let mut seq = 0u64;
         let mut fenced = 0u64;
-        while !shared.stop.load(Ordering::Relaxed) {
+        'run: while !shared.stop.load(Ordering::Relaxed) {
             {
                 let mut pending = shared.pending.lock().unwrap();
                 if !*pending {
@@ -772,8 +788,9 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
                     match gpu.target(w, h, if hdr { HDR_FORMAT } else { SDR_FORMAT }) {
                         Ok(t) => ts.push(t),
                         Err(e) => {
-                            shared.textures.lock().unwrap().clear();
-                            return shared.fail(format!("the preview's texture: {e}"));
+                            // Through the teardown below: the callback, the render context and the event go.
+                            shared.fail(format!("the preview's texture: {e}"));
+                            break 'run;
                         }
                     }
                 }
@@ -785,6 +802,11 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
             let i = next;
             next = (next + 1) % 2;
             let tex = shared.textures.lock().unwrap()[i].clone();
+            // Whether mpv draws a frame decoded since or the one it had (render.h's frame info): taken
+            // just before the render takes the frame in.
+            let mut info = FrameInfo::default();
+            let redraw = (api.render_get_info)(ctx, RenderParam { kind: PARAM_NEXT_FRAME_INFO, data: (&mut info as *mut FrameInfo).cast() }) >= 0
+                && (info.flags & INFO_PRESENT == 0 || info.flags & INFO_REDRAW != 0);
             let mut fbo = D3d11Fbo { tex: tex.as_raw() };
             let mut block: c_int = 0;
             let mut params = [
@@ -810,12 +832,14 @@ fn render_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, given: Option<Arc
             if !play && fence.GetCompletedValue() < fenced {
                 let done = fence.SetEventOnCompletion(fenced, event).is_ok() && WaitForSingleObject(event, 2000) == WAIT_OBJECT_0;
                 if !done {
+                    // Not an answer: the hover waits, then is the page's to answer another way.
                     eprintln!("[fpui preview] the GPU did not finish a frame within 2 s");
+                    continue;
                 }
             }
             seq += 1;
             shared.renders.store(seq, Ordering::Relaxed);
-            *shared.rendered.lock().unwrap() = Rendered { seq, cb_ns, start_ns, done_ns: shared.now(), slot: i, size: made.0, hdr: made.1 };
+            *shared.rendered.lock().unwrap() = Rendered { seq, cb_ns, start_ns, done_ns: shared.now(), slot: i, size: made.0, hdr: made.1, redraw };
             if !play {
                 (api.wakeup)(mpv.0);
             }
@@ -1111,7 +1135,8 @@ fn control_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, settings: Settin
                 }
                 Some((read, pts, forced)) => {
                     let r = *shared.rendered.lock().unwrap();
-                    let fresh = r.seq > 0 && r.cb_ns + SETTLE.as_nanos() as u64 >= shared.ns(*read);
+                    // A redraw of the old picture can land as close to the event as the new frame does.
+                    let fresh = r.seq > 0 && !r.redraw && r.cb_ns + SETTLE.as_nanos() as u64 >= shared.ns(*read);
                     let by_force = forced.is_some_and(|at| r.seq > 0 && r.start_ns >= shared.ns(at));
                     if fresh || by_force {
                         let done = shared.base + Duration::from_nanos(r.done_ns);

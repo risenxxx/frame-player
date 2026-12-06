@@ -14,7 +14,7 @@
 
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use objc2::rc::Retained;
@@ -57,6 +57,13 @@ static EXACT_ON: AtomicBool = AtomicBool::new(true);
 /// The element's opacity at its last placement (f32 bits), and whether it is placed.
 static OPACITY: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static PLACED: AtomicBool = AtomicBool::new(false);
+/// How long a request waits for the main thread to say whether its picture went up: it answers the page
+/// only then, so that a picture that could not be shown (no drawable) sends the page to its own frame. A
+/// main thread busier than this leaves the answer a success, as before the wait.
+const SHOWN_WITHIN: Duration = Duration::from_millis(100);
+/// Why the core's last frame is not on the layer, if it is not ([`shown`]).
+static FAILED: Mutex<Option<String>> = Mutex::new(None);
+
 /// How long an exact frame takes to come in over a cell: SeekBar.svelte's `thumb-out`.
 const FADE_S: f64 = 0.14;
 
@@ -70,18 +77,26 @@ pub fn ready() -> bool {
     crate::child::get().is_some()
 }
 
-/// A finished frame of the preview core, from its render thread: shown by the main thread's next
-/// turn. `surface` is an IOSurfaceRef the core may draw into again two frames later; it is copied
-/// before that.
+/// A finished frame of the preview core, from its control thread: shown by the main thread's next
+/// turn, which is waited for (at most [`SHOWN_WITHIN`]); [`shown`] then says whether it went up.
+/// `surface` is an IOSurfaceRef the core may draw into again two frames later; it is copied before that.
 pub fn show(surface: *mut c_void, size: (u32, u32), hdr: bool) {
     if surface.is_null() || size.0 == 0 || size.1 == 0 {
+        *FAILED.lock().unwrap() = Some("the preview core's frame has no picture".into());
         return;
     }
     let held = unsafe { CFRetain(surface) } as usize;
-    crate::sys::on_main(Duration::ZERO, move || unsafe {
-        present(held as *mut c_void, size, hdr);
+    let done = crate::sys::on_main(SHOWN_WITHIN, move || unsafe {
+        let done = present(held as *mut c_void, size, hdr);
         CFRelease(held as *const c_void);
+        done
     });
+    *FAILED.lock().unwrap() = done.and_then(Result::err);
+}
+
+/// Whether the core's last frame is on the layer (or was left off on purpose: the cursor moved on).
+pub fn shown() -> Result<(), String> {
+    FAILED.lock().unwrap().clone().map_or(Ok(()), Err)
 }
 
 /// The page asks for a picture on this layer, request `seq` (its thumbs.svelte.ts `reqSeq`), told on
@@ -98,24 +113,30 @@ pub fn asked(seq: u64, exact: bool) {
 
 /// A PQ picture of thumbs.rs (`pq_cell_words`, `bgr`), from a worker: a storyboard cell onto the cells'
 /// layer, or (`exact`) the frame under a resting cursor onto the exact frame's, by the main thread's next
-/// turn. `seq` is the page's request: an older one than the last shown is dropped.
-pub fn show_cell(words: Vec<u32>, size: (u32, u32), seq: u64, exact: bool) {
+/// turn, which is waited for (at most [`SHOWN_WITHIN`]). `seq` is the page's request: an older one than
+/// the last shown is dropped, which is not an error (the page drops its answer too). An error when the
+/// picture could not go up, so the page shows its own.
+pub fn show_cell(words: Vec<u32>, size: (u32, u32), seq: u64, exact: bool) -> Result<(), String> {
     if size.0 == 0 || size.1 == 0 || words.len() < (size.0 * size.1) as usize {
-        return;
+        return Err("the cell's picture is incomplete".into());
     }
-    crate::sys::on_main(Duration::ZERO, move || unsafe {
+    let done = crate::sys::on_main(SHOWN_WITHIN, move || unsafe {
         if seq < EXACT_SEQ.load(Ordering::Acquire) || NEWEST.fetch_max(seq, Ordering::AcqRel) > seq {
-            return;
+            return true;
         }
-        let Some(t) = tip() else { return };
+        let Some(t) = tip() else { return false };
         if exact {
             if !HDR.swap(true, Ordering::Relaxed) {
                 crate::child::configure(&t.layer, true);
             }
-            if blit_words(t, &t.layer, &words, size) {
-                reveal_exact(t);
+            if !blit_words(t, &t.layer, &words, size) {
+                return false;
             }
-        } else if blit_words(t, &t.cells, &words, size) {
+            reveal_exact(t);
+        } else {
+            if !blit_words(t, &t.cells, &words, size) {
+                return false;
+            }
             CELL_ON.store(true, Ordering::Release);
             EXACT_ON.store(false, Ordering::Release);
             CATransaction::begin();
@@ -127,7 +148,12 @@ pub fn show_cell(words: Vec<u32>, size: (u32, u32), seq: u64, exact: bool) {
             }
             CATransaction::commit();
         }
+        true
     });
+    match done {
+        Some(false) => Err("the cell could not be drawn on the preview layer".into()),
+        _ => Ok(()),
+    }
 }
 
 /// Main thread: the layers, made by the first frame. The page paints its element only once a frame is
@@ -215,12 +241,12 @@ unsafe fn reveal_exact(t: &Tip) {
 }
 
 /// Main thread.
-unsafe fn present(surface: *mut c_void, (w, h): (u32, u32), hdr: bool) {
-    // A cell was asked for after this frame: the cursor has moved on.
+unsafe fn present(surface: *mut c_void, (w, h): (u32, u32), hdr: bool) -> Result<(), String> {
+    // A cell was asked for after this frame: the cursor has moved on (the page drops the answer too).
     if ASKED.load(Ordering::Acquire) > EXACT_SEQ.load(Ordering::Acquire) {
-        return;
+        return Ok(());
     }
-    let Some(t) = tip() else { return };
+    let Some(t) = tip() else { return Err("the preview layer is not there".into()) };
     if HDR.swap(hdr, Ordering::Relaxed) != hdr {
         crate::child::configure(&t.layer, hdr);
     }
@@ -230,13 +256,16 @@ unsafe fn present(surface: *mut c_void, (w, h): (u32, u32), hdr: bool) {
     let desc = MTLTextureDescriptor::texture2DDescriptorWithPixelFormat_width_height_mipmapped(format, w as usize, h as usize, false);
     desc.setUsage(MTLTextureUsage::ShaderRead);
     let source: Option<Retained<ProtocolObject<dyn MTLTexture>>> = msg_send![&*device, newTextureWithDescriptor: &*desc, iosurface: surface, plane: 0usize];
-    let (Some(source), Some(drawable), Some(cb)) = (source, t.layer.nextDrawable(), t.queue.commandBuffer()) else { return };
-    let Some(blit) = cb.blitCommandEncoder() else { return };
+    let (Some(source), Some(drawable), Some(cb)) = (source, t.layer.nextDrawable(), t.queue.commandBuffer()) else {
+        return Err("the preview layer had no drawable for the frame".into());
+    };
+    let Some(blit) = cb.blitCommandEncoder() else { return Err("the preview layer could not copy the frame".into()) };
     blit.copyFromTexture_toTexture(&source, &drawable.texture());
     blit.endEncoding();
     cb.presentDrawable(ProtocolObject::from_ref(&*drawable));
     cb.commit();
     reveal_exact(t);
+    Ok(())
 }
 
 /// `FPUI_PREVIEW_LOG=1`: the layer's attaches and placements, with the core's answers (preview_host.rs).

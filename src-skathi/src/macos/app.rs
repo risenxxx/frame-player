@@ -493,7 +493,8 @@ impl MpvModule {
         let crop = [0, 1, 2, 3].map(|i| crop.get(i).copied().unwrap_or(if i < 2 { 0.0 } else { 1.0 }));
         let (words, w, h) = thumbs::pq_cell_words(&jpeg, crop, true)?;
         thumbs::dump_pq_cell(&jpeg, &format!("{}-{pos:.3}.jpg", if exact { "thumbs-exact" } else { "cell" }));
-        crate::preview_layer::show_cell(words, (w, h), seq.max(0.0) as u64, exact);
+        // An error when the picture did not go up: the page then shows its own JPEG.
+        crate::preview_layer::show_cell(words, (w, h), seq.max(0.0) as u64, exact)?;
         if std::env::var_os("FPUI_PREVIEW_LOG").is_some() {
             eprintln!(
                 "[fpui preview] t={:.0}ms {} {pos:.3}: key {key:.3}, PQ {w}x{h}, {:.1} ms",
