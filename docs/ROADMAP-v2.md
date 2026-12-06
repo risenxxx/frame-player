@@ -868,12 +868,120 @@ after setup. It cannot be the trigger:
    buttons from here or as a step of its own is being researched (V2-11);
 3. preset (V2-7);
 4. file types: the player in Default apps on Windows, the handlers on macOS;
-5. what leaves this machine (the catalog, the install count), stated before
-   any of it happens.
+5. what leaves this machine (the catalog, the install count, crash reports and
+   telemetry: V2-24, V2-25), stated before any of it happens.
 
 **A version 1 viewer** keeps their settings (V2-3 migration) and the
 "Frame Player" preset. They see what is new and the theme choice, not the whole
 setup again.
+
+## Feedback and diagnostics
+
+Three items asked for by the owner on 2026-12-07, one design: what goes wrong (V2-24), how the player is used
+(V2-25), and what viewers say (V2-26). Each is a new path by which something leaves this machine, so each is another
+privacy enforcement point (`docs/rules/sources-and-privacy.md` counts nine), each is stated in the welcome screen's
+step 5 (V2-9) before anything is sent, and each is switched in Settings → Privacy. Nothing here is built.
+
+What they share:
+
+- **One intake on our own domain.** The player talks to `frameplayer.app/api/…`, a Cloudflare Worker, as the install
+  count does, never to a vendor's host directly: an ad blocker's list of analytics hosts does not break it, a vendor
+  can be replaced without a player update, and the Worker can cap sizes and rates before anything is stored.
+- **No identifier that outlives a day.** As the install count: a salted hash of the address for the day's rate limit,
+  thrown away with the salt. Where a crash and a report have to be joined, the player generates a random id per
+  event, not per installation.
+- **The redaction is the player's last step**, as the issue report's already is (`redact.ts` over the finished text):
+  the server cannot know the literals (file names, device names, the room's name) that only the player knows.
+- **Agents read it through a door we built.** Everything a viewer writes, and every log line, is untrusted text: a
+  file name, a torrent's name, a television's name or a subtitle line can carry instructions aimed at whatever reads
+  them later. See V2-26, "Reading it with agents".
+
+### V2-24. Crash reports through Sentry (planned, 2026-12-07)
+
+Today a crash leaves nothing: the issue report (Settings → Report a problem) is gathered by a viewer who is still
+running the player, and most never send one.
+
+- **What is caught:** the Rust host's panics (`sentry` crate, its panic integration); native crashes in libmpv, FFmpeg,
+  Skathi or the GPU driver as minidumps, written by an out-of-process handler (`crash-handler` + `minidumper`, or
+  Crashpad) and sent at the next start, since a crashed process cannot send anything; the page's uncaught errors and
+  rejections, which `console-log.ts` already collects, passed to the host and sent from there (the page has no
+  network of its own to Sentry, and one sender means one redaction).
+- **What goes with it:** version, OS and its version, GPU model and driver, the Skathi pin, the mpv/FFmpeg set's hash,
+  the last ~100 lines of the interface and native logs as breadcrumbs — redacted, no file names, no titles, no
+  addresses. `send_default_pii` off; the project set to drop IP addresses.
+- **Symbols:** the release workflow (`release-v2.yml`) uploads the PDBs and dSYMs with `sentry-cli`, so a stack from
+  a viewer's machine has names. The libmpv set's symbols are uploaded when the set is built.
+- **Through our Worker** (Sentry's `tunnel` option): the DSN is not a public write key anyone can flood, and a
+  blocked `sentry.io` does not lose crashes.
+- **Which Sentry:** sentry.io (the EU region; the free plan's 5,000 errors a month is enough for a beta, and its MCP
+  server lets an agent read issues) or a self-hosted Sentry-compatible GlitchTip (no quota, ours to run). Recommended:
+  sentry.io until the volume says otherwise.
+- **The switch:** on by default for betas, asked in the welcome screen for releases (to decide, below).
+- **To measure:** a forced panic, a forced native crash (a null write in a test build's mpv callback) and a page error
+  each arrive with symbols, and nothing in them names a file — checked with a file whose name is a marker string.
+
+### V2-25. Usage telemetry, beyond the install count (planned, 2026-12-07)
+
+The install count says how many; nothing says what works. Questions the roadmap already asks and cannot answer
+without it: how slowly the interface appears on Windows across machines, which GPUs and drivers V2-12's Auto turns
+the exact frame off for, how often casting falls back or a conversion is accepted (V2-23), whether updates succeed,
+how many viewers use the mini player, glass, presets.
+
+- **Events from a list, not from code.** A schema in `shared/` (as the sync protocol is): each event a name and typed
+  fields from enums and buckets (a duration as a bucket, a GPU as its vendor and family), checked on both sides. No
+  free text field exists, so no file name can reach one. An event added to the code and not to the schema is a
+  compile error.
+- **Batched and late:** counted locally and sent once a day and at quit, so the timing of a send says nothing about
+  what was being watched.
+- **Where:** Cloudflare Workers Analytics Engine behind the same Worker (SQL over HTTP, which an agent can query
+  read-only; free tier; 90 days), or Rybbit's custom events, which the site already uses. Recommended: Analytics
+  Engine, since it lives next to the intake and its SQL is the agents' interface.
+- **What the viewer sees:** Settings → Privacy shows the last payload as sent, readable, and the switch.
+- **The switch:** off until the viewer says yes in the welcome screen or Settings (to decide, below).
+
+### V2-26. Bug reports and feature requests from the player (planned, 2026-12-07)
+
+Today a report becomes a GitHub issue: the link carries a title, and the viewer attaches the saved file by hand. That
+needs a GitHub account and a public post, which is why most problems arrive as a sentence in a chat or not at all.
+
+**In the player.** Help → "Report a problem" and "Suggest a feature": a text field, a kind, and for a problem the
+redacted report already built (`ReportDialog`) as an attachment the viewer can read before sending, plus the id of
+the last crash if there is one (V2-24). An optional email for an answer, stored apart from the report. A frame of the
+film is never attached unless the viewer adds it, since it shows what was being watched. After sending: a short
+reference the viewer can quote, and nothing else to do.
+
+**The intake.** `frameplayer.app/api/feedback` (the Worker): sizes capped (the text a few KB, the report 2 MB),
+rate-limited by the day's salted address, the body stored as one JSON object in R2 with attachments beside it, an
+index row in D1 (id, kind, version, OS, time, state). Nothing is published; a report reaches GitHub only when the
+owner (or an agent with the owner's approval) files an issue from it, written anew rather than pasted.
+
+**Reading it with agents.** The text is the most hostile input the project will have: anyone can send it, and the
+report's logs carry names chosen by whoever named a file, a torrent or a television. So:
+
+1. **Parsed by code first, not by a model.** The report's layout is ours (`report-text.ts`), so its sections, the
+   version, OS, GPU, error lines and the crash id are taken out by a parser into fields. Free text (what the viewer
+   wrote, log lines) stays a quoted string, length-capped, with control characters, invisible and bidirectional
+   Unicode and tag characters removed.
+2. **A quarantined reader.** A model with no tools reads the free text and fills a fixed schema: kind, component
+   (from a list), steps, expected, actual, a severity guess, duplicates of (ids from a list it was given). Its output
+   is validated against the schema; a field that does not validate is dropped, not repaired.
+3. **The acting agent never sees raw text.** It reads through our own MCP server (`feedback` tools: `list`, `get`,
+   `search`, `mark`), which returns the parsed fields and the reader's schema, with free text only as clearly
+   delimited, escaped quotes. It has read access and `mark` (state, labels, links to issues); filing a GitHub issue
+   or opening a PR from a report needs the owner's approval in the session. Its environment holds no other secrets,
+   and it never fetches a URL found in a report.
+4. **Grouping by code:** crash ids join V2-24's issues; identical parsed signatures (component, error line, version)
+   group before any model reads them.
+
+**What the owner gets:** a weekly digest (counts by kind and component, new signatures, the top requests), and an
+agent session that can be pointed at "the reports about casting since 2.0.0-beta.90".
+
+**To decide (the owner):**
+- crash reports on by default in betas and asked in releases, or asked everywhere;
+- telemetry opt-in (recommended) or opt-out;
+- sentry.io or self-hosted for crashes;
+- whether feature requests also go to GitHub Discussions, public, with the viewer's consent;
+- how long reports are kept (recommended: a year, emails deleted when the report is closed).
 
 ## Parity with version 1
 
