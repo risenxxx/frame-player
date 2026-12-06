@@ -25,7 +25,7 @@ import { getProperty } from '$host/mpv';
 
 import { output } from './audio-output.svelte';
 import { cast, lastCastSession } from './cast.svelte';
-import { consoleLines, setVerboseConsole } from './console-log';
+import { consoleLines, resizeLoopCount, setVerboseConsole } from './console-log';
 import { extensionOf, formatTime } from './format';
 import { locale, t } from './i18n.svelte';
 import { REPO_URL } from './links';
@@ -277,6 +277,7 @@ export async function buildReport(): Promise<Report> {
     summary.splice(2, 0, ['Copy', `${installed ? 'installed' : 'not installed'}${portable ? ', portable' : ''}`]);
   }
   if (player.confError) summary.push(['mpv.conf refused', player.confError]);
+  if (resizeLoopCount()) summary.push(['ResizeObserver loop', String(resizeLoopCount())]);
 
   const mpvLog = collected.mpvLog;
   const parts: ReportParts = {

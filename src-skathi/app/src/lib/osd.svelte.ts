@@ -21,14 +21,43 @@ class Osd {
    * that already outlived them.
    */
   seq = $state(0);
+  /**
+   * The popup that has just ended and is fading out (`.osd.leaving`, Osd.svelte).
+   * It is no longer `current` — whatever waits for the screen to be free of a
+   * popup (the end screen's announcement) does not wait for the fade — but it
+   * stays mounted for `LEAVE_MS`, so it goes the way it came instead of
+   * vanishing in the frame its timer ran out. A `showOsd` during the fade takes
+   * the plate back.
+   */
+  leaving = $state<OsdState | null>(null);
 }
+
+/** The fade-out's length: `osd-out` in Osd.svelte. */
+export const LEAVE_MS = 150;
 
 const state = new Osd();
 let timer: ReturnType<typeof setTimeout> | undefined;
+let leaveTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Retire the current popup into its fade-out. */
+function leave() {
+  clearTimeout(timer);
+  if (!state.current) return;
+  state.leaving = state.current;
+  state.current = null;
+  clearTimeout(leaveTimer);
+  leaveTimer = setTimeout(() => (state.leaving = null), LEAVE_MS);
+}
 
 /** Current popup, or null. Read from markup. */
 export function osd(): OsdState | null {
   return state.current;
+}
+
+/** The popup on screen, fading out included, and whether it is fading. Read from markup. */
+export function osdPlate(): { state: OsdState; leaving: boolean } | null {
+  if (state.current) return { state: state.current, leaving: false };
+  return state.leaving ? { state: state.leaving, leaving: true } : null;
 }
 
 /** Sequence number of the popup on screen right now. */
@@ -50,16 +79,17 @@ export function osdSeq(): number {
  */
 export function dismissOsd(seq: number) {
   if (state.seq !== seq) return;
-  clearTimeout(timer);
-  state.current = null;
+  leave();
 }
 
 export function showOsd(
   text: string | readonly string[],
   opts: { sub?: string; progress?: number; sticky?: boolean } = {},
 ) {
+  clearTimeout(leaveTimer);
+  state.leaving = null;
   state.current = { text, sub: opts.sub, progress: opts.progress };
   state.seq++;
   clearTimeout(timer);
-  if (!opts.sticky) timer = setTimeout(() => (state.current = null), 1200);
+  if (!opts.sticky) timer = setTimeout(leave, 1200);
 }

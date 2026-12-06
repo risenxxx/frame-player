@@ -17,6 +17,15 @@ export function inTextField(e: Event): boolean {
   return !!target?.closest('input, textarea, [contenteditable="true"]');
 }
 
+/// The system's copy chord pressed over selected text (the report dialog's
+/// `<pre>`, anything selectable) is the engine's copy, not the player's key bound
+/// to the same chord (`copy_frame` by default): the caller lets the event go
+/// without `preventDefault`. Read by the text, not by `isCollapsed`, so a
+/// selection object that lacks the flag never takes the key from the player.
+export function copiesSelection(chord: string, mac: boolean, sel: { toString(): string } | null | undefined): boolean {
+  return chord === (mac ? 'meta+KeyC' : 'ctrl+KeyC') && !!sel && sel.toString() !== '';
+}
+
 /// Dialog backdrops swallow the context menu so the player's does not open
 /// behind them — but not over a text field, for the reason above.
 export function blockContextMenu(e: MouseEvent) {
