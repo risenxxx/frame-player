@@ -124,6 +124,10 @@ pub struct CastService {
     /// The conversion a session is playing (`convert.rs`), and the number of the attempt that owns
     /// it: a stop bumps the number, so an attempt still reading its file ends instead of installing.
     convert: Mutex<convert::ConvertSlot>,
+    /// Held by every sweep of the cast cache from its list of what to spare to its last deletion,
+    /// and by a conversion from creating its directory to installing itself as the current one: a
+    /// sweep never sees a conversion's directory without the conversion that owns it.
+    pub(crate) dirs: Mutex<()>,
     /// A test's pause between a conversion's probe and its install: the window a stop must close.
     #[cfg(test)]
     pub(crate) convert_pause: AtomicU64,
@@ -170,7 +174,8 @@ pub fn service() -> &'static Arc<CastService> {
     SERVICE.get_or_init(|| {
         let service: Arc<CastService> = Default::default();
         // A conversion a previous run left (ended without its quit path) is film-sized and
-        // nobody's: swept once, off the caller's thread.
+        // nobody's: swept once, off the caller's thread, sparing one this run may already have
+        // started.
         let sweeper = service.clone();
         std::thread::spawn(move || convert::sweep_stale(&sweeper));
         service
@@ -356,21 +361,23 @@ pub async fn load_converted(service: &Arc<CastService>, position: f64, title: Op
         (session.device.ip.clone(), session.cmd_tx.clone())
     };
     let device_ip: IpAddr = device_ip.parse().map_err(|_| "bad device ip".to_string())?;
-    let url = serve_conversion(service, device_ip, conversion, "application/x-mpegURL").await?;
+    let url = serve_conversion(service, device_ip, conversion.clone(), "application/x-mpegURL").await?;
     let current = service.lock().session.as_ref().is_some_and(|s| s.cmd_tx.same_channel(&cmd_tx));
     if !current {
         release_server(service);
         return Err("session ended".into());
     }
-    cmd_tx
-        .send(Cmd::Load {
-            url,
-            mime: "application/x-mpegURL",
-            title: if hidden { None } else { title },
-            position,
-            hls_format: Some("ts".into()),
-        })
-        .map_err(|_| "session ended".to_string())
+    // Sent while the conversion is still the current one: a newer conversion's load, on this same
+    // connection, is sent after this one or this one is not sent at all.
+    let load = Cmd::Load {
+        url,
+        mime: "application/x-mpegURL",
+        title: if hidden { None } else { title },
+        position,
+        hls_format: Some("ts".into()),
+    };
+    convert::while_current(service, &conversion, || cmd_tx.send(load).map_err(|_| "session ended".to_string()))
+        .unwrap_or_else(|| Err("canceled".into()))
 }
 
 /// LOAD a URL `load` did not register: the torrent stream (`serve_torrent`),
@@ -700,11 +707,14 @@ pub async fn hls_prepare(service: &Arc<CastService>, a: PrepareArgs) -> Result<S
     // from (a track switch prepares the next rendition while the old one still
     // feeds the TV), nor a running conversion's (a DLNA one is served as the file
     // inside its directory).
-    let keep = convert::in_use(service);
-    if let Ok(entries) = std::fs::read_dir(&base) {
-        for entry in entries.flatten() {
-            if !keep.contains(&entry.path()) {
-                let _ = std::fs::remove_dir_all(entry.path());
+    {
+        let _dirs = service.dirs.lock().unwrap_or_else(|p| p.into_inner());
+        let keep = convert::in_use(service);
+        if let Ok(entries) = std::fs::read_dir(&base) {
+            for entry in entries.flatten() {
+                if !keep.contains(&entry.path()) {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
             }
         }
     }
@@ -810,7 +820,8 @@ pub fn cache_size(service: &Arc<CastService>) -> u64 {
 pub fn clear_cache(service: &Arc<CastService>) -> u64 {
     let dir = service.cache_dir();
     // The served file or directory, the directory a served file is in (a DLNA conversion's
-    // stream), and the running conversion's.
+    // stream), and the running conversion's — a conversion starting meanwhile waits for the sweep.
+    let _dirs = service.dirs.lock().unwrap_or_else(|p| p.into_inner());
     let keep = convert::in_use(service);
     let mut freed = 0u64;
     let Ok(entries) = std::fs::read_dir(&dir) else {

@@ -719,6 +719,9 @@ pub struct Conversion {
     /// The most the directory may hold: twice the estimate of the whole film.
     budget: u64,
     run: Mutex<Run>,
+    /// Held from ending the run a new one replaces to the new one's encoder being registered (or
+    /// ended): one encoder writes into the directory at a time, however fast seeks follow.
+    handoff: Mutex<()>,
     pub(crate) info: ConvertInfo,
 }
 
@@ -765,15 +768,18 @@ impl Conversion {
     }
 
     /// Start a decided run: the run it replaced is ended and reaped first, so one encoder writes
-    /// into the directory at a time.
+    /// into the directory at a time. The hand-over is serialized: a run decided while an earlier
+    /// hand-over still holds the encoder it took waits for that one to be reaped and for its own
+    /// predecessor to be registered (and so handed to it) or to have ended itself.
     fn launch(self: &Arc<Self>, launch: Launch) {
         let me = self.clone();
         std::thread::spawn(move || {
+            let handoff = me.handoff.lock().unwrap_or_else(|p| p.into_inner());
             if let Some(mut old) = launch.replaced {
                 let _ = old.kill();
                 let _ = old.wait();
             }
-            me.run(launch.generation, launch.start, launch.segment, launch.length);
+            me.clone().run(launch.generation, launch.start, launch.segment, launch.length, handoff);
         });
     }
 
@@ -799,7 +805,7 @@ impl Conversion {
     }
 
     /// One run of ffmpeg, from spawn to reaping, on its own thread.
-    fn run(self: Arc<Self>, generation: u64, start: f64, segment: usize, length: Option<f64>) {
+    fn run(self: Arc<Self>, generation: u64, start: f64, segment: usize, length: Option<f64>, handoff: std::sync::MutexGuard<'_, ()>) {
         use std::io::BufRead as _;
         let Some(service) = self.service.upgrade() else { return };
         if service.closing.load(std::sync::atomic::Ordering::Relaxed) {
@@ -830,6 +836,8 @@ impl Conversion {
             }
             run.child = Some(child);
         }
+        // Registered: a newer run takes this encoder from here and reaps it itself.
+        drop(handoff);
 
         let last_error = Arc::new(Mutex::new(String::new()));
         let sink = last_error.clone();
@@ -876,11 +884,15 @@ impl Conversion {
             }
         }
 
+        // Reaped while no other run is being started, so an encoder that is finishing on its own is
+        // not still writing when the next one begins.
+        let handoff = self.handoff.lock().unwrap_or_else(|p| p.into_inner());
         let (child, killed_for) = {
             let mut run = self.lock();
             if run.generation != generation {
                 // Replaced: the newer run reaps it.
                 drop(run);
+                drop(handoff);
                 join_err();
                 let _ = watchdog.join();
                 return;
@@ -902,6 +914,7 @@ impl Conversion {
             // Taken from under it: the watchdog (and it says why) or a stop.
             None => Err(killed_for.unwrap_or("canceled").into()),
         };
+        drop(handoff);
         if let Err(e) = &outcome {
             eprintln!("[cast] conversion ended: {e}");
         }
@@ -931,7 +944,12 @@ impl Conversion {
             if !(stalled || disk) {
                 continue;
             }
-            run.killed_for = Some(if disk { "no_space" } else { "stalled" });
+            let why = if disk { "no_space" } else { "stalled" };
+            // The end is published before the lock is let go: a request in between must not start
+            // the conversion again over a disk that is full.
+            run.killed_for = Some(why);
+            run.stopped = true;
+            run.outcome = Some(Err(why.into()));
             let child = run.child.take();
             drop(run);
             if let Some(mut child) = child {
@@ -1063,9 +1081,17 @@ fn sweep(base: &Path, keep: &[PathBuf]) {
 }
 
 /// What a previous run of the player left (it was ended without its quit path): a conversion is as
-/// large as the film, and nothing serves it any more.
-pub(crate) fn sweep_stale(service: &CastService) {
-    sweep(&service.cache_dir().join(super::HLS_DIR), &[]);
+/// large as the film, and nothing serves it any more. Run off the caller's thread, so a conversion
+/// of this run may already exist: it is spared like any other sweep spares it.
+pub(crate) fn sweep_stale(service: &Arc<CastService>) {
+    sweep_now(service);
+}
+
+/// Remove every conversion's directory that nothing serves or runs, under the lock a conversion
+/// takes from creating its directory to installing itself.
+fn sweep_now(service: &Arc<CastService>) {
+    let _dirs = service.dirs.lock().unwrap_or_else(|p| p.into_inner());
+    sweep(&service.cache_dir().join(super::HLS_DIR), &in_use(service));
 }
 
 /// The directories a sweep of the cast cache must spare: the one the LAN server answers from (a
@@ -1137,7 +1163,7 @@ pub async fn start(service: &Arc<CastService>, a: ConvertArgs) -> Result<Convert
     std::fs::create_dir_all(&base).map_err(|_| "unreadable".to_string())?;
     // One conversion's files at a time, under the rendition's transient dot-dir: whatever is there
     // and not being served now is a leftover.
-    sweep(&base, &in_use(service));
+    sweep_now(service);
 
     let mut skip: Vec<Encoder> = Vec::new();
     loop {
@@ -1157,45 +1183,52 @@ pub async fn start(service: &Arc<CastService>, a: ConvertArgs) -> Result<Convert
         if free_bytes(&base).is_some_and(|free| free < need + DISK_SPARE) {
             return Err("no_space".into());
         }
-        let dir = base.join(format!("conv-{:016x}", rand::random::<u64>()));
-        std::fs::create_dir_all(&dir).map_err(|_| "unreadable".to_string())?;
-        let path = match a.target {
-            Target::Hls => {
-                std::fs::write(dir.join(PLAYLIST), playlist(duration)).map_err(|_| "no_space".to_string())?;
-                dir.join(PLAYLIST)
+        let conversion = {
+            // From its directory to its install, no sweep runs: one would see the directory and not yet
+            // its owner.
+            let _dirs = service.dirs.lock().unwrap_or_else(|p| p.into_inner());
+            let dir = base.join(format!("conv-{:016x}", rand::random::<u64>()));
+            std::fs::create_dir_all(&dir).map_err(|_| "unreadable".to_string())?;
+            let path = match a.target {
+                Target::Hls => {
+                    std::fs::write(dir.join(PLAYLIST), playlist(duration)).map_err(|_| "no_space".to_string())?;
+                    dir.join(PLAYLIST)
+                }
+                Target::Ts => dir.join(STREAM),
+            };
+            let conversion = Arc::new(Conversion {
+                service: Arc::downgrade(service),
+                ffmpeg: ffmpeg.clone(),
+                src: src.clone(),
+                dir: dir.clone(),
+                budget: plan.estimate(duration) * 2 + 64 * 1024 * 1024,
+                info: ConvertInfo {
+                    path: path.to_string_lossy().into_owned(),
+                    encoder: encoder.ffmpeg_name(),
+                    target: a.target,
+                    start,
+                    duration,
+                    width: probed.width,
+                    height: probed.height,
+                    bitrate: plan.bitrate,
+                    audio: plan.audio_at(start).name(),
+                },
+                plan,
+                segments,
+                run: Mutex::new(Run::default()),
+                handoff: Mutex::new(()),
+            });
+            {
+                let mut slot = slot(service);
+                if slot.epoch != epoch {
+                    drop(slot);
+                    conversion.stop();
+                    return Err("canceled".into());
+                }
+                slot.current = Some(conversion.clone());
             }
-            Target::Ts => dir.join(STREAM),
+            conversion
         };
-        let conversion = Arc::new(Conversion {
-            service: Arc::downgrade(service),
-            ffmpeg: ffmpeg.clone(),
-            src: src.clone(),
-            dir: dir.clone(),
-            budget: plan.estimate(duration) * 2 + 64 * 1024 * 1024,
-            info: ConvertInfo {
-                path: path.to_string_lossy().into_owned(),
-                encoder: encoder.ffmpeg_name(),
-                target: a.target,
-                start,
-                duration,
-                width: probed.width,
-                height: probed.height,
-                bitrate: plan.bitrate,
-                audio: plan.audio_at(start).name(),
-            },
-            plan,
-            segments,
-            run: Mutex::new(Run::default()),
-        });
-        {
-            let mut slot = slot(service);
-            if slot.epoch != epoch {
-                drop(slot);
-                conversion.stop();
-                return Err("canceled".into());
-            }
-            slot.current = Some(conversion.clone());
-        }
         conversion.start_run(first);
 
         // The first of it, or the reason there is none.
@@ -1208,7 +1241,8 @@ pub async fn start(service: &Arc<CastService>, a: ConvertArgs) -> Result<Convert
                     match conversion.phase() {
                         // A run that failed after writing a little is not a stream to hand over.
                         Phase::Failed => break false,
-                        Phase::Done => break len > 0,
+                        // Read again: the last bytes may have landed after `len` was taken.
+                        Phase::Done => break conversion.stream_len() > 0,
                         Phase::Running if len >= TS_LEAD_BYTES => break true,
                         Phase::Running => {}
                     }
@@ -1272,6 +1306,65 @@ pub fn status(service: &Arc<CastService>) -> ConvertStatus {
 pub fn available_encoder() -> Option<&'static str> {
     let ffmpeg = super::ffmpeg_bin()?;
     find_encoder(&ffmpeg, &[]).map(Encoder::ffmpeg_name)
+}
+
+/// A DLNA conversion with no encoder behind it, installed as the current one: a test writes its
+/// stream by hand and says when it is done (`done_by_hand`), so the server's growing-stream answers
+/// are checked at moments a real encoder would not hold still for.
+#[cfg(test)]
+pub(crate) fn by_hand(service: &Arc<CastService>) -> Arc<Conversion> {
+    let source = Source { video_stream: 0, width: 1280, height: 720, fps: 25.0, bit_depth: 8, hdr: false, duration: 60.0, audio: None };
+    let plan = Plan::new(Target::Ts, Encoder::VideoToolbox, &source, 0);
+    let dir = service.cache_dir().join(super::HLS_DIR).join(format!("conv-{:016x}", rand::random::<u64>()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(STREAM), b"").unwrap();
+    let conversion = Arc::new(Conversion {
+        service: Arc::downgrade(service),
+        ffmpeg: PathBuf::new(),
+        src: PathBuf::new(),
+        dir: dir.clone(),
+        budget: u64::MAX,
+        info: ConvertInfo {
+            path: dir.join(STREAM).to_string_lossy().into_owned(),
+            encoder: "by_hand",
+            target: Target::Ts,
+            start: 0.0,
+            duration: source.duration,
+            width: source.width,
+            height: source.height,
+            bitrate: plan.bitrate,
+            audio: "none",
+        },
+        plan,
+        segments: segment_count(source.duration),
+        run: Mutex::new(Run::default()),
+        handoff: Mutex::new(()),
+    });
+    let mut slot = slot(service);
+    slot.epoch += 1;
+    slot.current = Some(conversion.clone());
+    conversion
+}
+
+#[cfg(test)]
+impl Conversion {
+    /// The hand-written run of `by_hand` has finished.
+    pub(crate) fn done_by_hand(&self) {
+        let generation = self.lock().generation;
+        self.finish(generation, Ok(()));
+    }
+}
+
+/// `f`, run only while `conversion` is the current one and under the lock every start and stop
+/// takes: no newer conversion is installed until `f` is done, so what `f` registers or sends cannot
+/// land after a newer conversion's own.
+pub(crate) fn while_current<R>(service: &CastService, conversion: &Arc<Conversion>, f: impl FnOnce() -> R) -> Option<R> {
+    let slot = slot(service);
+    if slot.current.as_ref().is_some_and(|c| Arc::ptr_eq(c, conversion)) {
+        Some(f())
+    } else {
+        None
+    }
 }
 
 /// The running conversion, if there is one.

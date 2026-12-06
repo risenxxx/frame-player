@@ -571,14 +571,18 @@ pub(crate) async fn serve_conversion(
     } else {
         (conversion.dir.join(STREAM), format!("http://{ip}:{port}/c/{token}/{token}.ts"))
     };
-    {
+    // Registered only while it is still the current conversion: one a newer start replaced while
+    // the server was being bound (its directory already gone) must not take the newer one's place.
+    let owner = conversion.clone();
+    super::convert::while_current(service, &owner, || {
         let mut reg = shared.reg.lock().unwrap_or_else(|p| p.into_inner());
         *reg = Some(Registered { token: token.clone(), path, mime, dir: hls, caption: None, torrent: None });
         *shared.live.lock().unwrap_or_else(|p| p.into_inner()) = Some((token, conversion));
         shared.hits.store(0, Ordering::Relaxed);
         shared.peers.lock().unwrap_or_else(|p| p.into_inner()).clear();
         shared.remote_hits.store(0, Ordering::Relaxed);
-    }
+    })
+    .ok_or("canceled")?;
     Ok(url)
 }
 
@@ -630,20 +634,32 @@ async fn serve_growing(
         Some((0, None)) | None => (builder.status(StatusCode::OK), 0, None),
         Some((start, end)) => {
             // Finished: the length is known, and read after the phase so no last bytes are missed.
-            let done = conversion.phase() == Phase::Done;
+            let phase = conversion.phase();
+            let done = phase == Phase::Done;
             if done {
                 have = conversion.stream_len();
             }
             let complete = if done { have.to_string() } else { "*".to_string() };
             let last = end.unwrap_or(u64::MAX).min(have.saturating_sub(1));
             if start >= have || last < start {
-                return with_cors(
-                    Response::builder()
-                        .status(StatusCode::RANGE_NOT_SATISFIABLE)
-                        .header(header::CONTENT_RANGE, format!("bytes */{complete}")),
-                )
-                .body(empty())
-                .unwrap();
+                return match phase {
+                    // Past the end of a finished stream: unsatisfiable, with its length.
+                    Phase::Done => with_cors(
+                        Response::builder()
+                            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                            .header(header::CONTENT_RANGE, format!("bytes */{have}")),
+                    )
+                    .body(empty())
+                    .unwrap(),
+                    // Not written yet: a `416` would need a length there is not (`bytes */*` is not
+                    // one, RFC 9110, 14.4) and would say the bytes will never be there. Asked again
+                    // later, they may be.
+                    Phase::Running => with_cors(Response::builder().status(StatusCode::SERVICE_UNAVAILABLE).header(header::RETRY_AFTER, "1"))
+                        .body(empty())
+                        .unwrap(),
+                    // Nothing more is coming, and how long it would have been is not known.
+                    Phase::Failed => simple(StatusCode::INTERNAL_SERVER_ERROR),
+                };
             }
             let len = last - start + 1;
             let builder = builder
@@ -675,11 +691,15 @@ async fn serve_growing(
                 Ok(0) => {
                     let phase = conversion.phase();
                     // The encoder's last bytes may have landed after the read above.
+                    // A failed read here is not the end of the film.
                     if phase != Phase::Running {
-                        let n = handle.read(&mut buf[..want]).await.unwrap_or(0);
-                        if n > 0 {
-                            buf.truncate(n);
-                            return Some((Ok(Frame::data(Bytes::from(buf))), (handle, left.map(|l| l - n as u64), grew, conversion)));
+                        match handle.read(&mut buf[..want]).await {
+                            Ok(0) => {}
+                            Ok(n) => {
+                                buf.truncate(n);
+                                return Some((Ok(Frame::data(Bytes::from(buf))), (handle, left.map(|l| l - n as u64), grew, conversion)));
+                            }
+                            Err(e) => return Some((Err(e), (handle, Some(0), grew, conversion))),
                         }
                     }
                     match phase {

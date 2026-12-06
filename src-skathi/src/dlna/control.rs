@@ -86,6 +86,12 @@ pub(super) async fn soap(
     Ok(text)
 }
 
+/// Whether `soap`'s error is the renderer's own answer (an HTTP status it sent, a fault inside),
+/// rather than no answer at all: a connection refused or dropped, a timeout.
+pub(super) fn answered(error: &str) -> bool {
+    error.contains(": HTTP ") && error.contains("UPnP error")
+}
+
 /// The Sink list is hundreds of `http-get:*:<mime>:DLNA.ORG_PN=...` entries;
 /// what matters for the ladder is which MIME types appear at all.
 pub(super) fn summarize_sink(sink: &str) -> BTreeMap<String, usize> {

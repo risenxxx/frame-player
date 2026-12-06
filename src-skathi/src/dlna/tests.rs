@@ -167,6 +167,16 @@ async fn refusals_are_errors_and_a_url_needs_no_file() {
     assert_eq!(status(&service, &cast).error.as_deref(), Some("load_failed"));
     disconnect(&service, &cast).await.unwrap();
 
+    // A renderer that does not answer at all has refused nothing: the failure is not said as one.
+    let gone = fake::start(Habits::default()).await;
+    let device = gone.device();
+    drop(gone);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    connect(&service, device).unwrap();
+    let lost = load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap_err();
+    assert!(!lost.starts_with("refused:"), "{lost}");
+    disconnect(&service, &cast).await.unwrap();
+
     // A volume the device keeps to itself is unknown, not zero; a second connect replaces the first.
     let closed = fake::start(Habits { closed_volume: true, ..Default::default() }).await;
     connect(&service, tv.device()).unwrap();
@@ -270,9 +280,13 @@ async fn a_picture_the_renderer_cannot_open_is_converted_into_one_stream() {
     assert!(didl.contains(r#"duration="0:00:14.97"#), "{didl}");
     // The head says what it is and no length; a range is what exists; the whole is all of it.
     assert_eq!((got[0].status, got[0].content_length, got[0].content_type.as_deref()), (200, None, Some("video/mp2t")));
-    assert_eq!((got[1].status, got[1].content_range.as_deref(), got[1].bytes), (206, Some("bytes 0-99/*"), 100));
+    assert_eq!((got[1].status, got[1].bytes), (206, 100));
     assert_eq!(got[2].status, 200);
     let full = std::fs::read(&stream).unwrap();
+    // The complete length is `*` while the encode runs, and the stream's once it has finished — which
+    // a short clip may have done before the renderer asked.
+    let range = got[1].content_range.as_deref().unwrap_or_default();
+    assert!(range == "bytes 0-99/*" || range == format!("bytes 0-99/{}", full.len()), "{range}");
     assert_eq!((got[2].bytes, got[2].hash), (full.len(), crate::cast::fake::fnv(&full)));
     let held = streams(&stream);
     assert!(held.contains("Video: h264") && held.contains("Audio: ac3") && held.contains("5.1"), "{held}");
@@ -287,85 +301,95 @@ async fn a_picture_the_renderer_cannot_open_is_converted_into_one_stream() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The growing stream to a reader that comes back part-way (`bytes=N-`): each `206` carries exactly
-/// the bytes its `Content-Range` names, and asking again from the next byte reaches the end of the
-/// encode, where the complete length is said; and a conversion that ends badly ends the body with
-/// an error, never as if the film were over.
+/// One ranged GET of the growing stream: its status, its `Content-Range`, its body — whose length is
+/// the `Content-Length` it was sent with, when it had one.
+async fn ranged(client: &reqwest::Client, url: &str, from: u64) -> (u16, Option<String>, Vec<u8>) {
+    let res = client.get(url).header("Range", format!("bytes={from}-")).send().await.unwrap();
+    let header = |name: &str| res.headers().get(name).map(|v| v.to_str().unwrap().to_string());
+    let (status, range, length) = (res.status().as_u16(), header("content-range"), header("content-length"));
+    let body = res.bytes().await.unwrap().to_vec();
+    if let Some(length) = length {
+        assert_eq!(length.parse::<usize>().unwrap(), body.len(), "{range:?}");
+    }
+    (status, range, body)
+}
+
+/// The growing stream to a reader that comes back part-way (`bytes=N-`), with the writer held where
+/// each case needs it (a conversion written by hand, not an encoder racing the reader): while it
+/// grows, a `206` carries exactly the bytes its `Content-Range` names with `*` for the complete
+/// length, a start not written yet is waited for, and one asked about without waiting is "later",
+/// not unsatisfiable; the whole stream follows the writer to its end; past the end of a finished
+/// stream is a `416` with its length; and a conversion that ends badly ends the body with an error,
+/// never as if the film were over.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_growing_stream_follows_the_encoder_to_its_end() {
     use crate::cast::convert;
-    use crate::cast::tests::xvid_clip;
+    use std::io::Write as _;
     let dir = scratch("dlna-growing");
-    let Some(src) = xvid_clip(&dir, 90) else {
-        eprintln!("SKIPPED: no ffmpeg CLI");
-        return;
-    };
-    if convert::available_encoder().is_none() {
-        eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
-        return;
-    }
-    let tv = fake::start(Habits::default()).await;
-    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
-    connect(&service, tv.device()).unwrap();
-    let args = || convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Ts, position: 0.0, audio_index: 0 };
-    let info = convert::start(&cast, args()).await.unwrap();
-    load_converted(&service, &cast, None, false).await.unwrap();
-    let url = tv.log.lock().unwrap().uris[0].clone();
+    let cast = CastService::with_cache(dir.join("cache"));
+    let full: Vec<u8> = (0..12_000usize).map(|i| (i % 251) as u8).collect();
+    let append = |path: &str, bytes: &[u8]| std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(bytes).unwrap();
+    let loopback: std::net::IpAddr = "127.0.0.1".parse().unwrap();
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    let mut body = Vec::new();
-    let mut at = 1000u64;
-    let mut answers = 0;
-    let complete = loop {
-        let res = client.get(&url).header("Range", format!("bytes={at}-")).send().await.unwrap();
-        let header = |name: &str| res.headers().get(name).map(|v| v.to_str().unwrap().to_string());
-        if res.status().as_u16() == 416 {
-            // Past the end: only once the encode has finished, and then with its length.
-            let range = header("content-range").unwrap();
-            assert_ne!(range, "bytes */*", "416 while the encoder still runs");
-            break range.trim_start_matches("bytes */").parse::<u64>().unwrap();
-        }
-        assert_eq!(res.status().as_u16(), 206);
-        let range = header("content-range").unwrap();
-        let length: u64 = header("content-length").unwrap().parse().unwrap();
-        let (span, total) = range.strip_prefix("bytes ").unwrap().split_once('/').unwrap();
-        let (first, last) = span.split_once('-').unwrap();
-        let (first, last): (u64, u64) = (first.parse().unwrap(), last.parse().unwrap());
-        assert_eq!(first, at, "{range}");
-        assert_eq!(length, last - first + 1, "{range}");
-        let chunk = res.bytes().await.unwrap();
-        // The body is the range it names: no byte past `last`.
-        assert_eq!(chunk.len() as u64, length, "{range}");
-        body.extend_from_slice(&chunk);
-        at = last + 1;
-        answers += 1;
-        if total != "*" {
-            assert_eq!(total.parse::<u64>().unwrap(), at, "{range}");
-            break at;
-        }
-        assert!(answers < 10_000, "the reader never reached the end of the encode");
-    };
-    assert!(!convert::status(&cast).running, "the end was said before the encoder finished");
-    let full = std::fs::read(&info.path).unwrap();
-    assert_eq!(complete, full.len() as u64);
-    assert_eq!(&body[..], &full[1000..]);
 
-    // Begun again, and ended from under its reader: a broken body, not the end of the film.
-    let info = convert::start(&cast, args()).await.unwrap();
-    load_converted(&service, &cast, None, false).await.unwrap();
-    let url = tv.log.lock().unwrap().uris.last().unwrap().clone();
+    let conversion = convert::by_hand(&cast);
+    let path = conversion.info.path.clone();
+    append(&path, &full[..5000]);
+    let url = crate::cast::serve_conversion(&cast, loopback, conversion.clone(), "video/mp2t").await.unwrap();
+
+    // What exists, and no length yet.
+    let (status, range, body) = ranged(&client, &url, 1000).await;
+    assert_eq!((status, range.as_deref()), (206, Some("bytes 1000-4999/*")));
+    assert_eq!(body, full[1000..5000]);
+    // Not written yet, asked without waiting: try again later — `bytes */*` is no length.
+    let res = client.head(&url).header("Range", "bytes=5000-").send().await.unwrap();
+    assert_eq!(res.status().as_u16(), 503);
+    assert!(res.headers().get("content-range").is_none() && res.headers().get("retry-after").is_some());
+    // Not written yet, asked: answered once it is.
+    let waiting = tokio::spawn({
+        let (client, url) = (client.clone(), url.clone());
+        async move { ranged(&client, &url, 5000).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    append(&path, &full[5000..9000]);
+    let (status, range, body) = waiting.await.unwrap();
+    let range = range.unwrap();
+    assert_eq!(status, 206);
+    assert!(range.starts_with("bytes 5000-") && range.ends_with("/*"), "{range}");
+    assert_eq!(body, full[5000..5000 + body.len()]);
+    // The whole stream follows the writer to the end of the encode, and ends there cleanly.
+    let whole = tokio::spawn({
+        let (client, url) = (client.clone(), url.clone());
+        async move { client.get(&url).send().await.unwrap().bytes().await.unwrap().to_vec() }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    append(&path, &full[9000..]);
+    conversion.done_by_hand();
+    assert!(whole.await.unwrap() == full, "the whole stream is not what was written");
+    // Finished: the length is said, and past it is unsatisfiable.
+    let (status, range, body) = ranged(&client, &url, 1000).await;
+    assert_eq!((status, range.as_deref()), (206, Some("bytes 1000-11999/12000")));
+    assert_eq!(body, full[1000..]);
+    let (status, range, _) = ranged(&client, &url, 12_000).await;
+    assert_eq!((status, range.as_deref()), (416, Some("bytes */12000")));
+
+    // Begun again, and ended from under its reader: a broken body, not the end of the film. The one
+    // it replaced is not registered over it any more.
+    let stale = conversion;
+    let conversion = convert::by_hand(&cast);
+    append(&conversion.info.path, &full[..5000]);
+    assert_eq!(crate::cast::serve_conversion(&cast, loopback, stale, "video/mp2t").await.unwrap_err(), "canceled");
+    let url = crate::cast::serve_conversion(&cast, loopback, conversion.clone(), "video/mp2t").await.unwrap();
     let res = client.get(&url).send().await.unwrap();
     assert_eq!(res.status().as_u16(), 200);
-    let conversion = convert::current(&cast).unwrap();
     let mut stream = res.bytes_stream();
     use futures_util::StreamExt as _;
     let mut got = 0usize;
-    let mut stopped = false;
     let ended = loop {
         match stream.next().await {
             Some(Ok(chunk)) => {
                 got += chunk.len();
-                if !stopped && got > 100_000 {
-                    stopped = true;
+                if got == 5000 {
                     conversion.stop();
                 }
             }
@@ -373,8 +397,8 @@ async fn the_growing_stream_follows_the_encoder_to_its_end() {
             None => break "end",
         }
     };
-    assert!(stopped, "{got} bytes of {}", info.path);
-    assert_eq!(ended, "error");
-    disconnect(&service, &cast).await.unwrap();
+    assert_eq!((got, ended), (5000, "error"));
+    convert::stop(&cast);
+    crate::cast::release_server(&cast);
     let _ = std::fs::remove_dir_all(&dir);
 }

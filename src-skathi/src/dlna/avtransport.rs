@@ -7,7 +7,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::control::{http, soap};
+use super::control::{answered, http, soap};
 use super::metadata::{didl, didl_live, extension_of, negotiate_mime};
 use super::xml::{escape_text, tag};
 use super::{set_state, DlnaService, DlnaState, AVTRANSPORT, PLAY_BUDGET, PLAY_RETRY};
@@ -142,7 +142,9 @@ pub(super) async fn load_url(
             s.state = "error".into();
             s.error = Some("load_failed".into());
         });
-        return Err(refused("set_uri", &mime, &e));
+        // A refusal is what the renderer said; a renderer that said nothing (unreachable, timed
+        // out) has refused nothing, and the page must not remember this file's kind as refused.
+        return Err(if answered(&e) { refused("set_uri", &mime, &e) } else { e });
     }
     // **Accepting a URI is not being ready for a command, and a refusal is not
     // a verdict.** Setting the URI is what makes the TV bring its player up,
@@ -167,6 +169,9 @@ pub(super) async fn load_url(
     let mut playing = false;
     let mut starting = false;
     let mut refusal: Option<String> = None;
+    // Whether the renderer answered anything during the budget: only then is "never started" its
+    // refusal and not a television that went away.
+    let mut heard = false;
     let deadline = std::time::Instant::now() + PLAY_BUDGET;
     loop {
         match soap(client, &control, AVTRANSPORT, "Play", "<Speed>1</Speed>").await {
@@ -180,10 +185,12 @@ pub(super) async fn load_url(
             // apart from a file the television cannot decode.
             Err(e) => {
                 eprintln!("[dlna] {e}");
+                heard |= answered(&e);
                 refusal = Some(e);
             }
         }
         if let Ok(info) = soap(client, &control, AVTRANSPORT, "GetTransportInfo", "").await {
+            heard = true;
             match tag(&info, "CurrentTransportState").unwrap_or("") {
                 "PLAYING" => {
                     playing = true;
@@ -211,7 +218,8 @@ pub(super) async fn load_url(
             s.state = "error".into();
             s.error = Some("load_failed".into());
         });
-        return Err(refused("play", &mime, &refusal.unwrap_or_else(|| "renderer never accepted Play".into())));
+        let said = refusal.unwrap_or_else(|| "renderer never accepted Play".into());
+        return Err(if heard { refused("play", &mime, &said) } else { said });
     }
     if position > 1.0 {
         // Best-effort, and worth saying why it may do nothing: a renderer that
