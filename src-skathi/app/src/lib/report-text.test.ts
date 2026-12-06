@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { assemble, describeValue, settingsLines } from './report-text';
+import { assemble, describeValue, settingsLines, splitCompat } from './report-text';
 
 describe('settings in a report', () => {
   it('prints choices and hides anything shaped like an address, a path or a credential', () => {
@@ -52,9 +52,10 @@ describe('the assembled report', () => {
       casting: null,
       settings: [],
       frontend: { lines: ['12:00:00.000 [warn] x'], dropped: 0 },
-      native: { lines: [], dropped: 3, capture: 'captured' },
+      native: { lines: [], dropped: 3, capture: 'stderr captured' },
       mpv: null,
       mpvNote: '(mpv is not writing a log)',
+      compat: [],
     });
     expect(text).toContain('Generated 2026-10-23 12:00:00 UTC');
     expect(text).toContain('## Interface log (1 lines)');
@@ -63,7 +64,38 @@ describe('the assembled report', () => {
     expect(text).not.toContain('## Casting');
   });
 
-  it('says in words that a host collects no log of its own', () => {
+  it('names where the native log came from, and says so when there was nothing to read', () => {
+    const base = {
+      generatedAt: new Date(0),
+      summary: [],
+      playback: [],
+      casting: null,
+      settings: [],
+      frontend: { lines: [], dropped: 0 },
+      mpv: null,
+      compat: [],
+    };
+    const fromFile = assemble({
+      ...base,
+      native: { lines: ['[cast] hello'], dropped: 0, capture: 'file frameplayer.log' },
+      mpvNote: '(no log file found)',
+    });
+    expect(fromFile).toContain('## Native log (1 lines; file frameplayer.log)\n[cast] hello');
+    expect(fromFile).toContain('## mpv log\n(no log file found)');
+
+    const terminal = assemble({
+      ...base,
+      native: { lines: [], dropped: 0, capture: 'not collected: stderr is a terminal or a pipe in this run' },
+      mpvNote: null,
+    });
+    expect(terminal).toContain('## Native log (0 lines; not collected: stderr is a terminal or a pipe in this run)');
+
+    const none = assemble({ ...base, native: null, mpvNote: '(this version does not collect it)' });
+    expect(none).toContain('## Native log\n(this version does not collect it)');
+    expect(none).not.toContain('null');
+  });
+
+  it('puts the mpv log tail under a header that says how much of it is shown', () => {
     const text = assemble({
       generatedAt: new Date(0),
       summary: [],
@@ -72,10 +104,49 @@ describe('the assembled report', () => {
       settings: [],
       frontend: { lines: [], dropped: 0 },
       native: null,
-      mpv: null,
-      mpvNote: '(this version does not collect it)',
+      mpv: { source: "the player's", tail: '[cplayer] v\n', total: 3 << 20, shown: 256 << 10 },
+      mpvNote: null,
+      compat: [],
     });
-    expect(text).toContain('## Native log\n(this version does not collect it)');
-    expect(text).not.toContain('null');
+    expect(text).toContain("## mpv log (last 256 KiB of 3.0 MiB, the player's)\n[cplayer] v");
+  });
+});
+
+describe("Skathi's compatibility warnings", () => {
+  it('leave the interface log and are listed once each, at the end', () => {
+    const { lines, compat } = splitCompat([
+      '12:00:00.000 [warn] [skathi compat] css: text-wrap is not supported',
+      '12:00:00.100 [info] opened',
+      '12:00:01.000 [warn] [skathi compat] css: text-wrap is not supported',
+      '12:00:02.000 [warn] [skathi compat] api: navigator.share',
+      '12:00:03.000 [warn] someone quoted [skathi compat] here',
+      '12:00:04.000 [warn] [skathi compat] css: text-wrap is not supported',
+    ]);
+    expect(lines).toEqual(['12:00:00.100 [info] opened', '12:00:03.000 [warn] someone quoted [skathi compat] here']);
+    expect(compat).toEqual([
+      { text: '[warn] [skathi compat] css: text-wrap is not supported', count: 3 },
+      { text: '[warn] [skathi compat] api: navigator.share', count: 1 },
+    ]);
+    const text = assemble({
+      generatedAt: new Date(0),
+      summary: [],
+      playback: [],
+      casting: null,
+      settings: [],
+      frontend: { lines, dropped: 0 },
+      native: null,
+      mpv: null,
+      mpvNote: null,
+      compat,
+    });
+    expect(text.endsWith(
+      '## Skathi compatibility warnings (2 distinct)\n' +
+        '[warn] [skathi compat] css: text-wrap is not supported (×3)\n' +
+        '[warn] [skathi compat] api: navigator.share',
+    )).toBe(true);
+  });
+
+  it('add no section when there are none', () => {
+    expect(splitCompat(['a']).compat).toEqual([]);
   });
 });

@@ -1001,6 +1001,9 @@ export const en = {
   'report.verbose': 'Verbose log',
   'report.verbose_hint':
     'Records the conversation with the TV and other detail until the player restarts. Turn it on, reproduce the problem, then collect the report.',
+  'report.logs': 'Log files',
+  'report.logs_hint': 'The player’s log and mpv’s are files on this computer.',
+  'report.open_logs': 'Open folder',
   'report.verbose_on': 'On since {time}; it turns off when the player restarts.',
   'report.verbose_on_env': 'On since {time} because of FP_CAST_DEBUG; it turns off when the player restarts.',
   'report.collecting': 'Collecting the report…',
