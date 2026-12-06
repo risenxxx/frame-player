@@ -60,7 +60,7 @@ under the application's own license.
 
 ## Contents
 
-- [Native components](#native-components) (48)
+- [Native components](#native-components) (47)
 - [Windows](#windows)
 - [Rust crates](#rust-crates) (689)
 - [JavaScript packages](#javascript-packages) (2)
@@ -107,7 +107,6 @@ under the application's own license.
 | proxy-libintl (Windows only) | LGPL-2.0-or-later | [github.com/frida/proxy-libintl](https://github.com/frida/proxy-libintl) |
 | zlib (Windows only) | Zlib | [github.com/madler/zlib](https://github.com/madler/zlib) |
 | bzip2 (Windows only) | bzip2-1.0.6 | [sourceware.org/git/bzip2.git](https://sourceware.org/git/bzip2.git) |
-| liblzma (XZ Utils) (Windows only) | LicenseRef-Public-Domain | [github.com/tukaani-project/xz](https://github.com/tukaani-project/xz) |
 | libpng (Windows only) | libpng-2.0 | [github.com/pnggroup/libpng](https://github.com/pnggroup/libpng) |
 | libjpeg-turbo (Windows only) | IJG AND Zlib AND BSD-3-Clause | [github.com/libjpeg-turbo/libjpeg-turbo](https://github.com/libjpeg-turbo/libjpeg-turbo) |
 | win-iconv (Windows only) | LicenseRef-Public-Domain | [github.com/win-iconv/win-iconv](https://github.com/win-iconv/win-iconv) |
@@ -151,7 +150,6 @@ Notes on individual components:
 - **proxy-libintl** — Linked statically into libmpv-2.dll on Windows: Fontconfig's gettext calls, which load a gettext DLL at run time if one exists (none ships).
 - **zlib** — Linked statically into FFmpeg's DLLs and libmpv-2.dll on Windows.
 - **bzip2** — Linked statically on Windows into FFmpeg's DLLs and libmpv-2.dll (FreeType).
-- **liblzma (XZ Utils)** — Linked statically into FFmpeg's DLLs on Windows. Version 5.2.12, whose liblzma is in the public domain.
 - **libpng** — Linked statically into libmpv-2.dll on Windows, as part of FreeType.
 - **libjpeg-turbo** — Linked statically into libmpv-2.dll on Windows: mpv's JPEG screenshots.
 - **win-iconv** — Linked statically into libmpv-2.dll on Windows: iconv for mpv and libass.
@@ -8270,22 +8268,6 @@ Julian Seward, jseward@acm.org
 bzip2/libbzip2 version 1.0.8 of 13 July 2019
 
 --------------------------------------------------------------------------
-```
-
-### liblzma (XZ Utils)
-
-LicenseRef-Public-Domain — <https://tukaani.org/xz/>
-
-```
-
-XZ Utils Licensing
-==================
-
-    Different licenses apply to different files in this package. Here
-    is a rough summary of which licenses apply to which parts of this
-    package (but check the individual files to be sure!):
-
-      - liblzma is in the public domain.
 ```
 
 ### libpng

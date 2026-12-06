@@ -301,6 +301,9 @@ $ff = @(
   '-Dffmpeg:programs=enabled', '-Dffmpeg:ffmpeg=enabled', '-Dffmpeg:ffplay=disabled', '-Dffmpeg:ffprobe=disabled',
   '-Dffmpeg:sdl2=disabled', '-Dffmpeg:vulkan=disabled',
   '-Dffmpeg:libdav1d=enabled', '-Dffmpeg:libxml2=enabled',
+  # No liblzma: FFmpeg reads it only for LZMA-compressed TIFF, and WrapDB's xz builds its `xz` tool,
+  # which does not compile here (unistd.h).
+  '-Dffmpeg:lzma=disabled',
   '-Dffmpeg:ffnvcodec=enabled', '-Dffmpeg:cuda=enabled', '-Dffmpeg:nvenc=enabled',
   '-Dffmpeg:ff_cuda_llvm=disabled', '-Dffmpeg:ff_cuda_nvcc=disabled', '-Dffmpeg:ff_cuda_sdk=disabled',
   '-Dffmpeg:amf=enabled', '-Dffmpeg:libvpl=enabled', '-Dffmpeg:mediafoundation=enabled',
@@ -335,7 +338,8 @@ try {
     -Damf=enabled -Dd3d11=enabled -Djavascript=enabled -Dwin32-smtc=enabled -Dlua=luajit `
     -Dvulkan=disabled -Dsubrandr=disabled -Dvapoursynth=disabled -Dlibarchive=disabled `
     -Ddrm=disabled -Drubberband=disabled -Dwayland=disabled -Dx11=disabled
-  meson compile -C build
+  # -k0: every target that fails is in one log, not one per run.
+  meson compile -C build --ninja-args=-k0
 } finally { Pop-Location }
 
 # --- the lock, when this run chose the commits ----------------------------------------------------------

@@ -250,18 +250,6 @@
       "note": "Linked statically on Windows into FFmpeg's DLLs and libmpv-2.dll (FreeType)."
     },
     {
-      "id": "liblzma",
-      "name": "liblzma (XZ Utils)",
-      "license": "LicenseRef-Public-Domain",
-      "text": "liblzma",
-      "url": "https://tukaani.org/xz/",
-      "source": "https://github.com/tukaani-project/xz",
-      "platforms": [
-        "windows"
-      ],
-      "note": "Linked statically into FFmpeg's DLLs on Windows. Version 5.2.12, whose liblzma is in the public domain."
-    },
-    {
       "from": "libpng",
       "platforms": [
         "windows"
