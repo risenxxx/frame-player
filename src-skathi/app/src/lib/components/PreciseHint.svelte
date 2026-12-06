@@ -14,7 +14,8 @@
 
 {#if player.hasFile && seek.dragging && seek.preciseOn}
   <div class="precise-hint" class:mini={mini.on} aria-hidden="true">
-    {#if seek.precise}
+    <!-- Past the threshold the scale starts at 1: the sentence stays until it reads below ×1.0. -->
+    {#if seek.precise && seek.preciseScale < 0.95}
       <span class="on">
         {t('seek.precise_scale', {
           value: seek.preciseScale.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }),

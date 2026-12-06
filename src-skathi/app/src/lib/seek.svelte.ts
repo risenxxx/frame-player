@@ -257,7 +257,8 @@ function dragFrac(e: PointerEvent): number {
   const el = seek.wrapEl ?? (e.currentTarget as HTMLElement);
   const rect = el.getBoundingClientRect();
   const lift = Math.max(0, rect.top - e.clientY);
-  if (!precise) precise = new PreciseDrag(seekFrac(e), e.clientX);
+  // onSeekDown builds the drag with its place's threshold; without one there is nothing to be relative to.
+  if (!precise) return seekFrac(e);
   seek.precise = pastThreshold(lift, precise.start);
   seek.preciseScale = preciseFactor(lift, precise.start);
   return precise.move(e.clientX, lift, rect.width);

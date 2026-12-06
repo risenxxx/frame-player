@@ -70,6 +70,14 @@ describe('PreciseDrag', () => {
     expect(d.move(700, 80 + PRECISE_FULL_PX, 1000)).toBeCloseTo(at + 0.01);
   });
 
+  it('moves the playhead by the pointer, scaled, on the step that crosses the threshold', () => {
+    const d = new PreciseDrag(0.5, 500, 80);
+    d.move(500, 70, 1000);
+    const next = d.move(510, 90, 1000);
+    expect(next).toBeGreaterThan(0.5 + 0.01 * 0.8);
+    expect(next).toBeLessThanOrEqual(0.51 + 1e-9);
+  });
+
   it('follows the pointer at the bar', () => {
     const d = new PreciseDrag(0.5, 500);
     expect(d.move(600, 0, 1000)).toBeCloseTo(0.6);
