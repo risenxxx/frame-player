@@ -816,7 +816,9 @@ pub(super) fn stop_server(server: Option<Server>) {
         .take();
     server.task.abort();
     // A conversion dies with the server that served it: no encoder goes on for nobody.
-    if let Some((_, conversion)) = server.shared.live.lock().unwrap_or_else(|p| p.into_inner()).take() {
+    // Taken out first: `stop` waits for ffmpeg, and the lock is not held through it.
+    let live = server.shared.live.lock().unwrap_or_else(|p| p.into_inner()).take();
+    if let Some((_, conversion)) = live {
         conversion.stop();
     }
     // HLS segments are transient by contract — they die with the session, and
