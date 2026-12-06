@@ -71,6 +71,15 @@ pub(super) async fn seek_to(
     Err(last.unwrap_or_else(|| "Seek: no unit accepted".into()))
 }
 
+/// A load the renderer itself turned down, as the page reads it: `refused:<phase>:<mime>:` and the
+/// renderer's own words. The phase is `set_uri` (it refused the URI) or `play` (it never started
+/// within the budget); the MIME type is the one it was offered. The page sends such a failure the
+/// way of one the poll sees (the Cast ladder, or the end with its reason and the offer to convert),
+/// which a failure of our own — no session, nothing to serve — is not.
+pub(crate) fn refused(phase: &str, mime: &str, said: &str) -> String {
+    format!("refused:{phase}:{mime}:{said}")
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn load_url(
     service: &Arc<DlnaService>,
@@ -133,7 +142,7 @@ pub(super) async fn load_url(
             s.state = "error".into();
             s.error = Some("load_failed".into());
         });
-        return Err(e);
+        return Err(refused("set_uri", &mime, &e));
     }
     // **Accepting a URI is not being ready for a command, and a refusal is not
     // a verdict.** Setting the URI is what makes the TV bring its player up,
@@ -202,7 +211,7 @@ pub(super) async fn load_url(
             s.state = "error".into();
             s.error = Some("load_failed".into());
         });
-        return Err(refusal.unwrap_or_else(|| "renderer never accepted Play".into()));
+        return Err(refused("play", &mime, &refusal.unwrap_or_else(|| "renderer never accepted Play".into())));
     }
     if position > 1.0 {
         // Best-effort, and worth saying why it may do nothing: a renderer that

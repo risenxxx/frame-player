@@ -121,10 +121,12 @@ pub struct CastService {
     progress: Mutex<Option<Progress>>,
     /// The casting cache, when it is not the player's own (a test's).
     cache: Option<PathBuf>,
-    /// The conversion a session is playing (`convert.rs`), and the speed of the last ffmpeg run
-    /// (× real time) as its `-progress` says it.
-    convert: Mutex<Option<Arc<convert::Conversion>>>,
-    speed: Mutex<f64>,
+    /// The conversion a session is playing (`convert.rs`), and the number of the attempt that owns
+    /// it: a stop bumps the number, so an attempt still reading its file ends instead of installing.
+    convert: Mutex<convert::ConvertSlot>,
+    /// A test's pause between a conversion's probe and its install: the window a stop must close.
+    #[cfg(test)]
+    pub(crate) convert_pause: AtomicU64,
 }
 
 #[derive(Default)]
@@ -152,10 +154,6 @@ impl CastService {
         }
     }
 
-    pub(crate) fn report_speed(&self, speed: f64) {
-        *self.speed.lock().unwrap_or_else(|p| p.into_inner()) = speed;
-    }
-
     /// `<data>/cache/cast`: prepared copies, and the transient `.hls` and `.subs` under it.
     pub(crate) fn cache_dir(&self) -> PathBuf {
         self.cache.clone().unwrap_or_else(|| crate::commands::cache_dir().join("cast"))
@@ -169,7 +167,14 @@ impl CastService {
 /// The player's one service.
 pub fn service() -> &'static Arc<CastService> {
     static SERVICE: OnceLock<Arc<CastService>> = OnceLock::new();
-    SERVICE.get_or_init(Default::default)
+    SERVICE.get_or_init(|| {
+        let service: Arc<CastService> = Default::default();
+        // A conversion a previous run left (ended without its quit path) is film-sized and
+        // nobody's: swept once, off the caller's thread.
+        let sweeper = service.clone();
+        std::thread::spawn(move || convert::sweep_stale(&sweeper));
+        service
+    })
 }
 
 // ---- A device list from a file (developer switch) --------------------------
@@ -341,7 +346,7 @@ pub async fn load(
 /// server so that a segment not made yet is held until it is. The same privacy rule as `load`: a
 /// file under a private root goes without its title (the URL never carries a name here).
 pub async fn load_converted(service: &Arc<CastService>, position: f64, title: Option<String>, hidden: bool) -> Result<(), String> {
-    let conversion = service.convert.lock().unwrap_or_else(|p| p.into_inner()).clone().ok_or("no conversion")?;
+    let conversion = convert::current(service).ok_or("no conversion")?;
     if conversion.info.target != convert::Target::Hls {
         return Err("not a conversion for this transport".into());
     }
@@ -502,12 +507,15 @@ fn end_session(service: &Arc<CastService>) -> (f64, Option<crate::net_runtime::J
 
 /// The player is quitting. Whatever is live ends here, because nothing ends it afterwards: the
 /// receiver is told to stop (or it would go on asking a server that is gone, and show its error
-/// screen), the LAN server and its token go, and a running ffmpeg is killed with its partial file
-/// left to the job that owns it. Bounded: a television that does not answer costs `GOODBYE` at most.
+/// screen), the LAN server and its token go, a running ffmpeg is killed with its partial file
+/// left to the job that owns it, and a conversion — its encoder, and an attempt still starting one —
+/// ends and takes its directory with it. Bounded: a television that does not answer costs
+/// `GOODBYE` at most.
 pub fn shutdown(service: &Arc<CastService>) {
     const GOODBYE: std::time::Duration = std::time::Duration::from_millis(700);
     service.closing.store(true, Ordering::Relaxed);
     prepare_cancel(service);
+    convert::stop(service);
     discover_stop(service);
     let (_, task) = end_session(service);
     if let Some(task) = task {
@@ -653,16 +661,16 @@ pub(crate) fn served_url_for_tests(service: &Arc<CastService>) -> Option<String>
 
 /// What the LAN server is answering for right now, for a sweep outside this module (AirPlay's).
 pub(crate) fn served_path(service: &Arc<CastService>) -> Option<PathBuf> {
-    served(service, false)
+    served(service)
 }
 
 /// What the LAN server is answering for right now (a file, or a session directory), so a sweep of
 /// leftovers never takes the one being played.
-fn served(service: &Arc<CastService>, dirs_only: bool) -> Option<PathBuf> {
+fn served(service: &Arc<CastService>) -> Option<PathBuf> {
     let inner = service.lock();
     let server = inner.server.as_ref()?;
     let reg = server.shared.reg.lock().unwrap_or_else(|p| p.into_inner());
-    reg.as_ref().filter(|r| r.dir || !dirs_only).map(|r| r.path.clone())
+    reg.as_ref().map(|r| r.path.clone())
 }
 
 /// Generate a complete HLS rendition of the file: a VOD playlist plus
@@ -690,11 +698,12 @@ pub async fn hls_prepare(service: &Arc<CastService>, a: PrepareArgs) -> Result<S
 
     // Sweep leaked sessions — but never the directory a live cast is serving
     // from (a track switch prepares the next rendition while the old one still
-    // feeds the TV).
-    let serving = served(service, true);
+    // feeds the TV), nor a running conversion's (a DLNA one is served as the file
+    // inside its directory).
+    let keep = convert::in_use(service);
     if let Ok(entries) = std::fs::read_dir(&base) {
         for entry in entries.flatten() {
-            if Some(entry.path()) != serving {
+            if !keep.contains(&entry.path()) {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
@@ -800,14 +809,16 @@ pub fn cache_size(service: &Arc<CastService>) -> u64 {
 /// skipped: the LRU catches them later.
 pub fn clear_cache(service: &Arc<CastService>) -> u64 {
     let dir = service.cache_dir();
-    let keep = served(service, false);
+    // The served file or directory, the directory a served file is in (a DLNA conversion's
+    // stream), and the running conversion's.
+    let keep = convert::in_use(service);
     let mut freed = 0u64;
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return 0;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if Some(&path) == keep.as_ref() {
+        if keep.contains(&path) {
             continue;
         }
         if path.is_dir() {
@@ -815,7 +826,7 @@ pub fn clear_cache(service: &Arc<CastService>) -> u64 {
             if let Ok(sub) = std::fs::read_dir(&path) {
                 for session in sub.flatten() {
                     let session = session.path();
-                    if Some(&session) == keep.as_ref() {
+                    if keep.contains(&session) {
                         continue;
                     }
                     let size = dir_size(&session);

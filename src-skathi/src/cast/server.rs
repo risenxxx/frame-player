@@ -587,15 +587,25 @@ pub(crate) async fn serve_conversion(
 pub(crate) const LIVE_FEATURES: &str = "DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
 
 /// The DLNA stream while it is encoded: no length, since there is none yet, and a body that waits
-/// for the file to grow until the encoder has finished. A range is answered for what exists now
-/// (`bytes a-b/*`: the whole length is not known); `bytes=0-` is the stream from its start.
+/// for the file to grow until the encoder has finished.
+///
+/// - `bytes=0-` (or no range) is the stream from its start, to the end of the encode.
+/// - `bytes=a-` (a renderer reconnecting part-way) is the stream from `a` **to the end of the
+///   encode**, not to what exists now: answered `206` with `bytes a-<last now>/*`, the only
+///   `Content-Range` the grammar allows without a length, and no `Content-Length`, so a reader that
+///   trusts the range asks again from its end and one that reads to the close gets the rest.
+/// - `bytes=a-b` is what exists of it, waited for when `a` is not there yet.
+///
+/// The end of the body says how the encode ended: a clean end only after a run that finished; a
+/// run that failed or stalled ends the body with an error, so the renderer sees a broken stream and
+/// not the end of the film.
 async fn serve_growing(
     conversion: Arc<super::convert::Conversion>,
     file: PathBuf,
     mime: &'static str,
     req: &Request<hyper::body::Incoming>,
 ) -> Response<Body> {
-    let have = conversion.stream_len();
+    use super::convert::Phase;
     let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(parse_live_range);
     let builder = with_cors(
         Response::builder()
@@ -603,6 +613,16 @@ async fn serve_growing(
             .header("transferMode.dlna.org", "Streaming")
             .header("contentFeatures.dlna.org", LIVE_FEATURES),
     );
+    // A start past what exists is waited for while the encoder may still reach it.
+    let wanted = range.map_or(0, |(a, _)| a);
+    let mut have = conversion.stream_len();
+    if wanted > 0 && wanted >= have && req.method() != Method::HEAD {
+        let until = std::time::Instant::now() + LIVE_WAIT;
+        while have <= wanted && conversion.phase() == Phase::Running && std::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            have = conversion.stream_len();
+        }
+    }
     // `None`: to the end of the stream, whenever that is.
     let (builder, start, limit) = match range {
         Some((0, None)) | None => (builder.status(StatusCode::OK), 0, None),
@@ -613,15 +633,14 @@ async fn serve_growing(
                     .body(empty())
                     .unwrap();
             }
-            let len = last - start + 1;
-            (
-                builder
-                    .status(StatusCode::PARTIAL_CONTENT)
-                    .header(header::CONTENT_RANGE, format!("bytes {start}-{last}/*"))
-                    .header(header::CONTENT_LENGTH, len),
-                start,
-                Some(len),
-            )
+            let builder = builder.status(StatusCode::PARTIAL_CONTENT).header(header::CONTENT_RANGE, format!("bytes {start}-{last}/*"));
+            match end {
+                Some(_) => {
+                    let len = last - start + 1;
+                    (builder.header(header::CONTENT_LENGTH, len), start, Some(len))
+                }
+                None => (builder, start, None),
+            }
         }
     };
     if req.method() == Method::HEAD {
@@ -644,18 +663,29 @@ async fn serve_growing(
             let want = left.map_or(STREAM_CHUNK, |l| l.min(STREAM_CHUNK as u64) as usize);
             match handle.read(&mut buf[..want]).await {
                 Ok(0) => {
-                    // At the end of what exists: done if the encoder is, else wait for more. A
-                    // stream that stops growing for a minute is over, whatever the encoder says.
-                    if conversion.ended() || grew.elapsed() > std::time::Duration::from_secs(60) {
-                        // One more read: the encoder's last bytes may have landed after the first.
+                    let phase = conversion.phase();
+                    // The encoder's last bytes may have landed after the read above.
+                    if phase != Phase::Running {
                         let n = handle.read(&mut buf[..want]).await.unwrap_or(0);
-                        if n == 0 {
-                            return None;
+                        if n > 0 {
+                            buf.truncate(n);
+                            return Some((Ok(Frame::data(Bytes::from(buf))), (handle, left.map(|l| l - n as u64), grew, conversion)));
                         }
-                        buf.truncate(n);
-                        return Some((Ok(Frame::data(Bytes::from(buf))), (handle, left.map(|l| l - n as u64), grew, conversion)));
                     }
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    match phase {
+                        Phase::Done => return None,
+                        Phase::Failed => {
+                            let e = std::io::Error::other("the conversion failed");
+                            return Some((Err(e), (handle, Some(0), grew, conversion)));
+                        }
+                        // The encoder's own watchdog ends a stuck run; this is the server's, for a
+                        // stream that stops growing with nothing reporting it.
+                        Phase::Running if grew.elapsed() > LIVE_WAIT * 2 => {
+                            let e = std::io::Error::other("the conversion stopped growing");
+                            return Some((Err(e), (handle, Some(0), grew, conversion)));
+                        }
+                        Phase::Running => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+                    }
                 }
                 Ok(n) => {
                     grew = std::time::Instant::now();
@@ -668,6 +698,10 @@ async fn serve_growing(
     });
     builder.body(BoxBody::new(StreamBody::new(body))).unwrap()
 }
+
+/// How long a reader of the growing stream waits for bytes that are not there yet before it is
+/// answered without them.
+const LIVE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// `bytes=a-` or `bytes=a-b` of a stream whose length is not known: `(a, b)`. A suffix range
 /// (`bytes=-n`) needs the length and is not one.

@@ -162,6 +162,8 @@ async fn refusals_are_errors_and_a_url_needs_no_file() {
     connect(&service, tv.device()).unwrap();
     let refused = load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap_err();
     assert!(refused.contains("714"), "{refused}");
+    // Said as a refusal, with what it was offered: the page falls back on it as on a failed start.
+    assert!(refused.starts_with("refused:set_uri:video/mp4:"), "{refused}");
     assert_eq!(status(&service, &cast).error.as_deref(), Some("load_failed"));
     disconnect(&service, &cast).await.unwrap();
 
@@ -226,12 +228,12 @@ async fn the_device_check_asks_and_starts_nothing() {
 }
 
 /// The conversion rung on DLNA: one MPEG-TS from the playhead, served while it grows and announced
-/// as not seekable, its audio carried as it is (AC-3 is what a television's own player takes), and
-/// nothing left of it once the session ends.
+/// as not seekable, its audio AC-3 still (what a television's own player takes) but encoded again,
+/// so that it starts with the picture, and nothing left of it once the session ends.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_picture_the_renderer_cannot_open_is_converted_into_one_stream() {
     use crate::cast::convert;
-    use crate::cast::tests::{start_of, streams, xvid_clip};
+    use crate::cast::tests::{first_pts, start_of, streams, xvid_clip, ONE_FRAME};
     let dir = scratch("dlna-convert");
     let Some(src) = xvid_clip(&dir, 20) else {
         eprintln!("SKIPPED: no ffmpeg CLI");
@@ -247,7 +249,7 @@ async fn a_picture_the_renderer_cannot_open_is_converted_into_one_stream() {
 
     let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Ts, position: 5.6, audio_index: 0 };
     let info = convert::start(&cast, args).await.unwrap();
-    assert_eq!((info.start, info.audio), (5.0, "copy"));
+    assert_eq!((info.start, info.audio), (5.0, "ac3"));
     let stream = std::path::PathBuf::from(&info.path);
     // Ready once it has its lead, long before the encode is done.
     assert!(stream.is_file());
@@ -263,8 +265,9 @@ async fn a_picture_the_renderer_cannot_open_is_converted_into_one_stream() {
     assert!(uri.ends_with(".ts") && !uri.contains("clip"), "{uri}");
     assert!(didl.contains("http-get:*:video/mp2t:DLNA.ORG_OP=00;DLNA.ORG_CI=1"), "{didl}");
     assert!(!didl.contains("size="), "{didl}");
-    // What is left of the film from where the stream begins: 15 s.
-    assert!(didl.contains(r#"duration="0:00:15."#), "{didl}");
+    // What is left of the picture from where the stream begins: its 479 frames at 23.976 are
+    // 19.98 s, and 5 s of it are behind.
+    assert!(didl.contains(r#"duration="0:00:14.97"#), "{didl}");
     // The head says what it is and no length; a range is what exists; the whole is all of it.
     assert_eq!((got[0].status, got[0].content_length, got[0].content_type.as_deref()), (200, None, Some("video/mp2t")));
     assert_eq!((got[1].status, got[1].content_range.as_deref(), got[1].bytes), (206, Some("bytes 0-99/*"), 100));
@@ -276,8 +279,75 @@ async fn a_picture_the_renderer_cannot_open_is_converted_into_one_stream() {
     // The stream's clock starts at its own zero (the muxer's lead of 1.4 s aside): the renderer
     // counts from where it begins, and the page adds `start` back.
     assert!((start_of(&stream) - 1.4).abs() < 0.3, "{}", start_of(&stream));
+    let (v, a) = first_pts(&stream);
+    assert!((a - v).abs() <= ONE_FRAME, "video {v}, audio {a}");
 
     disconnect(&service, &cast).await.unwrap();
     wait_for("the conversion's directory to go", 5, || !stream.exists()).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The growing stream to a reader that comes back part-way (`bytes=N-`): everything from N to the
+/// end of the encode, not what happened to exist when it asked; and a conversion that ends badly
+/// ends the body with an error, never as if the film were over.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_growing_stream_follows_the_encoder_to_its_end() {
+    use crate::cast::convert;
+    use crate::cast::tests::xvid_clip;
+    let dir = scratch("dlna-growing");
+    let Some(src) = xvid_clip(&dir, 90) else {
+        eprintln!("SKIPPED: no ffmpeg CLI");
+        return;
+    };
+    if convert::available_encoder().is_none() {
+        eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
+        return;
+    }
+    let tv = fake::start(Habits::default()).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    connect(&service, tv.device()).unwrap();
+    let args = || convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Ts, position: 0.0, audio_index: 0 };
+    let info = convert::start(&cast, args()).await.unwrap();
+    load_converted(&service, &cast, None, false).await.unwrap();
+    let url = tv.log.lock().unwrap().uris[0].clone();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let res = client.get(&url).header("Range", "bytes=1000-").send().await.unwrap();
+    assert_eq!(res.status().as_u16(), 206);
+    assert!(res.headers().get("content-length").is_none());
+    let range = res.headers().get("content-range").unwrap().to_str().unwrap().to_string();
+    assert!(range.starts_with("bytes 1000-") && range.ends_with("/*"), "{range}");
+    let body = res.bytes().await.unwrap();
+    assert!(!convert::status(&cast).running, "the body ended before the encoder did");
+    let full = std::fs::read(&info.path).unwrap();
+    assert_eq!(body.len(), full.len() - 1000);
+    assert_eq!(&body[..], &full[1000..]);
+
+    // Begun again, and ended from under its reader: a broken body, not the end of the film.
+    let info = convert::start(&cast, args()).await.unwrap();
+    load_converted(&service, &cast, None, false).await.unwrap();
+    let url = tv.log.lock().unwrap().uris.last().unwrap().clone();
+    let res = client.get(&url).send().await.unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let conversion = convert::current(&cast).unwrap();
+    let mut stream = res.bytes_stream();
+    use futures_util::StreamExt as _;
+    let mut got = 0usize;
+    let mut stopped = false;
+    let ended = loop {
+        match stream.next().await {
+            Some(Ok(chunk)) => {
+                got += chunk.len();
+                if !stopped && got > 100_000 {
+                    stopped = true;
+                    conversion.stop();
+                }
+            }
+            Some(Err(_)) => break "error",
+            None => break "end",
+        }
+    };
+    assert!(stopped, "{got} bytes of {}", info.path);
+    assert_eq!(ended, "error");
+    disconnect(&service, &cast).await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

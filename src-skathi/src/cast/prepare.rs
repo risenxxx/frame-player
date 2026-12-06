@@ -111,7 +111,7 @@ pub(crate) fn ffmpeg_command(ffmpeg: &std::path::Path) -> std::process::Command 
 /// Nothing is reported when it fails (a job the player itself was started in may forbid it): the
 /// quit path still does its part.
 #[cfg(windows)]
-fn end_with_the_player(child: &std::process::Child) {
+pub(crate) fn end_with_the_player(child: &std::process::Child) {
     use std::os::windows::io::AsRawHandle as _;
     use std::sync::OnceLock;
     use windows::Win32::Foundation::HANDLE;
@@ -446,11 +446,6 @@ pub(crate) fn run_ffmpeg_job(
         let reader = std::io::BufReader::new(stdout);
         let mut last_pct = -1i64;
         for line in reader.lines().map_while(Result::ok) {
-            // `speed=9.1x` (or `N/A` before the first frame): what a conversion reports.
-            if let Some(speed) = line.strip_prefix("speed=").and_then(|v| v.trim().trim_end_matches('x').parse::<f64>().ok()) {
-                service.report_speed(speed);
-                continue;
-            }
             let Some(value) = line
                 .strip_prefix("out_time_us=")
                 .or_else(|| line.strip_prefix("out_time_ms="))

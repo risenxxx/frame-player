@@ -11,30 +11,42 @@
 //!
 //! - **Cast: HLS of 4-second MPEG-TS segments, H.264 and stereo AAC** — the one HLS cell measured
 //!   to play on a real receiver. The playlist is written whole before anything is encoded
-//!   (`#EXT-X-PLAYLIST-TYPE:VOD`, every segment of the film listed), so the receiver sees an
-//!   ordinary film with its full length and a seek bar it may use anywhere. A segment that is not
-//!   encoded yet is **held** by the LAN server until it is (`wait_segment`), and one that is far
-//!   from where the encoder is — a seek ahead, or back past where it started — **restarts the
-//!   encoder at that segment**. Keyframes are forced every 4 s from the film's own zero, so a
-//!   segment's boundaries do not depend on where the run that made it started, and the
-//!   timestamps carry the segment's place in the film (`-output_ts_offset`): two runs make
-//!   segments that join.
+//!   (`#EXT-X-PLAYLIST-TYPE:VOD`, every segment of the picture listed — its length is the video
+//!   stream's, not the container's), so the receiver sees an ordinary film with its full length and
+//!   a seek bar it may use anywhere. A segment that is not encoded yet is **held** by the LAN server
+//!   until it is (`wait_segment`), and one that is far from where the encoder is — a seek ahead, or
+//!   back past where it started — **restarts the encoder at that segment**, up to the first segment
+//!   an earlier run already made. Keyframes are forced every 4 s from the segment's own start, which
+//!   is on the film's 4 s grid, so a segment's boundaries do not depend on where the run that made it
+//!   started, and the timestamps carry the segment's place in the film (`-output_ts_offset`): two
+//!   runs make segments that join.
 //! - **DLNA: one progressive MPEG-TS from the playhead**, growing while it is encoded and served
 //!   without a length (`serve_growing` in server.rs). The audio is copied when a television takes
-//!   it in a TS (AAC, AC-3, E-AC-3, MP3, MP2) and AAC otherwise. Such a stream cannot be seeked by
-//!   bytes, so it is announced as not seekable, and a seek from the player starts a new one at
-//!   the target.
+//!   it in a TS (AAC, AC-3, E-AC-3, MP3, MP2) and the stream starts at the film's beginning; from
+//!   anywhere else it is encoded again (AC-3 for AC-3 and E-AC-3, AAC otherwise), because a copied
+//!   stream cut at the seek keeps the packets before the picture's keyframe and starts seconds ahead
+//!   of the picture. Such a stream cannot be seeked by bytes, so it is announced as not seekable, and
+//!   a seek from the player starts a new one at the target.
 //!
-//! The encoder is chosen at run time, once per run of the player: on a Mac VideoToolbox; on
-//! Windows NVENC, Quick Sync, AMF and Media Foundation, in that order, each tried with one frame
-//! before it is believed (a listed encoder whose hardware is absent fails at its first frame).
+//! **Who owns the encoder.** One conversion per player, and every attempt to start one takes a new
+//! number (`ConvertSlot::epoch`) before it reads a byte of the file: a stop — the session ending,
+//! another attempt — bumps it, and an attempt that finds its number gone after any wait ends
+//! without installing anything. Each conversion keeps its own ffmpeg (not the prepare's shared
+//! slot), replaced under the conversion's lock, so a restart or a stale run never kills another
+//! conversion's encoder, and a run that is spawned after its conversion stopped kills itself.
+//!
+//! The encoder is chosen at run time: on a Mac VideoToolbox; on Windows NVENC, Quick Sync, AMF and
+//! Media Foundation, in that order, each tried with two frames (bounded in time) before it is
+//! believed. A success is remembered for the run of the player, a failure is not: the next attempt
+//! asks again. An encoder that passed its trial and then fails to start the real encode is
+//! forgotten, and the next candidate is tried for the same attempt.
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::{ffmpeg_command, run_ffmpeg_job, CastService};
+use super::{ffmpeg_command, CastService};
 
 /// A segment's length, and the keyframe interval: the receiver measured with 4-second segments.
 pub(crate) const SEGMENT: f64 = 4.0;
@@ -47,6 +59,14 @@ const AHEAD: usize = 6;
 const HOLD: Duration = Duration::from_secs(25);
 /// The DLNA stream is handed to the renderer once this much of it exists.
 const TS_LEAD_BYTES: u64 = 512 * 1024;
+/// An encoder whose output has not moved for this long is stuck (a hung driver, a source that
+/// stopped reading): the run ends with an error rather than leaving a television waiting.
+const STALL: Duration = Duration::from_secs(30);
+/// How long the two-frame trial of an encoder may take before it counts as a failure.
+const TRIAL_LIMIT: Duration = Duration::from_secs(15);
+/// What is left free on the disk the cache is on, beyond the conversion's own estimate, before it
+/// starts — and the floor under which a running conversion ends itself.
+const DISK_SPARE: u64 = 512 * 1024 * 1024;
 /// The playlist's name in a conversion's directory, and the stream's.
 pub(crate) const PLAYLIST: &str = "index.m3u8";
 pub(crate) const STREAM: &str = "stream.ts";
@@ -74,33 +94,47 @@ impl Encoder {
         }
     }
 
+    /// The level as this encoder's option reads it. VideoToolbox, NVENC and AMF have a level option
+    /// of their own whose named values are `4.1` and `4.2`; Quick Sync has none, so `-level`
+    /// reaches the codec context's integer, which reads `4.1` as 4 — and Intel's own numbers are 41
+    /// and 42 (`MFX_LEVEL_AVC_41`, `qsvenc.c` copies the integer into `CodecLevel`; FFmpeg n8.1.2).
+    fn level_arg(self, level: &str) -> String {
+        match self {
+            Encoder::Qsv => level.replace('.', ""),
+            _ => level.to_string(),
+        }
+    }
+
     /// The encoder's own options for a picture of this bitrate and level. Every one is told to
     /// make the forced keyframes IDR frames where it has a switch for it, because a segment must
-    /// start with one.
+    /// start with one: NVENC `-forced-idr`, Quick Sync and AMF `-forced_idr` (without it AMF makes a
+    /// forced keyframe a plain I frame). VideoToolbox makes a forced keyframe an IDR by itself;
+    /// Media Foundation is asked for a keyframe per forced frame and has no switch for the kind.
     fn args(self, bitrate: u32, level: &str) -> Vec<String> {
         let rate = format!("{bitrate}k");
         let max = format!("{}k", bitrate * 3 / 2);
         let buf = format!("{}k", bitrate * 2);
+        let level = self.level_arg(level);
         let mut a: Vec<String> = vec!["-c:v".into(), self.ffmpeg_name().into()];
         let push = |a: &mut Vec<String>, list: &[&str]| a.extend(list.iter().map(|s| s.to_string()));
         match self {
             Encoder::VideoToolbox => {
-                push(&mut a, &["-profile:v", "high", "-level:v", level, "-b:v", &rate, "-maxrate", &max, "-bufsize", &buf]);
+                push(&mut a, &["-profile:v", "high", "-level:v", &level, "-b:v", &rate, "-maxrate", &max, "-bufsize", &buf]);
                 // Hardware only: a software fallback inside VideoToolbox would be slower than the
                 // film, which is the one thing this rung must not be.
                 push(&mut a, &["-allow_sw", "0"]);
             }
             Encoder::Nvenc => push(
                 &mut a,
-                &["-preset", "p4", "-profile:v", "high", "-level:v", level, "-rc", "vbr", "-b:v", &rate, "-maxrate", &max, "-bufsize", &buf, "-forced-idr", "1"],
+                &["-preset", "p4", "-profile:v", "high", "-level:v", &level, "-rc", "vbr", "-b:v", &rate, "-maxrate", &max, "-bufsize", &buf, "-forced-idr", "1"],
             ),
             Encoder::Qsv => push(
                 &mut a,
-                &["-preset", "medium", "-profile:v", "high", "-level:v", level, "-b:v", &rate, "-maxrate", &max, "-bufsize", &buf, "-forced_idr", "1"],
+                &["-preset", "medium", "-profile:v", "high", "-level:v", &level, "-b:v", &rate, "-maxrate", &max, "-bufsize", &buf, "-forced_idr", "1"],
             ),
             Encoder::Amf => push(
                 &mut a,
-                &["-quality", "balanced", "-profile:v", "high", "-level:v", level, "-rc", "vbr_peak", "-b:v", &rate, "-maxrate", &max, "-bufsize", &buf],
+                &["-quality", "balanced", "-profile:v", "high", "-level:v", &level, "-rc", "vbr_peak", "-b:v", &rate, "-maxrate", &max, "-bufsize", &buf, "-forced_idr", "1"],
             ),
             // Media Foundation picks the system's hardware transform when there is one; it has no
             // level switch and takes a keyframe request per frame, which `-force_key_frames` makes.
@@ -135,7 +169,7 @@ pub(crate) fn listed_encoders(output: &str) -> Vec<String> {
 }
 
 /// The first candidate that the tool lists and that encodes a frame. Pure but for `works`, which
-/// is the one-frame trial.
+/// is the trial.
 pub(crate) fn choose(candidates: &[Encoder], listed: &[String], mut works: impl FnMut(Encoder) -> bool) -> Option<Encoder> {
     candidates
         .iter()
@@ -144,8 +178,25 @@ pub(crate) fn choose(candidates: &[Encoder], listed: &[String], mut works: impl 
         .find(|e| works(*e))
 }
 
-/// One frame through the encoder, to nowhere. A listed encoder whose hardware is not there (NVENC
-/// without an NVIDIA card) fails here, in a fraction of a second, instead of in front of a viewer.
+/// Wait for a child for at most `limit`; one that is still running then is killed and reaped.
+fn wait_bounded(child: &mut std::process::Child, limit: Duration) -> Option<std::process::ExitStatus> {
+    let until = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status),
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(40)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+}
+
+/// Two frames through the encoder, to nowhere. A listed encoder whose hardware is not there (NVENC
+/// without an NVIDIA card) fails here, in a fraction of a second, instead of in front of a viewer;
+/// one that hangs (a driver that never answers) is killed after `TRIAL_LIMIT`.
 fn trial(ffmpeg: &Path, encoder: Encoder) -> bool {
     let mut cmd = ffmpeg_command(ffmpeg);
     cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=black:s=320x240:r=25:d=0.4"])
@@ -155,22 +206,46 @@ fn trial(ffmpeg: &Path, encoder: Encoder) -> bool {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    cmd.status().is_ok_and(|s| s.success())
+    let Ok(mut child) = cmd.spawn() else { return false };
+    #[cfg(windows)]
+    super::prepare::end_with_the_player(&child);
+    wait_bounded(&mut child, TRIAL_LIMIT).is_some_and(|s| s.success())
 }
 
-/// The encoder this run of the player converts with, found once: `None` when there is none, and
-/// then the rung is refused with that reason.
-pub(crate) fn encoder(ffmpeg: &Path) -> Option<Encoder> {
-    static FOUND: OnceLock<Option<Encoder>> = OnceLock::new();
-    *FOUND.get_or_init(|| {
-        let listed = ffmpeg_command(ffmpeg)
-            .args(["-hide_banner", "-encoders"])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
-            .unwrap_or_default();
-        choose(candidates(), &listed_encoders(&listed), |e| trial(ffmpeg, e))
-    })
+/// The encoder that worked last in this run of the player. Only a success is kept: a trial that
+/// failed (a driver busy for a moment, a GPU that was asleep) is asked again next time.
+static WORKING: Mutex<Option<Encoder>> = Mutex::new(None);
+
+/// The encoder to convert with, leaving out `skip` (the ones that failed this attempt): the one
+/// that worked before, or the first candidate that is listed and passes its trial.
+pub(crate) fn find_encoder(ffmpeg: &Path, skip: &[Encoder]) -> Option<Encoder> {
+    let known = *WORKING.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(e) = known.filter(|e| !skip.contains(e)) {
+        return Some(e);
+    }
+    let mut cmd = ffmpeg_command(ffmpeg);
+    cmd.args(["-hide_banner", "-encoders"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    let listed = cmd
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
+    let left: Vec<Encoder> = candidates().iter().copied().filter(|e| !skip.contains(e)).collect();
+    let found = choose(&left, &listed_encoders(&listed), |e| trial(ffmpeg, e));
+    if found.is_some() {
+        *WORKING.lock().unwrap_or_else(|p| p.into_inner()) = found;
+    }
+    found
+}
+
+/// An encoder that passed its trial and failed the real encode is not believed again this run.
+fn forget_encoder(encoder: Encoder) {
+    let mut known = WORKING.lock().unwrap_or_else(|p| p.into_inner());
+    if *known == Some(encoder) {
+        *known = None;
+    }
 }
 
 // ---- The source, and what is done to it.
@@ -178,28 +253,69 @@ pub(crate) fn encoder(ffmpeg: &Path) -> Option<Encoder> {
 /// What the conversion needs to know of the file, read by FFmpeg itself.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Source {
+    /// The picture's stream, by its index in the file: FFmpeg's best video stream that is not a
+    /// cover picture. The encode maps this one, so what is measured is what is converted.
+    pub video_stream: usize,
     pub width: u32,
     pub height: u32,
     pub fps: f64,
     pub bit_depth: u32,
     pub hdr: bool,
+    /// The picture's length from the file's start, in seconds: where the video stream ends, which a
+    /// longer audio track does not change. 0 when it cannot be known.
     pub duration: f64,
     /// The chosen audio track: its codec's name and its channels.
     pub audio: Option<(String, u32)>,
 }
 
-/// Read the file's video stream and its `audio_index`-th audio stream.
+const NOPTS: i64 = i64::MIN;
+
+/// Where a stream ends, in seconds of the file's own clock, read from its packets near the end:
+/// what a container that does not record a stream's length (Matroska) still says.
+fn scan_end(ictx: &mut ffmpeg_the_third::format::context::Input, stream: usize, container_end: f64) -> Option<f64> {
+    use ffmpeg_the_third as ffmpeg;
+    let tb = ictx.stream(stream)?.time_base();
+    let unit = tb.numerator() as f64 / tb.denominator().max(1) as f64;
+    // From a minute before the end: the last keyframe of any sane file is nearer than that.
+    let from = ((container_end - 60.0).max(0.0) * ffmpeg::ffi::AV_TIME_BASE as f64) as i64;
+    // ..=from (inclusive!): an exclusive bound is refused with EPERM (CLAUDE.md).
+    let _ = ictx.seek(from, ..=from);
+    let mut end: Option<f64> = None;
+    for res in ictx.packets() {
+        let Ok((s, packet)) = res else { break };
+        if s.index() != stream {
+            continue;
+        }
+        if let Some(pts) = packet.pts().filter(|p| *p != NOPTS) {
+            let at = (pts + packet.duration().max(0)) as f64 * unit;
+            end = Some(end.map_or(at, |e: f64| e.max(at)));
+        }
+    }
+    end
+}
+
+/// Read the file's picture stream and its `audio_index`-th audio stream. The failures are ids the
+/// page words (`unreadable`, `no_video`), never FFmpeg's text, which names the file.
 pub(crate) fn probe(path: &Path, audio_index: usize) -> Result<Source, String> {
     use ffmpeg_the_third as ffmpeg;
-    let ictx = ffmpeg::format::input(path).map_err(|e| format!("open: {e}"))?;
-    let video = ictx.streams().best(ffmpeg::media::Type::Video).ok_or("no video stream")?;
+    use ffmpeg::format::stream::Disposition;
+    let mut ictx = ffmpeg::format::input(path).map_err(|_| "unreadable".to_string())?;
+    // FFmpeg's own choice (it passes over a one-frame cover even where the container does not
+    // mark it as one), never a cover picture; the encode maps this stream by its index.
+    let cover = |s: &ffmpeg::format::stream::Stream| s.disposition().contains(Disposition::ATTACHED_PIC);
+    let video = ictx
+        .streams()
+        .best(ffmpeg::media::Type::Video)
+        .filter(|s| !cover(s))
+        .or_else(|| ictx.streams().find(|s| s.parameters().medium() == ffmpeg::media::Type::Video && !cover(s)))
+        .ok_or("no_video")?;
+    let video_stream = video.index();
     let rate = video.avg_frame_rate();
     let fps = if rate.denominator() > 0 { rate.numerator() as f64 / rate.denominator() as f64 } else { 0.0 };
-    let mut source = Source {
-        fps,
-        duration: if ictx.duration() > 0 { ictx.duration() as f64 / ffmpeg::ffi::AV_TIME_BASE as f64 } else { 0.0 },
-        ..Default::default()
-    };
+    let tb = video.time_base();
+    let unit = tb.numerator() as f64 / tb.denominator().max(1) as f64;
+    let (v_start, v_len) = (video.start_time(), video.duration());
+    let mut source = Source { video_stream, fps, ..Default::default() };
     // SAFETY: the stream's codec parameters, alive while `video` borrows the context; the pixel
     // format's descriptor is a static table entry, or null for an unknown format.
     unsafe {
@@ -222,6 +338,19 @@ pub(crate) fn probe(path: &Path, audio_index: usize) -> Result<Source, String> {
         };
         source.audio = Some((a.parameters().id().name().to_string(), channels));
     }
+    // The file's clock begins at its start time, which `-ss` counts from.
+    // SAFETY: a field of the open context.
+    let file_start = unsafe { (*ictx.as_ptr()).start_time };
+    let file_start = if file_start == NOPTS { 0.0 } else { file_start as f64 / ffmpeg::ffi::AV_TIME_BASE as f64 };
+    let container = if ictx.duration() > 0 { ictx.duration() as f64 / ffmpeg::ffi::AV_TIME_BASE as f64 } else { 0.0 };
+    let end = if v_len > 0 && v_len != NOPTS {
+        Some((if v_start == NOPTS { 0 } else { v_start } + v_len) as f64 * unit)
+    } else if container > 0.0 {
+        scan_end(&mut ictx, video_stream, file_start + container)
+    } else {
+        None
+    };
+    source.duration = end.map_or(0.0, |e| (e - file_start).max(0.0));
     Ok(source)
 }
 
@@ -233,6 +362,11 @@ pub(crate) fn refusal(source: &Source) -> Option<&'static str> {
     }
     if source.hdr || source.bit_depth > 8 {
         return Some("hdr");
+    }
+    // A picture whose length is not known cannot be listed as a film, and would be cut short or
+    // promised past its end: refused rather than guessed.
+    if source.duration < 0.5 {
+        return Some("no_duration");
     }
     None
 }
@@ -251,27 +385,59 @@ pub enum Target {
 pub(crate) enum Audio {
     None,
     Copy,
-    /// Re-encoded with FFmpeg's own AAC encoder (LGPL): channels, kbit/s, and whether a 5.1 source
-    /// is folded to stereo by the downmix the HLS rendition uses.
-    Aac { channels: u32, kbps: u32, fold_51: bool },
+    /// Encoded with one of FFmpeg's own encoders (LGPL: `aac`, `ac3`): channels, kbit/s, and
+    /// whether a 5.1 source is folded to stereo by the downmix the HLS rendition uses.
+    Encode { codec: &'static str, channels: u32, kbps: u32, fold_51: bool },
+}
+
+impl Audio {
+    pub(crate) fn name(&self) -> &'static str {
+        match self {
+            Audio::None => "none",
+            Audio::Copy => "copy",
+            Audio::Encode { codec, .. } => codec,
+        }
+    }
 }
 
 /// Codecs a television takes inside an MPEG-TS, so the DLNA stream carries them as they are.
 const TS_AUDIO_COPY: &[&str] = &["aac", "ac3", "eac3", "mp3", "mp2"];
 
+fn aac(channels: u32) -> Audio {
+    Audio::Encode { codec: "aac", channels, kbps: if channels > 2 { 384 } else { 192 }, fold_51: false }
+}
+
+/// The audio of the conversion when it starts at the film's beginning.
 pub(crate) fn audio_plan(target: Target, audio: Option<&(String, u32)>) -> Audio {
     let Some((codec, channels)) = audio else { return Audio::None };
     let channels = if *channels == 0 { 2 } else { *channels };
     match target {
         // Measured on the receiver: HLS plays H.264 with stereo AAC; AC-3 and E-AC-3 are refused
-        // and 5.1 AAC in TS starts and then kills the receiver's app (docs/casting.md).
-        Target::Hls if codec == "aac" && channels <= 2 => Audio::Copy,
-        Target::Hls => Audio::Aac { channels: 2, kbps: 192, fold_51: channels == 6 },
+        // and 5.1 AAC in TS starts and then kills the receiver's app (docs/casting.md). Always
+        // encoded, even from stereo AAC: segments of two runs join, and a copied stream cannot be
+        // cut where the picture is (`audio_from`), so every run encodes it the same way.
+        Target::Hls => Audio::Encode { codec: "aac", channels: 2, kbps: 192, fold_51: channels == 6 },
         Target::Ts if TS_AUDIO_COPY.contains(&codec.as_str()) => Audio::Copy,
-        Target::Ts => {
+        Target::Ts => aac(channels.min(6)),
+    }
+}
+
+/// The audio of a run that starts at `start`. A copied stream is cut at the packet, not at the
+/// picture: `-ss` before the input keeps the audio from before the video's keyframe (measured: a
+/// DLNA stream from 5 s had its sound 5 s ahead of the picture). So from anywhere but the
+/// beginning, what would be copied is encoded again — as AC-3 where it was AC-3 or E-AC-3 (the
+/// surround a television's own player was made for), as AAC otherwise.
+pub(crate) fn audio_from(plan: &Audio, source: Option<&(String, u32)>, start: f64) -> Audio {
+    if *plan != Audio::Copy || start <= 0.0 {
+        return plan.clone();
+    }
+    let (codec, channels) = source.map_or(("aac", 2), |(c, n)| (c.as_str(), if *n == 0 { 2 } else { *n }));
+    match codec {
+        "ac3" | "eac3" => {
             let ch = channels.min(6);
-            Audio::Aac { channels: ch, kbps: if ch > 2 { 384 } else { 192 }, fold_51: false }
+            Audio::Encode { codec: "ac3", channels: ch, kbps: if ch > 2 { 448 } else { 192 }, fold_51: false }
         }
+        _ => aac(channels.min(6)),
     }
 }
 
@@ -304,8 +470,11 @@ pub(crate) fn video_level(width: u32, height: u32, fps: f64) -> &'static str {
 pub(crate) struct Plan {
     pub target: Target,
     pub encoder: Encoder,
+    pub video_stream: usize,
     pub audio_index: usize,
+    /// The audio from the film's beginning; a run from elsewhere may encode it (`audio_from`).
     pub audio: Audio,
+    pub source_audio: Option<(String, u32)>,
     pub bitrate: u32,
     pub level: &'static str,
     /// The keyframe interval in frames, beside the forced ones: a stream with no frame near a
@@ -319,38 +488,66 @@ impl Plan {
         Plan {
             target,
             encoder,
+            video_stream: source.video_stream,
             audio_index,
             audio: audio_plan(target, source.audio.as_ref()),
+            source_audio: source.audio.clone(),
             bitrate: video_bitrate(source.width, source.height),
             level: video_level(source.width, source.height, fps),
             gop: (fps * SEGMENT).round().max(1.0) as u32,
         }
     }
+
+    pub(crate) fn audio_at(&self, start: f64) -> Audio {
+        audio_from(&self.audio, self.source_audio.as_ref(), start)
+    }
+
+    /// Bytes a conversion of `seconds` of film writes, with a tenth to spare for the container.
+    pub(crate) fn estimate(&self, seconds: f64) -> u64 {
+        let audio = match self.audio_at(1.0) {
+            Audio::Encode { kbps, .. } => kbps,
+            Audio::Copy => 640,
+            Audio::None => 0,
+        };
+        let kbits = (self.bitrate * 3 / 2 + audio) as f64 * seconds.max(0.0);
+        (kbits * 1000.0 / 8.0 * 1.1) as u64
+    }
 }
 
-/// The ffmpeg arguments for one run from `segment`. Pure, so a test pins it.
-pub(crate) fn args(src: &str, plan: &Plan, start: f64, segment: usize, dir: &str) -> Vec<String> {
+/// A directory as a part of an output template: the HLS muxer reads `%` in the segment name as a
+/// format, so a path that has one (`C:\Users\100%\…`) must say it twice.
+fn template_dir(dir: &str) -> String {
+    dir.replace('%', "%%")
+}
+
+/// The ffmpeg arguments for one run from `segment`, for at most `length` seconds of film (`None`:
+/// to the end). Pure, so a test pins it.
+pub(crate) fn args(src: &str, plan: &Plan, start: f64, segment: usize, length: Option<f64>, dir: &str) -> Vec<String> {
     let mut a: Vec<String> = ["-y", "-hide_banner", "-loglevel", "error", "-nostats", "-nostdin", "-progress", "pipe:1"]
         .map(String::from)
         .to_vec();
     if start > 0.0 {
         a.extend(["-ss".into(), format!("{start:.3}")]);
     }
-    a.extend(["-i".into(), src.into(), "-map".into(), "0:v:0".into()]);
-    if plan.audio != Audio::None {
+    let audio = plan.audio_at(start);
+    a.extend(["-i".into(), src.into(), "-map".into(), format!("0:{}", plan.video_stream)]);
+    if audio != Audio::None {
         a.extend(["-map".into(), format!("0:a:{}?", plan.audio_index)]);
     }
     a.push("-sn".into());
+    if let Some(length) = length {
+        a.extend(["-t".into(), format!("{length:.3}")]);
+    }
     // An interlaced picture is deinterlaced (`deint=interlaced` leaves a progressive one alone);
     // H.264 4:2:0 wants even sides; and 8-bit 4:2:0 is what the hardware encoders take.
     a.extend(["-vf".into(), "bwdif=mode=send_frame:deint=interlaced,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12".into()]);
     a.extend(plan.encoder.args(plan.bitrate, plan.level));
     a.extend(["-g".into(), plan.gop.to_string(), "-force_key_frames".into(), format!("expr:gte(t,n_forced*{SEGMENT})")]);
-    match &plan.audio {
+    match &audio {
         Audio::None => {}
         Audio::Copy => a.extend(["-c:a".into(), "copy".into()]),
-        Audio::Aac { channels, kbps, fold_51 } => {
-            a.extend(["-c:a".into(), "aac".into(), "-b:a".into(), format!("{kbps}k")]);
+        Audio::Encode { codec, channels, kbps, fold_51 } => {
+            a.extend(["-c:a".into(), codec.to_string(), "-b:a".into(), format!("{kbps}k")]);
             if *fold_51 {
                 // The rendition's downmix (cast/mod.rs `hls_prepare`): dialogue kept forward.
                 a.extend([
@@ -374,7 +571,7 @@ pub(crate) fn args(src: &str, plan: &Plan, start: f64, segment: usize, dir: &str
             if start > 0.0 {
                 a.extend(["-output_ts_offset".into(), format!("{start:.3}")]);
             }
-            a.extend(["-hls_segment_filename".into(), format!("{dir}{sep}seg%05d.ts")]);
+            a.extend(["-hls_segment_filename".into(), format!("{}{sep}seg%05d.ts", template_dir(dir))]);
             // ffmpeg's own playlist, which nobody reads: the served one is `PLAYLIST`, written whole.
             a.push(format!("{dir}{sep}ffmpeg.m3u8"));
         }
@@ -415,15 +612,80 @@ pub(crate) fn segment_index(name: &str) -> Option<usize> {
     (digits.len() == 5 && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok())?
 }
 
+/// FFmpeg's error line as a log may carry it: every path in it replaced, the ones this conversion
+/// knows by name and anything else that looks like one by its shape. What leaves the host as an
+/// answer is never this, only an id (`encoder_failed`, …).
+pub(crate) fn redact(line: &str, known: &[&str]) -> String {
+    let mut text = line.to_string();
+    for k in known.iter().filter(|k| k.len() > 1) {
+        text = text.replace(k, "<path>");
+    }
+    text.split(' ')
+        .map(|w| if w.contains('/') || w.contains('\\') || w.contains(":\\") { "<path>" } else { w })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Bytes free for this process on the disk `dir` is on, or `None` where it cannot be asked.
+fn free_bytes(dir: &Path) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+        // SAFETY: a zeroed out-structure of the right type and a NUL-terminated path.
+        let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+            return None;
+        }
+        Some(s.f_bavail as u64 * s.f_frsize as u64)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt as _;
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let mut free = 0u64;
+        // SAFETY: a NUL-terminated wide path and one out-parameter; the others may be null.
+        let ok = unsafe {
+            windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut())
+        };
+        (ok != 0).then_some(free)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = dir;
+        None
+    }
+}
+
 // ---- A conversion while it runs.
+
+/// How the current run of a conversion stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Phase {
+    Running,
+    /// Ended having made what it was asked for.
+    Done,
+    /// Ended without it, or the conversion was stopped: nothing more is coming.
+    Failed,
+}
 
 #[derive(Default)]
 struct Run {
     /// Bumped by every start: a run that ends reports only if it is still the current one.
     generation: u64,
-    /// The segment the current run began at, and the next one it has not made yet.
+    /// The segment the current run began at, and the first one it will not make: the next one an
+    /// earlier run made, or the end of the film.
     first: usize,
-    cursor: usize,
+    limit: usize,
+    /// The current run's ffmpeg, while it runs. Replaced only under this lock.
+    child: Option<std::process::Child>,
+    /// When the current run's output last moved, and whether it ever did.
+    moved_at: Option<Instant>,
+    encoded: bool,
+    /// Why the watchdog ended the current run, when it did (`stalled`, `no_space`).
+    killed_for: Option<&'static str>,
+    /// The encoder's speed (× real time) as its `-progress` says it.
+    speed: f64,
     /// How the current run ended, once it has.
     outcome: Option<Result<(), String>>,
     /// The conversion is over (the session ended, or a run failed): nothing starts again.
@@ -443,7 +705,7 @@ pub struct ConvertInfo {
     pub width: u32,
     pub height: u32,
     pub bitrate: u32,
-    /// `copy`, `aac` or `none`.
+    /// `copy`, `aac`, `ac3` or `none`: the first run's.
     pub audio: &'static str,
 }
 
@@ -454,8 +716,19 @@ pub struct Conversion {
     pub(crate) dir: PathBuf,
     plan: Plan,
     segments: usize,
+    /// The most the directory may hold: twice the estimate of the whole film.
+    budget: u64,
     run: Mutex<Run>,
     pub(crate) info: ConvertInfo,
+}
+
+/// A run decided under the lock and started outside it.
+struct Launch {
+    generation: u64,
+    start: f64,
+    segment: usize,
+    length: Option<f64>,
+    replaced: Option<std::process::Child>,
 }
 
 impl Conversion {
@@ -463,99 +736,282 @@ impl Conversion {
         self.run.lock().unwrap_or_else(|p| p.into_inner())
     }
 
-    /// Start (or restart) the encoder at `segment`; for the DLNA stream, at the start position.
-    fn start_run(self: &Arc<Self>, segment: usize) {
-        let Some(service) = self.service.upgrade() else { return };
-        let (generation, start) = {
-            let mut run = self.lock();
-            if run.stopped {
-                return;
-            }
-            run.generation += 1;
-            run.first = segment;
-            run.cursor = segment;
-            run.outcome = None;
-            let start = match self.plan.target {
-                Target::Hls => segment as f64 * SEGMENT,
-                Target::Ts => self.info.start,
-            };
-            (run.generation, start)
+    fn has_segment(&self, index: usize) -> bool {
+        self.dir.join(segment_name(index)).is_file()
+    }
+
+    /// Decide a run from `segment` (the DLNA stream: from its start), under the lock that every
+    /// other decision takes: the generation moves, and the run it replaces is handed back to be
+    /// ended before the new one begins.
+    fn begin(&self, run: &mut Run, segment: usize) -> Option<Launch> {
+        if run.stopped {
+            return None;
+        }
+        run.generation += 1;
+        let (start, limit) = match self.plan.target {
+            // Up to the next segment an earlier run made: a seek back re-encodes the gap, not the
+            // rest of the film again.
+            Target::Hls => (segment as f64 * SEGMENT, ((segment + 1)..self.segments).find(|&i| self.has_segment(i)).unwrap_or(self.segments)),
+            Target::Ts => (self.info.start, self.segments),
         };
-        let mut cmd = ffmpeg_command(&self.ffmpeg);
-        cmd.args(args(&self.src.to_string_lossy(), &self.plan, start, segment, &self.dir.to_string_lossy()));
+        run.first = segment;
+        run.limit = limit;
+        run.outcome = None;
+        run.moved_at = Some(Instant::now());
+        run.encoded = false;
+        run.killed_for = None;
+        let length = (self.plan.target == Target::Hls && limit < self.segments).then(|| (limit - segment) as f64 * SEGMENT);
+        Some(Launch { generation: run.generation, start, segment, length, replaced: run.child.take() })
+    }
+
+    /// Start a decided run: the run it replaced is ended and reaped first, so one encoder writes
+    /// into the directory at a time.
+    fn launch(self: &Arc<Self>, launch: Launch) {
         let me = self.clone();
         std::thread::spawn(move || {
-            // No duration: the fraction would be of a run, not of the film; the speed is reported.
-            let outcome = run_ffmpeg_job(&service, cmd, 0.0);
-            let mut run = me.lock();
-            if run.generation == generation {
-                if let Err(e) = &outcome {
-                    // Canceled from outside (the session ended, another prepare began) or failed:
-                    // either way this conversion is over, and a request must not bring it back.
-                    eprintln!("[cast] conversion ended: {e}");
-                    run.stopped = true;
-                }
-                run.outcome = Some(outcome);
+            if let Some(mut old) = launch.replaced {
+                let _ = old.kill();
+                let _ = old.wait();
             }
+            me.run(launch.generation, launch.start, launch.segment, launch.length);
         });
     }
 
-    pub(crate) fn stopped(&self) -> bool {
-        self.lock().stopped
+    fn start_run(self: &Arc<Self>, segment: usize) {
+        let launch = self.begin(&mut self.lock(), segment);
+        if let Some(launch) = launch {
+            self.launch(launch);
+        }
     }
 
-    /// The current run has ended (finished or failed).
-    pub(crate) fn ended(&self) -> bool {
-        let run = self.lock();
-        run.stopped || run.outcome.is_some()
-    }
-
-    /// Ends the conversion: no run starts again, the running one is killed, its files go.
-    pub(crate) fn stop(&self) {
-        let running = {
-            let mut run = self.lock();
-            let running = !run.stopped && run.outcome.is_none();
+    /// Record how run `generation` ended, if it is still the current one. A failure ends the
+    /// conversion: a request must not bring it back.
+    fn finish(&self, generation: u64, outcome: Result<(), String>) {
+        let mut run = self.lock();
+        if run.generation != generation {
+            return;
+        }
+        run.child = None;
+        if outcome.is_err() {
             run.stopped = true;
-            running
+        }
+        run.outcome = Some(outcome);
+    }
+
+    /// One run of ffmpeg, from spawn to reaping, on its own thread.
+    fn run(self: Arc<Self>, generation: u64, start: f64, segment: usize, length: Option<f64>) {
+        use std::io::BufRead as _;
+        let Some(service) = self.service.upgrade() else { return };
+        if service.closing.load(std::sync::atomic::Ordering::Relaxed) {
+            return self.finish(generation, Err("canceled".into()));
+        }
+        let mut cmd = ffmpeg_command(&self.ffmpeg);
+        cmd.args(args(&self.src.to_string_lossy(), &self.plan, start, segment, length, &self.dir.to_string_lossy()))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut child = match cmd.spawn() {
+            Ok(child) => child,
+            Err(_) => return self.finish(generation, Err("no_ffmpeg".into())),
         };
-        if running {
-            if let Some(service) = self.service.upgrade() {
-                super::prepare_cancel(&service);
+        #[cfg(windows)]
+        super::prepare::end_with_the_player(&child);
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        {
+            // Spawned after the conversion stopped, or after a newer run was decided, or while the
+            // player quits: it ends at once, and nobody else's encoder is touched.
+            let mut run = self.lock();
+            if run.stopped || run.generation != generation || service.closing.load(std::sync::atomic::Ordering::Relaxed) {
+                drop(run);
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
             }
+            run.child = Some(child);
+        }
+
+        let last_error = Arc::new(Mutex::new(String::new()));
+        let sink = last_error.clone();
+        let mut err_thread = Some(std::thread::spawn(move || {
+            if let Some(stderr) = stderr {
+                for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                    if !line.trim().is_empty() {
+                        *sink.lock().unwrap_or_else(|p| p.into_inner()) = line;
+                    }
+                }
+            }
+        }));
+        let mut join_err = || {
+            if let Some(t) = err_thread.take() {
+                let _ = t.join();
+            }
+        };
+        let watchdog = {
+            let me = self.clone();
+            std::thread::spawn(move || me.watch(generation))
+        };
+
+        if let Some(stdout) = stdout {
+            let mut last_us = -1i64;
+            for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+                let mut run = self.lock();
+                if run.generation != generation {
+                    break;
+                }
+                if let Some(v) = line.strip_prefix("speed=") {
+                    if let Ok(speed) = v.trim().trim_end_matches('x').parse::<f64>() {
+                        run.speed = speed;
+                    }
+                } else if let Some(v) = line.strip_prefix("out_time_us=").or_else(|| line.strip_prefix("out_time_ms=")) {
+                    // `out_time_ms` is microseconds too (a known quirk).
+                    if let Ok(us) = v.trim().parse::<i64>() {
+                        if us > last_us {
+                            last_us = us;
+                            run.moved_at = Some(Instant::now());
+                            run.encoded |= us > 0;
+                        }
+                    }
+                }
+            }
+        }
+
+        let (child, killed_for) = {
+            let mut run = self.lock();
+            if run.generation != generation {
+                // Replaced: the newer run reaps it.
+                drop(run);
+                join_err();
+                let _ = watchdog.join();
+                return;
+            }
+            (run.child.take(), run.killed_for)
+        };
+        let outcome = match child {
+            Some(mut child) => match child.wait() {
+                Ok(status) if status.success() => Ok(()),
+                _ => {
+                    join_err();
+                    let line = last_error.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                    let known = [self.src.to_string_lossy().into_owned(), self.dir.to_string_lossy().into_owned()];
+                    let known: Vec<&str> = known.iter().map(String::as_str).collect();
+                    eprintln!("[cast] conversion failed: {}", redact(&line, &known));
+                    Err("encoder_failed".into())
+                }
+            },
+            // Taken from under it: the watchdog (and it says why) or a stop.
+            None => Err(killed_for.unwrap_or("canceled").into()),
+        };
+        if let Err(e) = &outcome {
+            eprintln!("[cast] conversion ended: {e}");
+        }
+        self.finish(generation, outcome);
+        join_err();
+        let _ = watchdog.join();
+    }
+
+    /// While run `generation` lasts: end it when its output stops moving for `STALL`, when the
+    /// disk under it runs low, or when the directory outgrows its budget.
+    fn watch(&self, generation: u64) {
+        let mut tick = 0u32;
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            tick += 1;
+            let disk = if tick.is_multiple_of(10) {
+                let low = free_bytes(&self.dir).is_some_and(|f| f < DISK_SPARE / 2);
+                low || super::util::dir_size(&self.dir) > self.budget
+            } else {
+                false
+            };
+            let mut run = self.lock();
+            if run.generation != generation || run.outcome.is_some() || run.stopped {
+                return;
+            }
+            let stalled = run.moved_at.is_some_and(|t| t.elapsed() > STALL);
+            if !(stalled || disk) {
+                continue;
+            }
+            run.killed_for = Some(if disk { "no_space" } else { "stalled" });
+            let child = run.child.take();
+            drop(run);
+            if let Some(mut child) = child {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            return;
+        }
+    }
+
+    /// How the current run stands.
+    pub(crate) fn phase(&self) -> Phase {
+        let run = self.lock();
+        match &run.outcome {
+            _ if run.stopped => Phase::Failed,
+            None => Phase::Running,
+            Some(Ok(())) => Phase::Done,
+            Some(Err(_)) => Phase::Failed,
+        }
+    }
+
+    pub(crate) fn speed(&self) -> f64 {
+        self.lock().speed
+    }
+
+    /// Ends the conversion: no run starts again, its own running encoder is killed (never another
+    /// conversion's, nor a prepare's), its files go.
+    pub(crate) fn stop(&self) {
+        let child = {
+            let mut run = self.lock();
+            run.stopped = true;
+            run.child.take()
+        };
+        if let Some(mut child) = child {
+            let _ = child.kill();
+            let _ = child.wait();
         }
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 
+    /// Whether a request for `index` moves the encoder: it is behind where the run began, past
+    /// what the run will make, far ahead of it, or the run has ended without it.
+    fn should_move(&self, run: &Run, index: usize) -> bool {
+        let cursor = (run.first..run.limit).find(|&i| !self.has_segment(i)).unwrap_or(run.limit);
+        index < run.first || index >= run.limit || index > cursor + AHEAD || run.outcome.is_some()
+    }
+
     /// Hold a request for segment `index` until it exists, moving the encoder to it when it is not
     /// coming soon. `false`: it will not exist (the conversion is over, or out of the film).
+    ///
+    /// **One decision per conversion.** The decision and the move are made under the run's lock, and
+    /// a request may move the encoder only if nobody has moved it since the request arrived: a
+    /// request left over from before a seek (a receiver's prefetch, a retry) does not drag the
+    /// encoder back from where the newer one put it.
     pub(crate) async fn wait_segment(self: &Arc<Self>, index: usize) -> bool {
         if index >= self.segments {
             return false;
         }
-        let file = self.dir.join(segment_name(index));
         let until = Instant::now() + HOLD;
+        let mut seen: Option<u64> = None;
         let mut moved = false;
         loop {
-            if file.is_file() {
+            if self.has_segment(index) {
                 return true;
             }
-            let restart = {
+            let launch = {
                 let mut run = self.lock();
                 if run.stopped {
                     return false;
                 }
-                while run.cursor < self.segments && self.dir.join(segment_name(run.cursor)).is_file() {
-                    run.cursor += 1;
+                let arrived = *seen.get_or_insert(run.generation);
+                if !moved && run.generation == arrived && self.should_move(&run, index) {
+                    moved = true;
+                    self.begin(&mut run, index)
+                } else {
+                    None
                 }
-                let behind = index < run.first;
-                let far = index > run.cursor + AHEAD;
-                // A run that ended without it began after it, or was cut short.
-                let passed = run.outcome.is_some();
-                !moved && (behind || far || passed)
             };
-            if restart {
-                moved = true;
-                self.start_run(index);
+            if let Some(launch) = launch {
+                self.launch(launch);
             }
             if Instant::now() > until {
                 return false;
@@ -570,6 +1026,18 @@ impl Conversion {
     }
 }
 
+/// The conversion and the number of the attempt that owns it (`CastService::convert`).
+#[derive(Default)]
+pub(crate) struct ConvertSlot {
+    /// Bumped by every start and every stop: an attempt whose number is gone ends.
+    epoch: u64,
+    current: Option<Arc<Conversion>>,
+}
+
+fn slot(service: &CastService) -> std::sync::MutexGuard<'_, ConvertSlot> {
+    service.convert.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 /// What the page asks for.
 #[derive(serde::Deserialize)]
 pub struct ConvertArgs {
@@ -582,119 +1050,205 @@ pub struct ConvertArgs {
     pub audio_index: i64,
 }
 
-/// Start a conversion and answer once the television can be given it: the first segment at the
-/// start position exists (Cast), or the stream has its lead (DLNA). A second conversion ends the
-/// first, as a second prepare does.
-pub async fn start(service: &Arc<CastService>, a: ConvertArgs) -> Result<ConvertInfo, String> {
-    let src = PathBuf::from(&a.path);
-    if !src.is_file() {
-        return Err("no such file".into());
-    }
-    let ffmpeg = super::ffmpeg_bin().ok_or("no ffmpeg binary")?;
-    let audio_index = a.audio_index.max(0) as usize;
-    let probed = {
-        let src = src.clone();
-        crate::net_runtime::spawn_blocking(move || probe(&src, audio_index)).await.map_err(|e| e.to_string())??
-    };
-    if let Some(why) = refusal(&probed) {
-        return Err(why.into());
-    }
-    let encoder = {
-        let ffmpeg = ffmpeg.clone();
-        crate::net_runtime::spawn_blocking(move || encoder(&ffmpeg)).await.map_err(|e| e.to_string())?
-    }
-    .ok_or("no_encoder")?;
-    let plan = Plan::new(a.target, encoder, &probed, audio_index);
-    let duration = probed.duration.max(SEGMENT);
-
-    // One conversion's files at a time, under the rendition's transient dot-dir: whatever is there
-    // and not being served now is a leftover.
-    let base = service.cache_dir().join(super::HLS_DIR);
-    std::fs::create_dir_all(&base).map_err(|e| e.to_string())?;
-    let serving = super::served_path(service);
-    if let Ok(entries) = std::fs::read_dir(&base) {
+/// Remove what conversions left in `base` (the cast cache's `.hls`), except `keep`.
+fn sweep(base: &Path, keep: &[PathBuf]) {
+    if let Ok(entries) = std::fs::read_dir(base) {
         for entry in entries.flatten() {
             let path = entry.path();
-            let in_use = serving.as_ref().is_some_and(|s| s == &path || s.parent() == Some(path.as_path()));
-            if !in_use && entry.file_name().to_string_lossy().starts_with("conv-") {
+            if entry.file_name().to_string_lossy().starts_with("conv-") && !keep.contains(&path) {
                 let _ = std::fs::remove_dir_all(&path);
             }
         }
     }
-    if let Some(old) = service.convert.lock().unwrap_or_else(|p| p.into_inner()).take() {
+}
+
+/// What a previous run of the player left (it was ended without its quit path): a conversion is as
+/// large as the film, and nothing serves it any more.
+pub(crate) fn sweep_stale(service: &CastService) {
+    sweep(&service.cache_dir().join(super::HLS_DIR), &[]);
+}
+
+/// The directories a sweep of the cast cache must spare: the one the LAN server answers from (a
+/// conversion's stream is a file inside it) and the running conversion's.
+pub(crate) fn in_use(service: &Arc<CastService>) -> Vec<PathBuf> {
+    let mut keep = Vec::new();
+    if let Some(served) = super::served_path(service) {
+        if let Some(parent) = served.parent() {
+            keep.push(parent.to_path_buf());
+        }
+        keep.push(served);
+    }
+    if let Some(c) = current(service) {
+        keep.push(c.dir.clone());
+    }
+    keep
+}
+
+/// Start a conversion and answer once the television can be given it: the first segment at the
+/// start position exists (Cast), or the stream has its lead (DLNA). A second conversion ends the
+/// first, as a second prepare does. The refusals and failures are ids the page words: `too_large`,
+/// `hdr`, `no_duration`, `no_video`, `unreadable`, `no_encoder`, `no_space`, `encoder_failed`,
+/// `stalled`, `canceled`.
+pub async fn start(service: &Arc<CastService>, a: ConvertArgs) -> Result<ConvertInfo, String> {
+    // This attempt owns the conversion from now: what ran ends, and a stop from here on (the
+    // session ending while the file is still being read) ends this attempt too.
+    let (epoch, old) = {
+        let mut slot = slot(service);
+        slot.epoch += 1;
+        (slot.epoch, slot.current.take())
+    };
+    if let Some(old) = old {
         old.stop();
     }
-    let dir = base.join(format!("conv-{:016x}", rand::random::<u64>()));
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let owned = || slot(service).epoch == epoch;
 
+    let src = PathBuf::from(&a.path);
+    if !src.is_file() {
+        return Err("unreadable".into());
+    }
+    let ffmpeg = super::ffmpeg_bin().ok_or("no_ffmpeg")?;
+    let audio_index = a.audio_index.max(0) as usize;
+    let probed = {
+        let src = src.clone();
+        crate::net_runtime::spawn_blocking(move || probe(&src, audio_index)).await.map_err(|_| "unreadable".to_string())??
+    };
+    #[cfg(test)]
+    {
+        let pause = service.convert_pause.load(std::sync::atomic::Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(pause)).await;
+    }
+    if !owned() {
+        return Err("canceled".into());
+    }
+    if let Some(why) = refusal(&probed) {
+        return Err(why.into());
+    }
+    let duration = probed.duration;
     let segments = segment_count(duration);
     let position = a.position.clamp(0.0, duration);
     let first = ((position / SEGMENT).floor() as usize).min(segments - 1);
-    let (path, start) = match a.target {
-        Target::Hls => {
-            std::fs::write(dir.join(PLAYLIST), playlist(duration)).map_err(|e| e.to_string())?;
-            (dir.join(PLAYLIST), first as f64 * SEGMENT)
-        }
+    let start = match a.target {
+        Target::Hls => first as f64 * SEGMENT,
         // The stream begins at the playhead's second: the television counts from there.
-        Target::Ts => (dir.join(STREAM), position.floor()),
+        Target::Ts => position.floor(),
     };
-    let conversion = Arc::new(Conversion {
-        service: Arc::downgrade(service),
-        ffmpeg,
-        src,
-        dir: dir.clone(),
-        info: ConvertInfo {
-            path: path.to_string_lossy().into_owned(),
-            encoder: encoder.ffmpeg_name(),
-            target: a.target,
-            start,
-            duration,
-            width: probed.width,
-            height: probed.height,
-            bitrate: plan.bitrate,
-            audio: match plan.audio {
-                Audio::None => "none",
-                Audio::Copy => "copy",
-                Audio::Aac { .. } => "aac",
-            },
-        },
-        plan,
-        segments,
-        run: Mutex::new(Run::default()),
-    });
-    *service.convert.lock().unwrap_or_else(|p| p.into_inner()) = Some(conversion.clone());
-    *service.speed.lock().unwrap_or_else(|p| p.into_inner()) = 0.0;
-    conversion.start_run(first);
 
-    // The first of it, or the reason there is none.
-    let ready = match a.target {
-        Target::Hls => conversion.wait_segment(first).await,
-        Target::Ts => {
-            let until = Instant::now() + HOLD;
-            loop {
-                if conversion.stream_len() >= TS_LEAD_BYTES || (conversion.ended() && conversion.stream_len() > 0) {
-                    break !conversion.stopped() || conversion.stream_len() > 0;
+    let base = service.cache_dir().join(super::HLS_DIR);
+    std::fs::create_dir_all(&base).map_err(|_| "unreadable".to_string())?;
+    // One conversion's files at a time, under the rendition's transient dot-dir: whatever is there
+    // and not being served now is a leftover.
+    sweep(&base, &in_use(service));
+
+    let mut skip: Vec<Encoder> = Vec::new();
+    loop {
+        let encoder = {
+            let (ffmpeg, skip) = (ffmpeg.clone(), skip.clone());
+            crate::net_runtime::spawn_blocking(move || find_encoder(&ffmpeg, &skip)).await.map_err(|_| "no_encoder".to_string())?
+        };
+        if !owned() {
+            return Err("canceled".into());
+        }
+        let Some(encoder) = encoder else {
+            return Err(if skip.is_empty() { "no_encoder" } else { "encoder_failed" }.into());
+        };
+        let plan = Plan::new(a.target, encoder, &probed, audio_index);
+        // The whole of what is left, and room to spare: the encoder runs ahead to the end.
+        let need = plan.estimate(duration - start);
+        if free_bytes(&base).is_some_and(|free| free < need + DISK_SPARE) {
+            return Err("no_space".into());
+        }
+        let dir = base.join(format!("conv-{:016x}", rand::random::<u64>()));
+        std::fs::create_dir_all(&dir).map_err(|_| "unreadable".to_string())?;
+        let path = match a.target {
+            Target::Hls => {
+                std::fs::write(dir.join(PLAYLIST), playlist(duration)).map_err(|_| "no_space".to_string())?;
+                dir.join(PLAYLIST)
+            }
+            Target::Ts => dir.join(STREAM),
+        };
+        let conversion = Arc::new(Conversion {
+            service: Arc::downgrade(service),
+            ffmpeg: ffmpeg.clone(),
+            src: src.clone(),
+            dir: dir.clone(),
+            budget: plan.estimate(duration) * 2 + 64 * 1024 * 1024,
+            info: ConvertInfo {
+                path: path.to_string_lossy().into_owned(),
+                encoder: encoder.ffmpeg_name(),
+                target: a.target,
+                start,
+                duration,
+                width: probed.width,
+                height: probed.height,
+                bitrate: plan.bitrate,
+                audio: plan.audio_at(start).name(),
+            },
+            plan,
+            segments,
+            run: Mutex::new(Run::default()),
+        });
+        {
+            let mut slot = slot(service);
+            if slot.epoch != epoch {
+                drop(slot);
+                conversion.stop();
+                return Err("canceled".into());
+            }
+            slot.current = Some(conversion.clone());
+        }
+        conversion.start_run(first);
+
+        // The first of it, or the reason there is none.
+        let ready = match a.target {
+            Target::Hls => conversion.wait_segment(first).await,
+            Target::Ts => {
+                let until = Instant::now() + HOLD;
+                loop {
+                    let len = conversion.stream_len();
+                    match conversion.phase() {
+                        // A run that failed after writing a little is not a stream to hand over.
+                        Phase::Failed => break false,
+                        Phase::Done => break len > 0,
+                        Phase::Running if len >= TS_LEAD_BYTES => break true,
+                        Phase::Running => {}
+                    }
+                    if Instant::now() > until {
+                        break false;
+                    }
+                    tokio::time::sleep(Duration::from_millis(80)).await;
                 }
-                if conversion.stopped() || Instant::now() > until {
-                    break false;
-                }
-                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+        };
+        if ready && owned() {
+            return Ok(conversion.info.clone());
+        }
+        let (why, encoded) = {
+            let run = conversion.lock();
+            let why = match &run.outcome {
+                Some(Err(e)) => e.clone(),
+                _ if run.stopped => "canceled".into(),
+                _ => "encoder_failed".into(),
+            };
+            (why, run.encoded)
+        };
+        {
+            let mut slot = slot(service);
+            if slot.current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &conversion)) {
+                slot.current = None;
             }
         }
-    };
-    if !ready {
-        let why = match conversion.lock().outcome.clone() {
-            Some(Err(e)) => e,
-            _ => "the encoder made nothing".into(),
-        };
-        let current = service.convert.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|c| Arc::ptr_eq(c, &conversion));
-        if current {
-            service.convert.lock().unwrap_or_else(|p| p.into_inner()).take();
-        }
         conversion.stop();
+        if !owned() {
+            return Err("canceled".into());
+        }
+        // An encoder that passed its trial and could not start this picture: the next one.
+        if why == "encoder_failed" && !encoded {
+            forget_encoder(encoder);
+            skip.push(encoder);
+            continue;
+        }
         return Err(why);
     }
-    Ok(conversion.info.clone())
 }
 
 /// The running conversion and its speed (× real time), for the casting screen and the report.
@@ -706,28 +1260,34 @@ pub struct ConvertStatus {
 }
 
 pub fn status(service: &Arc<CastService>) -> ConvertStatus {
-    let current = service.convert.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    let current = current(service);
     ConvertStatus {
-        running: current.as_ref().is_some_and(|c| !c.ended()),
+        running: current.as_ref().is_some_and(|c| c.phase() == Phase::Running),
+        speed: current.as_ref().map_or(0.0, |c| c.speed()),
         info: current.map(|c| c.info.clone()),
-        speed: *service.speed.lock().unwrap_or_else(|p| p.into_inner()),
     }
 }
 
 /// The encoder this machine converts with, for the page to say before it offers the rung.
 pub fn available_encoder() -> Option<&'static str> {
     let ffmpeg = super::ffmpeg_bin()?;
-    encoder(&ffmpeg).map(Encoder::ffmpeg_name)
+    find_encoder(&ffmpeg, &[]).map(Encoder::ffmpeg_name)
 }
 
 /// The running conversion, if there is one.
 pub(crate) fn current(service: &Arc<CastService>) -> Option<Arc<Conversion>> {
-    service.convert.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    slot(service).current.clone()
 }
 
-/// Ends the running conversion, if there is one: the session that used it is over.
+/// Ends the conversion, and any attempt still starting one: the session that would have used it is
+/// over.
 pub fn stop(service: &Arc<CastService>) {
-    if let Some(conversion) = service.convert.lock().unwrap_or_else(|p| p.into_inner()).take() {
+    let current = {
+        let mut slot = slot(service);
+        slot.epoch += 1;
+        slot.current.take()
+    };
+    if let Some(conversion) = current {
         conversion.stop();
     }
 }
@@ -737,7 +1297,16 @@ mod tests {
     use super::*;
 
     fn source(w: u32, h: u32, audio: Option<(&str, u32)>) -> Source {
-        Source { width: w, height: h, fps: 24000.0 / 1001.0, bit_depth: 8, hdr: false, duration: 600.0, audio: audio.map(|(c, n)| (c.to_string(), n)) }
+        Source {
+            video_stream: 0,
+            width: w,
+            height: h,
+            fps: 24000.0 / 1001.0,
+            bit_depth: 8,
+            hdr: false,
+            duration: 600.0,
+            audio: audio.map(|(c, n)| (c.to_string(), n)),
+        }
     }
 
     #[test]
@@ -768,7 +1337,21 @@ mod tests {
     }
 
     #[test]
-    fn only_a_picture_up_to_1080p_in_sdr_is_converted() {
+    fn a_trial_that_hangs_is_ended() {
+        // A child that would run for a minute is killed and reaped at the limit.
+        let mut child = if cfg!(windows) {
+            std::process::Command::new("ping").args(["-n", "60", "127.0.0.1"]).stdout(std::process::Stdio::null()).spawn().unwrap()
+        } else {
+            std::process::Command::new("sleep").arg("60").spawn().unwrap()
+        };
+        let at = Instant::now();
+        assert_eq!(wait_bounded(&mut child, Duration::from_millis(300)), None);
+        assert!(at.elapsed() < Duration::from_secs(5));
+        assert!(child.try_wait().unwrap().is_some(), "reaped");
+    }
+
+    #[test]
+    fn only_a_picture_up_to_1080p_in_sdr_with_a_length_is_converted() {
         assert_eq!(refusal(&source(704, 400, None)), None);
         assert_eq!(refusal(&source(1920, 1080, None)), None);
         // Portrait is the same picture turned.
@@ -777,23 +1360,33 @@ mod tests {
         assert_eq!(refusal(&source(1920, 1200, None)), Some("too_large"));
         assert_eq!(refusal(&Source { hdr: true, ..source(1920, 1080, None) }), Some("hdr"));
         assert_eq!(refusal(&Source { bit_depth: 10, ..source(1280, 720, None) }), Some("hdr"));
+        // A length nobody could read is not a film of four seconds.
+        assert_eq!(refusal(&Source { duration: 0.0, ..source(704, 400, None) }), Some("no_duration"));
     }
 
     #[test]
-    fn audio_is_copied_where_the_transport_takes_it() {
+    fn audio_is_copied_only_where_it_starts_with_the_picture() {
         let a = |c: &str, n: u32| Some((c.to_string(), n));
-        // Cast's HLS: stereo AAC only.
-        assert_eq!(audio_plan(Target::Hls, a("aac", 2).as_ref()), Audio::Copy);
-        assert_eq!(audio_plan(Target::Hls, a("aac", 6).as_ref()), Audio::Aac { channels: 2, kbps: 192, fold_51: true });
-        assert_eq!(audio_plan(Target::Hls, a("ac3", 6).as_ref()), Audio::Aac { channels: 2, kbps: 192, fold_51: true });
-        assert_eq!(audio_plan(Target::Hls, a("mp3", 2).as_ref()), Audio::Aac { channels: 2, kbps: 192, fold_51: false });
-        assert_eq!(audio_plan(Target::Hls, a("dts", 8).as_ref()), Audio::Aac { channels: 2, kbps: 192, fold_51: false });
+        let enc = |codec: &'static str, channels: u32, kbps: u32, fold_51: bool| Audio::Encode { codec, channels, kbps, fold_51 };
+        // Cast's HLS: stereo AAC, always encoded, so two runs' segments are one stream.
+        assert_eq!(audio_plan(Target::Hls, a("aac", 2).as_ref()), enc("aac", 2, 192, false));
+        assert_eq!(audio_plan(Target::Hls, a("aac", 6).as_ref()), enc("aac", 2, 192, true));
+        assert_eq!(audio_plan(Target::Hls, a("ac3", 6).as_ref()), enc("aac", 2, 192, true));
+        assert_eq!(audio_plan(Target::Hls, a("dts", 8).as_ref()), enc("aac", 2, 192, false));
         // The television's own player: AC-3 in a TS is what it was made for.
         assert_eq!(audio_plan(Target::Ts, a("ac3", 6).as_ref()), Audio::Copy);
         assert_eq!(audio_plan(Target::Ts, a("mp3", 2).as_ref()), Audio::Copy);
-        assert_eq!(audio_plan(Target::Ts, a("dts", 8).as_ref()), Audio::Aac { channels: 6, kbps: 384, fold_51: false });
-        assert_eq!(audio_plan(Target::Ts, a("pcm_s16le", 2).as_ref()), Audio::Aac { channels: 2, kbps: 192, fold_51: false });
+        assert_eq!(audio_plan(Target::Ts, a("dts", 8).as_ref()), enc("aac", 6, 384, false));
+        assert_eq!(audio_plan(Target::Ts, a("pcm_s16le", 2).as_ref()), enc("aac", 2, 192, false));
         assert_eq!(audio_plan(Target::Ts, None), Audio::None);
+        // From anywhere but the start a copy would begin before the picture: it is encoded, as
+        // AC-3 where the source is AC-3 or E-AC-3.
+        assert_eq!(audio_from(&Audio::Copy, a("ac3", 6).as_ref(), 0.0), Audio::Copy);
+        assert_eq!(audio_from(&Audio::Copy, a("ac3", 6).as_ref(), 5.0), enc("ac3", 6, 448, false));
+        assert_eq!(audio_from(&Audio::Copy, a("eac3", 8).as_ref(), 5.0), enc("ac3", 6, 448, false));
+        assert_eq!(audio_from(&Audio::Copy, a("mp3", 2).as_ref(), 5.0), enc("aac", 2, 192, false));
+        assert_eq!(audio_from(&enc("aac", 2, 192, true), a("ac3", 6).as_ref(), 5.0), enc("aac", 2, 192, true));
+        assert_eq!(audio_from(&Audio::None, None, 5.0), Audio::None);
     }
 
     #[test]
@@ -809,11 +1402,13 @@ mod tests {
 
     #[test]
     fn the_hls_run_starts_at_its_segment_and_keeps_the_film_s_clock() {
-        let plan = Plan::new(Target::Hls, Encoder::VideoToolbox, &source(704, 400, Some(("ac3", 6))), 1);
-        let a = args("/m/x.avi", &plan, 60.0, 15, "/c/.hls/conv-1");
+        let plan = Plan::new(Target::Hls, Encoder::VideoToolbox, &Source { video_stream: 2, ..source(704, 400, Some(("ac3", 6))) }, 1);
+        let a = args("/m/x.avi", &plan, 60.0, 15, None, "/c/.hls/conv-1");
         let s = a.join(" ");
         assert!(s.starts_with("-y -hide_banner -loglevel error -nostats -nostdin -progress pipe:1 -ss 60.000 -i /m/x.avi"), "{s}");
-        assert!(s.contains("-map 0:v:0 -map 0:a:1? -sn"), "{s}");
+        // The picture measured is the picture mapped: by its index in the file, not "the first".
+        assert!(s.contains("-map 0:2 -map 0:a:1? -sn"), "{s}");
+        assert!(!s.contains(" -t "), "{s}");
         assert!(s.contains("format=nv12"), "{s}");
         assert!(s.contains("-c:v h264_videotoolbox -profile:v high -level:v 4.1 -b:v 2500k -maxrate 3750k -bufsize 5000k -allow_sw 0"), "{s}");
         assert!(s.contains("-g 96 -force_key_frames expr:gte(t,n_forced*4)"), "{s}");
@@ -821,23 +1416,32 @@ mod tests {
         assert!(s.contains("-f hls -hls_time 4 -hls_list_size 0 -hls_flags temp_file+independent_segments -start_number 15 -output_ts_offset 60.000"), "{s}");
         assert!(s.ends_with("-hls_segment_filename /c/.hls/conv-1/seg%05d.ts /c/.hls/conv-1/ffmpeg.m3u8"), "{s}");
         // From the beginning: no seek and no offset.
-        let s = args("/m/x.avi", &plan, 0.0, 0, "/c/d").join(" ");
+        let s = args("/m/x.avi", &plan, 0.0, 0, None, "/c/d").join(" ");
         assert!(!s.contains("-ss") && !s.contains("-output_ts_offset") && s.contains("-start_number 0"), "{s}");
+        // Up to a segment an earlier run made: that much film and no more.
+        let s = args("/m/x.avi", &plan, 20.0, 5, Some(12.0), "/c/d").join(" ");
+        assert!(s.contains("-sn -t 12.000 -vf"), "{s}");
+        // A `%` in the cache's path is a percent sign, not a format.
+        let s = args("/m/x.avi", &plan, 0.0, 0, None, "/u/100%/c").join(" ");
+        assert!(s.ends_with("-hls_segment_filename /u/100%%/c/seg%05d.ts /u/100%/c/ffmpeg.m3u8"), "{s}");
     }
 
     #[test]
-    fn the_dlna_run_is_one_stream_with_its_audio_as_it_is() {
+    fn the_dlna_run_is_one_stream_with_its_audio_cut_where_the_picture_is() {
         let plan = Plan::new(Target::Ts, Encoder::Nvenc, &source(1920, 1080, Some(("ac3", 6))), 0);
-        let s = args(r"C:\m\x.avi", &plan, 125.0, 0, r"C:\c\.hls\conv-2").join(" ");
+        let s = args(r"C:\m\x.avi", &plan, 125.0, 0, None, r"C:\c\.hls\conv-2").join(" ");
         assert!(s.contains(r"-ss 125.000 -i C:\m\x.avi"), "{s}");
         assert!(s.contains("-c:v h264_nvenc -preset p4 -profile:v high -level:v 4.1 -rc vbr -b:v 8000k"), "{s}");
         assert!(s.contains("-forced-idr 1"), "{s}");
-        assert!(s.contains("-c:a copy"), "{s}");
+        assert!(s.contains("-c:a ac3 -b:a 448k -ac 6"), "{s}");
         assert!(s.ends_with(r"-f mpegts C:\c\.hls\conv-2\stream.ts"), "{s}");
         assert!(!s.contains("hls_time"), "{s}");
+        // From the film's beginning the sound goes as it is.
+        let s = args(r"C:\m\x.avi", &plan, 0.0, 0, None, r"C:\c").join(" ");
+        assert!(s.contains("-c:a copy"), "{s}");
         // A silent film maps no audio.
         let silent = Plan::new(Target::Ts, Encoder::Qsv, &source(640, 360, None), 0);
-        let s = args("/m/x.avi", &silent, 0.0, 0, "/c").join(" ");
+        let s = args("/m/x.avi", &silent, 0.0, 0, None, "/c").join(" ");
         assert!(!s.contains("0:a:") && !s.contains("-c:a"), "{s}");
         assert!(s.contains("-forced_idr 1"), "{s}");
     }
@@ -859,11 +1463,41 @@ mod tests {
     }
 
     #[test]
-    fn every_encoder_is_told_its_bitrate() {
+    fn every_encoder_is_told_its_bitrate_its_level_and_idr() {
         for e in [Encoder::VideoToolbox, Encoder::Nvenc, Encoder::Qsv, Encoder::Amf, Encoder::MediaFoundation] {
-            let a = e.args(5000, "4.1").join(" ");
+            let a = e.args(5000, "4.2").join(" ");
             assert!(a.starts_with(&format!("-c:v {}", e.ffmpeg_name())), "{a}");
             assert!(a.contains("-b:v 5000k"), "{a}");
         }
+        // Quick Sync's level is the codec context's integer: Intel's 42, not 4.2 read as 4.
+        assert!(Encoder::Qsv.args(5000, "4.2").join(" ").contains("-level:v 42 "));
+        assert!(Encoder::Qsv.args(5000, "4.1").join(" ").contains("-level:v 41 "));
+        // The others have named levels of their own.
+        for e in [Encoder::VideoToolbox, Encoder::Nvenc, Encoder::Amf] {
+            assert!(e.args(5000, "4.1").join(" ").contains("-level:v 4.1 "), "{e:?}");
+        }
+        // A forced keyframe is an IDR frame wherever the encoder has the switch.
+        assert!(Encoder::Amf.args(5000, "4.1").join(" ").ends_with("-forced_idr 1"));
+        assert!(Encoder::Qsv.args(5000, "4.1").join(" ").ends_with("-forced_idr 1"));
+        assert!(Encoder::Nvenc.args(5000, "4.1").join(" ").ends_with("-forced-idr 1"));
+    }
+
+    #[test]
+    fn a_failure_is_logged_without_its_paths() {
+        let line = "/Users/someone/Films/My Film.avi: Invalid data found when processing input";
+        let known = ["/Users/someone/Films/My Film.avi", "/c/.hls/conv-1"];
+        assert_eq!(redact(line, &known), "<path>: Invalid data found when processing input");
+        // One it was not told about is still a path by its shape.
+        assert_eq!(redact(r"Error opening output C:\Users\x\seg00001.ts: No space", &[]), "Error opening output <path> No space");
+        assert_eq!(redact("Error while opening encoder - maybe incorrect parameters", &[]), "Error while opening encoder - maybe incorrect parameters");
+    }
+
+    #[test]
+    fn the_estimate_is_the_film_at_its_peak_rate() {
+        let plan = Plan::new(Target::Hls, Encoder::VideoToolbox, &source(1920, 1080, Some(("ac3", 6))), 0);
+        // 8000 kbit/s at its 1.5× peak and 192 kbit/s of sound, for an hour, and a tenth more.
+        let hour = plan.estimate(3600.0);
+        assert_eq!(hour, ((12_000.0 + 192.0) * 3600.0 * 1000.0 / 8.0 * 1.1) as u64);
+        assert_eq!(plan.estimate(-5.0), 0);
     }
 }

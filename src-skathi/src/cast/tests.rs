@@ -742,6 +742,229 @@ async fn a_picture_cast_cannot_decode_is_converted_while_it_plays() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Make a clip with ffmpeg's own encoders from `inputs` (lavfi sources) and `codec` arguments.
+fn made(dir: &Path, name: &str, inputs: &[&str], codec: &[&str]) -> Option<PathBuf> {
+    let ffmpeg = ffmpeg_bin()?;
+    let out = dir.join(name);
+    let mut cmd = ffmpeg_command(&ffmpeg);
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y"]);
+    for input in inputs {
+        cmd.args(["-f", "lavfi", "-i", input]);
+    }
+    let status = cmd.args(codec).arg(&out).status().ok()?;
+    status.success().then_some(out)
+}
+
+/// Where a file's picture and sound begin: the earliest presentation time among the first packets
+/// of its first video and first audio stream, in seconds of its own clock.
+pub(crate) fn first_pts(file: &Path) -> (f64, f64) {
+    use ffmpeg_the_third as ffmpeg;
+    let mut ictx = ffmpeg::format::input(file).unwrap();
+    let (mut video, mut audio): (Option<f64>, Option<f64>) = (None, None);
+    let (mut vn, mut an) = (0, 0);
+    for res in ictx.packets() {
+        let Ok((stream, packet)) = res else { break };
+        let Some(pts) = packet.pts() else { continue };
+        let tb = stream.time_base();
+        let at = pts as f64 * tb.numerator() as f64 / tb.denominator() as f64;
+        match stream.parameters().medium() {
+            ffmpeg::media::Type::Video if vn < 64 => {
+                vn += 1;
+                video = Some(video.map_or(at, |v| v.min(at)));
+            }
+            ffmpeg::media::Type::Audio if an < 64 => {
+                an += 1;
+                audio = Some(audio.map_or(at, |a| a.min(at)));
+            }
+            _ => {}
+        }
+        if vn >= 64 && an >= 64 {
+            break;
+        }
+    }
+    (video.expect("a video packet"), audio.expect("an audio packet"))
+}
+
+/// One frame at 23.976, the most the sound may be off the picture where both begin.
+pub(crate) const ONE_FRAME: f64 = 1001.0 / 24000.0 + 0.001;
+
+/// A conversion that starts part-way into the film starts its sound where its picture starts. The
+/// clip is the measured failure: a keyframe every ten seconds and stereo AAC, which a copy cut at
+/// 8 s began at the keyframe before it — the sound 8 s ahead of the picture.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_conversion_from_the_middle_starts_its_sound_with_its_picture() {
+    let dir = scratch("convert-clock");
+    let Some(src) = made(
+        &dir,
+        "gop.mkv",
+        &["testsrc2=size=320x240:rate=24000/1001:duration=30", "sine=frequency=440:duration=30"],
+        &["-c:v", "mpeg4", "-g", "240", "-c:a", "aac", "-ac", "2", "-shortest"],
+    ) else {
+        eprintln!("SKIPPED: no ffmpeg CLI");
+        return;
+    };
+    if convert::available_encoder().is_none() {
+        eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
+        return;
+    }
+    let service = CastService::with_cache(dir.join("cache"));
+    let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Hls, position: 8.5, audio_index: 0 };
+    let info = convert::start(&service, args).await.unwrap();
+    assert_eq!((info.start, info.audio), (8.0, "aac"));
+    let session = Path::new(&info.path).parent().unwrap().to_path_buf();
+    let (v, a) = first_pts(&session.join("seg00002.ts"));
+    // On the film's clock (the muxer's 1.4 s lead aside), and together.
+    assert!((v - 9.4).abs() < 0.2, "{v}");
+    assert!((a - v).abs() <= ONE_FRAME, "video {v}, audio {a}");
+    convert::stop(&service);
+    assert!(!session.exists());
+
+    // The DLNA stream from 5 s: the same, in one stream.
+    let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Ts, position: 5.3, audio_index: 0 };
+    let info = convert::start(&service, args).await.unwrap();
+    assert_eq!((info.start, info.audio), (5.0, "aac"));
+    let stream = PathBuf::from(&info.path);
+    wait_for("the stream to finish", 30, || !convert::status(&service).running).await;
+    let (v, a) = first_pts(&stream);
+    assert!((a - v).abs() <= ONE_FRAME, "video {v}, audio {a}");
+    convert::stop(&service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The film is as long as its picture: a sound track that goes on past the last frame does not add
+/// segments the encoder can never make, whether the container records the stream's length (AVI) or
+/// does not (Matroska, read from its last packets). The picture is the one FFmpeg chooses, never a
+/// cover, and the encode maps that same stream.
+#[test]
+fn the_film_is_as_long_as_its_picture_and_is_its_picture() {
+    let dir = scratch("convert-probe");
+    for name in ["short.mkv", "short.avi"] {
+        let Some(file) = made(
+            &dir,
+            name,
+            &["testsrc2=size=320x240:rate=24:duration=12", "sine=frequency=440:duration=16"],
+            &["-c:v", "mpeg4", "-c:a", "ac3"],
+        ) else {
+            eprintln!("SKIPPED: no ffmpeg CLI");
+            return;
+        };
+        let s = convert::probe(&file, 0).unwrap();
+        assert!((s.duration - 12.0).abs() < 0.2, "{name}: {}", s.duration);
+        assert_eq!(convert::segment_count(s.duration), 3, "{name}");
+    }
+    // Two pictures (an alternative angle, larger, second) and a cover marked as one (MP4, which
+    // lists it last): what is measured is the stream the encode maps, and never the cover.
+    let angles = made(
+        &dir,
+        "angles.mkv",
+        &["testsrc2=size=320x240:rate=24:duration=4", "testsrc=size=640x480:rate=24:duration=4", "sine=duration=4"],
+        &["-map", "0:v", "-map", "1:v", "-map", "2:a", "-c:v", "mpeg4", "-c:a", "aac"],
+    )
+    .unwrap();
+    let cover = made(
+        &dir,
+        "cover.mp4",
+        &["testsrc2=size=320x240:rate=24:duration=4", "color=c=red:s=640x480:d=0.04", "sine=duration=4"],
+        &["-map", "1:v", "-map", "0:v", "-map", "2:a", "-c:v:0", "png", "-disposition:v:0", "attached_pic", "-c:v:1", "mpeg4", "-c:a", "aac"],
+    )
+    .unwrap();
+    for file in [angles, cover] {
+        let s = convert::probe(&file, 0).unwrap();
+        let plan = convert::Plan::new(convert::Target::Hls, convert::Encoder::VideoToolbox, &s, 0);
+        let a = convert::args("/f", &plan, 0.0, 0, None, "/c").join(" ");
+        assert!(a.contains(&format!("-map 0:{} ", s.video_stream)), "{a}");
+        let text = streams(&file);
+        let line = text.lines().find(|l| l.contains(&format!("Stream #0:{}", s.video_stream))).unwrap();
+        assert!(line.contains(&format!("{}x{}", s.width, s.height)) && !line.contains("attached pic"), "{line}");
+        assert!((s.duration - 4.0).abs() < 0.1, "{}", s.duration);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A stop that comes while the file is still being read ends that attempt: nothing is installed,
+/// no encoder starts for nobody, no directory is left.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stop_while_the_file_is_read_leaves_nothing() {
+    let dir = scratch("convert-owner");
+    let Some(src) = xvid_clip(&dir, 10) else {
+        eprintln!("SKIPPED: no ffmpeg CLI");
+        return;
+    };
+    if convert::available_encoder().is_none() {
+        eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
+        return;
+    }
+    let service = CastService::with_cache(dir.join("cache"));
+    service.convert_pause.store(600, std::sync::atomic::Ordering::Relaxed);
+    let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Hls, position: 0.0, audio_index: 0 };
+    let attempt = {
+        let service = service.clone();
+        tokio::spawn(async move { convert::start(&service, args).await })
+    };
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    convert::stop(&service);
+    assert_eq!(attempt.await.unwrap().unwrap_err(), "canceled");
+    assert!(convert::current(&service).is_none());
+    let left: Vec<_> = std::fs::read_dir(dir.join("cache").join(HLS_DIR)).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default();
+    assert!(left.is_empty(), "{left:?}");
+
+    // Of two attempts, the later one owns the conversion and the earlier one ends.
+    service.convert_pause.store(300, std::sync::atomic::Ordering::Relaxed);
+    let args = |p: f64| convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Hls, position: p, audio_index: 0 };
+    let first = {
+        let service = service.clone();
+        let a = args(0.0);
+        tokio::spawn(async move { convert::start(&service, a).await })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let second = convert::start(&service, args(4.5)).await.unwrap();
+    assert_eq!(first.await.unwrap().unwrap_err(), "canceled");
+    assert_eq!(convert::current(&service).map(|c| c.info.start), Some(second.start));
+    let dirs: Vec<_> = std::fs::read_dir(dir.join("cache").join(HLS_DIR)).unwrap().flatten().collect();
+    assert_eq!(dirs.len(), 1);
+    convert::stop(&service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A seek back re-encodes the gap up to what an earlier run made, and no further; the segments
+/// already made are not made again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_seek_back_fills_the_gap_and_stops_at_what_exists() {
+    let dir = scratch("convert-gap");
+    let Some(src) = xvid_clip(&dir, 30) else {
+        eprintln!("SKIPPED: no ffmpeg CLI");
+        return;
+    };
+    if convert::available_encoder().is_none() {
+        eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
+        return;
+    }
+    let service = CastService::with_cache(dir.join("cache"));
+    let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Hls, position: 20.5, audio_index: 0 };
+    let info = convert::start(&service, args).await.unwrap();
+    let session = Path::new(&info.path).parent().unwrap().to_path_buf();
+    let conversion = convert::current(&service).unwrap();
+    // The run from segment 5 goes to the end of the film (8 segments) and stops.
+    wait_for("the first run to end", 30, || conversion.phase() == convert::Phase::Done).await;
+    let made_at = |i: usize| std::fs::metadata(session.join(convert::segment_name(i))).unwrap().modified().unwrap();
+    let before: Vec<_> = (5..8).map(made_at).collect();
+    // Back to segment 1: the encoder makes 1–4 and stops at 5.
+    assert!(conversion.wait_segment(1).await);
+    wait_for("the gap to be filled", 30, || conversion.phase() == convert::Phase::Done).await;
+    for i in 1..8 {
+        assert!(session.join(convert::segment_name(i)).is_file(), "segment {i}");
+    }
+    assert!(!session.join(convert::segment_name(0)).exists());
+    let after: Vec<_> = (5..8).map(made_at).collect();
+    assert_eq!(before, after, "segments 5–7 were made again");
+    // The two runs join: segment 4 ends where segment 5 begins.
+    let (v4, _) = first_pts(&session.join(convert::segment_name(4)));
+    let (v5, _) = first_pts(&session.join(convert::segment_name(5)));
+    assert!((v5 - v4 - convert::SEGMENT).abs() <= ONE_FRAME, "{v4} {v5}");
+    convert::stop(&service);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // ---- The pure parts.
 
 #[test]
