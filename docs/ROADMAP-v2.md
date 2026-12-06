@@ -214,15 +214,14 @@ files. Otherwise the 614 come back one at a time.
 Two built-in themes on the same components. A theme is a set of token values
 plus a material per surface. It is not a second layout.
 
-- **Classic**: today's look, refined. The refinements are still to be listed:
-  version 1's "frost" is density plus shadow, a stand-in for a blur it could
-  not have. Classic can now use a real one.
+- **Classic**: built as the theme named **Minimal** (`appearance.svelte.ts`: Glass, Matte, Minimal). The
+  "refined Classic" of this plan is not a separate piece of work (the owner, 2026-12-07).
 - **Glass**: Liquid Glass-style panels (V2-6). It is the macOS default
   **only if** V2-6's measurements allow it; Classic is the default everywhere
   else.
 - **An accent colour** chosen by the viewer, in both themes.
 
-Light variants and themes written by viewers are under "Considered".
+There is no light variant (the owner, 2026-12-07). Themes written by viewers are under "Considered".
 
 ### V2-6. The glass material (to measure)
 
@@ -349,7 +348,12 @@ Two ways in, to be compared as working prototypes:
   button either way, so the mode is the same one in both places.
 
 A step costs every new viewer a decision about buttons they have not used yet;
-a button can go unnoticed. That is the question the prototypes answer. Also to
+a button can go unnoticed. That is the question the prototypes answer.
+
+**Decided (the owner, 2026-12-07), for when this is built — not now:** the way in is the "customize the buttons"
+button on the appearance step, not a step of its own; hiding is an action in the gear's list, not a second drop
+target; buttons move within their own cluster in the first version; a window too narrow for every button asks to be
+made wider. Also to
 find out:
 
 - **every button must be there to be moved**: onboarding has no film, so queue,
@@ -624,9 +628,10 @@ the routes other than `child` (`FPUI_ROUTE`, a developer's switch: no viewer is 
    Max, and until a cell exists the popup under a moving cursor is empty. There the core answers the moving cursor
    too, with `absolute+keyframes` seeks (one frame to decode: the best case of the twelve exact hovers was 33 to
    43 ms on the 4K files), throttled as the grid requests are, and the exact seek when it rests, which is
-   thumbfast's scheme. Where the cell exists the grid frame stays: it costs nothing. To decide before building it:
-   whether the core then opens with the file rather than at the first rest; that a file still downloading stays out
-   (the buffer map); what the popup shows for a keyframe several seconds from the cursor.
+   thumbfast's scheme. Where the cell exists the grid frame stays: it costs nothing. **Decided (the owner,
+   2026-12-07):** the core then opens with the file, not at the first rest; a file still downloading stays out (the
+   buffer map). Still to decide: what the popup shows for a keyframe several seconds from the cursor (a mock of
+   marking the keyframe's own time was shown to the owner).
 4. **Keep the decoder verdict** across runs (a file in the data directory, keyed by the GPU and its driver or OS
    version), and do not take the hardware decoder for a preview when GPU memory is short (880 MiB for 4K HEVC on
    D3D11VA): proposed on Windows, never triggered, so untested.
@@ -761,7 +766,8 @@ against +22 with the storyboard alone.
 
 - Auto keeps the hardware decoder off the preview core when GPU memory is short (the other half of item 4, above).
 - Auto has no fallback through `thumbs.rs`'s exact frame when the core is refused or judged off: the storyboard frame
-  stays. Whether to keep it so is the owner's (not answered yet).
+  stays. **Decided (the owner, 2026-12-07): it stays so.** Auto exists to spare a machine that is too slow for the
+  exact frame, and a fallback would load it exactly where Auto decided not to.
 - The hybrid of item 3, for files with no storyboard yet.
 
 - **Real films** beyond the one series measured on the Mac (first episodes, playback running: 1080p H.264 108 / 186 ms
@@ -808,13 +814,9 @@ player behave the same.
 5. Strings, in ru/en/zh: the two switch labels, the threshold's label and hint, and the scale's format if it is
    text.
 
-**Open questions.**
-- The default for the window: off (recommended: it is the surprise the owner reported, and a viewer who wants it
-  finds it beside the preview's settings), or on with a 60–80 px threshold.
-- The threshold's default where it is on: 40 px in the mini player, whose bar is near the bottom of a small picture
-  (recommended), or the same as the window's.
-- The indicator: the scale as a number (recommended, one glance) or a filling bar (no digits to translate, but one
-  more thing to read).
+**Decided (the owner, 2026-12-06 and 12-07).** The window: off by default. The mini player: on, from 40 px. The
+indicator: the scale as a number. The mini player's reach: its bar is near the bottom of a small picture, so the
+finest scale (×0.1) is reached over a shorter lift there than in the window.
 
 Touches the same pointer handlers as V2-12's hover work (`onSeekMove`, `onSeekHover`); built after V2-12's step 2
 or on the same branch, not beside it.
@@ -903,8 +905,8 @@ differs from version 1 is under the page: our own mpv builds, the audio output o
 3. From the numbers: a regression to fix in our build or options, an mpv behaviour to work around (for instance
    keeping the output open across a switch), or a file property to accept.
 
-**Open question.** Whether a switch while paused should seek to refresh audio at all; recommended: decide after
-step 1, since it may be most of the delay.
+**Open question.** Whether a switch while paused should seek to refresh audio at all; decided after step 1, since
+it may be most of the delay. **The owner, 2026-12-07:** steps 1 and 2 on macOS now; Windows stays planned.
 
 ### V2-19. Screenshots in the right colours (to measure, 2026-12-06)
 
@@ -933,9 +935,9 @@ target options for the screenshot.
 **Then.** For an SDR window the expected answer is the screenshot as seen. For an HDR frame the choice is the
 owner's (below). Fixes go in `screenshot.ts` as options set around the command, as the clipboard's already are.
 
-**Open question.** What a screenshot of HDR content is: an SDR PNG tone-mapped as an SDR window would show it
-(recommended: it opens right everywhere), or an HDR file (PNG with a cICP chunk, or AVIF), which is faithful but
-looks wrong in most viewers; or both, the second as a setting.
+**Decided (the owner, 2026-12-07), for now:** a screenshot of HDR content is an SDR PNG tone-mapped as an SDR window
+would show it, since it opens right everywhere. An HDR file (PNG with a cICP chunk, or AVIF) can come later as a
+setting.
 
 ### V2-20. The window's shape beside the aspect-ratio rows (done, 2026-12-06)
 
@@ -988,8 +990,8 @@ non-modal form: the dialog covers the picture and takes the pointer, so it canno
 3. Its corner and contents as a later setting, not the first version.
 4. Strings for any line not in the dialog already.
 
-**Open question.** Whether the menu entry and `I` open the overlay and the dialog is reached from it (recommended:
-the overlay is the quick look and the dialog stays one click away), or two entries and two keys.
+**Decided (the owner, 2026-12-07):** the menu entry and `I` open the overlay, and the dialog is reached from it
+("More…"): one way in, a quick look, and the full list one click away.
 
 ## Playback
 
@@ -1051,6 +1053,8 @@ viewer's own changes stay on top and survive switching presets.
   override", and switching keymaps keeps the changes.
 
 We follow VS Code.
+
+**Decided (the owner, 2026-12-07):** a preset changes behaviour only, never the layout (where the controls sit).
 
 **A preset is more than keys.** What makes a player feel familiar:
 
@@ -1211,14 +1215,9 @@ cards render it as a line of its own. Changesets themselves stay free of names.
 
 ## Open questions
 
-- What exactly does "refined" Classic change?
-- Is a light variant worth it for a video player, where the content sets the
-  room's brightness?
-- Should a preset ever change layout (where the controls sit), or only
-  behaviour? The answer so far is behaviour only.
 - Does a Velopack update of a bundle in `/Applications` work from a standard
-  (non-admin) account, where that folder is not writable? (V2-2)
-- **To check: the interface appears slowly on Windows** (the owner, 2026-12-07). Measured on the test PC with
+  (non-admin) account, where that folder is not writable? (V2-2) To check before the beta release (the owner, 2026-12-07).
+- **To check before the beta release: the interface appears slowly on Windows** (the owner, 2026-12-07). Measured on the test PC with
   Skathi 5ae34bc5: the page's first frame comes 380 to 540 ms after the process starts, the host itself being up
   after about 20 ms, and the control bar is drawn at 910 to 1015 ms with a file given at launch. The shader cache
   (#265) is not the cause: a warm cache turns the glass effect's 680 to 785 ms compile into a 0.2 ms read, but
@@ -1230,7 +1229,8 @@ cards render it as a line of its own. Changesets themselves stay free of names.
 - **Themes written by viewers**: a token file in a versioned format, import and
   export. It needs V2-4's token names to be stable first, because they become
   a public format.
-- **A light variant** of each theme, through `light-dark()`.
+- **A light variant** of each theme, through `light-dark()`: declined (the owner, 2026-12-07); the picture sets the
+  room's brightness, and the interface is hidden most of the time.
 - **Choosing the default theme by OS version**: Glass only where the system
   itself is Liquid Glass (macOS 26+). This is the current plan in V2-5; listed
   here in case the system look moves on again.
