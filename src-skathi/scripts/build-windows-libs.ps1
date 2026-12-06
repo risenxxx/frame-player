@@ -357,6 +357,10 @@ if ($Resolve) {
     $name = $w.BaseName
     if ($own -contains $name) { continue }
     $lines = Get-Content $w.FullName
+    # A redirect is meson's own note that a subproject's wrap was promoted from inside another one;
+    # it names a file that exists only once that other one is unpacked, so a run that starts from
+    # the lock cannot hold it. The wrap it points at is pinned by the subproject that carries it.
+    if ($lines -match '^\[wrap-redirect\]') { continue }
     $dir = $name
     foreach ($l in $lines) { if ($l -match '^\s*directory\s*=\s*(\S+)') { $dir = $Matches[1] } }
     $tree = Join-Path $sub $dir

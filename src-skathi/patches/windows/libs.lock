@@ -16,9 +16,6 @@ wrap bzip2
   wrapdb_version = 1.0.8-2
   [provide]
   dependency_names = bzip2
-wrap checkasm
-  [wrap-redirect]
-  filename = dav1d/subprojects/checkasm.wrap
 wrap curl
   [wrap-file]
   directory = curl-8.12.1
@@ -112,9 +109,6 @@ wrap google-brotli
   [provide]
   program_names = brotli
   dependency_names = libbrotlicommon, libbrotlidec, libbrotlienc
-wrap gperf
-  [wrap-redirect]
-  filename = fontconfig-2.18.3/subprojects/gperf.wrap
 wrap harfbuzz
   [wrap-file]
   directory = harfbuzz-13.0.1
@@ -125,9 +119,6 @@ wrap harfbuzz
   wrapdb_version = 13.0.1-1
   [provide]
   dependency_names = harfbuzz, harfbuzz-cairo, harfbuzz-gobject, harfbuzz-icu, harfbuzz-subset
-wrap icu
-  [wrap-redirect]
-  filename = harfbuzz-13.0.1/subprojects/icu.wrap
 wrap lcms2
   [wrap-file]
   directory = lcms2-2.20
