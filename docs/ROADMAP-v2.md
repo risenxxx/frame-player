@@ -503,7 +503,7 @@ shared by libmpv, the decoder and the tool.
   and the BtbN SDK leaves the package. One FFmpeg, one configuration, one licence notice.
 - **Then trim it:** no `avdevice`, no encoders but E-AC-3 and `mov_text`, and whatever external libraries the set does
   not need — what playback needs decides, measured on real files, not guessed.
-- **The trim must keep what casting converts with (V2-22):** the hardware H.264 encoders `h264_nvenc`, `h264_qsv`,
+- **The trim must keep what casting converts with (V2-23):** the hardware H.264 encoders `h264_nvenc`, `h264_qsv`,
   `h264_amf` and `h264_mf` (with what each needs at run time: `ffnvcodec`, libvpl, AMF, Media Foundation), native
   `aac`, the `bwdif`, `scale`, `format` and `pan` filters, and the `hls` and `mpegts` muxers. Without an encoder the
   offer is replaced by "no hardware video encoder"; a missing filter or muxer fails only when a conversion starts.
@@ -784,7 +784,7 @@ non-modal form: the dialog covers the picture and takes the pointer, so it canno
 **Open question.** Whether the menu entry and `I` open the overlay and the dialog is reached from it (recommended:
 the overlay is the quick look and the dialog stays one click away), or two entries and two keys.
 
-### V2-22. Convert for the TV (done on the host and the page, 2026-12-06; a real television and Windows open)
+### V2-23. Convert for the TV (done on the host and the page, 2026-12-06; a real television and Windows open)
 
 **The owner's decision: casting gets a video conversion rung**, against the line in `docs/casting.md` that there would
 be none. The case is a renderer that lists AVI and cannot open XviD, and a Cast receiver that refuses MPEG-4 Part 2:
