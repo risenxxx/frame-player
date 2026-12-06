@@ -191,7 +191,9 @@ export function castStateLabel(): string {
   return cast.state === 'connecting'
     ? t('cast.state_connecting')
     : cast.state === 'preparing'
-      ? t('cast.state_preparing')
+      ? cast.converting
+        ? t('cast.state_converting')
+        : t('cast.state_preparing')
       : cast.state === 'loading' || cast.state === 'buffering'
         ? t('cast.state_loading')
         : cast.state === 'paused'
@@ -232,7 +234,7 @@ export function deviceSummary(device: TvDevice): string[] {
     return dlnaTakesFile(device, path) ? [t('cast.sum_direct')] : [t('cast.sum_dlna_unlisted')];
   }
   const verdict = cast.plan?.verdict;
-  if (verdict?.kind === 'refuse') return [t('cast.sum_refuse')];
+  if (verdict?.kind === 'refuse') return [verdict.convert ? t('cast.sum_convert') : t('cast.sum_refuse')];
   if (castMode() === 'hls') return [t('cast.sum_hls'), t('cast.sum_hls_sound')];
   return verdict?.kind === 'prepare' ? [t('cast.sum_prepare')] : [t('cast.sum_direct')];
 }

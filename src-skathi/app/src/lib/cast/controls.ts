@@ -4,7 +4,7 @@ import { transportControl } from '$host/cast';
 
 import { t } from '../i18n.svelte';
 import { showOsd } from '../osd.svelte';
-import { cast } from './state.svelte';
+import { cast, session } from './state.svelte';
 
 // ---- Remote controls --------------------------------------------------------
 
@@ -34,6 +34,11 @@ export function castTogglePause() {
 export function castSeek(time: number) {
   const clamped = Math.max(0, Math.min(cast.duration || time, time));
   cast.time = clamped;
+  // A DLNA conversion is one stream that cannot be seeked by bytes: it is begun again at the target.
+  if (session.convertSeek) {
+    session.convertSeek(clamped);
+    return;
+  }
   void transportControl(cast.transport, { action: 'seek', value: clamped }).catch(reportControlFailure);
 }
 

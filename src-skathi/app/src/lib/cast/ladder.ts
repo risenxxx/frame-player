@@ -12,6 +12,7 @@ import { t } from '../i18n.svelte';
 import { isNetworkSource, player } from '../player.svelte';
 import { IS_MAC } from '../platform';
 import { parseTorrentUrl } from '../source';
+import { codecName, pictureLimit, type PictureLimit } from './conversion';
 import { extensionOf } from './devices';
 import { cast, type CastVerdict } from './state.svelte';
 
@@ -43,7 +44,11 @@ export async function castVerdict(src: string): Promise<CastVerdict> {
   const video = (await getProperty('video-format', 'string').catch(() => null)) ?? '';
   const audio = (await getProperty('audio-codec-name', 'string').catch(() => null)) ?? '';
   if (video && !CAST_VIDEO.includes(video)) {
-    return { kind: 'refuse', reason: t('cast.err_format', { what: video }) };
+    // The one refusal the conversion rung answers: the picture is re-encoded on this machine
+    // while it plays — when it is a picture the rung takes (up to 1080p, SDR, 8-bit).
+    const limit = await conversionLimit();
+    if (limit === 'too_large') return { kind: 'refuse', reason: t('cast.err_format_large', { what: codecName(video) }) };
+    return { kind: 'refuse', reason: t('cast.err_format', { what: codecName(video) }), convert: limit === null };
   }
   const audioCopy = !audio || CAST_AUDIO_COPY.includes(audio);
   if (DIRECT_CONTAINERS.includes(ext) && audioCopy) {
@@ -53,6 +58,18 @@ export async function castVerdict(src: string): Promise<CastVerdict> {
     return { kind: 'prepare', transcodeAudio: !audioCopy };
   }
   return { kind: 'refuse', reason: t('cast.err_format', { what: ext || '?' }) };
+}
+
+/// Whether the open picture is one the conversion rung takes, from what mpv says of it.
+export async function conversionLimit(): Promise<PictureLimit> {
+  const int = async (name: string) => Number((await getProperty(name, 'int64').catch(() => null)) ?? 0);
+  const str = async (name: string) => (await getProperty(name, 'string').catch(() => null)) ?? '';
+  return pictureLimit(
+    await int('video-params/w'),
+    await int('video-params/h'),
+    await str('video-params/gamma'),
+    await str('video-params/pixelformat'),
+  );
 }
 
 /// What an AirPlay receiver decodes: AVFoundation's set, which is not the Cast

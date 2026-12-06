@@ -148,6 +148,7 @@ declare module 'native:cast' {
   export function castDisconnect(): number;
 
   export function dlnaConnect(device: { id: string; name: string; model: string; ip: string; control_url: string; rendering_url: string | null; mimes: string[] }): void;
+  /** Answers the MIME type the file was sent as. */
   export function dlnaLoad(job: number, path: string, position: number, title: string | null, hidden: boolean, subtitle: string | null): void;
   export function dlnaLoadUrl(
     job: number,
@@ -177,6 +178,15 @@ declare module 'native:cast' {
     job: number,
     args: { path: string; audio_index: number; transcode_audio: boolean; channels: number; fmp4: boolean; duration: number },
   ): void;
+  /** Answers the hardware H.264 encoder's name, or null. */
+  export function castConvertEncoder(job: number): void;
+  /** `target`: `hls` (Cast) or `ts` (DLNA). Answers the conversion once a television can be given it. */
+  export function castConvertStart(job: number, args: { path: string; target: 'hls' | 'ts'; position: number; audio_index: number }): void;
+  export function castConvertStatus(): { info: unknown; speed: number; running: boolean } | null;
+  export function castConvertStop(): Promise<void>;
+  export function castLoadConverted(job: number, position: number, title: string | null, hidden: boolean): void;
+  /** Answers the MIME type the stream was sent as. */
+  export function dlnaLoadConverted(job: number, title: string | null, hidden: boolean): void;
   export function castPrepareCancel(): Promise<void>;
   export function castForgetPrepared(path: string): Promise<void>;
   export function castCacheSize(): Promise<number>;

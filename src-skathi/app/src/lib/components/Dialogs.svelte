@@ -4,6 +4,7 @@
   /// which several of the notes below depend on (and `closeTopmost` in
   /// overlays.svelte.ts unwinds in the same order). No wrapper element: the
   /// page's DOM is what it was before this left it.
+  import CastConvertDialog from '$lib/components/CastConvertDialog.svelte';
   import CatalogDialog from '$lib/components/CatalogDialog.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
   import type { MenuActions } from '$lib/components/ContextRows.svelte';
@@ -21,6 +22,7 @@
   import TorrentPickDialog from '$lib/components/TorrentPickDialog.svelte';
   import TorrentUpdateDialog from '$lib/components/TorrentUpdateDialog.svelte';
   import VpnRouteDialog from '$lib/components/VpnRouteDialog.svelte';
+  import { acceptConversion, cast, declineConversion } from '$lib/cast.svelte';
   import { copyDiagnosis, diag } from '$lib/cast-diagnosis.svelte';
   import { catalog, closeCatalog } from '$lib/catalog.svelte';
   import { chrome, toggleFullscreen } from '$lib/chrome.svelte';
@@ -219,6 +221,17 @@
     via={net.ask.via}
     direct={net.ask.direct}
     onAnswer={(choice, remember) => void answerVpnAsk(choice, remember)}
+  />
+{/if}
+
+<!-- "Convert for the TV?": raised by a cast that could not play the picture, answered before
+     anything else is done with the player. -->
+{#if cast.offer}
+  <CastConvertDialog
+    device={cast.offer.device.name}
+    reason={cast.offer.reason}
+    subtitles={player.subTracks.some((track) => track.selected)}
+    onAnswer={(convert) => (convert ? void acceptConversion() : declineConversion())}
   />
 {/if}
 

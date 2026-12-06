@@ -5,6 +5,8 @@
  * this one writes.
  */
 
+import type { ConvertInfo } from '$host/cast';
+
 import type { PictureKind } from '../airplay-choice';
 
 export interface CastDevice {
@@ -91,7 +93,17 @@ export type DeviceKind = 'tv' | 'box' | 'speaker';
 export type CastVerdict =
   | { kind: 'direct'; transcodeAudio: boolean }
   | { kind: 'prepare'; transcodeAudio: boolean }
-  | { kind: 'refuse'; reason: string };
+  /// `convert`: the refusal is for the video codec and the picture can be converted for the
+  /// television (`conversion.ts`), so the viewer is offered that instead of only being told no.
+  | { kind: 'refuse'; reason: string; convert?: boolean };
+
+/// The conversion offered and not yet answered: the device, the sentence that says why, and the
+/// shape it would go in.
+export interface ConvertOffer {
+  device: TvDevice;
+  reason: string;
+  target: 'hls' | 'ts';
+}
 
 class Cast {
   devices = $state<CastDevice[]>([]);
@@ -140,6 +152,10 @@ class Cast {
   /// A standing line on the casting screen for what the session gave up —
   /// a popup lasts a second while the viewer is looking at the television.
   notice = $state<string | null>(null);
+  /// "Convert for the TV?", asked and not yet answered (`CastConvertDialog`).
+  offer = $state<ConvertOffer | null>(null);
+  /// The session plays a conversion made on this machine while it plays.
+  converting = $state(false);
 
   /// One row per television: the two discoveries merged by address.
   get tvs(): TvDevice[] {
@@ -271,6 +287,14 @@ class Session {
   /// The external subtitle a DLNA renderer was handed with the file, if any —
   /// what a pick in the track menu is compared with before the file is sent again.
   dlnaSubPath: string | null = null;
+  /// The conversion this session plays (`castConverted`), or null for a file as it is or prepared.
+  conversion: ConvertInfo | null = null;
+  /// Seconds the transport's clock is behind the film's: where a DLNA conversion's stream begins
+  /// (the renderer counts from it). 0 for everything else.
+  convertOffset = 0;
+  /// A seek on a transport that cannot seek a conversion (DLNA): the stream is begun again there.
+  /// Set by the session, read by the remote's seek; null when the transport seeks itself.
+  convertSeek: ((time: number) => void) | null = null;
   /// Guard against the poll starting a second advance while one is in flight —
   /// the TV keeps reporting the old session as ended for the second or two the
   /// handover takes.

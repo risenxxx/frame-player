@@ -172,6 +172,8 @@ function castingRows(): Array<[string, string]> | null {
   ];
   if (r.capabilities) rows.push(['Capabilities', r.capabilities]);
   if (r.container) rows.push(['Container', `${r.container}${r.verdict ? ` → ${r.verdict}` : ''}`]);
+  if (r.mime) rows.push(['Sent as', r.mime]);
+  if (r.conversion) rows.push(['Conversion', r.conversion]);
   rows.push(['Last state', `${r.state}${r.error ? ` (${r.error})` : ''}, ${r.fetches} fetches by the device`]);
   rows.push(['Started', utc(new Date(r.startedAt))]);
   rows.push(['Ended', r.endedAt ? `${utc(new Date(r.endedAt))}${r.ending ? ` — "${r.ending}"` : ''}` : 'still running']);

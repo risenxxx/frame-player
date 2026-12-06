@@ -5,9 +5,27 @@
  * episode start again.
  */
 
-import { airplayOpen, airplayReplace, airplaySelect, castConnect, castLoad, castLoadUrl, castServeTorrent, dlnaConnect, dlnaDisconnect, dlnaLoad, dlnaLoadUrl, transportStatus } from '$host/cast';
+import {
+  airplayOpen,
+  airplayReplace,
+  airplaySelect,
+  castConnect,
+  castConvertEncoder,
+  castConvertStart,
+  castConvertStatus,
+  castLoad,
+  castLoadConverted,
+  castLoadUrl,
+  castServeTorrent,
+  dlnaConnect,
+  dlnaDisconnect,
+  dlnaLoad,
+  dlnaLoadConverted,
+  dlnaLoadUrl,
+  transportStatus,
+} from '$host/cast';
 import { torrentStatus } from '$host/torrents';
-import { setProperty } from '$host/mpv';
+import { getProperty, setProperty } from '$host/mpv';
 
 import {
   airplayMode,
@@ -28,10 +46,11 @@ import { neighbour, playEntry, playlist, type PlaylistEntry } from '../playlist.
 import { airplayFallback, airplayNeedsCopy, airplaySelection, prepareAirPlayCopy, prepareAirPlayHls } from './airplay';
 import { deviceKind, dlnaRefused, extensionOf, mimeAdvertised, refusedKey, transportFor } from './devices';
 import { endCast, stopPoll } from './handback';
-import { airplayVerdict, castVerdict, resolveCastSource } from './ladder';
+import { cannotOpenText, convertFailureText, convertTarget } from './conversion';
+import { airplayVerdict, castVerdict, conversionLimit, resolveCastSource } from './ladder';
 import { castMode } from './prefs';
 import { dlnaSubtitle, hlsVariant, prepareForCast, prepareHls, selectedAudioParams } from './prepare';
-import { noteSession } from './record';
+import { noteConversion, noteMime, noteSession } from './record';
 import { AIRPLAY_DEVICE, cast, session, type Anchor, type CastStatusMsg, type TvDevice, type Transport } from './state.svelte';
 
 /// The TV never fetched a byte this long after the LOAD was accepted: the
@@ -75,13 +94,28 @@ export async function castCurrentFile(
   if ('stream' in resolved) return castTorrentStream(device, resolved.stream, keep);
   const src = resolved.src;
   const transport = opts.forceTransport ?? transportFor(device, src);
-  if (transport === 'dlna') return castOverDlna(device, src, keep);
+  if (transport === 'dlna') {
+    // The queue inside a converted DLNA session: a container this renderer already failed to open
+    // is converted again without a second failure first.
+    if (keep && session.conversion?.target === 'ts' && dlnaRefused.has(refusedKey(device, extensionOf(src)))) {
+      return castConverted(device, 'ts', true);
+    }
+    clearConversion();
+    return castOverDlna(device, src, keep);
+  }
 
   const verdict = await castVerdict(src);
   if (verdict.kind === 'refuse') {
+    if (verdict.convert) {
+      // Following the queue inside a conversion the viewer already accepted: the next episode is
+      // converted too, without asking again.
+      if (keep && session.conversion) return castConverted(device, session.conversion.target, true);
+      return offerConversion(device, verdict.reason, !keep);
+    }
     showOsd(verdict.reason);
     return false;
   }
+  clearConversion();
 
   if (!keep) {
     showOsd(t('cast.connecting', { name: device.name }), { sticky: true });
@@ -89,13 +123,15 @@ export async function castCurrentFile(
       await castConnect({ device: device.cast });
     } catch (e) {
       console.warn('cast_connect failed:', e);
-      showOsd(t('cast.err_unreachable'));
+      showOsd((lastFailure = t('cast.err_unreachable')));
       return false;
     }
     // Only on a fresh session: following the queue happens with the local
     // player already paused, so reading it here would record "was paused" and
-    // the handback at the end would leave the film standing still.
-    session.resumeUnpaused = !player.paused;
+    // the handback at the end would leave the film standing still. A fallback
+    // from DLNA is the same session: mpv was paused by it, and what it resumes
+    // to was read when it began.
+    if (!opts.forceTransport) session.resumeUnpaused = !player.paused;
   }
   cast.transport = 'cast';
 
@@ -352,13 +388,15 @@ async function castOverDlna(device: TvDevice, src: string, keep = false): Promis
   const hidden = isPrivatePath(src);
   session.dlnaSubPath = dlnaSubtitle();
   try {
-    await dlnaLoad({
-      path: src,
-      position: player.timePos,
-      title: hidden ? null : player.displayTitle,
-      hidden,
-      subtitle: session.dlnaSubPath,
-    });
+    noteMime(
+      await dlnaLoad({
+        path: src,
+        position: player.timePos,
+        title: hidden ? null : player.displayTitle,
+        hidden,
+        subtitle: session.dlnaSubPath,
+      }),
+    );
   } catch (e) {
     console.warn('dlna_load failed:', e);
     await endCast({ osd: t('cast.err_load'), resumeLocal: true });
@@ -491,10 +529,16 @@ async function poll() {
   const status = await transportStatus<CastStatusMsg>(cast.transport).catch(() => null);
   if (!status || !cast.active) return;
   noteSession(status);
+  if (session.conversion) {
+    const converting = await castConvertStatus().catch(() => null);
+    if (converting?.info) noteConversion(converting.info, converting.speed);
+  }
 
   cast.state = status.state;
-  cast.time = status.time;
-  if (status.duration > 0) cast.duration = status.duration;
+  // A DLNA conversion's stream begins where it was started, and the renderer counts from there.
+  cast.time = status.time + session.convertOffset;
+  if (session.conversion) cast.duration = session.conversion.duration;
+  else if (status.duration > 0) cast.duration = status.duration;
   cast.volume = status.volume;
   cast.muted = status.muted;
   cast.volumeKnown = status.volume_known;
@@ -665,7 +709,8 @@ const FOLLOW_TIMEOUT_MS = 8000;
 
 /**
  * The renderer took the file and could not play it — go round by the Cast
- * ladder instead of leaving a black screen.
+ * ladder instead of leaving a black screen, or, where nothing else can take
+ * it, end the session and say why.
  *
  * This is the answer to the three ways `auto` can be wrong about DLNA, all of
  * which look the same from here: the container is listed but the codec inside
@@ -675,21 +720,187 @@ const FOLLOW_TIMEOUT_MS = 8000;
  * container is remembered as refused for this device *for this run*, so the
  * rest of the season does not repeat the attempt, and the ladder that names
  * its own refusals takes over.
+ *
+ * **When the Cast ladder refuses too, the session ends like every other one**
+ * (`endCast`: the renderer stopped, local playback back where the television
+ * was, the storyboard released, the record closed) with the real reason —
+ * "the TV could not open this file (MPEG-4 in AVI)" — and not a promise of a
+ * compatible copy that nothing is going to make. Then, for a picture the
+ * conversion rung takes, the viewer is offered that.
  */
 async function fallbackToCast(reason: 'refused' | 'silent'): Promise<boolean> {
   const device = session.currentDevice;
   const src = session.castSrcPath;
-  if (!device?.cast || !src || fellBack) return false;
+  if (!device || !src || fellBack) return false;
   fellBack = true;
   dlnaRefused.add(refusedKey(device, extensionOf(src)));
-  console.warn(`cast: DLNA ${reason}, falling back to Chromecast`);
 
+  const verdict = device.cast ? await castVerdict(src) : null;
+  if (!verdict || verdict.kind === 'refuse') {
+    console.warn(`cast: DLNA ${reason}, and no other transport takes the file`);
+    const video = (await getProperty('video-format', 'string').catch(() => null)) ?? '';
+    const why = cannotOpenText(video, extensionOf(src));
+    await endCast({ osd: why, resumeLocal: true });
+    if (verdict?.kind === 'refuse' ? verdict.convert : (await conversionLimit()) === null) {
+      await offerConversion(device, why, false);
+    }
+    return true;
+  }
+
+  console.warn(`cast: DLNA ${reason}, falling back to Chromecast`);
   stopPoll();
-  cast.active = false;
   await dlnaDisconnect().catch(() => {});
   showOsd(t(reason === 'silent' ? 'cast.dlna_silent' : 'cast.dlna_refused'), { sticky: true });
+  lastFailure = null;
   const ok = await castCurrentFile(device, { forceTransport: 'cast' });
-  if (!ok) showOsd(t('cast.dlna_refused_failed'));
+  // A start that failed without ending the session (the receiver did not answer) is ended here,
+  // with what it said.
+  if (!ok && cast.active) await endCast({ osd: lastFailure ?? t('cast.dlna_refused_failed'), resumeLocal: true });
+  return true;
+}
+
+/// What the last failed Cast start told the viewer, for the fallback to end the session with.
+let lastFailure: string | null = null;
+
+// ---- Converting the picture.
+
+/**
+ * "Convert for the TV?" — the conversion offered for a device, with the sentence that says why.
+ * Only where it can happen: a device with a transport for it, and a machine with a hardware
+ * encoder (a computer without one is told so instead). `speak`: the reason is said on the OSD as
+ * well, when nothing else said it.
+ */
+async function offerConversion(device: TvDevice, reason: string, speak: boolean): Promise<false> {
+  const target = convertTarget(device);
+  const encoder = target ? await castConvertEncoder().catch(() => null) : null;
+  if (!target || !encoder) {
+    showOsd(target ? `${reason}. ${t('cast.convert_no_encoder')}` : reason);
+    return false;
+  }
+  if (speak) showOsd(reason);
+  cast.offer = { device, reason, target };
+  return false;
+}
+
+/// The viewer said yes: the session over the conversion.
+export async function acceptConversion(): Promise<boolean> {
+  const offer = cast.offer;
+  cast.offer = null;
+  if (!offer) return false;
+  // Offered inside a live session (the queue reached a file the television cannot decode): the
+  // connection it has is used when it is the one the conversion goes over, and ended when not.
+  const over = offer.target === 'ts' ? 'dlna' : 'cast';
+  const live = cast.active && session.currentDevice === offer.device;
+  if (cast.active && !(live && cast.transport === over)) await endCast({ osd: t('cast.converting'), resumeLocal: false });
+  return castConverted(offer.device, offer.target, live && cast.transport === over);
+}
+
+/// The viewer said no; the player stays as it was.
+export function declineConversion(): void {
+  cast.offer = null;
+}
+
+/// The session no longer plays a conversion (the queue moved to a file that needs none).
+function clearConversion(): void {
+  session.conversion = null;
+  session.convertOffset = 0;
+  session.convertSeek = null;
+  cast.converting = false;
+  cast.notice = null;
+}
+
+/**
+ * Cast over the conversion: the picture re-encoded on this machine while the television plays it,
+ * from the local playhead (`src-skathi/src/cast/convert.rs` makes it; this is the session around
+ * it). HLS for Cast, one MPEG-TS for DLNA. `keep`: the queue following inside a live session, or a
+ * DLNA seek beginning the stream again — no new connection, and the remote stays a remote.
+ *
+ * Every exit path replaces the sticky popup, as the other starts do; a cancel is the casting
+ * screen's or the menu's "Disconnect", which ends the session and the encoder with it.
+ */
+async function castConverted(device: TvDevice, target: 'hls' | 'ts', keep: boolean, at?: number): Promise<boolean> {
+  const path = player.filePath;
+  if (!path) return false;
+  const resolved = await resolveCastSource(path);
+  if (!('src' in resolved)) {
+    showOsd('refuse' in resolved ? resolved.refuse : t('cast.convert_incomplete'));
+    return false;
+  }
+  const src = resolved.src;
+  const dlna = target === 'ts';
+  // No transport is tried after a conversion: it is already the last rung.
+  fellBack = true;
+  // A seek or the queue starting it again: the renderer reports the old stream stopping meanwhile,
+  // which is not the end of the session.
+  if (keep) stopPoll();
+  session.currentDevice = device;
+  cast.kind = deviceKind(device);
+
+  if (!keep) {
+    showOsd(t('cast.connecting', { name: device.name }), { sticky: true });
+    try {
+      if (dlna) await dlnaConnect({ device: device.dlna });
+      else await castConnect({ device: device.cast });
+    } catch (e) {
+      console.warn('convert connect failed:', e);
+      showOsd(t('cast.err_unreachable'));
+      return false;
+    }
+    session.resumeUnpaused = !player.paused;
+  }
+  cast.transport = dlna ? 'dlna' : 'cast';
+  if (dlna) suspendThumbs(true);
+  cast.active = true;
+  cast.deviceName = device.name;
+  cast.converting = true;
+  cast.state = keep && cast.remote ? 'loading' : 'preparing';
+  cast.duration = player.duration;
+  sawPlayback = false;
+  session.castSrcPath = src;
+  session.sessionHls = null;
+  session.convertSeek = null;
+  const position = at ?? player.timePos;
+  cast.time = position;
+  noteSession({ state: cast.state, error: null, fetches: 0 });
+
+  // The local film goes on while the first seconds are encoded, as it does through a prepare.
+  showOsd(t('cast.converting'), { sticky: true });
+  const { audioIndex } = await selectedAudioParams();
+  let info;
+  try {
+    info = await castConvertStart({ path: src, target, position, audioIndex });
+  } catch (e) {
+    console.warn('convert failed:', e);
+    // Canceled by an endCast from elsewhere — that path already spoke.
+    if (cast.active) await endCast({ osd: convertFailureText(String(e)), resumeLocal: true });
+    return false;
+  }
+  if (!cast.active) return false;
+  session.conversion = info;
+  session.convertOffset = dlna ? info.start : 0;
+  cast.duration = info.duration;
+  cast.notice = t(dlna ? 'cast.convert_note_dlna' : 'cast.convert_note');
+  noteConversion(info, 0);
+
+  await setProperty('pause', true).catch(() => {});
+  cast.state = 'loading';
+  cast.time = dlna ? info.start : position;
+  session.loadStartedAt = Date.now();
+  const hidden = isPrivatePath(src);
+  try {
+    if (dlna) {
+      noteMime(await dlnaLoadConverted({ title: hidden ? null : player.displayTitle, hidden }));
+    } else {
+      await castLoadConverted({ position, title: hidden ? null : player.displayTitle, hidden });
+    }
+  } catch (e) {
+    console.warn('converted load failed:', e);
+    await endCast({ osd: t('cast.err_load'), resumeLocal: true });
+    return false;
+  }
+  // DLNA cannot seek a stream that is being made: a seek begins it again at the target.
+  if (dlna) session.convertSeek = (time) => void castConverted(device, 'ts', true, time);
+  startPoll();
   return true;
 }
 

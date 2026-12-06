@@ -1,5 +1,8 @@
 /** What an issue report says about the current or the last session. */
 
+import type { ConvertInfo } from '$host/cast';
+
+import { conversionText } from './conversion';
 import { cast, session, type CastStatusMsg, type CastVerdict, type TvDevice, type Transport } from './state.svelte';
 
 /**
@@ -16,7 +19,13 @@ export interface CastRecord {
   /// Which protocols the row had, and what each said it accepts.
   capabilities: string;
   container: string | null;
+  /// The decision the session ran on — the Cast ladder's for Cast, AirPlay's for AirPlay, and for
+  /// DLNA its own (the file as it is, or converted): the Cast verdict says nothing about a renderer.
   verdict: string | null;
+  /// The MIME type the renderer was given (DLNA), as negotiated against what it advertises.
+  mime: string | null;
+  /// The conversion, when the picture was converted: encoder, shape, speed.
+  conversion: string | null;
   state: string;
   error: string | null;
   fetches: number;
@@ -64,6 +73,8 @@ export function noteSession(status: Pick<CastStatusMsg, 'state' | 'error' | 'fet
       capabilities: '',
       container: null,
       verdict: null,
+      mime: null,
+      conversion: null,
       state: status.state,
       error: null,
       fetches: 0,
@@ -79,7 +90,9 @@ export function noteSession(status: Pick<CastStatusMsg, 'state' | 'error' | 'fet
   if (session.currentDevice) r.capabilities = deviceCapabilities(session.currentDevice);
   if (cast.plan) {
     r.container = cast.plan.container;
-    r.verdict = verdictText(r.transport === 'airplay' ? cast.plan.airplayVerdict : cast.plan.verdict);
+    if (r.transport === 'dlna') r.verdict = session.conversion ? 'dlna: converted' : 'dlna: the file as it is';
+    else if (session.conversion) r.verdict = 'cast: converted';
+    else r.verdict = verdictText(r.transport === 'airplay' ? cast.plan.airplayVerdict : cast.plan.verdict);
   }
   if (status) {
     r.state = status.state;
@@ -90,4 +103,17 @@ export function noteSession(status: Pick<CastStatusMsg, 'state' | 'error' | 'fet
     r.endedAt = Date.now();
     r.ending = ending;
   }
+}
+
+/// The MIME type a DLNA renderer was sent the file as (`null` when the load failed before one).
+export function noteMime(mime: string | null): void {
+  if (!mime) return;
+  if (!castRecord || castRecord.endedAt !== null) noteSession({ state: cast.state, error: null, fetches: 0 });
+  if (castRecord) castRecord.mime = mime;
+}
+
+/// The conversion the session plays, with the encoder's speed once one was reported.
+export function noteConversion(info: ConvertInfo, speed: number): void {
+  if (!castRecord || castRecord.endedAt !== null) noteSession({ state: cast.state, error: null, fetches: 0 });
+  if (castRecord) castRecord.conversion = conversionText(info, speed);
 }

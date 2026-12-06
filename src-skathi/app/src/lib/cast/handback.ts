@@ -1,6 +1,6 @@
 /** The end of a session: the poll stops, the television lets go and mpv takes over at its position. */
 
-import { castForgetPrepared, castPrepareCancel, transportDisconnect } from '$host/cast';
+import { castConvertStop, castForgetPrepared, castPrepareCancel, transportDisconnect } from '$host/cast';
 import { command, setProperty } from '$host/mpv';
 
 import { frameStepBeforeSeek } from '../frame-step.svelte';
@@ -42,7 +42,15 @@ export async function endCast(opts: {
   cast.kind = null;
   // A prepare still running dies with the session; harmless when none is.
   void castPrepareCancel().catch(() => {});
-  const lastTime = await transportDisconnect(cast.transport).catch(() => 0);
+  // …and so does a conversion (the server's stop ends it too; this is for a start still waiting).
+  void castConvertStop().catch(() => {});
+  const reported = await transportDisconnect(cast.transport).catch(() => 0);
+  // A converted DLNA stream begins at zero where the conversion began: its clock is relative.
+  const lastTime = reported > 0 ? reported + session.convertOffset : 0;
+  session.conversion = null;
+  session.convertOffset = 0;
+  session.convertSeek = null;
+  cast.converting = false;
   session.airplayLive = false;
   // The prepared copy of a private file must not outlive its session, and
   // with the cache set to "keep nothing" neither does anyone else's; a public
