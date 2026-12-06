@@ -42,7 +42,7 @@ import { osdSeq, showOsd } from './osd.svelte';
 import { player, waitPlaybackSettled } from './player.svelte';
 import { publishState, wire } from './sync/wire.svelte';
 import { requestThumb, thumbs } from './thumbs.svelte';
-import { PreciseDrag, pastThreshold, preciseFactor, type PrecisePlace } from './precise-seek';
+import { PRECISE_FULL_PX, PreciseDrag, pastThreshold, preciseFactor, type PrecisePlace } from './precise-seek';
 import { precisePrefs } from './precise-prefs.svelte';
 
 /**
@@ -242,7 +242,7 @@ export function onSeekDown(e: PointerEvent, place: PrecisePlace = 'window') {
   const frac = seekFrac(e);
   const prefs = precisePrefs[place];
   seek.preciseOn = prefs.on;
-  precise = prefs.on ? new PreciseDrag(frac, e.clientX, prefs.start) : null;
+  precise = prefs.on ? new PreciseDrag(frac, e.clientX, prefs.start, PRECISE_FULL_PX[place]) : null;
   seek.value = frac * player.duration;
 }
 
@@ -260,7 +260,7 @@ function dragFrac(e: PointerEvent): number {
   // onSeekDown builds the drag with its place's threshold; without one there is nothing to be relative to.
   if (!precise) return seekFrac(e);
   seek.precise = pastThreshold(lift, precise.start);
-  seek.preciseScale = preciseFactor(lift, precise.start);
+  seek.preciseScale = preciseFactor(lift, precise.start, precise.full);
   return precise.move(e.clientX, lift, rect.width);
 }
 

@@ -2,8 +2,8 @@
  * Precise seeking on the seekbar, as the system's picture in picture has it: while the bar is held, a
  * pointer taken up above it moves the playhead by less than it moves itself, finer the higher it is.
  * Up to `start` px above the bar the movement is the pointer's own (1x); past that threshold it falls
- * evenly, by a constant ratio per pixel, to `PRECISE_MIN` at `PRECISE_FULL_PX` further up and stays
- * there. The drag is relative from the press on (the press itself puts the playhead under the
+ * evenly, by a constant ratio per pixel, to `PRECISE_MIN` at `full` px further up (`PRECISE_FULL_PX`
+ * for the place) and stays there. The drag is relative from the press on (the press itself puts the playhead under the
  * pointer, as before), so taking the pointer up or down, across the threshold or back, never makes the
  * playhead jump.
  *
@@ -11,17 +11,19 @@
  * the playhead under the pointer wherever the pointer is (`seek.svelte.ts`).
  */
 
-/// How far past the threshold the finest scale is reached, in CSS px.
-export const PRECISE_FULL_PX = 200;
+/// How far past the threshold the finest scale is reached, in CSS px, by place. The mini player's bar
+/// sits near the bottom of a small picture: 40 + 200 px put ×0.1 out of reach of most mini players, so
+/// there it is reached at 40 + 80 = 120 px above the bar (the owner, 2026-12-07).
+export const PRECISE_FULL_PX: Record<'window' | 'mini', number> = { window: 200, mini: 80 };
 /// The finest scale: a tenth of the pointer's movement.
 export const PRECISE_MIN = 0.1;
 
 /// The share of the pointer's horizontal movement the playhead takes, `lift` px above the bar, when the
 /// precise drag begins `start` px above it.
-export function preciseFactor(lift: number, start = 0): number {
+export function preciseFactor(lift: number, start = 0, full = PRECISE_FULL_PX.window): number {
   const past = lift - Math.max(0, start);
   if (!(past > 0)) return 1;
-  const k = Math.min(1, past / PRECISE_FULL_PX);
+  const k = Math.min(1, past / Math.max(1, full));
   return PRECISE_MIN ** k;
 }
 
@@ -35,18 +37,20 @@ export class PreciseDrag {
   frac: number;
   private lastX: number;
   readonly start: number;
+  readonly full: number;
 
-  constructor(frac: number, x: number, start = 0) {
+  constructor(frac: number, x: number, start = 0, full = PRECISE_FULL_PX.window) {
     this.frac = Math.min(1, Math.max(0, frac));
     this.lastX = x;
     this.start = start;
+    this.full = full;
   }
 
   /// The pointer at `x` (px), `lift` px above the bar whose track is `width` px wide.
   move(x: number, lift: number, width: number): number {
     const dx = x - this.lastX;
     this.lastX = x;
-    if (width > 0) this.frac = Math.min(1, Math.max(0, this.frac + (dx / width) * preciseFactor(lift, this.start)));
+    if (width > 0) this.frac = Math.min(1, Math.max(0, this.frac + (dx / width) * preciseFactor(lift, this.start, this.full)));
     return this.frac;
   }
 }

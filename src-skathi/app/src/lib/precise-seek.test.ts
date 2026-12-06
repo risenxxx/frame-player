@@ -21,10 +21,21 @@ describe('preciseFactor', () => {
   });
 
   it('falls evenly to a tenth at 200px and stays there', () => {
-    expect(preciseFactor(PRECISE_FULL_PX)).toBeCloseTo(PRECISE_MIN, 10);
-    expect(preciseFactor(PRECISE_FULL_PX / 2)).toBeCloseTo(Math.sqrt(PRECISE_MIN), 10);
+    expect(preciseFactor(PRECISE_FULL_PX.window)).toBeCloseTo(PRECISE_MIN, 10);
+    expect(preciseFactor(PRECISE_FULL_PX.window / 2)).toBeCloseTo(Math.sqrt(PRECISE_MIN), 10);
     expect(preciseFactor(600)).toBeCloseTo(PRECISE_MIN, 10);
     for (let lift = 1; lift < 400; lift += 7) expect(preciseFactor(lift + 7)).toBeLessThanOrEqual(preciseFactor(lift));
+  });
+});
+
+describe('the mini player reaches the finest scale sooner', () => {
+  it('reaches a tenth 120 px above the bar with its defaults, and the same curve squeezed', () => {
+    const full = PRECISE_FULL_PX.mini;
+    expect(40 + full).toBe(120);
+    expect(preciseFactor(40 + full, 40, full)).toBeCloseTo(PRECISE_MIN, 10);
+    expect(preciseFactor(40 + full / 2, 40, full)).toBeCloseTo(Math.sqrt(PRECISE_MIN), 10);
+    expect(preciseFactor(40, 40, full)).toBe(1);
+    expect(new PreciseDrag(0.5, 0, 40, full).full).toBe(full);
   });
 });
 
@@ -39,7 +50,7 @@ describe('preciseFactor with a threshold', () => {
     for (const lift of [1, 20, 100, 150, 200, 300]) {
       expect(preciseFactor(lift + 60, 60)).toBeCloseTo(preciseFactor(lift), 10);
     }
-    expect(preciseFactor(60 + PRECISE_FULL_PX, 60)).toBeCloseTo(PRECISE_MIN, 10);
+    expect(preciseFactor(60 + PRECISE_FULL_PX.window, 60)).toBeCloseTo(PRECISE_MIN, 10);
   });
 
   it('changes nothing at once where the threshold is crossed', () => {
@@ -67,7 +78,7 @@ describe('PreciseDrag', () => {
     const at = d.frac;
     d.move(600, 200, 1000);
     expect(d.frac).toBeCloseTo(at);
-    expect(d.move(700, 80 + PRECISE_FULL_PX, 1000)).toBeCloseTo(at + 0.01);
+    expect(d.move(700, 80 + PRECISE_FULL_PX.window, 1000)).toBeCloseTo(at + 0.01);
   });
 
   it('moves the playhead by the pointer, scaled, on the step that crosses the threshold', () => {
