@@ -137,7 +137,14 @@ patch_directory = vpl
 [provide]
 dependency_names = vpl
 "@
-$own = @('ffmpeg', 'libplacebo', 'ffnvcodec', 'vpl')
+# No json-c: Fontconfig asks for it unconditionally and optionally (2.18 on, for nothing a library
+# needs), forcefallback then builds WrapDB's, and json-c 0.18 does not compile with this clang
+# ("Unable to determine size of ssize_t"). This stands in for it and provides nothing, so the
+# dependency is not found and Fontconfig goes without, as its build allows.
+New-Item -ItemType Directory -Path "$sub/json-c-none" | Out-Null
+Set-Content -Path "$sub/json-c-none/meson.build" -Value "project('json-c', 'c', version: '0')"
+Write-Wrap 'json-c' "[wrap-file]`ndirectory = json-c-none`n[provide]`ndependency_names = json-c"
+$own = @('ffmpeg', 'libplacebo', 'ffnvcodec', 'vpl', 'json-c')
 
 $shadercUrl = 'https://github.com/google/shaderc'
 if ($Resolve) {

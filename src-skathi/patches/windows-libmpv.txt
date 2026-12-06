@@ -6,7 +6,8 @@
 #
 # Recipe: mpv's own Windows CI build at the commit below (ci/build-win32.ps1: clang and meson, every
 # dependency a meson subproject), without Vulkan, subrandr, libarchive, JPEG XL, AV1 encoding and
-# VapourSynth, with mpv-d3d11-overlay.diff applied and the GPL parts off (-Dgpl=false,
+# VapourSynth, Fontconfig without json-c (optional to it, and it does not build here), with
+# mpv-d3d11-overlay.diff applied and the GPL parts off (-Dgpl=false,
 # -Dffmpeg:gpl=disabled). Every dependency is linked statically except FFmpeg, which is built as
 # DLLs from the same meson subproject and ships beside libmpv-2.dll with ffmpeg.exe, so the thumbnail
 # decoder, the tool and playback share one FFmpeg. Its configuration (the encoders, muxers and
