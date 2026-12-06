@@ -93,6 +93,14 @@ const DLNA_MIME: Record<string, string[]> = {
   ogv: ['video/ogg'],
 };
 
+/// A load the renderer itself refused (`refused:<phase>:<mime>:…` from the host's `avtransport`):
+/// the phase — `set_uri`, it would not take the URI; `play`, it never started — and the MIME type it
+/// was offered. `null` for any other failure, which is ours (no session, nothing to serve).
+export function dlnaRefusal(error: string): { phase: 'set_uri' | 'play'; mime: string } | null {
+  const m = /^refused:(set_uri|play):([^:]*):/.exec(error);
+  return m ? { phase: m[1] as 'set_uri' | 'play', mime: m[2] } : null;
+}
+
 export function extensionOf(path: string): string {
   // The basename first, or a dotted *directory* becomes the extension.
   const name = path.split(/[?#]/)[0].split(/[/\\]/).pop() ?? '';

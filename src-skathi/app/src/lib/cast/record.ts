@@ -117,3 +117,9 @@ export function noteConversion(info: ConvertInfo, speed: number): void {
   if (!castRecord || castRecord.endedAt !== null) noteSession({ state: cast.state, error: null, fetches: 0 });
   if (castRecord) castRecord.conversion = conversionText(info, speed);
 }
+
+/// A DLNA load the renderer refused: where (`set_uri`, `play`) and the MIME type it was offered.
+export function noteRefusal(phase: string, mime: string): void {
+  noteMime(mime);
+  if (castRecord) castRecord.error = `refused at ${phase}`;
+}

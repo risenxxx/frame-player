@@ -103,6 +103,8 @@ export interface ConvertOffer {
   device: TvDevice;
   reason: string;
   target: 'hls' | 'ts';
+  /// The file it was offered for: a yes after the player moved to another file converts nothing.
+  path: string;
 }
 
 class Cast {
@@ -250,6 +252,15 @@ function deviceKey(id: string, name: string, model: string): string {
  */
 class Session {
   pollTimer: ReturnType<typeof setInterval> | null = null;
+  /// The number of the start in charge: every start takes a new one (`beginAttempt`) and the end of
+  /// a session bumps it, and code that awaited anything compares it before acting — a start, a
+  /// poll, a load or a failure that belongs to a session already replaced or ended does nothing.
+  attempt = 0;
+  /// The attempt that last started a conversion, so one that was superseded stops its encoder
+  /// only when nobody newer took the conversion over.
+  convertAttempt = 0;
+  /// A poll is running: the next tick waits for it rather than acting on the same status twice.
+  polling = false;
   loadStartedAt = 0;
   /// An AirPlay session became an external route. Until then the viewer is
   /// still choosing in the system's list and the local player keeps playing —

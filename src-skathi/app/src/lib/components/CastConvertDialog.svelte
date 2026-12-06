@@ -1,11 +1,13 @@
 <script lang="ts">
   /// "Convert for the TV?" — offered when the television cannot decode the picture (the Cast
   /// ladder refused it for its video codec, or a DLNA renderer took the file and could not open
-  /// it). It leads with why, then says what is converted and what it costs: the computer works
-  /// for the whole film. The player stays as it was until the answer; Escape is "no".
+  /// it). It leads with why, then says what is converted and what it costs: a burst of full load
+  /// while the whole film is encoded, a temporary copy the size of the film, and the computer
+  /// serving the television for as long as it plays. The player stays as it was until the answer;
+  /// Escape is "no".
   ///
-  /// **Neither answer is the default button**: converting runs the encoder for as long as the
-  /// television plays, and a keystroke meant for something else must not start it.
+  /// **Neither answer is the default button**: converting loads the machine and fills its disk,
+  /// and a keystroke meant for something else must not start it.
   import Dialog from '$lib/components/Dialog.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
   import { t } from '$lib/i18n.svelte';

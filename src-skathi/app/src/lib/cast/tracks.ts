@@ -11,6 +11,7 @@ import { airplaySwitch } from './airplay';
 import { endCast } from './handback';
 import { CAST_AUDIO_COPY } from './ladder';
 import { prepareForCast, prepareHls } from './prepare';
+import { restartConversion } from './session';
 import { cast, session } from './state.svelte';
 
 /**
@@ -26,6 +27,14 @@ import { cast, session } from './state.svelte';
 export async function castSwitchAudio(track: Track): Promise<void> {
   const src = session.castSrcPath;
   if (!cast.remote || !src) return;
+  // A converted stream carries one sound track, the one chosen when it began, on either
+  // transport: another is a conversion begun again from where the television is, with it. Never a
+  // prepare, which copies the picture the television could not decode in the first place.
+  if (session.conversion) {
+    showOsd(track.parts ?? track.label);
+    await restartConversion(cast.time, Math.max(0, player.audioTracks.indexOf(track)));
+    return;
+  }
   // Over DLNA the renderer got the original file with every track in it, so the
   // choice is the television's own and ours to stay out of — re-sending the
   // file to change it would restart playback for nothing.
@@ -78,6 +87,12 @@ export async function castSwitchAudio(track: Track): Promise<void> {
 /// A subtitle picked while a television plays. Only AirPlay's HLS rendition
 /// carries one there; an image subtitle cannot go, and is said so.
 export async function castSwitchSub(track: Track | null): Promise<void> {
+  // A converted picture carries no subtitle, and the file the television could not decode is not
+  // sent again to give it one.
+  if (cast.remote && session.conversion) {
+    if (track) showOsd(t('cast.convert_no_subs'));
+    return;
+  }
   if (cast.remote && cast.transport === 'dlna') {
     await dlnaSwitchSub(track);
     return;
@@ -99,6 +114,7 @@ export async function castSwitchSub(track: Track | null): Promise<void> {
  */
 async function dlnaSwitchSub(track: Track | null): Promise<void> {
   const src = session.castSrcPath;
+  if (session.conversion) return;
   const next = track?.external && track.path && isTextSub(track) ? track.path : null;
   if (!next || !src) {
     showOsd(t('cast.sub_on_tv'));

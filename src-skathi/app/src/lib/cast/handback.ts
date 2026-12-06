@@ -30,6 +30,8 @@ export async function endCast(opts: {
   resumeLocal: boolean;
   resumePaused?: boolean;
 }): Promise<void> {
+  // Whatever was in flight for this session (a start, a poll, a conversion) is no longer in charge.
+  session.attempt++;
   stopPoll();
   suspendThumbs(false);
   // A session that failed before its first poll still gets a record.
@@ -42,8 +44,10 @@ export async function endCast(opts: {
   cast.kind = null;
   // A prepare still running dies with the session; harmless when none is.
   void castPrepareCancel().catch(() => {});
-  // …and so does a conversion (the server's stop ends it too; this is for a start still waiting).
-  void castConvertStop().catch(() => {});
+  // …and so does a conversion, a start still reading its file included. Awaited: a stop that
+  // reached the host after the next start (a conversion offered and accepted right after this)
+  // would end that one instead.
+  await castConvertStop().catch(() => {});
   const reported = await transportDisconnect(cast.transport).catch(() => 0);
   // A converted DLNA stream begins at zero where the conversion began: its clock is relative.
   const lastTime = reported > 0 ? reported + session.convertOffset : 0;

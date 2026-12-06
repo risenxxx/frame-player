@@ -91,6 +91,10 @@ export function convertFailureText(error: string): string {
       return t('cast.convert_hdr');
     case 'no_encoder':
       return t('cast.convert_no_encoder');
+    case 'no_space':
+      return t('cast.convert_no_space');
+    case 'no_duration':
+      return t('cast.convert_no_duration');
     default:
       return t('cast.convert_failed');
   }
