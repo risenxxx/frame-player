@@ -279,7 +279,7 @@ $encoders = @(
   'aac', 'eac3', 'ac3',          # casting: AAC for HLS, E-AC-3 for the TV; ac3 is E-AC-3's base (and the test clips' audio)
   'movtext', 'webvtt', 'text',   # casting's subtitles (mov_text's switch is `movtext`): in MP4, beside HLS, as SubRip for DLNA
   'png',                         # mpv's screenshot to the clipboard (JPEG goes through libjpeg)
-  'mpeg4',                       # the test clips the casting and thumbnail tests make (no other software video encoder is LGPL here)
+  'mpeg4', 'h263',               # the test clips the casting and thumbnail tests make (no other software video encoder is LGPL here); h263 is mpeg4's base
   'wrapped_avframe', 'pcm_s16le',  # the null muxer's defaults: `-f null -`, what the encoder check and a decode test write
   'h264_nvenc', 'h264_qsv', 'h264_amf', 'h264_mf'  # "Convert for the TV": the hardware H.264 encoders, best first
 )

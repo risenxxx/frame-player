@@ -512,8 +512,8 @@ shared by libmpv, the decoder and the tool.
   subproject, `ffmpeg.exe` beside them, the SDK the thumbnail decoder compiles against; the release takes all of it
   from the set and BtbN's build is gone from it. Kept: `avdevice` with the `lavfi` input alone (the onboarding demo
   plays `av://lavfi:`, casting's tests and "Convert for the TV" make their test pictures with `-f lavfi`); encoders
-  AAC, E-AC-3, AC-3, `mov_text`, WebVTT, text (SRT), PNG and MPEG-4 Part 2 (mpv's screenshots and the tests'
-  clips), `wrapped_avframe` and `pcm_s16le` (what `-f null` takes), and H.264 through NVENC, QSV, AMF and Media
+  AAC, E-AC-3, AC-3, `mov_text`, WebVTT, text (SRT), PNG, MPEG-4 Part 2 and H.263, its base (mpv's screenshots
+  and the tests' clips), `wrapped_avframe` and `pcm_s16le` (what `-f null` takes), and H.264 through NVENC, QSV, AMF and Media
   Foundation (to be measured with a real GPU); muxers MP4/MOV, HLS, MPEG-TS, WebVTT, SRT, Matroska, ADTS, LATM,
   S/PDIF (mpv's passthrough) and `null`; every decoder, demuxer, filter and protocol (playback decides those, and
   they were not measured on real files). Sizes: the workflow's summary, to be copied here.

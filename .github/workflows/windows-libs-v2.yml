@@ -143,7 +143,7 @@ jobs:
           done
           have() { "$ff" -hide_banner -"$1" 2>/dev/null | awk '{print $2}' | tr ',' '\n' | grep -qx "$2"; }
           missing=0
-          for e in aac eac3 ac3 mov_text webvtt text png mpeg4 wrapped_avframe pcm_s16le h264_nvenc h264_qsv h264_amf h264_mf; do
+          for e in aac eac3 ac3 mov_text webvtt text png mpeg4 h263 wrapped_avframe pcm_s16le h264_nvenc h264_qsv h264_amf h264_mf; do
             have encoders "$e" || { echo "::error::encoder $e is missing"; missing=1; }
           done
           for m in mp4 mov hls mpegts webvtt srt matroska spdif null adts latm; do
