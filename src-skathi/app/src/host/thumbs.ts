@@ -25,13 +25,15 @@ export function hasPreviewCore(): boolean {
  * The exact frame at `pos`, drawn by the host onto `<sk-layer name="preview">`: resolves with the
  * frame's time once it is there, and rejects when the host cannot show one (the caller then asks
  * `thumbGet`), or with Auto's "off" for the file's kind (`AUTO_OFF` in `$lib/exact-mode`) unless
- * `always`. `limitMs` is Auto's limit on the time to that frame.
+ * `always`. `limitMs` is Auto's limit on the time to that frame. `source` is what playback opened, by
+ * which Auto knows the file's kind: `path` itself, or a torrent's loopback address where `path` is its
+ * file on disk.
  */
-export function previewFrame(arg: { path: string; pos: number; width: number; always: boolean; limitMs: number }): Promise<number> {
+export function previewFrame(arg: { path: string; source: string; pos: number; width: number; always: boolean; limitMs: number }): Promise<number> {
   return call('thumbs.previewFrame', () => {
     const ask = optional.previewFrame;
     if (!ask) return Promise.reject(new Error('this host has no preview core'));
-    return ask(String(arg.path ?? ''), Number(arg.pos) || 0, Math.max(16, Math.round(Number(arg.width) || 0)), !!arg.always, Number(arg.limitMs) || 0);
+    return ask(String(arg.path ?? ''), String(arg.source ?? arg.path ?? ''), Number(arg.pos) || 0, Math.max(16, Math.round(Number(arg.width) || 0)), !!arg.always, Number(arg.limitMs) || 0);
   });
 }
 

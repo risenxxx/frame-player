@@ -3632,7 +3632,7 @@ impl Core {
     /// The frame a click at `pos` of `path` would land on, drawn by the preview core onto the layer
     /// under `<sk-layer name="preview">`: the frame's time once it is there. An error is the page's
     /// word to ask `thumbs.rs` instead. The `sklayer` route only: the layer is a visual under the page.
-    pub fn preview_frame(&self, path: &str, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
+    pub fn preview_frame(&self, path: &str, source: &str, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
         if self.route != Route::SkLayer {
             return Err("the preview core is shown on the sklayer route only".into());
         }
@@ -3640,7 +3640,7 @@ impl Core {
         let shown_on = (*self.display.lock().unwrap()).ok_or("the window's display is not known yet")?;
         let display = layer_display(&shown_on).ok_or("the window's display is not known yet")?;
         let adapter = (*SKATHI_ADAPTER.lock().unwrap()).ok_or("playback has no device yet")?;
-        self.preview.frame(api, handle, path, pos, width, display, adapter, always, limit_ms)
+        self.preview.frame(api, handle, path, source, pos, width, display, adapter, always, limit_ms)
     }
 
     pub fn command(&self, name: &str, args: &[Value]) -> Result<(), String> {

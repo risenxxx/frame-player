@@ -46,9 +46,10 @@ export interface OptionalCalls {
    * `<sk-layer name="preview">`, `width` device px wide: the frame's time once it is there. Rejects
    * when the host cannot (a link, no hardware left, another render route), or, unless `always`, when
    * the host's measurements turned the exact frame off for the file's kind (Auto): its median time to
-   * the frame is over `limitMs`, or playback dropped frames for it.
+   * the frame is over `limitMs`, or playback dropped frames for it. `source`: what playback opened
+   * (a torrent's loopback address where `path` is its file on disk), whose kind Auto reads.
    */
-  previewFrame(path: string, pos: number, width: number, always: boolean, limitMs: number): Promise<number>;
+  previewFrame(path: string, source: string, pos: number, width: number, always: boolean, limitMs: number): Promise<number>;
   /**
    * Whether a hover over `path` shows its storyboard frame as an HDR picture on
    * `<sk-layer name="preview">` (`thumbShow`) rather than as the page's JPEG: the file is HDR and plays

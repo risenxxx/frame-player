@@ -351,17 +351,37 @@ impl Preview {
 
     /// The first frame is on the surface: how long after `open` began. `None`: it did not come.
     pub fn wait_loaded(&self, timeout: Duration) -> Option<Duration> {
+        self.wait_loaded_or(timeout, &AtomicBool::new(false))
+    }
+
+    /// [`wait_loaded`](Self::wait_loaded), given up as soon as `cancel` is set: the keeper opens a core
+    /// outside its lock, and playback opening another file sets it.
+    pub fn wait_loaded_or(&self, timeout: Duration, cancel: &AtomicBool) -> Option<Duration> {
         let until = Instant::now() + timeout;
         loop {
             let ns = self.shared.loaded_ns.load(Ordering::Acquire);
             if ns != 0 {
                 return Some(Duration::from_nanos(ns));
             }
-            if self.shared.failed.load(Ordering::Acquire) || Instant::now() > until {
+            if self.shared.failed.load(Ordering::Acquire) || cancel.load(Ordering::Acquire) || Instant::now() > until {
                 return None;
             }
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    /// Stops the core before its owner lets it go: its threads stop decoding and drawing, and a hover
+    /// waiting in [`frame`](Self::frame) is answered at once. The keeper's close, so a hover that still
+    /// holds the core does not keep its decoder busy while playback opens another file; the handle and
+    /// the decoder session go with the last owner.
+    pub fn retire(&self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        self.shared.wake_render();
+        unsafe { (self.api.wakeup)(self.handle.0) };
+        let shots = self.shared.shots.lock().unwrap();
+        self.shared.asks.fetch_add(1, Ordering::AcqRel);
+        drop(shots);
+        self.shared.shots_cv.notify_all();
     }
 
     /// Asks for the frame at `pos`; the newest request replaces one not yet sent.
@@ -377,6 +397,9 @@ impl Preview {
 
     /// Asks and waits for the answer. An error when a newer request took this one's place.
     pub fn frame(&self, pos: f64, timeout: Duration) -> Result<Shot, String> {
+        if self.shared.stop.load(Ordering::Relaxed) {
+            return Err("the preview core was closed".into());
+        }
         let before = self.shared.shots.lock().unwrap().len();
         let ask = self.request(pos);
         let mut shots = self.shared.shots.lock().unwrap();

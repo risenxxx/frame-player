@@ -1843,9 +1843,9 @@ impl Core {
     /// The frame a click at `pos` of `path` would land on, drawn by the preview core onto the layer
     /// under `<sk-layer name="preview">`: the frame's time once it is there. An error is the page's
     /// word to ask `thumbs.rs` instead.
-    pub fn preview_frame(&self, path: &str, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
+    pub fn preview_frame(&self, path: &str, source: &str, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
         let (api, handle) = self.handle()?;
-        self.preview.frame(api, handle, path, pos, width, always, limit_ms)
+        self.preview.frame(api, handle, path, source, pos, width, always, limit_ms)
     }
 
     pub fn command(&self, name: &str, args: &[Value]) -> Result<(), String> {

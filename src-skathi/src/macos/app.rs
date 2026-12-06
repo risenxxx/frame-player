@@ -456,10 +456,12 @@ impl MpvModule {
 
     /// V2-12: the exact frame at `pos`, from the preview core, onto `<sk-layer name="preview">`; the
     /// frame's time when it is there. A rejection sends the page to `thumb_get`, except Auto's "off"
-    /// for the file's kind (preview_verdict.rs `AUTO_OFF`), which `always` ignores.
+    /// for the file's kind (preview_verdict.rs `AUTO_OFF`), which `always` ignores. `source`: what
+    /// playback opened (a torrent's loopback address where `path` is its file on disk), whose kind Auto
+    /// reads from playback.
     #[task]
-    pub fn preview_frame(&self, path: String, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
-        self.core.preview_frame(&path, pos, width, always, limit_ms)
+    pub fn preview_frame(&self, path: String, source: String, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
+        self.core.preview_frame(&path, &source, pos, width, always, limit_ms)
     }
 
     /// V2-12 step 5: whether a hover over `path` shows its storyboard cell as a PQ picture on

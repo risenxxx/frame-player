@@ -386,16 +386,29 @@ async function issueExact(pos: number) {
   const seq = ++reqSeq;
   previewAsked(seq, true);
   try {
-    await previewFrame({ path, pos, width: LIVE_W * Math.max(1, window.devicePixelRatio || 1), always: thumbs.mode === 'always', limitMs: thumbs.limitMs });
+    // `source` is what playback opened, by which the host knows the file's kind: a torrent's
+    // loopback address where `path` is its file on disk.
+    await previewFrame({
+      path,
+      source: player.filePath ?? path,
+      pos,
+      width: LIVE_W * Math.max(1, window.devicePixelRatio || 1),
+      always: thumbs.mode === 'always',
+      limitMs: thumbs.limitMs,
+    });
   } catch (e) {
     if (thumbPath !== path) return;
-    if (isAutoOff(e)) {
-      autoOff = path;
-      return;
+    if (isAutoOff(e)) autoOff = path;
+    else {
+      liveRefused = path;
+      console.warn('preview core:', e);
     }
-    liveRefused = path;
-    console.warn('preview core:', e);
-    return fallback();
+    if (thumbs.mode === 'always') return fallback();
+    // Auto asks the service for no exact frame, so the rest keeps the storyboard's. This request
+    // took the place of the cell still on its way for the same rest (`reqSeq`), which is then
+    // dropped when it lands: ask for it again, or the first rest on a file shows nothing at all.
+    if (seq === reqSeq && hoverAt?.() === pos) return issueThumb(pos, false);
+    return;
   }
   // The cursor has moved on, or the file has changed: the layer keeps this
   // frame unseen, and the next rest asks again.
