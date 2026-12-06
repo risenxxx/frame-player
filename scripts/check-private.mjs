@@ -17,17 +17,27 @@ import os from 'node:os';
 import path from 'node:path';
 
 const staged = process.argv.includes('--staged');
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 30 });
+const run = (cwd, args) => execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1 << 30 });
+// Every path below is the repository's, whichever folder the check is started from (the app's
+// gates run it from src-skathi/app, where a plain `git ls-files` would list only that subtree).
+const root = run(process.cwd(), ['rev-parse', '--show-toplevel']).trim();
+const git = (...args) => run(root, args);
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** @type {{ re: RegExp, why: string }[]} */
 const patterns = [];
 if (!process.env.CI) {
+  // The home folder as it is, wherever it is (`/srv/accounts/<name>` included), either separator.
+  const home = os.homedir().replace(/[\\/]+$/, '');
+  if (home.split(/[\\/]/).filter(Boolean).length >= 2) {
+    const re = home.split(/[\\/]/).map(escape).join('[\\\\/]');
+    patterns.push({ re: new RegExp(`${re}(?:[\\\\/]|$|\\b)`, 'i'), why: "this machine's home folder" });
+  }
   const user = os.userInfo().username;
   if (user && user.length >= 3) {
     patterns.push({
       re: new RegExp(`[\\\\/](?:Users|home)[\\\\/]${escape(user)}(?:[\\\\/]|$|\\b)`, 'i'),
-      why: "this machine's home folder",
+      why: "the user's name as a path segment",
     });
   }
   const host = os.hostname().split('.')[0];
@@ -35,7 +45,8 @@ if (!process.env.CI) {
     patterns.push({ re: new RegExp(`\\b${escape(host)}\\b`, 'i'), why: "this machine's host name" });
   }
 }
-const local = path.join(git('rev-parse', '--git-common-dir').trim(), 'info', 'private-patterns');
+const common = git('rev-parse', '--path-format=absolute', '--git-common-dir').trim();
+const local = path.join(common, 'info', 'private-patterns');
 if (existsSync(local)) {
   for (const raw of readFileSync(local, 'utf8').split('\n')) {
     const line = raw.replace(/(^|\s)#.*$/, '').trim();
@@ -61,17 +72,28 @@ const look = (file, n, text) => {
 if (staged) {
   let file = '';
   let n = 0;
+  // A file's header runs from `diff --git` to its first `@@`; only there is `+++ ` the new name.
+  // Inside a hunk an added line `++ x` reads `+++ x` too, and it is content to check.
+  let header = false;
   for (const line of git('diff', '--cached', '-U0', '--no-color', '--no-ext-diff').split('\n')) {
-    if (line.startsWith('+++ ')) file = line.slice(6);
-    else if (line.startsWith('@@')) n = Number(/\+(\d+)/.exec(line)?.[1] ?? 0);
-    else if (line.startsWith('+')) look(file, n++, line.slice(1));
+    if (line.startsWith('diff --git ')) header = true;
+    else if (header && line.startsWith('+++ ')) {
+      file = line.slice(4).replace(/^"?b\//, '').replace(/"$/, '');
+      if (file !== '/dev/null') look(file, 0, file); // a file's name is published too
+    }
+    else if (line.startsWith('@@')) {
+      header = false;
+      n = Number(/\+(\d+)/.exec(line)?.[1] ?? 0);
+    } else if (!header && line.startsWith('+')) look(file, n++, line.slice(1));
   }
 } else {
   for (const file of git('ls-files', '-z').split('\0')) {
-    if (!file || !existsSync(file)) continue;
+    const abs = path.join(root, file);
+    if (!file || !existsSync(abs)) continue;
+    look(file, 0, file); // a file's name is published too
     let text;
     try {
-      const buf = readFileSync(file);
+      const buf = readFileSync(abs);
       if (buf.length > 8 << 20 || buf.subarray(0, 8000).includes(0)) continue;
       text = buf.toString('utf8');
     } catch {

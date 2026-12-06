@@ -18,7 +18,7 @@
     "changelog:check": "node scripts/changelog.mjs check",
     "readme:check": "node scripts/readme-check.mjs",
     "changelog:preview": "node scripts/changelog.mjs preview",
-    "test": "vitest run",
+    "test": "vitest run && node --test scripts/check-private.test.mjs",
     "test:watch": "vitest",
     "check-private": "node scripts/check-private.mjs",
     "gates": "bun run check-private && bun run check && bun run check-runes && bun run check-imports && bun run css-orphans && bun run notices:check && bun run changelog:check && bun run readme:check && bun run test",
