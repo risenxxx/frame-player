@@ -1,0 +1,3 @@
+# Every subproject of the Windows library set that the recipe (windows-libmpv.txt) does not pin:
+# written by `build-windows-libs.ps1 -Resolve`, read by every other run. Empty until the first
+# resolving run of windows-libs-v2.yml, which takes the newest of each and writes this file.
