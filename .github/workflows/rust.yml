@@ -34,7 +34,7 @@ name: Rust
 
 on:
   push:
-    branches: [main]
+    branches: [main, v2]
     paths:
       - 'src-tauri/**'
       - 'vendor/**'
