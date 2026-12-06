@@ -94,5 +94,7 @@ cd src-skathi && FFMPEG_DIR=$PWD/ffmpeg-macos LIBCLANG_PATH=/Library/Developer/C
 
 Windows: `src-skathi/scripts/build-windows.sh` from Git Bash; the rest is in the README ("Build and
 package (Windows)"). The notices cover both generations from the root: `bun run notices:check`.
-CI does not build or check version 2 yet: its JS packages are packed from a Rust checkout
-(`fetch-skathi.mjs`), which the checks workflow does not have.
+The checks workflow does not build or check version 2: its JS packages are packed from a Rust checkout
+(`fetch-skathi.mjs`), which that workflow does not have. `release-v2.yml` builds it without clippy or
+tests; `windows-libs-v2.yml` builds the Windows library set (`scripts/build-windows-libs.ps1`) on a
+`v2-win-ffmpeg*` branch that changes it, and runs the host's clippy and tests on Windows against it.

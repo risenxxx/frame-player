@@ -440,7 +440,7 @@ downgrade); a timestamp in the signed message would close that and is not worth 
 
 **The jobs.** `check` (the tag gate, `src-skathi/VERSION`, the configuration) → `build`, a matrix of
 `osx-arm64` on `macos-26` and `win-x64` on `windows-latest`, each: libraries, page gates (macOS),
-build with `FP_VERSION`, `cargo clippy -D warnings` and `cargo test`, the previous release
+build with `FP_VERSION` (no clippy and no tests: on Windows `windows-libs-v2.yml` runs both), the previous release
 (`vpk download http`, after its feed's signature verified, and the downloaded package matched against
 it), `vpk pack`, the installers → `publish`, on Linux, only when both built: trim each feed to its
 newest three versions, sign, upload packages (`immutable`, a year), installers (`no-cache`), feeds and
@@ -461,9 +461,22 @@ Where it differs from "CI" above:
 - **The libraries** are published once under the hash of what decides them, in the libs bucket beside
   version 1's sets (`scripts/libs-v2.mjs`, names `v2-macos-arm64-<hash>` and `v2-win-x64-<hash>`). A
   macOS set nobody published is built by the release and published, as version 1's release does. The
-  Windows set has no build script (`src-skathi/patches/windows-libmpv.txt` is its recipe and pins); it
-  is built on a Windows machine, packed with `libs-v2.mjs pack windows` and uploaded by hand, and a
-  release whose Windows set is missing stops with the name it looked for.
+  Windows set is built by its own workflow, `windows-libs-v2.yml` (`src-skathi/scripts/build-windows-libs.ps1`
+  over the recipe and pins in `src-skathi/patches/windows-libmpv.txt` and `windows/libs.lock`): libmpv-2.dll,
+  FFmpeg as DLLs beside it with `ffmpeg.exe`, and the FFmpeg SDK the thumbnail decoder compiles against,
+  so the release fetches nothing else for FFmpeg. That workflow runs on a push that changes the set's
+  inputs, lists what its FFmpeg can encode and mux, runs `ffmpeg.exe` through what casting asks of it and
+  libmpv through playback with no window and no sound, runs the host's clippy and tests against it, and
+  packs the app with it and with the set it replaces, for the sizes; it publishes nothing. Publishing is
+  by hand, once the run is green: download its `windows-libs-set` artifact (`v2-win-x64-<hash>.tar.gz`
+  and `.sha256`, the name `libs-v2.mjs key windows` prints for that commit), then upload the archive
+  first and the checksum second, as the macOS step does:
+  `aws s3 cp v2-win-x64-<hash>.tar.gz s3://$R2_BUCKET/` and the same for `.tar.gz.sha256`, with
+  `--endpoint-url https://<account>.r2.cloudflarestorage.com` and the bucket's keys. A release whose
+  Windows set is missing stops with the name it looked for. When `windows/libs.lock` is empty the
+  workflow resolves (takes the newest of every subproject the recipe does not pin) and leaves the lock
+  it wrote as the `windows-libs-lock` artifact: commit it, and the next run builds the set that will be
+  published.
 - **No release notes copy to `main` and no site rebuild** (decision 9's step): the site's side is
   another piece of work. The workflow reads `changelog-v2/<version>.md` when it exists and passes it to
   `vpk pack --releaseNotes`, which is what the update button's tooltip shows.
