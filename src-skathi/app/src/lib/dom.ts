@@ -26,6 +26,31 @@ export function copiesSelection(chord: string, mac: boolean, sel: { toString(): 
   return chord === (mac ? 'meta+KeyC' : 'ctrl+KeyC') && !!sel && sel.toString() !== '';
 }
 
+/// A press outside the selected text lets that selection go. Every surface but a
+/// few texts is `user-select: none`, and a press there leaves an old selection
+/// in place (the room code selected once, then the picture clicked), which would
+/// keep taking the copy chord from the player's key (`copiesSelection`).
+type Box = { nodeType: number; parentNode: Box | null; contains(other: unknown): boolean };
+type Sel = {
+  toString(): string;
+  rangeCount: number;
+  getRangeAt(i: number): { commonAncestorContainer: Box };
+  removeAllRanges(): void;
+};
+export function dropStraySelection(target: unknown, sel: Sel | null | undefined) {
+  if (!sel || sel.toString() === '') return;
+  try {
+    if (sel.rangeCount > 0 && target) {
+      const anc = sel.getRangeAt(0).commonAncestorContainer;
+      const box = anc.nodeType === 3 ? anc.parentNode : anc;
+      if (box?.contains(target)) return;
+    }
+    sel.removeAllRanges();
+  } catch {
+    // an engine without ranges keeps the selection; the copy chord then waits for it to go
+  }
+}
+
 /// Dialog backdrops swallow the context menu so the player's does not open
 /// behind them — but not over a text field, for the reason above.
 export function blockContextMenu(e: MouseEvent) {
