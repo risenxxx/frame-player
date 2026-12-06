@@ -61,7 +61,8 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 240
     outputs:
-      name: ${{ steps.key.outputs.name }}
+      # The name the set was packed under: a resolving run writes the lock, which is part of it.
+      name: ${{ steps.pack.outputs.name }}
     steps:
       # The patches are applied with `git apply` and hashed into the set's name: LF, as committed.
       - name: Line ends as committed
@@ -263,9 +264,13 @@ jobs:
           $rows | Write-Host
 
       - name: Pack the set
+        id: pack
         shell: bash
         run: |
           set -euo pipefail
+          name="$(node src-skathi/scripts/libs-v2.mjs key windows)"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "packed as \`$name\`" >> "$GITHUB_STEP_SUMMARY"
           node src-skathi/scripts/libs-v2.mjs pack windows "$RUNNER_TEMP/set"
           ls -l "$RUNNER_TEMP/set"
 
