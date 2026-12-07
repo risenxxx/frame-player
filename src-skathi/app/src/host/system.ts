@@ -37,15 +37,16 @@ export function portableState<R>(): Promise<R> {
 
 /**
  * Whether the display under the window can show HDR and whether it does now (Windows: DisplayConfig's colour mode;
- * macOS: the screen's EDR headroom). A display that cannot is the answer of a host that does not say.
+ * macOS: the screen's EDR headroom). Null when the call failed or the host lacks it: not knowing is not a display
+ * that switched to SDR, which the settings would announce.
  */
-export async function hdrStatus(): Promise<{ supported: boolean; enabled: boolean }> {
+export async function hdrStatus(): Promise<{ supported: boolean; enabled: boolean } | null> {
   count('system.hdrStatus');
   try {
     const st = await mpv.hdrStatus();
     return { supported: !!st?.supported, enabled: !!st?.enabled };
   } catch {
-    return { supported: false, enabled: false };
+    return null;
   }
 }
 

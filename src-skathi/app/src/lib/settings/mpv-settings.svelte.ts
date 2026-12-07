@@ -424,9 +424,16 @@ export class MpvSettings {
     });
   }
 
+  /// The last read of the display's HDR state started, and the last one taken: the Windows host answers from a
+  /// task, so a slow read may finish after a newer one and must not overwrite it.
+  #hdrAsked = 0;
+  #hdrTaken = 0;
+
   async refreshHdrStatus() {
-    const st = await hdrStatus().catch(() => null);
-    if (!st) return;
+    const seq = ++this.#hdrAsked;
+    const st = await hdrStatus();
+    if (!st || seq < this.#hdrTaken) return;
+    this.#hdrTaken = seq;
     const prev = this.displayHdr;
     this.displayHdr = st;
     if (prev && prev.enabled !== st.enabled) {
