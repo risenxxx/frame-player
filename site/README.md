@@ -71,6 +71,23 @@ without knowing a word of either. The built page carries the starting number, `I
 nothing. `site.yml` deploys the counter before the site; locally both run in
 one session with `wrangler dev -c wrangler.jsonc -c installs/wrangler.jsonc`.
 
+## Reports from the player
+
+Version 2's "Report a problem" sends what the viewer read in its dialog —
+their words, an optional email, and for a problem the issue report the player
+redacted itself — as gzip-compressed JSON to `POST /api/feedback`, which
+`worker/index.ts` hands to the worker in `feedback/` (reached only through the
+`FEEDBACK` service binding, as the counter is). It checks the shape and the
+sizes, counts the sender against a daily limit by a salted hash it throws
+away with the day, keeps the body in the R2 bucket `frame-player-feedback`,
+an index row (no text a viewer wrote) in the D1 database of the same name, and
+the email in a table of its own, and answers with a short id the viewer can
+quote. Nothing is published. `site.yml` applies `feedback/migrations` and
+deploys the worker before the site. To read them, with your own wrangler
+login: `bun run feedback list`, `bun run feedback get <id>`,
+`bun run feedback state <id> closed` (which also deletes the email),
+`bun run feedback delete <id>`. A body is text anyone could have sent.
+
 ## Languages
 
 The site is written in English, Russian and Simplified Chinese. English is at
