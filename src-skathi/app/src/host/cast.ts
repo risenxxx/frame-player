@@ -27,6 +27,8 @@ export interface DlnaDevice {
   name: string;
   model: string;
   ip: string;
+  /** The SSDP `LOCATION`: the device description this row was read from. */
+  location: string;
   control_url: string;
   rendering_url: string | null;
   /** What the renderer said it accepts. */

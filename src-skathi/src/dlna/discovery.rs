@@ -265,11 +265,14 @@ pub(super) async fn collect_renderers(
 /// device that is unreachable, unreadable or not a renderer.
 async fn renderer_at(location: String) -> Option<DlnaDeviceInfo> {
     let client = http();
-    let Some(r) = describe(client, &location).await else {
-        if crate::logs::verbose() {
-            eprintln!("[dlna] {location}: no description");
+    let r = match describe(client, &location).await {
+        Ok(r) => r,
+        Err(e) => {
+            if crate::logs::verbose() {
+                eprintln!("[dlna] {location}: no description ({e})");
+            }
+            return None;
         }
-        return None;
     };
     let control = r.avtransport.clone()?;
     let mimes = match &r.connection_manager {
@@ -286,6 +289,9 @@ async fn renderer_at(location: String) -> Option<DlnaDeviceInfo> {
         name: r.friendly_name,
         model: r.model,
         ip,
+        // The LOCATION itself, so the device check reads the description this
+        // row was made from instead of guessing it from a control URL.
+        location,
         control_url: control,
         rendering_url: r.rendering_control,
         mimes,
@@ -301,5 +307,19 @@ mod tests {
         let reply = "HTTP/1.1 200 OK\r\nLOCATION: http://x/y.xml\r\nST: upnp:rootdevice\r\n";
         assert_eq!(header(reply, "location"), Some("http://x/y.xml".into()));
         assert_eq!(header(reply, "nope"), None);
+    }
+
+    /// The row a found renderer becomes carries the LOCATION it was read from, Samsung's shape
+    /// included: nothing about that URL can be worked out from the control URL.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_found_renderer_carries_its_location() {
+        let tv = super::super::fake::start(super::super::fake::Habits { samsung_paths: true, ..Default::default() }).await;
+        let found = renderer_at(tv.location()).await.expect("the renderer");
+        assert_eq!(found.location, tv.location());
+        assert!(found.location.ends_with("/dmr/description.xml"));
+        assert_eq!(found.control_url, format!("http://{}/upnp/control/AVTransport1", tv.addr));
+        assert_eq!(found.id, "fake-dlna");
+        // An address that answers with an error page is not a renderer.
+        assert!(renderer_at(format!("http://{}/nope.xml", tv.addr)).await.is_none());
     }
 }

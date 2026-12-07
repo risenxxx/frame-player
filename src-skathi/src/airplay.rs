@@ -280,7 +280,7 @@ impl<B: Backend> AirPlay<B> {
             if !p.is_file() {
                 return Err("no such file".into());
             }
-            (crate::cast::serve_one_file(cast, ip, p, hidden).await?, None)
+            (crate::cast::serve_one_file(cast, ip, p, hidden, None).await?, None)
         };
         let previous = self.shared(|s| std::mem::replace(&mut s.hls_dir, dir));
         drop_session_dir(previous, Some(p));
