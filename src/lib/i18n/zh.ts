@@ -1128,6 +1128,7 @@ export const zh = {
   'sync.badge_away': "正在重新连接…",
   'sync.status_watching': "正在观看",
   'sync.status_late': "房间不再等待",
+  'sync.status_late_why': "房间不再等待 · {reason}",
   'sync.member_actions': "操作：{name}",
   'sync.need_ytdlp': "这是一个网页链接，但未安装 yt-dlp，播放器无法打开它。可以在“打开链接”窗口中安装。",
   'sync.link_failed': "链接无法打开。",

@@ -206,8 +206,7 @@
     if (member.away) return { text: t('sync.badge_away'), wait: false };
     const badge = badgeFor(member);
     if (member.late) {
-      const late = t('sync.status_late');
-      return { text: badge ? `${late} · ${badge}` : late, wait: false };
+      return { text: badge ? t('sync.status_late_why', { reason: badge }) : t('sync.status_late'), wait: false };
     }
     if (badge) return { text: badge, wait: !member.ready };
     return { text: t('sync.status_watching'), wait: false };
@@ -242,11 +241,19 @@
   });
 </script>
 
+<!-- Both in the capture phase. A click: the dialog's sheet stops clicks from
+     bubbling, so a click elsewhere in it never reached a window listener and
+     the menu stayed open; the menu and its own "⋯" are left to their buttons.
+     Escape: the player's hotkeys listen on the window too and would close the
+     whole dialog — taken first, and only while a menu is open. -->
 <svelte:window
-  onclick={() => (menuFor = null)}
-  onkeydown={(e) => {
+  onpointerdowncapture={(e) => {
+    if (menuFor && !(e.target instanceof Element && e.target.closest('.room-more-wrap'))) menuFor = null;
+  }}
+  onkeydowncapture={(e) => {
     if (e.key === 'Escape' && menuFor) {
-      e.stopPropagation();
+      e.preventDefault();
+      e.stopImmediatePropagation();
       menuFor = null;
     }
   }}

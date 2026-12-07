@@ -1278,6 +1278,7 @@ export const ru = {
   'sync.badge_away': "переподключается…",
   'sync.status_watching': "смотрит",
   'sync.status_late': "комната не ждёт",
+  'sync.status_late_why': "комната не ждёт · {reason}",
   'sync.member_actions': "Действия: {name}",
   'sync.need_ytdlp': "Это ссылка на страницу, а yt-dlp не установлен — плееру нечем её открыть. Установить его можно в окне «Открыть ссылку».",
   'sync.link_failed': "Ссылка не открылась.",

@@ -351,14 +351,19 @@ over every time. And every member moved on to *their* next file on their own:
 in a host-only room a guest's queue decided the evening.
 
 - **At the end, the reconciler stands still** (`atEnd`): parked on the last frame
-  and the room at (or past) the end, within a second, it neither unpauses nor
-  seeks. A room that moves somewhere earlier is followed as usual.
+  and the room at (or past) the end, it neither unpauses nor seeks. "At the end"
+  is a second of slack for a *playing* room, whose projection runs on past the
+  length, and 50 ms for a *paused* one, which was put there — so a seek or a
+  frame step back from the end is the room moving and is followed.
 - **The member who got there first tells the room**: a pause at the length of
-  the file (`syncNoteReachedEnd`), if they may drive; anybody else just holds.
+  the file (`syncNoteReachedEnd`), if they may drive and the film ending is the
+  room's (`exact` or `rip`, never a film of their own the room cannot vouch
+  for); anybody else just holds.
   Once the room says it is over, a member who joins later is not seeked into a
   position the file does not have.
-- **Moving on is for whoever may drive the room** (`roomHoldsAdvance`): the end
-  screen's countdown runs only for them, and everybody else follows when the
+- **Moving on is for whoever may drive the room** (`roomHoldsAdvance`, which
+  reads `present`, so a guest reconnecting at the end holds too): the end
+  screen's countdown runs only for them, asked again when it fires, and everybody else follows when the
   room's next film is published. In a room where everybody may drive, two
   members moving on to the same next episode publish the same film, which the
   others' players recognise as one (`sameContent`).
@@ -367,12 +372,16 @@ in a host-only room a guest's queue decided the evening.
 
 A room watching a web page that only yt-dlp can read sent a member without
 yt-dlp to mpv anyway, which failed with nothing said: the member sat at
-"opening" and held the room until the grace let them go. Now a page link
-(anything not ending in a media or manifest extension — a guess, and a generous
-one) is reported as unopenable at once on a player with no yt-dlp, with where to
-install it; and mpv's `end-file` error for the room's own film becomes the
-room's failure (`syncNoteLoadFailed`) after the same 2.5 s grace the link box
-gives — mpv's ytdl hook raises one on the way to succeeding.
+"opening" and held the room until the grace let them go. Now a link that names
+a page (`looksLikePage`: `.html`, `.php`, `.aspx` and the like) is reported as
+unopenable at once on a player with no yt-dlp, with where to install it. The
+test is positive on purpose: the first version passed only known media
+extensions and turned away stream addresses that have none, which mpv plays by
+itself. Everything else goes to mpv, and its `end-file` error for the room's own
+film becomes the room's failure (`syncNoteLoadFailed`) after the same 2.5 s
+grace the link box gives — mpv's ytdl hook raises one on the way to succeeding.
+The attempt being judged is forgotten when the room's film changes or the room
+is left, so a failure of the last film is never reported as this one's.
 
 ## A minimized window
 
@@ -530,7 +539,12 @@ frame, not of the five a viewer actually presses: past the paused tolerance
 (0.25 s) the reconciler hauled them back within a second. It is `shared` now: a
 step is a pause on that frame, published once the stepping stops
 (`publishStep`, 350 ms after the last step, so a held key is one publish and not
-thirty a second), and the reconciler stands down from the first step. Repeat mode is `personal` for a subtler reason: a viewer whose
+thirty a second), and the reconciler stands down from the first step. The
+receiving end needed the other half: a step is 42 ms at 24 fps, inside the
+paused tolerance, so a member already on the same frame stayed on the old one.
+A paused room whose position *changes* while it stays paused is followed to the
+frame on that arrival (`STEP_ALIGN_S`, 20 ms); the once-a-second pass keeps the
+ordinary tolerance. Repeat mode is `personal` for a subtler reason: a viewer whose
 file loops while the room moves on ends up on different content, and that heals
 itself, because the room's content is opened.
 

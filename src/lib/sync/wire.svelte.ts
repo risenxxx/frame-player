@@ -417,7 +417,6 @@ let lastProgress = 0;
 let progressSentAt = 0;
 let appVersion: string | null = null;
 let lastLink = '';
-let lastPublished: Timeline | null = null;
 
 /// The relay's clock, as well as we can tell. Whole milliseconds — see
 /// `relayClock`, which is where the reason lives and where it is tested.
@@ -509,7 +508,6 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   progressSentAt = 0;
   offset = 0;
   publishedUntil = 0;
-  lastPublished = null;
   if (!opts.quiet) wire.error = null;
   onRoomCb();
 }
@@ -644,6 +642,15 @@ function send(msg: ClientMsg) {
 function handle(msg: ServerMsg) {
   switch (msg.t) {
     case 'welcome': {
+      // What this player was showing when the connection went, projected to
+      // now with the clock it was stamped by — before the offset is reset and
+      // the welcome replaces the timeline. Not the last snapshot *we*
+      // published: a member who published film A and then followed somebody
+      // else to film B would put the room back on A after a relay restart.
+      const held =
+        wire.reconnecting && wire.timeline.content !== null
+          ? { ...wire.timeline, position: positionAt(wire.timeline, serverNow()) }
+          : null;
       attempt = 0;
       wire.reconnecting = false;
       // Absent from a relay without `resume`, which simply means a reconnect
@@ -651,6 +658,9 @@ function handle(msg: ServerMsg) {
       resumeToken = typeof msg.resume === 'string' ? msg.resume : '';
       wire.phase = 'joined';
       wire.room = msg.room;
+      // The code a reconnect asks for. A created room had none until now, and
+      // without it the way back would make a new room under a new code.
+      wantRoom = msg.room;
       wire.me = msg.me;
       wire.host = msg.host;
       applyRules(msg);
@@ -673,10 +683,12 @@ function handle(msg: ServerMsg) {
       // that has been created afresh counts revisions from zero again.
       applyTimeline(msg.timeline, true);
       // Restate what the relay cannot know after a reconnect: whether we are
-      // ready, and what we were playing. Without the second, a host who dropped
-      // and came back would find the room still pointing at the old file.
+      // ready, and what the room was playing. Without the second, a relay
+      // restart would leave everybody in an empty room. Only into a room that
+      // has nothing yet (revision zero): the first member back restates it,
+      // and the rest follow that.
       sendReady();
-      if (lastPublished && msg.timeline.rev === 0) publish(lastPublished);
+      if (held && msg.timeline.rev === 0 && wire.mayDrive) publish(held);
       onRoomCb();
       break;
     }
@@ -845,7 +857,6 @@ export function publish(patch: TimelinePatch) {
   // Optimistically ours, so the projection is right for this viewer at once and
   // the room's own arithmetic does not fight the gesture that just happened.
   wire.timeline = next;
-  lastPublished = next;
   publishedUntil = performance.now() + PUBLISH_SETTLE_MS;
   send({ t: 'timeline', timeline: next });
 }
@@ -895,7 +906,11 @@ export function publishStep(position: () => number) {
  * published. Not for a film of the viewer's own, nor alone in a room.
  */
 export function roomHoldsAdvance(): boolean {
-  return wire.on && !wire.elsewhere && wire.timeline.content !== null && wire.members.length > 1 && !wire.mayDrive;
+  // `present`, not `on`: a guest whose connection dropped at the end is still
+  // in the room, and moving on to their own next film then is the same wrong.
+  return (
+    wire.present && !wire.elsewhere && wire.timeline.content !== null && wire.members.length > 1 && !wire.mayDrive
+  );
 }
 
 /** Announce what this viewer is playing, and start it from `position`. */

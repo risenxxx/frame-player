@@ -85,6 +85,15 @@ const LOAD_FAIL_GRACE_MS = 2500;
 /// whose film ran out a moment before the room's projection did is not to be
 /// hauled back a second to play it again.
 const END_SLACK_S = 1;
+/// The room was *put* at the end — a paused position, not a projection — when
+/// it is this close to this copy's length. Tight, so a seek or a frame step
+/// back from the end is followed rather than taken for the end itself.
+const END_EXACT_S = 0.05;
+/// A paused room's position changing while it stays paused (a frame step, a
+/// seek between two still frames) is applied once it differs from here by more
+/// than this — a frame is 42 ms at 24 fps, and the reconciler's own tolerance
+/// for a paused room (a quarter of a second) would leave the step unfollowed.
+const STEP_ALIGN_S = 0.02;
 
 class Sync {
   /// What the room is watching that this player cannot open by itself: a local
@@ -200,6 +209,9 @@ let startedSrc = $state<string | null>(null);
 /// failed load of *that* from any other (`syncNoteLoadFailed`).
 let roomLoad: { src: string; at: number } | null = null;
 let loadFailTimer: ReturnType<typeof setTimeout> | undefined;
+/// The timeline before the one that just arrived, for telling a paused room
+/// that *moved* (`STEP_ALIGN_S`) from one that only paused.
+let previousTl: Timeline | null = null;
 /// The speed last written for drift correction, so the reconciler does not
 /// rewrite mpv's `speed` every second with a value a hair from the last.
 let correctedSpeed = 0;
@@ -446,6 +458,8 @@ const followed: Record<TrackKind, string | null> = { audio: null, sub: null };
 
 function onTimeline(next: Timeline, fromSelf: boolean) {
   timelineAt = performance.now();
+  const prev = previousTl;
+  previousTl = next;
   // A content change is the one thing that cannot wait for the reconciler: it
   // means a different film, and every second of delay is a second of the wrong
   // one. Handled before the self-check, because our own publish is exactly what
@@ -464,9 +478,15 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
     // own: the notice names it, and "Back to the room's film" opens it.
   }
   if (fromSelf) return;
+  const movedWhilePaused =
+    prev !== null &&
+    prev.paused &&
+    next.paused &&
+    sameContent(prev.content, next.content) &&
+    Math.abs(prev.position - next.position) > 1e-3;
   // Everything else goes through the ordinary path, so there is one place that
   // decides whether this player may be touched at all.
-  reconcile();
+  reconcile(movedWhilePaused);
 }
 
 function onRoom() {
@@ -488,6 +508,8 @@ function onRoom() {
   if (!wire.on) {
     // Leaving a room must not leave the film running at a corrected speed.
     restoreSpeed();
+    forgetRoomLoad();
+    previousTl = null;
     sync.unopenable = null;
     sync.opening = false;
     sync.failed = false;
@@ -518,6 +540,9 @@ function onRoom() {
  */
 async function openContent(ref: ContentRef | null) {
   const run = opens.begin();
+  // The previous attempt's failure is not this one's: its timer firing while
+  // this film resolves would report the wrong film as unopenable.
+  forgetRoomLoad();
   openedFor = ref;
   had = 'unknown';
   sync.ask = null;
@@ -546,9 +571,11 @@ async function openContent(ref: ContentRef | null) {
       return;
     }
 
-    if (ref.kind === 'url' && !hasYtdlp() && !looksDirect(ref.url)) {
+    if (ref.kind === 'url' && !hasYtdlp() && looksLikePage(ref.url)) {
       // A page, not a file, and nothing here can read a page: mpv would try,
-      // fail quietly and leave the room waiting for this viewer. Said at once.
+      // fail and leave the room waiting for this viewer. Said at once. Any
+      // other link goes to mpv, and if it fails there, `syncNoteLoadFailed`
+      // says so after its grace.
       reportOpenFailure(t('sync.need_ytdlp'));
       return;
     }
@@ -689,7 +716,7 @@ function reportOpenFailure(reason: string) {
  * costs nothing here, because the next tick recomputes from a snapshot rather
  * than replaying anything.
  */
-function reconcile() {
+function reconcile(movedWhilePaused = false) {
   if (!wire.on || !player.hasFile) return;
   // **Alone in a room there is nothing to keep in step with**, and correcting
   // anyway is not merely pointless — it is self-inflicted. Every publish stamps
@@ -727,7 +754,7 @@ function reconcile() {
   // end, restarted the end screen's countdown over and over. The member who
   // got here first tells the room (`syncNoteReachedEnd`); until the room moves
   // somewhere earlier, this player stays where the film ended.
-  if (atEnd(targetPosition())) return;
+  if (atEnd()) return;
 
   if (player.paused !== tl.paused) {
     // An absolute set rather than `cycle`: a toggle against a mirror that has
@@ -746,7 +773,13 @@ function reconcile() {
   // tenth of a second: over a nearby relay the offset is known to a few
   // milliseconds, and accepting fifteen times that was the room "holding to
   // about a tenth of a second and then not trying".
-  const plan = correctionFor(drift, tl.speed, tl.paused, deadbandFor(wire.uncertainty));
+  let plan = correctionFor(drift, tl.speed, tl.paused, deadbandFor(wire.uncertainty));
+  // A paused room that moved — somebody stepped a frame — is followed to the
+  // frame. Only on that arrival: the once-a-second pass keeps the ordinary
+  // tolerance, so two copies a few milliseconds apart are not seeked forever.
+  if (movedWhilePaused && tl.paused && plan.do === 'nothing' && Math.abs(drift) > STEP_ALIGN_S) {
+    plan = { do: 'seek' };
+  }
   switch (plan.do) {
     case 'seek':
       noteDisruption();
@@ -765,8 +798,14 @@ function reconcile() {
 }
 
 /// This player is parked on the last frame, and the room is at the end too.
-function atEnd(target: number): boolean {
-  return player.eofReached && player.duration > 0 && target >= player.duration - END_SLACK_S;
+/// A playing room's projection gets a second of slack — it runs on past the
+/// length — while a paused room has to have been *put* at the end: a seek or a
+/// frame step back from it is the room moving, and is followed.
+function atEnd(): boolean {
+  if (!player.eofReached || player.duration <= 0) return false;
+  const tl = wire.timeline;
+  if (tl.paused) return tl.position >= player.duration - END_EXACT_S;
+  return targetPosition() >= player.duration - END_SLACK_S;
 }
 
 /**
@@ -782,7 +821,10 @@ function atEnd(target: number): boolean {
  */
 export function syncNoteReachedEnd() {
   if (!wire.on || wire.elsewhere || !wire.mayDrive || !wire.timeline.content) return;
-  if (sync.match === 'mismatch' || player.duration <= 0) return;
+  // Only about the film the room is on. A film of the viewer's own that the
+  // room cannot vouch for (`unknown`: a hidden one, a local copy of no known
+  // length) ending here says nothing about where the room's film is.
+  if ((sync.match !== 'exact' && sync.match !== 'rip') || player.duration <= 0) return;
   const tl = wire.timeline;
   // Already said, by us or by somebody else.
   if (tl.paused && tl.position >= player.duration - END_SLACK_S) return;
@@ -812,16 +854,23 @@ export function syncNoteLoadFailed() {
 }
 
 /**
- * A link mpv can play by itself, without yt-dlp: it names a media file or a
- * stream manifest rather than a page. A guess by extension, and a generous one
- * — wrong the other way it only costs a load that fails and is reported.
+ * A link that names a web page, which only yt-dlp can turn into a film.
+ * Positive rather than "anything that is not a known media extension": a
+ * stream address often has no extension at all, and turning it away here
+ * would refuse something mpv plays by itself. Wrong the other way it costs a
+ * load that fails and is reported after the grace (`syncNoteLoadFailed`).
  */
-function looksDirect(url: string): boolean {
+function looksLikePage(url: string): boolean {
   try {
-    return /\.(mp4|m4v|mkv|webm|mov|avi|ts|m3u8|mpd|mp3|m4a|flac|ogg|opus|wav)$/i.test(new URL(url).pathname);
+    return /\.(html?|php|aspx?|jsp)$/i.test(new URL(url).pathname);
   } catch {
-    return true;
+    return false;
   }
+}
+
+function forgetRoomLoad() {
+  roomLoad = null;
+  clearTimeout(loadFailTimer);
 }
 
 /**

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ContentRef } from './protocol';
 
 // The way back into a room after a lost connection, driven against a fake
 // socket. Worth a test because every way of getting it wrong is silent until a
@@ -119,6 +120,46 @@ describe('a lost connection', () => {
     second.receive({ t: 'error', code: 'no_room', message: '' });
     expect(w.wire.error).toBe('room_closed');
     expect(w.wire.present).toBe(false);
+  });
+
+  it('a created room is asked for by its code on the way back', async () => {
+    w.joinRoom(null);
+    const first = FakeSocket.all.at(-1)!;
+    await first.open();
+    expect(first.last('hello')).toMatchObject({ room: '' });
+    first.receive(welcome({ room: 'NEW777' }));
+    first.drop();
+    await vi.advanceTimersByTimeAsync(600);
+    const second = FakeSocket.all.at(-1)!;
+    await second.open();
+    expect(second.last('hello')).toMatchObject({ room: 'NEW777', resume: 'TOKEN', recreate: true });
+  });
+
+  it('after a relay restart, restates the film it was showing, not the one it last published', async () => {
+    const sock = await joined();
+    const film = (url: string): ContentRef => ({ kind: 'url', url, title: url, duration: 100 });
+    w.publishContent(film('a'), 10, false);
+    expect(sock.last('timeline')).toMatchObject({ timeline: { content: { url: 'a' } } });
+    // Somebody else moves the room on to film B, paused at 30 s.
+    sock.receive({
+      t: 'timeline',
+      content: film('b'),
+      tracks: null,
+      paused: true,
+      position: 30,
+      speed: 1,
+      at: Date.now(),
+      rev: 5,
+      by: 'm2',
+    });
+    sock.drop();
+    await vi.advanceTimersByTimeAsync(600);
+    const second = FakeSocket.all.at(-1)!;
+    await second.open();
+    second.receive(welcome());
+    expect(second.last('timeline')).toMatchObject({
+      timeline: { content: { url: 'b' }, paused: true, position: 30 },
+    });
   });
 
   it('a typed code that is not there is still the code', async () => {

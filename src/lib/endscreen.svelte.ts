@@ -200,6 +200,9 @@ export function onReachedEnd() {
   clearTimeout(advanceTimer);
   advanceTimer = setTimeout(() => {
     endOfFile.advancing = false;
+    // Asked again: the room may have been joined, or a dropped connection
+    // come back, while the countdown ran.
+    if (roomHoldsAdvance()) return;
     // Re-read rather than closing over `next`: the countdown outlives several
     // frames, and the queue can be edited from the panel while it runs.
     const target = neighbour(1);

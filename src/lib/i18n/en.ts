@@ -1239,6 +1239,7 @@ export const en = {
   'sync.badge_away': "reconnecting…",
   'sync.status_watching': "watching",
   'sync.status_late': "not waited for",
+  'sync.status_late_why': "not waited for · {reason}",
   'sync.member_actions': "Actions: {name}",
   'sync.need_ytdlp': "This is a link to a page, and yt-dlp is not installed, so the player has nothing to open it with. You can install it from the Open link window.",
   'sync.link_failed': "The link would not open.",

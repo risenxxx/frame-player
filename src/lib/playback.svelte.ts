@@ -278,7 +278,9 @@ export function togglePause() {
  * a host-only room a guest is refused, as for any other move of the playhead.
  */
 export async function stepFrame(delta: number) {
-  if (refusedByRoom()) return;
+  // Nothing open, nothing stepped — and publishing anyway would pause the room
+  // at this empty player's position, which is zero.
+  if (!player.hasFile || refusedByRoom()) return;
   await stepBy(delta);
   publishStep(positionNow);
 }
