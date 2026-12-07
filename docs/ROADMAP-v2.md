@@ -330,7 +330,9 @@ the two parts are one editor. Each button also has a keyboard way to move it,
 and there is one "reset the bar". Before this is built: whether moving between
 clusters survives each controls layout (centred, left, one row), because the
 bar's arithmetic relies on which side a button is on. If it does not, order
-within a cluster is enough.
+within a cluster is enough. *Superseded for the first version by the owner's
+decision below: within its own cluster only, and hiding from the gear's list,
+not a hidden tray.*
 
 **The editing mode, and its place in onboarding (to research).** The picture to
 start from: the buttons begin to shake slightly, which says they can be dragged.
@@ -553,7 +555,8 @@ is the one that conflicts most with upstream).
 3. The poster from the last presented frame.
 4. Previews for network sources through the preview core.
 5. Only if step 1's numbers favour it: the storyboard through the preview core too (a GPU read-back per cell for the
-   disk cache), and then `color.rs` and the preview half of `thumbs.rs` go.
+   disk cache), and then `color.rs` and the preview half of `thumbs.rs` go. *Superseded for HDR files by "The
+   storyboard in HDR" below: the storyboard stays on `thumbs.rs`, which gives each HDR cell a PQ picture.*
 
 Done when a hover over an HDR film in an HDR window shows an HDR frame in playback's colour, a resting cursor gets its
 exact frame at hardware speed, a link has previews, and every card on the home screen has a poster.
@@ -1373,7 +1376,10 @@ the three cannot disagree. A private sponsorship is counted, never named.
 - avatars come from `github.com/<login>.png` through the site's image pipeline,
   not hot-linked at full size;
 - a sponsor who leaves drops off at the next daily run; past sponsors stay
-  thanked in the release notes they are in.
+  thanked in the release notes they are in. The thanks are not read from
+  today's list alone: the run also keeps the public sponsors seen since the
+  last release (still never a private one), so somebody who started and left
+  between two releases is thanked in the next.
 
 The release-notes side is a format change in version 1 too: `changelog/<version>.md`
 gains a `thanks` key that `set-version` fills with the public sponsors who

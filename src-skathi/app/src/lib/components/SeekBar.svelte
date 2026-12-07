@@ -249,7 +249,8 @@
   /// transform and a native layer follows layout alone.
   let liveEl = $state<HTMLElement | null>(null);
   $effect(() => {
-    void [seek.hoverX, seek.thumbW, seek.frameW, thumbs.layered, textRow, place];
+    // `hoverChapter`: a title appearing under a resting pointer moves the stacked frame up.
+    void [seek.hoverX, seek.thumbW, seek.frameW, thumbs.layered, textRow, place, hoverChapter];
     if (!liveEl) {
       thumbs.liveBox = null;
       return;

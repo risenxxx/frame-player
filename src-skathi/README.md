@@ -255,7 +255,7 @@ chosen. `FPUI_` is the prototype's prefix.
 | `FPUI_RING` | both | picture ring size |
 | `FPUI_HIDDEN=1` | both | the window is never shown |
 | `FPUI_NO_THUMBS=1` | both | no storyboard |
-| `FPUI_PREVIEW_LOG=1`, `FPUI_PREVIEW_DUMP=<dir>`, `FPUI_PREVIEW_EXTRA` | macOS | the preview core (V2-12, `src/macos/preview*.rs`): each answered hover with its time and decoder, the decoder timing's verdict, the layer's placements; every answered frame as a PNG in that folder; `"k=v;k=v"` appended to the core's options. `frameplayer --preview-selftest OUT [switches] FILE…` measures the core without a window (the switches are listed over `selftest` in `preview.rs`) |
+| `FPUI_PREVIEW_LOG=1`, `FPUI_PREVIEW_DUMP=<dir>`, `FPUI_PREVIEW_EXTRA` | both | the preview core (V2-12, `src/macos/preview*.rs`, `src/windows/preview*.rs`): each answered hover with its time and decoder, the decoder timing's verdict, the layer's placements; every answered frame as a PNG in that folder; `"k=v;k=v"` appended to the core's options. `frameplayer --preview-selftest OUT [switches] FILE…` measures the core without a window (the switches are listed over `selftest` in each platform's `preview.rs`; Windows has more of them — `--adapter`, `--display`, `--white`, `--peak` among them) |
 | `FPUI_MPV_EXTRA`, `FPUI_MPV_LOG=1` | both | `"k=v;k=v"` appended to mpv's options; print them |
 | `FPUI_SDR8` | macOS | `0`: beta.8's colour, every file linear into half float or 8-bit; the file-driven surfaces are the default since REPORT s39 |
 | `FPUI_HDR`, `FPUI_HDR_FMT` | macOS | `linear`: HDR as linear EDR, mpv tone-mapping; `16`: the PQ layer in half float (both measured and rejected, KNOWN-ISSUES 25) |
