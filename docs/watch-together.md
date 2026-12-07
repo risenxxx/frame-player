@@ -299,9 +299,13 @@ stopped the clock.
 "No such room, check the code" — to a viewer who had typed nothing. Now a
 `hello` with **`recreate`** and a code makes a room under that code if none
 exists; the first member back is its host, and a player that sends it (the
-player from this round on; an older one never does) republishes the timeline
-it last published (a `welcome` at revision 0 is a room that starts from
-nothing). A room the sweeper closes is marked so under its own lock, so a
+player from this round on; an older one never does) restates what it was
+showing when the connection went — the room's timeline as this player held it,
+projected to now, not the last one it published itself, which may be a film
+the room has since left — and, if it is the new host, the room's rules, or a
+host-only room would come back open to everybody (a `welcome` at revision 0 is
+a room that starts from nothing). The code a reconnect asks for is the one the
+`welcome` named, so a room this player *created* is asked for by its code too. A room the sweeper closes is marked so under its own lock, so a
 handshake that found it a moment earlier is told `no_room` (and, with
 `recreate`, makes it again) instead of joining a room nobody else can reach.
 A code is not worth guarding against being *created*: a room made

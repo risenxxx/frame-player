@@ -162,6 +162,19 @@ describe('a lost connection', () => {
     });
   });
 
+  it('a room the relay forgot comes back with its rules', async () => {
+    w.joinRoom('ABC123');
+    const first = FakeSocket.all.at(-1)!;
+    await first.open();
+    first.receive(welcome({ hostOnly: true }));
+    first.drop();
+    await vi.advanceTimersByTimeAsync(600);
+    const second = FakeSocket.all.at(-1)!;
+    await second.open();
+    second.receive(welcome());
+    expect(second.last('mode')).toMatchObject({ hostOnly: true, shareAudio: true, shareSubs: false });
+  });
+
   it('a typed code that is not there is still the code', async () => {
     w.joinRoom('ZZZZZZ');
     const sock = FakeSocket.all.at(-1)!;

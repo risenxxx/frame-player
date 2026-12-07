@@ -651,6 +651,12 @@ function handle(msg: ServerMsg) {
         wire.reconnecting && wire.timeline.content !== null
           ? { ...wire.timeline, position: positionAt(wire.timeline, serverNow()) }
           : null;
+      // The room's rules, for the same case: a relay that forgot the room
+      // makes it afresh with the defaults, and a host-only room would come
+      // back open to everybody.
+      const heldRules = wire.reconnecting
+        ? { hostOnly: wire.hostOnly, shareAudio: wire.shareAudio, shareSubs: wire.shareSubs }
+        : null;
       attempt = 0;
       wire.reconnecting = false;
       // Absent from a relay without `resume`, which simply means a reconnect
@@ -688,7 +694,18 @@ function handle(msg: ServerMsg) {
       // has nothing yet (revision zero): the first member back restates it,
       // and the rest follow that.
       sendReady();
-      if (held && msg.timeline.rev === 0 && wire.mayDrive) publish(held);
+      if (msg.timeline.rev === 0) {
+        if (
+          heldRules &&
+          wire.isHost &&
+          (heldRules.hostOnly !== msg.hostOnly ||
+            heldRules.shareAudio !== msg.shareAudio ||
+            heldRules.shareSubs !== msg.shareSubs)
+        ) {
+          setRoomRules(heldRules);
+        }
+        if (held && wire.mayDrive) publish(held);
+      }
       onRoomCb();
       break;
     }
