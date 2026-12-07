@@ -491,3 +491,35 @@ func TestAClosedRoomCannotBeJoined(t *testing.T) {
 		t.Fatalf("err = %v, want no_room", err)
 	}
 }
+
+// What the replaced connection had already read when the member came back on
+// another is not the member's to send: the check sits under the same lock as
+// the change, so it cannot pass a moment before the resume lands.
+func TestTheReplacedConnectionCannotActAsTheMember(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	a := testClient(h, "a")
+	wa, err := r.join(a, 16, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.drop(a, now)
+	a2 := testClient(h, "a")
+	if _, err := r.join(a2, 16, now.Add(time.Second), wa.Resume); err != nil {
+		t.Fatal(err)
+	}
+	before := r.tl.Rev
+	if err := r.setTimeline(a.id, playing(42), now.Add(2*time.Second), a); err != nil {
+		t.Fatal(err)
+	}
+	if r.tl.Rev != before {
+		t.Fatal("the displaced connection moved the room")
+	}
+	if err := r.setTimeline(a2.id, playing(42), now.Add(2*time.Second), a2); err != nil {
+		t.Fatal(err)
+	}
+	if r.tl.Rev == before {
+		t.Fatal("the member's own connection was refused")
+	}
+}
