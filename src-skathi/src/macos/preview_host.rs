@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use super::preview::{Preview, Settings};
 use super::{Api, Raw};
+use crate::preview_release::Releases;
 use crate::preview_verdict::{self as verdict, Baseline, Counters, Measure, Store, Timing};
 use crate::vk::VkEnv;
 
@@ -104,9 +105,10 @@ pub struct Host {
     /// this lock) before the handle is destroyed. Every read of playback goes through it
     /// ([`on_playback`]), a hover's and a core opener's too, so none reads a handle quit has freed.
     playback: Arc<Mutex<Option<Playback>>>,
-    /// Held while a core taken out of the state (by the reaper, or a hover replacing a stale one) is
-    /// let go outside the state's lock: playback's close waits for it, so the decoder is free first.
-    releasing: Arc<Mutex<()>>,
+    /// Cores taken out of the state (by the reaper, a hover replacing a stale one, or playback's close)
+    /// and let go outside the locks: playback's close waits for them, bounded, so the decoder is free
+    /// first. Counted, not locked: a lock held through the drop was waited for under playback's lock.
+    releases: Arc<Releases>,
 }
 
 /// `f` on playback's handle while it is there: an error once `detach` took it away.
@@ -329,12 +331,11 @@ impl Host {
                 s.opening = Some(cancel.clone());
                 Some((cancel, Wanted { options: s.options.clone(), hwdec: s.hwdec.clone(), software: s.software }))
             };
-            // A stale core goes outside the lock, and playback's close waits for it (`releasing`).
-            let releasing = old.as_ref().map(|_| self.releasing.lock().unwrap());
+            // A stale core goes outside the locks, and playback's close waits for it (`releases`).
+            let old = old.map(|o| self.releases.hold(o));
             drop(s);
             drop(held);
             drop(old);
-            drop(releasing);
             (known, wanted, measuring)
         };
         // The core opens outside the lock (its first frame can take seconds): playback's close meanwhile
@@ -429,6 +430,7 @@ impl Host {
     /// `Preview::open_or` look at it while they wait); the bound is for a thread stalled elsewhere, which
     /// can then hold a decoder session while playback opens the next file, never playback's handle.
     pub fn close(&self) {
+        let until = Instant::now() + RELEASE_WITHIN;
         let playback = self.playback.lock().unwrap();
         let mut s = self.state.lock().unwrap();
         if let Some((api, raw)) = playback.as_ref() {
@@ -438,7 +440,7 @@ impl Host {
         s.measure = None;
         s.baseline = Baseline::default();
         s.looked = None;
-        let open = s.open.take();
+        let open = s.open.take().map(|o| self.releases.hold(o));
         let opening = s.opening.take();
         // Under playback's lock: an opener that reads or sets playback's decoder under it and finds `cancel`
         // clear is reading this file's, before playback opens the next.
@@ -450,7 +452,6 @@ impl Host {
         if let Some(o) = &open {
             o.preview.retire();
         }
-        let until = Instant::now() + RELEASE_WITHIN;
         let held = || open.as_ref().is_some_and(|o| Arc::strong_count(&o.preview) > 1) || opening.as_ref().is_some_and(|c| Arc::strong_count(c) > 1);
         while held() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(1));
@@ -459,17 +460,13 @@ impl Host {
         if stalled {
             eprintln!("[fpui preview] a preview core was not let go within {:.0} s: playback goes on", RELEASE_WITHIN.as_secs_f64());
         }
-        // The last reference may be this one, and `Preview`'s drop joins its render thread; a core the reaper
-        // or a superseded opener lets go holds `releasing` through the same join. Both on a thread of their
-        // own and waited for within the same bound, so a render thread stalled there cannot hold the switch.
-        let releasing = self.releasing.clone();
-        let (tx, rx) = std::sync::mpsc::channel();
-        let spawned = std::thread::Builder::new().name("mpv-preview-close".into()).spawn(move || {
-            drop(open);
-            drop(releasing.lock().unwrap());
-            let _ = tx.send(());
-        });
-        if spawned.is_ok() && rx.recv_timeout(until.saturating_duration_since(Instant::now())).is_err() && !stalled {
+        // The last reference may be this one, and `Preview`'s drop joins its render thread: on a thread of
+        // its own. That drop, and those of cores the reaper or a hover let go, are waited for within the
+        // same bound and under no lock, so a render thread stalled in one cannot hold the switch.
+        if let Some(open) = open {
+            let _ = std::thread::Builder::new().name("mpv-preview-close".into()).spawn(move || drop(open));
+        }
+        if !self.releases.wait(until) && !stalled {
             eprintln!("[fpui preview] a preview core did not close within {:.0} s: playback goes on", RELEASE_WITHIN.as_secs_f64());
         }
     }
@@ -480,7 +477,7 @@ impl Host {
         if std::mem::replace(&mut s.reaper, true) {
             return;
         }
-        let (state, playback, releasing) = (self.state.clone(), self.playback.clone(), self.releasing.clone());
+        let (state, playback, releases) = (self.state.clone(), self.playback.clone(), self.releases.clone());
         let _ = std::thread::Builder::new().name("mpv-preview-idle".into()).spawn(move || loop {
             std::thread::sleep(Duration::from_secs(1));
             let idle = {
@@ -491,8 +488,8 @@ impl Host {
                 }
                 // Not while a hover holds it: that hover is the core's use, and its owner then.
                 let idle = s.open.as_ref().is_some_and(|o| Arc::strong_count(&o.preview) == 1) && s.used.is_none_or(|t| t.elapsed() >= IDLE);
-                // Let go outside the locks, under `releasing`, which playback's close waits for.
-                if idle { s.open.take().map(|o| (o, releasing.lock().unwrap())) } else { None }
+                // Let go outside the locks, counted in `releases`, which playback's close waits for.
+                if idle { s.open.take().map(|o| releases.hold(o)) } else { None }
             };
             drop(idle);
         });
