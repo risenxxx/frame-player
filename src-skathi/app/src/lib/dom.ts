@@ -17,6 +17,43 @@ export function inTextField(e: Event): boolean {
   return !!target?.closest('input, textarea, [contenteditable="true"]');
 }
 
+/// The system's copy chord pressed over selected text (the report dialog's
+/// `<pre>`, anything selectable) is the engine's copy, not the player's key bound
+/// to the same chord (`copy_frame` by default): the caller lets the event go
+/// without `preventDefault`. Read by the text, not by `isCollapsed`, so a
+/// selection object that lacks the flag never takes the key from the player.
+export function copiesSelection(chord: string, mac: boolean, sel: { toString(): string } | null | undefined): boolean {
+  return chord === (mac ? 'meta+KeyC' : 'ctrl+KeyC') && !!sel && sel.toString() !== '';
+}
+
+/// The texts a viewer may select carry `data-selectable` beside their
+/// `user-select: text` (the media info, the room code, the report, a license, an
+/// error line); Skathi's `getComputedStyle` does not report `user-select`, so the
+/// attribute is what script can ask. Text fields select by themselves.
+export const SELECTABLE = '[data-selectable], input, textarea, [contenteditable="true"]';
+
+/// A press on something that cannot be selected lets the selection go. Every
+/// surface but a few texts is `user-select: none`, and a press there leaves an
+/// old selection in place (the room code selected once, then the picture
+/// clicked), which would keep taking the copy chord from the player's key
+/// (`copiesSelection`). A press on selectable text is the engine's: it starts a
+/// selection there, or extends the one there is with Shift held, and clearing
+/// it first would turn that Shift+click into a new selection. The selection's
+/// own extent is not the test: Ctrl+A makes a range over the whole page, the
+/// picture inside it.
+type Press = { closest?(selector: string): unknown } | null | undefined;
+type Sel = { toString(): string; removeAllRanges(): void };
+export function dropStraySelection(target: unknown, sel: Sel | null | undefined) {
+  if (!sel || sel.toString() === '') return;
+  const el = target as Press;
+  if (typeof el?.closest === 'function' && el.closest(SELECTABLE)) return;
+  try {
+    sel.removeAllRanges();
+  } catch {
+    // an engine without ranges keeps the selection; the copy chord then waits for it to go
+  }
+}
+
 /// Dialog backdrops swallow the context menu so the player's does not open
 /// behind them — but not over a text field, for the reason above.
 export function blockContextMenu(e: MouseEvent) {

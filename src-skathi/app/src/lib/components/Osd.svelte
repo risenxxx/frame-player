@@ -13,12 +13,14 @@
     /// Where there is no room under the title bar (the end screen in a low
     /// window): one line, in the title bar's own height.
     line?: boolean;
+    /// Fading out (`osdPlate`): the popup has ended and unmounts after its transition.
+    leaving?: boolean;
   }
 
-  let { state, mini, line = false }: Props = $props();
+  let { state, mini, line = false, leaving = false }: Props = $props();
 </script>
 
-<div class="osd afloat" class:mini class:line class:with-bar={state.progress !== undefined}>
+<div class="osd afloat" class:leaving class:mini class:line class:with-bar={state.progress !== undefined}>
   <span class="osd-text">{#if typeof state.text === 'string'}{state.text}{:else}<Parts line={state.text} />{/if}</span>
   {#if state.progress !== undefined}
     <div class="osd-bar"><div class="osd-bar-fill" style="width: {state.progress * 100}%"></div></div>
@@ -164,10 +166,28 @@
     width: 90px;
   }
 
+  /* The way out is a transition, not an animation, and `animation` above is
+     never changed by it. `LEAVE_MS` in osd.svelte.ts is this length: the plate
+     unmounts when it ends. A `showOsd` during the fade takes the same plate
+     back by dropping `leaving`, and the transition runs back up from the
+     opacity it had reached. An `osd-out` animation would have been swapped for
+     `osd-in` there, and Skathi starts an animation whose name changes from its
+     first frame: the half-faded plate went to nothing and came in again. */
+  .osd {
+    transition:
+      opacity 0.15s ease,
+      transform 0.15s ease;
+  }
+
+  .osd.leaving {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+
   @keyframes osd-in {
     from {
       opacity: 0;
-      transform: translateX(-50%) scale(0.95);
+      transform: scale(0.95);
     }
   }
 </style>

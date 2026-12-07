@@ -118,7 +118,7 @@
   import { initWindowTitle, title } from '$lib/title.svelte';
   import { installUpdate, updater } from '$lib/updater.svelte';
   import { t } from '$lib/i18n.svelte';
-  import { osd } from '$lib/osd.svelte';
+  import { osdPlate } from '$lib/osd.svelte';
   import { initNowPlaying } from '$lib/now-playing.svelte';
   import { audioScreen, initAudioScreen } from '$lib/audio-screen.svelte';
   import { initAudioOutput } from '$lib/audio-output.svelte';
@@ -170,7 +170,7 @@
   // The hover preview's shape, kept at the last real one — see seekbar.svelte.ts.
   initThumbAspect();
 
-  const osdState = $derived(osd());
+  const osdState = $derived(osdPlate());
 
   onMount(boot);
 
@@ -443,7 +443,7 @@
   <div class="veil" class:on={chrome.fsTransition}></div>
 
   {#if osdState}
-    <Osd state={osdState} mini={mini.on} line={endOfFile.shown && bars.windowPx < 480 && !mini.on} />
+    <Osd state={osdState.state} leaving={osdState.leaving} mini={mini.on} line={endOfFile.shown && bars.windowPx < 480 && !mini.on} />
   {/if}
 
   <!-- Deliberately outside .osc: this is the one control that has to stay up

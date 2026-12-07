@@ -112,7 +112,7 @@
     {#if !report.logs}
       <div class="note wait report-part"><Glyph name="info" />{t('report.partial')}</div>
     {/if}
-    <pre class="report-text" class:stale={busy}>{report.text}</pre>
+    <pre class="report-text" data-selectable class:stale={busy}>{report.text}</pre>
   {:else if failed}
     <div class="note bad report-part" role="alert"><Glyph name="warn" />{t('report.failed')}</div>
   {:else}

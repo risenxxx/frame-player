@@ -195,7 +195,7 @@
 <Dialog title={t('info.title')} scrollable {onclose}>
   <!-- Selectable, unlike the rest of the interface (app-wide user-select:
        none): codec names and file names are what people copy out of here. -->
-  <div class="info-body">
+  <div class="info-body" data-selectable>
     {#each sections as s (s.title)}
       <div class="info-section">{s.title}</div>
       <div class="card-list">
