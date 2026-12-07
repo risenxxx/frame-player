@@ -32,9 +32,11 @@
 # The shared timeline. `at`, `rev` and `by` are the relay's to fill in.
 timeline	content,tracks,paused,position,speed,at,rev,by
 
-# One participant, as everyone else sees them. `late`, `app` and `caps` are
-# omitted when empty; `app`/`caps` are whatever that member's `hello` said.
-member	id,name,ready,reason,link,late,app,caps
+# One participant, as everyone else sees them. `late`, `away`, `app` and `caps`
+# are omitted when empty; `app`/`caps` are whatever that member's `hello` said;
+# `away` is a member whose connection was lost and who may still come back
+# (relay cap "resume").
+member	id,name,ready,reason,link,late,away,app,caps
 
 # client → relay
 #
@@ -42,7 +44,10 @@ member	id,name,ready,reason,link,late,app,caps
 # `bad_message`: a client sends them only when `welcome.caps` lists "wait" /
 # "host". The new *fields* (`hello.app`, `hello.caps`, `ready.progress`) need
 # no such care — an older relay ignores a field it does not know.
-client:hello	t,ver,room,name,app,caps
+# `hello.resume` is the token a previous `welcome.resume` handed out;
+# `hello.recreate` asks for a room that no longer exists to be made again under
+# its code. Both are fields, so an older relay ignores them.
+client:hello	t,ver,room,name,app,caps,resume,recreate
 client:timeline	t,timeline
 client:ready	t,ready,reason,link,progress
 client:mode	t,hostOnly,shareAudio,shareSubs
@@ -53,8 +58,10 @@ client:bye	t
 
 # relay → client
 # `welcome.caps` is the relay's own feature list (see `RelayCaps`); an older
-# relay sends no such field, which a client reads as "none".
-server:welcome	t,ver,room,me,host,hostOnly,shareAudio,shareSubs,members,timeline,waiting,caps,now
+# relay sends no such field, which a client reads as "none". `welcome.resume`
+# is this member's way back after a lost connection ("" from a relay without
+# the "resume" cap — or absent from an older one).
+server:welcome	t,ver,room,me,host,hostOnly,shareAudio,shareSubs,members,timeline,waiting,caps,resume,now
 server:timeline	t,content,tracks,paused,position,speed,at,rev,by
 server:members	t,members,host,hostOnly,shareAudio,shareSubs,waiting
 server:pong	t,c,s

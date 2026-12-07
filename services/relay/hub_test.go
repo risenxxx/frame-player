@@ -50,7 +50,7 @@ func TestAnEmptyRoomSurvivesItsTTLAndThenGoes(t *testing.T) {
 	if _, err := r.join(c, 16, now); err != nil {
 		t.Fatal(err)
 	}
-	r.leave(c.id, now)
+	r.leave(c, now)
 
 	h.sweep(now.Add(30 * time.Second))
 	if _, err := h.get(r.code); err != nil {

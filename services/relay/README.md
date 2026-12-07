@@ -110,8 +110,8 @@ that a process keeping no state can afford to lose.
 | `RELAY_MAX_MEMBERS` | 16 | per room |
 | `RELAY_ROOM_TTL` | 5m | how long an empty room waits for somebody to come back |
 | probe limit | 30 burst, 1/s | how often one address may be told whether a room exists |
-| `RELAY_PING` | 20s | liveness |
-| `RELAY_SWEEP` | 15s | |
+| `RELAY_PING` | 10s | liveness: a dead connection is noticed within this plus the 10 s write timeout |
+| `RELAY_SWEEP` | 1s | how precisely the readiness grace and the resume window end |
 
 `GET /healthz` and `GET /metrics` (plain text) are there for a monitor.
 
@@ -176,11 +176,24 @@ never lifted this way, and a member who makes no progress for 45 seconds is
 counted as ready (and marked `late`), so one stuck client cannot hold an
 evening. The 45 seconds run from the member's last sign of progress — a new
 reason, or a `progress` counter that grew — not from the join, for at most five
-minutes of one wait, and the host can restart them by hand (`wait`).
+minutes of one wait, and the host can restart them by hand (`wait`). A member
+let go **stays** let go until the film changes or the host says `wait`: one who
+is behind stalls again every time they catch up, and each of those used to be a
+new 45-second freeze for the whole room.
+
+**A lost connection is not leaving.** `welcome.resume` is a token; a socket that
+dies without a `bye` leaves its member in the room, marked `away`, for two
+minutes, and a `hello` carrying the token back within that window is the same
+member — id, place, host role — while a connection of theirs that is somehow
+still open is closed. A member who is away holds nobody up. When the last
+connected member goes, a playing film is paused where it had reached, as a
+person's pause, so whoever comes back presses play. And because a restart
+forgets every room, a `hello` with `recreate` makes a room under a code that no
+longer exists — the members come back to the code they all still have.
 
 Two more things the relay decides, both the host's: `wait` (keep waiting for a
 member it had let go) and `host` (hand the role to another member). Both are
-announced in `welcome.caps`, which is how a player knows it may send them — an
+announced in `welcome.caps` (beside `resume` and `recreate`, which are fields), which is how a player knows it may send them — an
 older relay answers an unknown message type with `bad_message`.
 
 ## Protocol

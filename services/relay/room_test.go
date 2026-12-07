@@ -282,7 +282,7 @@ func TestLeavingCanBeWhatUnfreezesTheRoom(t *testing.T) {
 	if !r.snapshot().Paused {
 		t.Fatal("not frozen")
 	}
-	r.leave(c.id, now)
+	r.leave(c, now)
 	if r.snapshot().Paused {
 		t.Fatal("the room stayed frozen for somebody who had left")
 	}
@@ -346,7 +346,7 @@ func TestHostSuccession(t *testing.T) {
 	if r.host != a.id {
 		t.Fatalf("host = %s, want the first to join", r.host)
 	}
-	r.leave(a.id, now)
+	r.leave(a, now)
 	if r.host != b.id {
 		t.Fatalf("host = %q after the host left, want %s", r.host, b.id)
 	}
@@ -788,7 +788,7 @@ func TestAHandedRoleReturnsWhenTheNewHostLeaves(t *testing.T) {
 	if err := r.transferHost(b.id, c.id, now); err != nil {
 		t.Fatal(err)
 	}
-	r.leave(c.id, now)
+	r.leave(c, now)
 	if r.host != b.id {
 		t.Fatalf("host = %s, want %s (who handed it over)", r.host, b.id)
 	}

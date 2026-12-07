@@ -77,6 +77,34 @@ func (h *hub) get(code string) (*room, error) {
 	return r, nil
 }
 
+// getOrCreate is `get`, except that a code nobody holds becomes a room.
+//
+// What a member asks for when the room they were in a moment ago is gone —
+// in practice always because the relay restarted, which forgets every room.
+// The code is the one thing the members all still have, so the first of them
+// back re-creates the room under it and the rest land in the same place as if
+// nothing had happened. A code is not a secret worth guarding against being
+// *created*: a room made under a code nobody else knows is a room for one.
+func (h *hub) getOrCreate(code string, now time.Time) (*room, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if r, ok := h.rooms[code]; ok {
+		return r, nil
+	}
+	if !wire.ValidCode(code) {
+		return nil, errNoRoom
+	}
+	if len(h.rooms) >= h.cfg.MaxRooms {
+		return nil, errBusy
+	}
+	r := newRoom(code, now)
+	h.rooms[code] = r
+	h.statsMu.Lock()
+	h.roomsMade++
+	h.statsMu.Unlock()
+	return r, nil
+}
+
 func (h *hub) count() int {
 	h.mu.RLock()
 	defer h.mu.RUnlock()

@@ -47,6 +47,13 @@ func randomString(n int) string {
 func NewCode() string { return randomString(CodeLen) }
 func NewID() string   { return "m" + randomString(IDLen) }
 
+// TokenLen is a resume token: the one value here that is a credential — it
+// lets a connection become a member who is already in a room — so it is long
+// enough that guessing one is not a plan.
+const TokenLen = 26
+
+func NewToken() string { return randomString(TokenLen) }
+
 // NormalizeCode turns what somebody typed into what the relay stores, or ""
 // when it cannot be a code at all.
 //
