@@ -208,6 +208,9 @@ describe('the trackers a room may be handed', () => {
       'http://bt.example.org/ann?uk=AbCdEfGhIj',
       'https://t.example.org/a1b2c3d4e5f6a7b8c9d0e1f2/announce',
       'http://user:pass@t.example.org/announce',
+      'https://tracker.example/announce?apikey=secret123',
+      'https://t.example.org/announce?k=x',
+      'https://t.example.org/%61%31%62%32%63%33%64%34%65%35%66%36%61%37%62%38/announce',
       'not a url',
     ]) {
       expect(trackerIsPersonal(tr), tr).toBe(true);

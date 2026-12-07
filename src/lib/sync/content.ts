@@ -244,6 +244,10 @@ const TOKENISH = /[A-Za-z0-9_-]{16,}/;
  * counted as them. A public tracker's address is the same for everybody. The
  * test leans towards stripping: a public tracker lost costs a room a few
  * seconds of DHT, a passkey kept costs somebody their account.
+ *
+ * **A heuristic, with one known gap**: a token of fewer than 16 characters
+ * written as a path segment (`/abc123/announce`) passes. Query parameters with
+ * any value and credentials in the authority are always stripped.
  */
 export function trackerIsPersonal(url: string): boolean {
   let u: URL;
@@ -253,10 +257,24 @@ export function trackerIsPersonal(url: string): boolean {
     return true;
   }
   if (u.username || u.password) return true;
+  // **Any query value at all.** A credential can sit under any key
+  // (`?apikey=…`, `?k=…`) and be any length, while a public tracker's address
+  // carries no per-user query: the few that have a query use a bare flag
+  // (`/ann?magnet`). A key list alone let `?apikey=short` through.
   for (const [key, value] of u.searchParams) {
-    if (CREDENTIAL_KEYS.test(key) || TOKENISH.test(value)) return true;
+    if (CREDENTIAL_KEYS.test(key) || value !== '') return true;
   }
-  return u.pathname.split('/').some((seg) => TOKENISH.test(seg));
+  // Path segments are tested decoded as well as raw: `URL.pathname` keeps
+  // percent escapes, which would break a token's run of letters and digits.
+  return u.pathname.split('/').some((seg) => {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return true;
+    }
+    return TOKENISH.test(seg) || TOKENISH.test(decoded);
+  });
 }
 
 /**

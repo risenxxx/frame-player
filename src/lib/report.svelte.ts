@@ -35,6 +35,7 @@ import { redact, type Literal, type LiteralKind } from './redact';
 import { assemble, redactedLine, settingsLines, utc, type ReportParts } from './report-text';
 import { isLocalFile, parseTorrentUrl } from './source';
 import { sync } from './sync/apply.svelte';
+import type { ReadyReason } from './sync/protocol';
 import { displayName as roomName, wire } from './sync/wire.svelte';
 import { torrent } from './torrent.svelte';
 import { fmtSize, fmtSpeed } from './units';
@@ -208,6 +209,18 @@ function torrentRows(): Array<[string, string]> | null {
   return rows;
 }
 
+const KNOWN_REASONS: ReadonlySet<string> = new Set<ReadyReason>([
+  'opening',
+  'resolving',
+  'buffering',
+  'no-peers',
+  'no-connect',
+  'slow',
+  'failed',
+  'unopenable',
+  'elsewhere',
+]);
+
 /// The room, by state and by reason — never by name or code: the code is the
 /// room's only secret and the names are other people's.
 function roomRows(): Array<[string, string]> | null {
@@ -218,11 +231,16 @@ function roomRows(): Array<[string, string]> | null {
     `audio ${wire.shareAudio ? 'shared' : 'personal'}`,
     `subtitles ${wire.shareSubs ? 'shared' : 'personal'}`,
   ].join(', ');
+  // What other members sent is printed only when it is one of the words this
+  // build knows, or a plain version string — never free text from somebody
+  // else's player.
   const reasonOf = (id: string) => {
     const m = wire.members.find((x) => x.id === id);
     const who = id === wire.me ? 'you' : 'member';
-    return `${who}: ${m?.reason || 'no reason'}`;
+    const reason = m?.reason ?? '';
+    return `${who}: ${!reason ? 'no reason' : KNOWN_REASONS.has(reason) ? reason : 'other'}`;
   };
+  const appOf = (app?: string) => (!app ? 'unknown' : /^[a-z0-9]{1,8}(\/[0-9][0-9A-Za-z.+-]{0,23})?$/.test(app) ? app : 'other');
   const content = wire.timeline.content;
   const rows: Array<[string, string]> = [
     ['Connection', wire.phase],
@@ -243,7 +261,7 @@ function roomRows(): Array<[string, string]> | null {
     ],
     ['Waiting for', wire.waiting.length ? wire.waiting.map(reasonOf).join('; ') : 'nobody'],
     ['Playing without', wire.late.length ? wire.late.map((m) => reasonOf(m.id)).join('; ') : 'nobody'],
-    ['Players', wire.members.map((m) => m.app || 'unknown').join(', ')],
+    ['Players', wire.members.map((m) => appOf(m.app)).join(', ')],
     ['Relay offers', wire.relayCaps.length ? wire.relayCaps.join(', ') : 'nothing beyond version 1'],
   ];
   if (Number.isFinite(wire.uncertainty)) rows.push(['Clock', `±${Math.round(wire.uncertainty)} ms`]);

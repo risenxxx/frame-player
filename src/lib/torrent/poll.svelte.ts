@@ -100,10 +100,14 @@ export function trackTorrentPlayback(onFileComplete: () => void = () => {}) {
     clearInterval(timer);
     timer = undefined;
 
+    // A new file's counters start from nothing: the previous file's status
+    // would otherwise stand until the first poll answers, and anything that
+    // reads it in that second — readiness's progress baseline above all —
+    // takes one torrent's bytes for another's.
+    torrent.status = null;
+    torrent.peerlessSince = 0;
     if (!ref) {
-      torrent.status = null;
       torrent.buffered = [];
-      torrent.peerlessSince = 0;
       return;
     }
 

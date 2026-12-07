@@ -163,6 +163,10 @@ let roomSrc: string | null = null;
 /// "The others don't see this" was said for the current stretch away from the
 /// room's film — once, not at every file a guest's own queue plays next.
 let toldAlone = false;
+/// The file this viewer said "Just me" about. A choice, not a verdict: a
+/// different rip of the room's film reads `rip`, not `mismatch`, and would
+/// otherwise go on being moved and published as the room's.
+let privateSrc = $state<string | null>(null);
 let loadedAt = 0;
 /// The source mpv last actually started producing frames for.
 ///
@@ -221,13 +225,14 @@ export function initSync() {
   // neither refusing its controls in a host-only room nor publishing its
   // position as the room's (`refusedByRoom`, `publishState`).
   $effect(() => {
+    // Not cleared by a failed open of the room's film: the viewer's own film is
+    // still the one on screen, and still not the room's.
     wire.elsewhere =
       wire.on &&
       wire.timeline.content !== null &&
       player.hasFile &&
       !sync.opening &&
-      !sync.failed &&
-      sync.match === 'mismatch';
+      (sync.match === 'mismatch' || (privateSrc !== null && privateSrc === player.filePath));
   });
 
   // Where this player is on the room's own film, for `roomSrc`; and the ladder
@@ -251,8 +256,11 @@ export function initSync() {
   // what the room does with it has.
   $effect(() => {
     const tracks = wire.timeline.tracks;
+    // Not onto a film of the viewer's own; reset, so returning to the room's
+    // film applies its choices at once.
+    const away = wire.elsewhere;
     for (const kind of TRACK_KINDS) {
-      if (!wire.shares(kind)) {
+      if (away || !wire.shares(kind)) {
         followed[kind] = null;
         continue;
       }
@@ -396,7 +404,16 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   // means a different film, and every second of delay is a second of the wrong
   // one. Handled before the self-check, because our own publish is exactly what
   // tells us the open we started is the one the room settled on.
-  if (!sameContent(next.content, openedFor)) void openContent(next.content);
+  if (!sameContent(next.content, openedFor)) {
+    if (compareLocal(next.content, currentLocal()) === 'exact') {
+      // The room moved to the very film open here — nothing to open.
+      openedFor = next.content;
+    } else if (!wire.elsewhere) {
+      void openContent(next.content);
+    }
+    // While elsewhere, the room's new film is not opened over the viewer's
+    // own: the notice names it, and "Back to the room's film" opens it.
+  }
   if (fromSelf) return;
   // Everything else goes through the ordinary path, so there is one place that
   // decides whether this player may be touched at all.
@@ -431,6 +448,7 @@ function onRoom() {
     had = 'unknown';
     roomSrc = null;
     toldAlone = false;
+    privateSrc = null;
     followed.audio = null;
     followed.sub = null;
   }
@@ -454,6 +472,7 @@ async function openContent(ref: ContentRef | null) {
   openedFor = ref;
   had = 'unknown';
   sync.ask = null;
+  privateSrc = null;
   sync.unopenable = null;
   sync.failed = false;
   sync.failedReason = '';
@@ -565,6 +584,7 @@ export async function shareHere() {
 
 /// "Just me": the film stays this viewer's, and the room is left alone.
 export function keepToMyself() {
+  privateSrc = sync.ask?.src ?? player.filePath;
   sync.ask = null;
 }
 
@@ -579,6 +599,7 @@ function membersWhoCannot(ref: ContentRef | null): string[] {
 }
 
 function publishOpened(ref: ContentRef | null, src: string) {
+  privateSrc = null;
   openedFor = ref;
   roomSrc = src;
   sync.unopenable = null;
@@ -641,7 +662,7 @@ function reconcile() {
   // The timeline is about something else, so applying it would move this file
   // to a position that means nothing in it.
   if (sync.unopenable && sync.match === 'unknown') return;
-  if (sync.match === 'mismatch') return;
+  if (sync.match === 'mismatch' || wire.elsewhere) return;
 
   if (player.paused !== tl.paused) {
     // An absolute set rather than `cycle`: a toggle against a mirror that has
@@ -783,11 +804,11 @@ async function shareWhatIsPlaying() {
   // the next entry of the queue the room's film was playing from.
   const sameTorrent =
     room?.kind === 'torrent' && ref?.kind === 'torrent' && room.infoHash === ref.infoHash;
+  // The neighbouring entry only: jumping to another place in the queue is a
+  // choice, and is asked about like any other.
+  const at = (path: string | null) => playlist.entries.findIndex((e) => e.path === path);
   const sameQueue =
-    !!prevRoomSrc &&
-    prevRoomSrc !== src &&
-    playlist.entries.some((e) => e.path === prevRoomSrc) &&
-    playlist.entries.some((e) => e.path === src);
+    !!prevRoomSrc && at(prevRoomSrc) >= 0 && at(src) >= 0 && Math.abs(at(src) - at(prevRoomSrc)) === 1;
   const obvious = alone || !room || sameTorrent || sameQueue;
   if (obvious && cannot.length === 0) {
     publishOpened(ref, src);

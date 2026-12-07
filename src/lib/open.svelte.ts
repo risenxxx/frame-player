@@ -785,8 +785,13 @@ export async function turnOnPortForward(): Promise<{ infoHash: string; index: nu
 
 /// Reopen a torrent's file after the session was rebuilt under it.
 export async function reopenTorrentFile(infoHash: string, index: number) {
+  // The viewer may stop, or open something else, while the torrent comes back;
+  // that choice is newer than this one, and wins.
+  const left = departures;
+  const before = player.filePath;
   try {
     const info = await addTorrent(`magnet:?xt=urn:btih:${infoHash}`);
+    if (left !== departures || player.filePath !== before) return;
     const file = info.files.find((f) => f.index === index);
     if (file) await playTorrentFile(info, file);
   } catch (e) {

@@ -12,6 +12,7 @@
   /// room and torrent chips (right). The question stays up through the idle
   /// fade — it is waiting for an answer — and the statement fades with the
   /// chrome, because it is true for as long as the viewer chooses it to be.
+  import { faded } from '$lib/faded.svelte';
   import { joinList, t } from '$lib/i18n.svelte';
   import { backToRoom, keepToMyself, shareHere, sync } from '$lib/sync/apply.svelte';
   import { wire } from '$lib/sync/wire.svelte';
@@ -25,6 +26,9 @@
   const asking = $derived(wire.on && sync.ask !== null);
   const elsewhere = $derived(wire.on && !asking && wire.elsewhere);
   const room = $derived(sync.roomTitle);
+  /// Off the page once faded, not only transparent: an invisible button must
+  /// not take a Tab and an Enter.
+  const gone = faded(() => idle);
 </script>
 
 {#if asking && sync.ask}
@@ -40,7 +44,7 @@
     </div>
   </div>
 {:else if elsewhere}
-  <div class="room-notice afloat" class:hidden={idle}>
+  <div class="room-notice afloat" class:hidden={idle} class:gone={gone.on}>
     <div class="room-notice-title">{t('sync.elsewhere')}</div>
     {#if room}<div class="room-notice-sub">{t('sync.elsewhere_room', { title: room })}</div>{/if}
     {#if sync.canGoBack || wire.mayDrive}
@@ -80,6 +84,10 @@
   .room-notice.hidden {
     opacity: 0;
     pointer-events: none;
+  }
+
+  .room-notice.gone {
+    visibility: hidden;
   }
 
   .room-notice-title {
