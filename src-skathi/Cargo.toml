@@ -45,6 +45,9 @@ futures-util = { version = "0.3", default-features = false }
 # (librqbit's `rust-tls` asks for rustls itself) and the release feeds (feed.rs: HTTPS, a feed in a
 # legacy encoding, the SOCKS5 proxy a feed is read through when the torrent settings name one).
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "charset", "stream", "json", "socks"] }
+# A report sent from the player (src/feedback.rs) goes gzip-compressed: it is mostly log. In the lock
+# already (velopack's archives).
+flate2 = "1"
 mdns-sd = "0.20"
 if-addrs = "0.13"
 socket2 = "0.6"
@@ -91,7 +94,11 @@ windows-registry = "0.100"
 # sparse file unless asked) and FSCTL_QUERY_ALLOCATED_RANGES for what such a file holds (torrent/storage.rs).
 # `Win32_NetworkManagement_*` + `Win32_Networking_WinSock`: the adapter list
 # of net_route.rs (GetAdaptersAddresses), which tells a way out from a VPN adapter.
+# `Win32_Devices_Display` + `Win32_Graphics_Gdi`: whether the window's display is in HDR (sys.rs
+# `hdr_status`), version 1's DisplayConfig query as it is.
 windows-sys = { version = "0.61.2", features = [
+    "Win32_Devices_Display",
+    "Win32_Graphics_Gdi",
     "Win32_Foundation",
     "Win32_System_Power",
     "Win32_System_IO",

@@ -26,6 +26,13 @@ declare module 'native:mpv' {
   export function doubleClickTime(): number;
   /** The system's accent colour, `#rrggbb`; null when the system does not say. From the first call on, `accent` reports its changes. */
   export function systemAccent(): string | null;
+  /**
+   * Whether the display the window is on can show HDR (Windows: HDR the display supports; macOS: EDR headroom the
+   * screen can have) and whether it is on now (Windows HDR switched on; headroom above SDR now). Windows answers
+   * from a task, macOS at once.
+   */
+  /** Null when the system does not say. */
+  export function hdrStatus(): { supported: boolean; enabled: boolean } | null | Promise<{ supported: boolean; enabled: boolean } | null>;
   export function debugLogState(): { verbose: boolean; since: number | null; from_env: boolean };
   export function debugLogSet(on: boolean): { verbose: boolean; since: number | null; from_env: boolean };
   /** logs.rs: mpv's `log-file` for this session (cache folder `logs/mpv.log`; last session's kept as `mpv.prev.log`). */
@@ -268,6 +275,8 @@ declare module 'native:catalog' {
   export function catalogSearch(job: Job, proxy: string, query: string, locale: string): void;
   /** `kind`: `movie` or `tv`; `id`: TMDB's. */
   export function catalogDetails(job: Job, proxy: string, kind: string, id: number, locale: string): void;
+  /** A report or a request, as JSON, to the player's own intake (feedback.rs); answers `{id}`. */
+  export function feedbackSend(job: Job, body: string): void;
   export function catalogReleases(job: Job, query: ReleaseQuery): void;
   /** Answers a newer release of the one on disk, or null. */
   export function catalogFindUpdate(job: Job, query: ReleaseQuery, known: { url: string | null; hash: string; name: string | null; quality: number | null }): void;
