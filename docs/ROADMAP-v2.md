@@ -556,7 +556,8 @@ is the one that conflicts most with upstream).
 4. Previews for network sources through the preview core.
 5. Only if step 1's numbers favour it: the storyboard through the preview core too (a GPU read-back per cell for the
    disk cache), and then `color.rs` and the preview half of `thumbs.rs` go. *Superseded for HDR files by "The
-   storyboard in HDR" below: the storyboard stays on `thumbs.rs`, which gives each HDR cell a PQ picture.*
+   storyboard in HDR" below: the storyboard stays on `thumbs.rs`, which gives each HDR cell a PQ picture — so
+   `color.rs` stays whatever step 5 decides for SDR files, since that HDR path is `color::yuv444_16_to_pq`.*
 
 Done when a hover over an HDR film in an HDR window shows an HDR frame in playback's colour, a resting cursor gets its
 exact frame at hardware speed, a link has previews, and every card on the home screen has a poster.
@@ -1379,7 +1380,10 @@ the three cannot disagree. A private sponsorship is counted, never named.
   thanked in the release notes they are in. The thanks are not read from
   today's list alone: the run also keeps the public sponsors seen since the
   last release (still never a private one), so somebody who started and left
-  between two releases is thanked in the next.
+  between two releases is thanked in the next. That read takes ended
+  sponsorships too (`activeOnly: false`, private still left out): a sponsor who
+  came and went between two daily runs is never in the active list. `sponsors.json`
+  itself stays active-only.
 
 The release-notes side is a format change in version 1 too: `changelog/<version>.md`
 gains a `thanks` key that `set-version` fills with the public sponsors who
