@@ -14,11 +14,12 @@ import { hdrStatus } from '$host/system';
 import { command, getProperty } from '$host/mpv';
 
 import { refreshAudioOutput } from '$lib/audio-output.svelte';
+import { setHdrHint } from '$lib/hdr-output.svelte';
 import { refreshLeveling } from '$lib/leveling.svelte';
 import { IS_MAC } from '$lib/platform';
 import { t, type MessageKey } from '$lib/i18n.svelte';
 import { mpvLangValue, parseLangList } from '$lib/languages';
-import { player, readList } from '$lib/player.svelte';
+import { readList } from '$lib/player.svelte';
 import { showOsd } from '$lib/osd.svelte';
 import { opacityOf, withOpacity } from '$lib/settings/sub-color';
 
@@ -88,6 +89,10 @@ export class MpvSettings {
   // values that are not words (spline, AC3/EAC3) stay literal.
   SETTINGS: SettingDef[] = $derived([
     {
+      // Version 2's host reads this option to choose the output (hdr-output.svelte.ts): `no` is SDR on any
+      // display, and the default, no line at all, is Auto. Version 2 never wrote `no` before, and choosing
+      // SDR wrote no line, so a profile that has none is Auto now whatever was picked before (a `no` the
+      // viewer wrote by hand stays SDR, and an `auto` line shows as Auto).
       kind: 'segmented',
       tab: 'video',
       key: 'target-colorspace-hint',
@@ -95,10 +100,10 @@ export class MpvSettings {
       group: 'picture',
       id: 'vset.hdr',
       label: t('vset.hdr'),
-      liveDefault: 'no',
+      liveDefault: 'auto',
       options: [
-        { v: null, label: t('vset.hdr_sdr') },
-        { v: 'auto', label: t('vset.hdr_auto') },
+        { v: 'no', label: t('vset.hdr_sdr') },
+        { v: null, label: t('vset.hdr_auto') },
       ],
       hint: t(IS_MAC ? 'vset.hdr_hint_mac' : 'vset.hdr_hint_win'),
     },
@@ -385,7 +390,7 @@ export class MpvSettings {
   settingsValues = $state<Record<string, string | null>>({});
 
   // HDR state of the display under the window: while it is in SDR, HDR output
-  // is impossible (target-colorspace-hint is a no-op, mpv always tone-maps) —
+  // is impossible (an HDR file is tone-mapped to SDR with either choice) —
   // which the settings dialog spells out.
   displayHdr = $state<{ supported: boolean; enabled: boolean } | null>(null);
   /// Output devices, read when the dialog opens. mpv builds this list lazily —
@@ -436,22 +441,10 @@ export class MpvSettings {
     this.#hdrTaken = seq;
     const prev = this.displayHdr;
     this.displayHdr = st;
-    if (prev && prev.enabled !== st.enabled) {
-      showOsd(t(st.enabled ? 'osd.display_hdr' : 'osd.display_sdr'));
-      // Embedded through wid, mpv may not notice the HDR switch
-      // (WM_DISPLAYCHANGE is only broadcast to top-level windows) — re-apply
-      // the hint so the VO re-reads the output color space.
-      const hint =
-        (await getProperty('target-colorspace-hint', 'string').catch(() => null)) ?? 'no';
-      if (player.hasFile && hint !== 'no') {
-        try {
-          await command('set', ['target-colorspace-hint', 'no']);
-          await command('set', ['target-colorspace-hint', hint]);
-        } catch (e) {
-          console.warn('hdr re-hint failed:', e);
-        }
-      }
-    }
+    // Version 1 re-applied the hint here, because mpv embedded through wid missed the display's switch.
+    // Version 2's host follows the display itself, and reads the hint as the viewer's choice: setting it
+    // to `no` for a moment would have made the picture SDR for a moment.
+    if (prev && prev.enabled !== st.enabled) showOsd(t(st.enabled ? 'osd.display_hdr' : 'osd.display_sdr'));
   }
 
   /// Pending mpv.conf writes, one timer per key. A slider fires on every pixel
@@ -464,6 +457,7 @@ export class MpvSettings {
     this.settingsValues = { ...this.settingsValues, [def.key]: v };
     // apply live, without a restart
     const applied = command('set', [def.key, v ?? def.liveDefault]).catch(() => {});
+    if (def.key === 'target-colorspace-hint') setHdrHint(v ?? def.liveDefault);
     // Another device has its own offset (audio-output.svelte.ts).
     if (def.key === 'audio-device') void applied.then(() => refreshAudioOutput());
     // Bitstreaming leaves the leveling filter nothing to work on (leveling.svelte.ts).

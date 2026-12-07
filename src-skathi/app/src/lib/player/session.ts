@@ -10,6 +10,7 @@ import { subtitleFontsDir as subtitleFontsDirHost } from '$host/subtitle-fonts';
 import { open } from '$host/dialogs';
 import {
   command,
+  getProperty,
   init,
   listenEvents,
   observeProperties,
@@ -19,6 +20,7 @@ import {
 
 import { looksLikeDub } from '../dub-match';
 import { extensionOf } from '../format';
+import { setHdrHint } from '../hdr-output.svelte';
 import { t } from '../i18n.svelte';
 import { showOsd } from '../osd.svelte';
 import { IS_MAC } from '../platform';
@@ -117,6 +119,10 @@ export async function initPlayer(config: PlayerHooks): Promise<Array<() => void>
     ...(IS_MAC ? { 'input-media-keys': 'no' } : {}),
     'osc': 'no',
     'hr-seek': 'yes',
+    // The "HDR output" row's default, Auto, said here rather than left to mpv's own default for the
+    // option: version 2's host reads it to choose between HDR and SDR output (hdr-output.svelte.ts), and
+    // `no` (SDR) is a line the viewer's mpv.conf carries.
+    'target-colorspace-hint': 'auto',
     'media-controls': 'yes',
     // Closed captions (eia_608/708) are decoded incrementally — roll-up and
     // paint-on modes build the on-screen text over many packets — so a seek
@@ -293,6 +299,10 @@ export async function initPlayer(config: PlayerHooks): Promise<Array<() => void>
   applyLoopMode(player.loopMode);
   applyNormalize(loadNormalize());
   applySdrColor(loadSdrColor());
+  // What the HDR output choice is now: ours, or the viewer's mpv.conf line when mpv took it.
+  void getProperty('target-colorspace-hint', 'string')
+    .then(setHdrHint)
+    .catch(() => {});
 
   unlisteners.push(
     observeProperties(OBSERVED, (ev) => {

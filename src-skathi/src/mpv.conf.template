@@ -8,8 +8,9 @@
 #
 # ---- Examples ----
 #
-# True HDR output on an HDR display (Windows HDR must be enabled):
-#target-colorspace-hint=auto
+# HDR video always tone-mapped to SDR, also on an HDR display (the default, auto, plays it as HDR
+# whenever the display is in HDR):
+#target-colorspace-hint=no
 #
 # HDR -> SDR tone-mapping curve (default: spline):
 #tone-mapping=bt.2446a

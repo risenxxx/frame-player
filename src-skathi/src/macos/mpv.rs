@@ -60,7 +60,8 @@ impl Route {
     }
 }
 
-/// The `target-trc` the page last asked for (SDR files), and whether the file playing is HDR.
+/// The `target-trc` the page last asked for (SDR files), and whether the file playing is drawn as HDR (an HDR
+/// file, and the viewer's choice is not SDR output: hdr_choice.rs).
 static PAGE_TRC: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 static HDR_NOW: AtomicBool = AtomicBool::new(false);
 
@@ -717,6 +718,7 @@ mod exp {
     /// layer, `target-trc` the page's own (version 1's "As in mpv" / "As in macOS"), `target-peak`
     /// 203. HDR (PQ/HLG): mpv writes PQ into a 10-bit BT.2100 PQ layer and macOS maps it (`hdr_pq`;
     /// `FPUI_HDR=linear`: half float, linear, EDR, `target-peak` on the headroom, as section 16).
+    /// An HDR file with SDR output chosen (hdr_choice.rs) is drawn as an SDR one, mpv tone-mapping it.
     /// The default since REPORT s39: it was only on with `FPUI_SDR8=auto` (the `lean` set, never
     /// packaged), and without it every file, HDR too, went linear into 8-bit sRGB drawables —
     /// mid-grey at 0.29 where QuickTime shows 0.55, shadows crushed, HDR without EDR at all.
@@ -1819,12 +1821,16 @@ impl Core {
                             geo.w.store(w, Ordering::Relaxed);
                             geo.h.store(h, Ordering::Relaxed);
                         }
-                        // Section 21: the file decides (PQ/HLG = HDR). mpv's target moves first,
-                        // then the render thread changes the surfaces' format.
+                        // Section 21: the file decides (PQ/HLG = HDR), unless the viewer chose SDR output
+                        // (hdr_choice.rs): then an HDR file is tone-mapped by mpv to SDR white (target-peak
+                        // 203 below) into the 8-bit sRGB layer, as an SDR file is drawn. mpv's target moves
+                        // first, then the render thread changes the surfaces' format, live.
                         if sdr_auto {
+                            let sdr = crate::hdr_choice::parse(Some(string("target-colorspace-hint").as_str())).unwrap_or_else(crate::hdr_choice::sdr);
+                            crate::hdr_choice::store(sdr);
                             let g = string("video-params/gamma");
                             if !g.is_empty() {
-                                let now = g == "pq" || g == "hlg";
+                                let now = (g == "pq" || g == "hlg") && !sdr;
                                 if now != hdr {
                                     hdr = now;
                                     HDR_NOW.store(hdr, Ordering::Relaxed);
@@ -1837,7 +1843,7 @@ impl Core {
                                         unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) };
                                     }
                                     geo.hdr.store(hdr, Ordering::Relaxed);
-                                    eprintln!("[fpui mpv] section 21: gamma {g}: {}", if hdr { "HDR" } else { "SDR" });
+                                    eprintln!("[fpui mpv] section 21: gamma {g}: {}", if hdr { "HDR" } else if g == "pq" || g == "hlg" { "SDR (chosen: tone-mapped)" } else { "SDR" });
                                 }
                             }
                         }

@@ -19,8 +19,8 @@
 //!   chain of our own, in a top-level window that Skathi's window is made the owned window of, so that it
 //!   lies directly under it; the page is transparent over it (`backdrop: transparent`). The swap chain is
 //!   HDR10 (R10G10B10A2, ST 2084 / BT.2020) while the element's display is in HDR, with mpv's SDR white at the
-//!   desktop's SDR white level, and 8-bit sRGB otherwise (`FPUI_LAYER_SDR=1` forces that); it is made anew
-//!   when the display's mode changes. Skathi's window stays 8-bit. No ring, no copy, no overlay pass (the
+//!   desktop's SDR white level, and 8-bit sRGB otherwise (the viewer's SDR output, `hdr_choice.rs`, and
+//!   `FPUI_LAYER_SDR=1` force that); it is made anew when the display's mode or that choice changes. Skathi's window stays 8-bit. No ring, no copy, no overlay pass (the
 //!   picture is the element's size, so the text in it is sharp).
 //! - `sklayer` (default; REPORT 45.11): as `layer`, with the swap chain a visual in Skathi's own
 //!   composition underlay (`<sk-layer name="video">`, `skathi::Layer`) instead of a window of ours.
@@ -2097,11 +2097,13 @@ impl skathi::Layer for SkVideoLayer {
 }
 
 /// Whether the layer is an HDR10 swap chain or an 8-bit one (REPORT 45.9): HDR10 while the display the element
-/// is on is in HDR, 8-bit sRGB otherwise, and `None` until the display is known. `FPUI_LAYER_SDR=1` forces
-/// the 8-bit path on any display.
-fn layer_hdr(display: &skathi::SurfaceDisplay) -> Option<bool> {
-    if std::env::var("FPUI_LAYER_SDR").is_ok_and(|v| v == "1") {
-        return Some(false);
+/// is on is in HDR, 8-bit sRGB otherwise, and `None` until the display is known. The viewer's SDR output
+/// (hdr_choice.rs) and `FPUI_LAYER_SDR=1` force the 8-bit path on any display: mpv then tone-maps an HDR file
+/// to SDR, and DWM composes the chain as SDR at the desktop's SDR white. A change of the choice remakes the
+/// chain at the next frame, as a change of the display's mode does.
+fn layer_hdr(display: &skathi::SurfaceDisplay, sdr: bool) -> Option<bool> {
+    if sdr || std::env::var("FPUI_LAYER_SDR").is_ok_and(|v| v == "1") {
+        return display.known.then_some(false);
     }
     display.known.then_some(display.hdr)
 }
@@ -2708,7 +2710,7 @@ fn render_thread(
                     (Some(ui), true) => ui.display().unwrap_or(info.display),
                     _ => info.display,
                 };
-                let target = match layer.target(&dev, layer_hdr(&shown_on)) {
+                let target = match layer.target(&dev, layer_hdr(&shown_on, crate::hdr_choice::sdr())) {
                     Ok(t) => t,
                     Err(e) => {
                         if logged_errors < 20 {
@@ -3563,8 +3565,12 @@ impl Core {
                             };
                             *PIC_LAYOUT.lock().unwrap() = layout;
                         }
+                        // The viewer's HDR output choice (hdr_choice.rs): mpv's target moves here first, and the
+                        // render thread, which reads the stored choice, makes the 8-bit chain after (`store` below).
+                        let sdr = crate::hdr_choice::parse(text("target-colorspace-hint").as_deref()).unwrap_or_else(crate::hdr_choice::sdr);
                         let info = surface.info();
-                        let peak = (203.0 * info.content_headroom() as f64).max(203.0);
+                        // SDR output chosen: an HDR file is tone-mapped to SDR white on the other routes too.
+                        let peak = if sdr { 203.0 } else { (203.0 * info.content_headroom() as f64).max(203.0) };
                         if layer_route {
                             // REPORT 45.9. HDR10 layer: PQ in BT.2020 to the display's peak, with SDR white at the
                             // desktop's SDR white level (Windows' "SDR content brightness", as Skathi reads it for the
@@ -3578,7 +3584,7 @@ impl Core {
                                 },
                                 None => info.display,
                             };
-                            if let Some(hdr) = layer_hdr(&d) {
+                            if let Some(hdr) = layer_hdr(&d, sdr) {
                                 let white = d.sdr_white_nits.filter(|w| *w >= 40.0).unwrap_or(203.0).round();
                                 let peak_nits = std::env::var("FPUI_LAYER_PEAK").ok().and_then(|v| v.parse::<f32>().ok()).or(d.peak_nits).filter(|p| *p >= white).unwrap_or(1000.0).round();
                                 let key = if hdr { (1, white as i64, peak_nits as i64) } else { (0, 0, 0) };
@@ -3595,14 +3601,17 @@ impl Core {
                                         set("hdr-reference-white", "auto");
                                     }
                                     eprintln!(
-                                        "[frameplayer mpv] layer target: {} (display hdr {}, SDR white {:?} nits, peak {:?} nits{})",
+                                        "[frameplayer mpv] layer target: {} (display hdr {}, SDR white {:?} nits, peak {:?} nits, output choice {}{})",
                                         if hdr { format!("HDR10, SDR white {white:.0}, peak {peak_nits:.0}") } else { format!("8-bit sRGB, target-trc {sdr_trc}") },
-                                        d.hdr, d.sdr_white_nits, d.peak_nits, if told.is_some() { "; from on_display_change" } else { "" }
+                                        d.hdr, d.sdr_white_nits, d.peak_nits, if sdr { "SDR" } else { "Auto" },
+                                        if told.is_some() { "; from on_display_change" } else { "" }
                                     );
                                     layer_set = key;
                                 }
                             }
                         }
+                        // After mpv's target: from here the render thread makes the chain the choice calls for.
+                        crate::hdr_choice::store(sdr);
                         if !layer_route && (peak - peak_set).abs() > 0.005 * peak_set {
                             // An integer option: "203.0" is refused.
                             set("target-peak", &format!("{peak:.0}"));
