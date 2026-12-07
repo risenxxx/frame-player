@@ -58,6 +58,7 @@
     toggleFullscreen,
   } from '$lib/chrome.svelte';
   import { seek } from '$lib/seek.svelte';
+  import { hoverEngaged } from '$lib/hover-rest';
   import { bars, initBars } from '$lib/bars.svelte';
   import { faded } from '$lib/faded.svelte';
   import { chromeFadeCss } from '$lib/chrome-fade';
@@ -344,7 +345,7 @@
       counting={endOfFile.advancing}
       left={endOfFile.left}
       seq={endOfFile.seq}
-      away={seek.hoverTime !== null}
+      away={hoverEngaged(seek.hoverTime !== null, seek.rested, seek.dragging)}
       onopen={openFromEnd}
       oncancel={cancelAdvance}
       onreplay={togglePlayback}

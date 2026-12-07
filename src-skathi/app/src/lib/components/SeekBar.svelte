@@ -13,6 +13,7 @@
   import { t } from '$lib/i18n.svelte';
   import { playback } from '$lib/playback.svelte';
   import { THICKNESS_PX, barIsPanel, hoverRest, previewShown, remainingSeconds, seekbarLook, timeReadout, toggleRemaining } from '$lib/seekbar.svelte';
+  import { hoverEngaged } from '$lib/hover-rest';
   import { untrack } from 'svelte';
   import { chrome } from '$lib/chrome.svelte';
   import { chapterTitle, isNetworkSource, player, positionNow, type Chapter } from '$lib/player.svelte';
@@ -66,7 +67,7 @@
   /// over on its way elsewhere opens nothing. A press opens it at once.
   const previewOpen = $derived(
     previewShown(
-      seek.hoverTime !== null && (seek.rested || seek.dragging) && hasFile && player.duration > 0,
+      hoverEngaged(seek.hoverTime !== null, seek.rested, seek.dragging) && hasFile && player.duration > 0,
       seek.held,
       seekbarLook.dragPreview,
     ),
