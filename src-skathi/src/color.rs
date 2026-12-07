@@ -158,6 +158,26 @@ fn lms_to_bt2020([l, m, s]: [f32; 3]) -> [f32; 3] {
     ]
 }
 
+/// SMPTE ST 2084 inverse EOTF: luminance (1.0 = 10 000 nits) → the encoded value.
+pub fn pq_oetf(l: f32) -> f32 {
+    const M1: f32 = 2610.0 / 16384.0;
+    const M2: f32 = (2523.0 / 4096.0) * 128.0;
+    const C1: f32 = 3424.0 / 4096.0;
+    const C2: f32 = (2413.0 / 4096.0) * 32.0;
+    const C3: f32 = (2392.0 / 4096.0) * 32.0;
+    let p = l.clamp(0.0, 1.0).powf(M1);
+    ((C1 + C2 * p) / (1.0 + C3 * p)).powf(M2)
+}
+
+/// Linear BT.709 → linear BT.2020 (BT.2087), for the odd file that is PQ-tagged in BT.709 primaries.
+fn bt709_to_bt2020([r, g, b]: [f32; 3]) -> [f32; 3] {
+    [
+        0.627_404 * r + 0.329_283 * g + 0.043_313 * b,
+        0.069_097 * r + 0.919_541 * g + 0.011_362 * b,
+        0.016_391 * r + 0.088_013 * g + 0.895_595 * b,
+    ]
+}
+
 /// Linear BT.2020 → linear BT.709. Values outside the smaller gamut go negative
 /// and are clipped by the caller, which is the honest thing to do at this size:
 /// a gamut mapper would cost more than the whole conversion.
@@ -297,6 +317,66 @@ pub fn yuv444_16_to_srgb(
     out
 }
 
+/// A whole frame of planar 16-bit YUV → packed R'G'B' bytes **in PQ and BT.2020**: the signal mpv
+/// writes for an HDR picture shown as HDR (`target-trc=pq`, `target-prim=bt.2020`, no tone mapping),
+/// so a storyboard cell made from it goes onto the same layer as the preview core's exact frame and
+/// the hand-over between the two changes neither brightness nor colour (ROADMAP-v2 V2-12, step 5).
+///
+/// - **PQ in BT.2020** (HDR10, and the base layer of Dolby Vision 7 and 8) is only the matrix: the
+///   code values already are what the layer is tagged with, and nothing is linearised.
+/// - **PQ in BT.709**, **HLG** and **Dolby Vision profile 5** go through linear light: HLG with its
+///   1000-nit system gamma, as `hlg_eotf` reads it and as mpv converts it to PQ; profile 5 with the
+///   same calibration as the SDR path (`DOLBY_WHITE` lands on 203 nits), so it is no more and no less
+///   approximate than the SDR cell it stands in for.
+///
+/// Eight bits of PQ step about four times as coarsely as the ten mpv writes, so the rounding is
+/// dithered (a 4x4 ordered pattern): a sky then reads as grain at this size, not as bands.
+pub fn yuv444_16_to_pq(
+    planes: [&[u16]; 3],
+    strides: [usize; 3],
+    w: usize,
+    h: usize,
+    kind: Hdr,
+    primaries: Primaries,
+    full_range: bool,
+) -> Vec<u8> {
+    const BAYER: [[f32; 4]; 4] = [[0.0, 8.0, 2.0, 10.0], [12.0, 4.0, 14.0, 6.0], [3.0, 11.0, 1.0, 9.0], [15.0, 7.0, 13.0, 5.0]];
+    let full = full_range || kind == Hdr::Dolby5;
+    let bt2020 = primaries == Primaries::Bt2020;
+    let dolby_gain = DIFFUSE_WHITE / DOLBY_WHITE;
+    let mut out = vec![0u8; w * h * 3];
+    for y in 0..h {
+        for x in 0..w {
+            let s = |p: usize| planes[p][y * strides[p] + x] as f32 / 65535.0;
+            let (mut a, mut b, mut c) = (s(0), s(1) - 0.5, s(2) - 0.5);
+            if !full {
+                a = (a - 16.0 / 255.0) / (219.0 / 255.0);
+                b /= 224.0 / 255.0;
+                c /= 224.0 / 255.0;
+            }
+            let encoded = match kind {
+                Hdr::Pq if bt2020 => ycbcr_to_rgb(a, b, c, true),
+                Hdr::Pq => {
+                    let e = ycbcr_to_rgb(a, b, c, false);
+                    bt709_to_bt2020([pq_eotf(e[0]), pq_eotf(e[1]), pq_eotf(e[2])]).map(pq_oetf)
+                }
+                Hdr::Hlg => {
+                    let e = ycbcr_to_rgb(a, b, c, bt2020);
+                    let l = [hlg_eotf(e[0]), hlg_eotf(e[1]), hlg_eotf(e[2])];
+                    (if bt2020 { l } else { bt709_to_bt2020(l) }).map(pq_oetf)
+                }
+                Hdr::Dolby5 => dolby5_to_linear(a, b, c).map(|v| pq_oetf(v * dolby_gain)),
+            };
+            let dither = (BAYER[y & 3][x & 3] + 0.5) / 16.0 - 0.5;
+            let o = (y * w + x) * 3;
+            for ch in 0..3 {
+                out[o + ch] = (encoded[ch].clamp(0.0, 1.0) * 255.0 + dither).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,6 +415,35 @@ mod tests {
                 assert!((r - g).abs() <= 2 && (g - b).abs() <= 2, "{kind:?} gave {px:?}");
             }
         }
+    }
+
+    /// The PQ curve and its inverse meet: a cell's code values are only as right as this round trip.
+    #[test]
+    fn pq_oetf_inverts_the_eotf() {
+        for v in [0.0f32, 0.1, 0.3, 0.508_1, 0.58, 0.75, 1.0] {
+            assert!((pq_oetf(pq_eotf(v)) - v).abs() < 1e-3, "{v}");
+        }
+    }
+
+    /// An HDR10 cell is the file's own PQ signal: a 203-nit grey in BT.2020 comes back as the PQ code
+    /// for 203 nits on all three channels, which is what mpv writes for it on an HDR layer.
+    #[test]
+    fn pq_cells_keep_the_signal() {
+        let code = pq_oetf(203.0 / 10_000.0);
+        let y = vec![(code * 65535.0) as u16; 16];
+        let c = vec![32768u16; 16];
+        let out = yuv444_16_to_pq([&y, &c, &c], [4, 4, 4], 4, 4, Hdr::Pq, Primaries::Bt2020, true);
+        let want = (code * 255.0).round() as i32;
+        for px in out.chunks(3) {
+            for v in px {
+                assert!((*v as i32 - want).abs() <= 1, "{px:?} against {want}");
+            }
+        }
+        // HLG's reference white (75 %) is 203 nits on a 1000-nit display.
+        let hlg = vec![(0.75 * 65535.0) as u16; 16];
+        let out = yuv444_16_to_pq([&hlg, &c, &c], [4, 4, 4], 4, 4, Hdr::Hlg, Primaries::Bt2020, true);
+        let nits = pq_eotf(out[0] as f32 / 255.0) * 10_000.0;
+        assert!((nits - 203.0).abs() < 20.0, "HLG reference white came out at {nits} nits");
     }
 
     /// The cross-talk undo has to be the exact inverse of the mix, or every

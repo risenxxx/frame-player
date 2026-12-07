@@ -14,6 +14,7 @@
   import { diag, runDiagnosis } from '$lib/cast-diagnosis.svelte';
   import { bars } from '$lib/bars.svelte';
   import { chrome, toggleFullscreen } from '$lib/chrome.svelte';
+  import { hdrPicture } from '$lib/hdr-picture.svelte';
   import { overlays, toggleMenu } from '$lib/overlays.svelte';
   import { cycleLoop } from '$lib/player.svelte';
   import { removeFromQueue } from '$lib/playlist.svelte';
@@ -85,7 +86,7 @@
     {/key}
   {/if}
 
-  <div class="oscscrim" aria-hidden="true"></div>
+  <div class="oscscrim" class:hdr={hdrPicture.on} aria-hidden="true"></div>
   <SeekBar
     barDuration={resume.barDuration}
     chapterMarks={seekbar.chapterMarks}
@@ -134,16 +135,29 @@
     right: 0;
     bottom: 0;
     top: -64px;
-    /* 60 % at the line of times, which is where the bar begins: less is under 4.5:1 for them over a white
-       picture. The tail over the bar takes it to nothing in steps, so that it has no edge. */
+    /* Held for its first 30 %, then one S-curve up to nothing, in 16 steps (the owner's choice by eye).
+       52 % at the line of times, where the bar begins: the six stops this replaces had 61 % there for
+       4.5:1 over a white picture and this gives about 4.2:1. They changed slope at each stop, and every
+       change read as an edge. */
     background: linear-gradient(
       to top,
-      rgba(0, 0, 0, 0.76),
-      rgba(0, 0, 0, 0.65) 45%,
-      rgba(0, 0, 0, 0.61) 58%,
-      rgba(0, 0, 0, 0.42) 72%,
-      rgba(0, 0, 0, 0.17) 87%,
-      transparent
+      rgba(0, 0, 0, 0.760) 0%,
+      rgba(0, 0, 0, 0.760) 6.25%,
+      rgba(0, 0, 0, 0.760) 12.50%,
+      rgba(0, 0, 0, 0.760) 18.75%,
+      rgba(0, 0, 0, 0.760) 25%,
+      rgba(0, 0, 0, 0.760) 31.25%,
+      rgba(0, 0, 0, 0.752) 37.50%,
+      rgba(0, 0, 0, 0.718) 43.75%,
+      rgba(0, 0, 0, 0.650) 50%,
+      rgba(0, 0, 0, 0.551) 56.25%,
+      rgba(0, 0, 0, 0.431) 62.50%,
+      rgba(0, 0, 0, 0.304) 68.75%,
+      rgba(0, 0, 0, 0.187) 75%,
+      rgba(0, 0, 0, 0.094) 81.25%,
+      rgba(0, 0, 0, 0.033) 87.50%,
+      rgba(0, 0, 0, 0.005) 93.75%,
+      rgba(0, 0, 0, 0.000) 100%
     );
     pointer-events: none;
     /* MANDATORY. By the painting rules an absolutely positioned box lands
@@ -154,6 +168,33 @@
        because its children are themselves absolutely positioned and come after
        the scrim in DOM order. */
     z-index: -1;
+  }
+
+  /* An HDR picture on a display showing it as HDR (hdr-picture.svelte.ts): from 0.88, and held for
+     45 % (the owner's choice by eye on a MacBook's display). */
+  @media (dynamic-range: high) {
+    .oscscrim.hdr {
+      background: linear-gradient(
+        to top,
+        rgba(0, 0, 0, 0.880) 0%,
+        rgba(0, 0, 0, 0.880) 6.25%,
+        rgba(0, 0, 0, 0.880) 12.50%,
+        rgba(0, 0, 0, 0.880) 18.75%,
+        rgba(0, 0, 0, 0.880) 25%,
+        rgba(0, 0, 0, 0.880) 31.25%,
+        rgba(0, 0, 0, 0.880) 37.50%,
+        rgba(0, 0, 0, 0.880) 43.75%,
+        rgba(0, 0, 0, 0.874) 50%,
+        rgba(0, 0, 0, 0.826) 56.25%,
+        rgba(0, 0, 0, 0.715) 62.50%,
+        rgba(0, 0, 0, 0.551) 68.75%,
+        rgba(0, 0, 0, 0.365) 75%,
+        rgba(0, 0, 0, 0.195) 81.25%,
+        rgba(0, 0, 0, 0.071) 87.50%,
+        rgba(0, 0, 0, 0.011) 93.75%,
+        rgba(0, 0, 0, 0.000) 100%
+      );
+    }
   }
 
   .osc.hidden {

@@ -3,6 +3,9 @@
 //! The player's `src-tauri/src/thumb_service.rs` (main `d6ea334`), with Tauri taken out and nothing
 //! else changed: the decode, the colour path, the grid/exact semantics, the budget (threads, duty
 //! cycle, QoS, battery) and the cache format are the player's. What differs:
+//! - an HDR file's cells carry a second picture, in PQ and BT.2020 (`color::yuv444_16_to_pq`), which
+//!   the host draws on the preview layer where the file plays as HDR (`thumb_get_pq`; ROADMAP-v2
+//!   V2-12, step 5); the cache is v7 for it;
 //! - paths: the cache is version 2's own `cache/{thumbs,posters}`, never version 1's;
 //! - Tauri's managed `ThumbState` is a process-wide static (`state()`);
 //! - Tauri's raw `Response` is a `Vec<u8>`, which Skathi's module hands to JS as a `Uint8Array`;
@@ -99,8 +102,10 @@ const PTS_EPS: f64 = 1e-4;
 /// in the background. **v6 is the exposure calibration in `DOLBY_WHITE`**, and
 /// the rule generalises: this cache is keyed by the file, so *any* change to
 /// how a frame is turned into a picture has to come with a bump, or the files
-/// the change was for keep the answer it replaced.
-const CACHE_MAGIC: u32 = 0x4B54_4236;
+/// the change was for keep the answer it replaced. **v7 carries a second picture per
+/// cell for an HDR file**, its PQ cell (`color::yuv444_16_to_pq`): the storyboard
+/// shown in HDR on the preview layer (ROADMAP-v2 V2-12, step 5).
+const CACHE_MAGIC: u32 = 0x4B54_4237;
 
 struct ThumbSession {
     ictx: ffmpeg::format::context::Input,
@@ -128,6 +133,11 @@ struct ThumbSession {
     start_offset: f64,
     out_w: u32,
     out_h: u32,
+    /// A session of the storyboard's or of a hover's: an HDR frame is also made into a PQ cell.
+    cells: bool,
+    /// The PQ cell of the last frame encoded, when `cells` and the file is HDR: taken by the caller.
+    pq: Option<Vec<u8>>,
+    pq_rgb: Option<Vec<u8>>,
 }
 
 // SAFETY: the FFmpeg contexts inside hold raw pointers, which is all that
@@ -201,7 +211,16 @@ impl ThumbSession {
             start_offset,
             out_w,
             out_h,
+            cells: false,
+            pq: None,
+            pq_rgb: None,
         })
+    }
+
+    /// The storyboard's and the hover's session: HDR frames get their PQ cell too.
+    fn with_cells(mut self) -> Self {
+        self.cells = true;
+        self
     }
 
     /// Does this frame need the colour path in `color.rs`, or can swscale have
@@ -431,6 +450,7 @@ impl ThumbSession {
                 _ => color::Primaries::Bt2020,
             };
             let full = self.frame.color_range() == ffmpeg::util::color::Range::JPEG;
+            self.pq_rgb = self.cells.then(|| color::yuv444_16_to_pq([y, u, v], [sy, su, sv], w, h, kind, primaries, full));
             return Ok(color::yuv444_16_to_srgb(
                 [y, u, v],
                 [sy, su, sv],
@@ -452,18 +472,25 @@ impl ThumbSession {
     }
 
     fn encode_current(&mut self) -> Result<Vec<u8>, String> {
+        self.pq_rgb = None;
         let tight = self.scaled_rgb()?;
-        let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
-            .encode(
-                &tight,
-                self.out_w,
-                self.out_h,
-                image::ExtendedColorType::Rgb8,
-            )
-            .map_err(|e| format!("jpeg: {e}"))?;
+        let jpeg = jpeg_of(&tight, self.out_w, self.out_h)?;
+        self.pq = match self.pq_rgb.take() {
+            Some(rgb) => Some(jpeg_of(&rgb, self.out_w, self.out_h)?),
+            None => None,
+        };
         Ok(jpeg)
     }
+}
+
+/// Tight RGB24 → JPEG. A PQ cell is a JPEG too: its bytes are PQ code values, which nothing but the
+/// preview layer reads (`thumb_get_pq`).
+fn jpeg_of(rgb: &[u8], w: u32, h: u32) -> Result<Vec<u8>, String> {
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .encode(rgb, w, h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| format!("jpeg: {e}"))?;
+    Ok(jpeg)
 }
 
 /// The Dolby Vision profile this stream declares, if any.
@@ -569,6 +596,8 @@ struct ThumbInner {
     duration: f64,
     /// bucket -> (pts, jpeg)
     thumbs: HashMap<u32, (f64, Vec<u8>)>,
+    /// bucket -> the cell's PQ picture, for an HDR file only (`color::yuv444_16_to_pq`).
+    pq: HashMap<u32, Vec<u8>>,
     cache_file: Option<PathBuf>,
     dirty: bool,
 }
@@ -581,6 +610,7 @@ impl Default for ThumbInner {
             interval: 5.0,
             duration: 0.0,
             thumbs: HashMap::new(),
+            pq: HashMap::new(),
             cache_file: None,
             dirty: false,
         }
@@ -593,6 +623,38 @@ pub struct ThumbState {
     generation: Arc<AtomicU64>,
     /// Number of pending hover requests: background generation yields to them.
     pending: Arc<AtomicU64>,
+}
+
+/// How far apart `path`'s keyframes are, s (preview_verdict.rs `keyframe_gap`), from the container's
+/// index and without decoding: the file is opened, sought once to its middle (Matroska reads its cues
+/// at the first seek; MP4's sample table is there from the start) and closed. `None` for a file with no
+/// index to speak of (a raw stream, a transport stream): the preview's Auto then takes it as ordinary.
+pub fn keyframe_gap(path: &str) -> Option<f64> {
+    let mut ictx = ffmpeg::format::input(path).ok()?;
+    let (index, time_base) = {
+        let stream = ictx.streams().best(media::Type::Video)?;
+        let tb = stream.time_base();
+        (stream.index(), tb.numerator() as f64 / tb.denominator().max(1) as f64)
+    };
+    let middle = ictx.duration().max(0) / 2;
+    // ..=ts (inclusive), as every seek here: an exclusive bound is refused with EPERM.
+    let _ = ictx.seek(middle, ..=middle);
+    let mut times = Vec::new();
+    // SAFETY: the stream belongs to `ictx`, alive for the whole block, and each entry is read before
+    // the next call that takes the stream.
+    unsafe {
+        let st = *(*ictx.as_ptr()).streams.add(index);
+        for i in 0..ffmpeg::ffi::avformat_index_get_entries_count(st) {
+            let e = ffmpeg::ffi::avformat_index_get_entry(st, i);
+            if !e.is_null() && (*e).flags() & ffmpeg::ffi::AVINDEX_KEYFRAME != 0 {
+                times.push((*e).timestamp as f64 * time_base);
+            }
+        }
+    }
+    if std::env::var_os("FPUI_PREVIEW_LOG").is_some() {
+        eprintln!("[fpui preview] keyframes in the index of stream {index}: {} (first {:?})", times.len(), times.iter().take(6).collect::<Vec<_>>());
+    }
+    crate::preview_verdict::keyframe_gap(&mut times)
 }
 
 static STATE: std::sync::OnceLock<ThumbState> = std::sync::OnceLock::new();
@@ -702,7 +764,7 @@ pub fn forget_thumbs_under(folder: String) -> usize {
             continue;
         }
         let doomed = match load_cache(&file) {
-            Some((source, _, _)) => path_under(&source, &folder),
+            Some((source, ..)) => path_under(&source, &folder),
             None => true,
         };
         if doomed && std::fs::remove_file(&file).is_ok() {
@@ -790,7 +852,7 @@ pub fn poster_frame(path: String, pos: f64) -> Result<Vec<u8>, String> {
             return Err("file is gone".to_string());
         }
         if let Some(cf) = cache_path_for(&path) {
-            if let Some((_, interval, map)) = load_cache(&cf) {
+            if let Some((_, interval, map, _)) = load_cache(&cf) {
                 // No duration here, and none needed: a miss simply falls
                 // through to decoding a keyframe below.
                 let bucket = bucket_for(pos, interval, 0.0);
@@ -913,8 +975,10 @@ fn respond(pts: f64, jpeg: &[u8]) -> Vec<u8> {
 /// cache entry attributable to a folder.
 /// A cache file's frames: position key → (time, JPEG).
 type CachedFrames = HashMap<u32, (f64, Vec<u8>)>;
+/// A cache file's PQ cells (an HDR file's): position key → JPEG of PQ code values.
+type CachedPq = HashMap<u32, Vec<u8>>;
 
-fn load_cache(file: &PathBuf) -> Option<(String, f64, CachedFrames)> {
+fn load_cache(file: &PathBuf) -> Option<(String, f64, CachedFrames, CachedPq)> {
     let mut f = std::fs::File::open(file).ok()?;
     let mut buf = Vec::new();
     f.read_to_end(&mut buf).ok()?;
@@ -933,14 +997,19 @@ fn load_cache(file: &PathBuf) -> Option<(String, f64, CachedFrames)> {
     let count = u32::from_le_bytes(take(&mut off, 4)?.try_into().ok()?);
     let interval = f64::from_le_bytes(take(&mut off, 8)?.try_into().ok()?);
     let mut map = HashMap::new();
+    let mut pq = HashMap::new();
     for _ in 0..count {
         let bucket = u32::from_le_bytes(take(&mut off, 4)?.try_into().ok()?);
         let pts = f64::from_le_bytes(take(&mut off, 8)?.try_into().ok()?);
         let len = u32::from_le_bytes(take(&mut off, 4)?.try_into().ok()?) as usize;
         let data = take(&mut off, len)?.to_vec();
         map.insert(bucket, (pts, data));
+        let len = u32::from_le_bytes(take(&mut off, 4)?.try_into().ok()?) as usize;
+        if len > 0 {
+            pq.insert(bucket, take(&mut off, len)?.to_vec());
+        }
     }
-    Some((source, interval, map))
+    Some((source, interval, map, pq))
 }
 
 /// Disk cache ceiling for thumbnails. One film is a few megabytes, so this is
@@ -991,7 +1060,7 @@ fn prune_cache(dir: &std::path::Path, keep: &std::path::Path) {
     }
 }
 
-fn save_cache(file: &PathBuf, source: &str, interval: f64, thumbs: &HashMap<u32, (f64, Vec<u8>)>) {
+fn save_cache(file: &PathBuf, source: &str, interval: f64, thumbs: &HashMap<u32, (f64, Vec<u8>)>, pq: &HashMap<u32, Vec<u8>>) {
     let mut out = Vec::new();
     out.extend_from_slice(&CACHE_MAGIC.to_le_bytes());
     // The video this belongs to. Only ever read to decide whether the entry is
@@ -1007,6 +1076,9 @@ fn save_cache(file: &PathBuf, source: &str, interval: f64, thumbs: &HashMap<u32,
         out.extend_from_slice(&pts.to_le_bytes());
         out.extend_from_slice(&(jpeg.len() as u32).to_le_bytes());
         out.extend_from_slice(jpeg);
+        let cell = pq.get(bucket).map_or(&[][..], |v| &v[..]);
+        out.extend_from_slice(&(cell.len() as u32).to_le_bytes());
+        out.extend_from_slice(cell);
     }
     if let Ok(mut f) = std::fs::File::create(file) {
         let _ = f.write_all(&out);
@@ -1023,6 +1095,7 @@ fn ensure_path(inner: &mut ThumbInner, path: &str) {
         inner.session = None;
         inner.duration = 0.0;
         inner.thumbs.clear();
+        inner.pq.clear();
         inner.cache_file = None;
         inner.dirty = false;
     }
@@ -1098,11 +1171,13 @@ fn thumb_at(inner: &mut ThumbInner, pos: f64) -> Result<(u32, Vec<u8>), String> 
     if let Some((_pts, jpeg)) = inner.thumbs.get(&bucket) {
         return Ok((bucket, jpeg.clone()));
     }
-    if inner.session.is_none() {
-        inner.session = Some(ThumbSession::open(&inner.path)?);
-    }
+    open_session(inner)?;
     let target = bucket as f64 * interval;
-    let (pts, jpeg) = inner.session.as_mut().unwrap().frame_at(target, interval)?;
+    let session = inner.session.as_mut().unwrap();
+    let (pts, jpeg) = session.frame_at(target, interval)?;
+    if let Some(pq) = session.pq.take() {
+        inner.pq.insert(bucket, pq);
+    }
     inner.thumbs.insert(bucket, (pts, jpeg.clone()));
     inner.dirty = true;
     Ok((bucket, jpeg))
@@ -1110,6 +1185,12 @@ fn thumb_at(inner: &mut ThumbInner, pos: f64) -> Result<(u32, Vec<u8>), String> 
 
 /// Thumbnail grid step: ~TARGET_BUCKETS per file, but no finer than
 /// MIN_INTERVAL, no coarser than MAX_INTERVAL and no more than MAX_BUCKETS.
+/// The storyboard of the file open now: cells decoded, and cells in all for a file this long. The
+/// selftests wait on it, so that what they time next does not share the decoder with the pass.
+pub fn storyboard_progress(duration: f64) -> (usize, usize) {
+    (lock(&state().inner).thumbs.len(), bucket_count(duration, interval_for(duration)))
+}
+
 fn interval_for(duration: f64) -> f64 {
     (duration / TARGET_BUCKETS)
         .clamp(MIN_INTERVAL, MAX_INTERVAL)
@@ -1152,14 +1233,19 @@ pub fn thumb_start(path: String, duration: f64) {
         // with a new interval their bucket numbers mean different positions.
         if (inner.interval - new_interval).abs() > 1e-9 && !inner.thumbs.is_empty() {
             inner.thumbs.clear();
+            inner.pq.clear();
         }
         inner.interval = new_interval;
         inner.duration = duration;
         inner.cache_file = cache_path_for(&path);
         if let Some(cf) = inner.cache_file.clone() {
-            if let Some((_, interval, map)) = load_cache(&cf) {
+            if let Some((_, interval, map, pq)) = load_cache(&cf) {
                 inner.interval = interval;
                 inner.thumbs = map;
+                if !pq.is_empty() {
+                    hdr_source(&path, true);
+                }
+                inner.pq = pq;
                 inner.dirty = false;
             }
         }
@@ -1195,7 +1281,7 @@ pub fn thumb_start(path: String, duration: f64) {
                 }
                 if inner.dirty && last_save.elapsed() >= std::time::Duration::from_secs(10) {
                     if let Some(cf) = inner.cache_file.clone() {
-                        save_cache(&cf, &inner.path, inner.interval, &inner.thumbs);
+                        save_cache(&cf, &inner.path, inner.interval, &inner.thumbs, &inner.pq);
                         inner.dirty = false;
                     }
                     last_save = std::time::Instant::now();
@@ -1224,7 +1310,7 @@ pub fn thumb_start(path: String, duration: f64) {
         let mut inner = lock(&inner_arc);
         if inner.path == path && inner.dirty {
             if let Some(cf) = inner.cache_file.clone() {
-                save_cache(&cf, &inner.path, inner.interval, &inner.thumbs);
+                save_cache(&cf, &inner.path, inner.interval, &inner.thumbs, &inner.pq);
                 inner.dirty = false;
             }
         }
@@ -1569,9 +1655,7 @@ pub fn thumb_get(path: String, pos: f64, exact: bool) -> Result<Vec<u8>, String>
         let mut inner = lock(&arc);
         ensure_path(&mut inner, &path);
         let (key, jpeg) = if exact {
-            if inner.session.is_none() {
-                inner.session = Some(ThumbSession::open(&inner.path)?);
-            }
+            open_session(&mut inner)?;
             inner.session.as_mut().unwrap().frame_exact_at(pos)?
         } else {
             let (bucket, jpeg) = thumb_at(&mut inner, pos)?;
@@ -1584,6 +1668,90 @@ pub fn thumb_get(path: String, pos: f64, exact: bool) -> Result<Vec<u8>, String>
     })();
     pending.fetch_sub(1, Ordering::SeqCst);
     res
+}
+
+/// The storyboard's and the hover's session for the file of `inner`, opened on first use; whether the
+/// file is HDR is known from here on (`hdr_source`).
+fn open_session(inner: &mut ThumbInner) -> Result<(), String> {
+    if inner.session.is_none() {
+        let session = ThumbSession::open(&inner.path)?.with_cells();
+        hdr_source(&inner.path, session.hdr.is_some());
+        inner.session = Some(session);
+    }
+    Ok(())
+}
+
+/// The file whose storyboard is HDR, as far as is known: from its session, or from PQ cells in its
+/// cache. A small lock of its own, never held while decoding, so the page's thread may ask it at
+/// every hover (`has_pq_cells`).
+static HDR_SOURCE: Mutex<Option<(String, bool)>> = Mutex::new(None);
+
+fn hdr_source(path: &str, hdr: bool) {
+    *HDR_SOURCE.lock().unwrap_or_else(|p| p.into_inner()) = Some((path.to_string(), hdr));
+}
+
+/// Whether `path`'s storyboard has PQ cells (it is an HDR file): the page then shows its cells on the
+/// preview layer, where the host shows HDR. `false` while that is not known yet.
+pub fn has_pq_cells(path: &str) -> bool {
+    HDR_SOURCE.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|(p, hdr)| p == path && *hdr)
+}
+
+/// A hover's frame as its PQ cell, for the preview layer (ROADMAP-v2 V2-12, step 5): `thumb_get`
+/// with the HDR picture of the same frame. The key is the cell's index for a grid frame and the
+/// frame's time for an exact one, as there; an error for a file that is not HDR.
+pub fn thumb_get_pq(path: &str, pos: f64, exact: bool) -> Result<(f64, Vec<u8>), String> {
+    init();
+    let state = state();
+    let pending = state.pending.clone();
+    pending.fetch_add(1, Ordering::SeqCst);
+    let res = (|| {
+        let mut inner = lock(&state.inner);
+        ensure_path(&mut inner, path);
+        if exact {
+            open_session(&mut inner)?;
+            let session = inner.session.as_mut().unwrap();
+            let (pts, _) = session.frame_exact_at(pos)?;
+            return session.pq.take().map(|pq| (pts, pq)).ok_or_else(|| "not an HDR file".to_string());
+        }
+        let (bucket, _) = thumb_at(&mut inner, pos)?;
+        inner.pq.get(&bucket).map(|pq| (bucket as f64, pq.clone())).ok_or_else(|| "not an HDR file".to_string())
+    })();
+    pending.fetch_sub(1, Ordering::SeqCst);
+    res
+}
+
+/// `FPUI_PREVIEW_DUMP=<dir>`: a PQ picture the layer was given, as its JPEG there (the preview core's
+/// frames go there as PNGs, preview.rs `dump`), to set the two side by side.
+pub fn dump_pq_cell(jpeg: &[u8], name: &str) {
+    if let Some(dir) = std::env::var_os("FPUI_PREVIEW_DUMP") {
+        let _ = std::fs::write(Path::new(&dir).join(name), jpeg);
+    }
+}
+
+/// A PQ cell (`thumb_get_pq`) as the preview layer takes it: 10-bit words with two bits of alpha,
+/// `bgr` for Metal's `BGR10A2Unorm` (blue in the low ten bits), else D3D's `R10G10B10A2_UNORM` (red
+/// there), cut to `crop` (x, y, w, h as fractions of the frame: the part of the picture the popup's
+/// box shows). Its width and height with it.
+pub fn pq_cell_words(jpeg: &[u8], crop: [f64; 4], bgr: bool) -> Result<(Vec<u32>, u32, u32), String> {
+    let img = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg).map_err(|e| format!("the PQ cell: {e}"))?.into_rgb8();
+    let (fw, fh) = (img.width() as f64, img.height() as f64);
+    let [cx, cy, cw, ch] = crop.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 });
+    let (cw, ch) = if cw <= 0.0 || ch <= 0.0 { (1.0, 1.0) } else { (cw, ch) };
+    let x0 = (cx * fw).round().clamp(0.0, fw - 1.0) as u32;
+    let y0 = (cy * fh).round().clamp(0.0, fh - 1.0) as u32;
+    let w = ((cw * fw).round() as u32).clamp(1, img.width() - x0);
+    let h = ((ch * fh).round() as u32).clamp(1, img.height() - y0);
+    // Eight bits to ten: the top bits repeated, so 255 is 1023.
+    let ten = |v: u8| ((v as u32) << 2) | ((v as u32) >> 6);
+    let mut out = Vec::with_capacity((w * h) as usize);
+    for y in y0..y0 + h {
+        for x in x0..x0 + w {
+            let [r, g, b] = img.get_pixel(x, y).0;
+            let (lo, hi) = if bgr { (ten(b), ten(r)) } else { (ten(r), ten(b)) };
+            out.push((3 << 30) | (hi << 20) | (ten(g) << 10) | lo);
+        }
+    }
+    Ok((out, w, h))
 }
 
 /// Container titles for a list of local files, in the order given.
@@ -2116,6 +2284,40 @@ pub fn selftest(args: &[String]) -> i32 {
                 (b, e) => {
                     println!("   pos {pos:.2}: grid {:?} exact {:?}", b.err(), e.err());
                     failed = true;
+                }
+            }
+        }
+
+        // An HDR file's PQ cells (the storyboard on the preview layer): how many, their size, and what a
+        // hover adds to the JPEG it already had (the cell read again and made into the layer's words).
+        let pq: Vec<usize> = lock(&state().inner).pq.values().map(Vec::len).collect();
+        if !pq.is_empty() {
+            println!(
+                "   PQ cells: {} of {cells}, avg {:.0} B, in memory {} B in all",
+                pq.len(),
+                pq.iter().sum::<usize>() as f64 / pq.len() as f64,
+                pq.iter().sum::<usize>()
+            );
+            for f in [0.1, 0.5, 0.9] {
+                let pos = duration * f;
+                for exact in [false, true] {
+                    let t = Instant::now();
+                    match thumb_get_pq(&path, pos, exact) {
+                        Ok((key, jpeg)) => {
+                            let got = t.elapsed();
+                            let t = Instant::now();
+                            let words = pq_cell_words(&jpeg, [0.0, 0.0, 1.0, 1.0], true);
+                            let _ = std::fs::write(out.join(format!("{tag}-pq-{}-{pos:.2}.jpg", if exact { "exact" } else { "grid" })), &jpeg);
+                            println!(
+                                "   pos {pos:7.2}: PQ {} {key:.3} in {:.2} ms, words {:?} in {:.2} ms",
+                                if exact { "exact" } else { "cell" },
+                                ms(got),
+                                words.map(|(_, w, h)| (w, h)).ok(),
+                                ms(t.elapsed())
+                            );
+                        }
+                        Err(e) => println!("   pos {pos:.2}: PQ {e}"),
+                    }
                 }
             }
         }

@@ -28,11 +28,23 @@
   import { parts, plainLine } from '$lib/parts';
   import { player } from '$lib/player.svelte';
   import { roomFit } from '$lib/room-fit';
-  import { retryOpen, sync } from '$lib/sync/apply.svelte';
-  import { awaited, contentKey, faceOf, initialOf, inviteLink, lengths, memberState, whoColor } from '$lib/sync/panel';
+  import { backToRoom, keepOwnToSelf, retryOpen, showOwnToRoom, sync } from '$lib/sync/apply.svelte';
+  import {
+    appVersion,
+    awaited,
+    contentKey,
+    faceOf,
+    initialOf,
+    inviteLink,
+    lateMembers,
+    lengths,
+    memberState,
+    whoColor,
+    type MemberTag,
+  } from '$lib/sync/panel';
   import { formatCode, type Member, type RoomRules } from '$lib/sync/protocol';
   import { parseLink, type LinkWord } from '$lib/sync/quality';
-  import { leaveRoom, relayUrl, setRoomRules, wire } from '$lib/sync/wire.svelte';
+  import { keepWaiting, leaveRoom, makeHost, relayUrl, setRoomRules, wire } from '$lib/sync/wire.svelte';
   import { fmtSize } from '$lib/units';
 
   let { onclose }: { onclose: () => void } = $props();
@@ -110,8 +122,43 @@
   });
 
   const otherFile = $derived(
-    sync.match === 'mismatch' && sync.keptFor !== contentKey(wire.timeline.content) && !sync.opening && !sync.failed,
+    sync.match === 'mismatch' &&
+      sync.keptFor !== contentKey(wire.timeline.content) &&
+      !sync.opening &&
+      !sync.failed &&
+      !sync.own,
   );
+
+  /// The room's film by name, for the lines that set it against this viewer's.
+  const roomTitle = $derived(watching?.title ?? t('sync.nothing'));
+
+  /// "Back to the room's film": a local film nobody can send is picked by the
+  /// viewer, as on joining.
+  async function goBack() {
+    if (!(await backToRoom())) void openFileDialog();
+  }
+
+  // ---- whom it stopped waiting for ----
+
+  const late = $derived(lateMembers(wire.members, wire.me));
+
+  /// What a member was doing, as the end of "playing without X: …".
+  function whyOf(tag: MemberTag): string {
+    switch (tag) {
+      case 'opening':
+        return t('sync.why_opening');
+      case 'resolving':
+        return t('sync.why_resolving');
+      case 'no-peers':
+        return t('sync.why_no_peers');
+      case 'no-connect':
+        return t('sync.why_no_connect');
+      case 'slow':
+        return t('sync.why_slow');
+      default:
+        return t('sync.why_loading');
+    }
+  }
   /// The same length under the same name is not worth a word: it is this
   /// viewer's own file, or as good as.
   const verdict = $derived.by(() => {
@@ -152,11 +199,21 @@
     return m.id === wire.me ? wire.link : parseLink(m.link);
   }
 
-  /// A member's second line, as its parts (`Parts`): none, the readiness, or the link and our ping.
+  /// A member's second line, as its parts (`Parts`): none, the readiness, or the link and our ping —
+  /// and which player they run, where theirs said.
   function lineOf(m: Member, word: LinkWord | null): string[] {
-    if (!word) return m.ready && !m.reason ? [t('sync.ready')] : [];
+    const app = appText(m);
+    if (!word) return [...(m.ready && !m.reason ? [t('sync.ready')] : []), ...app];
     const text = t(`sync.link_${word.replace('-', '_')}` as 'sync.link_good');
-    return m.id === wire.me && wire.net ? [text, t('sync.ping', { rtt: wire.net.rtt })] : [text];
+    return m.id === wire.me && wire.net ? [text, t('sync.ping', { rtt: wire.net.rtt }), ...app] : [text, ...app];
+  }
+
+  /// Only somebody else's: this viewer knows what they run.
+  function appText(m: Member): string[] {
+    if (m.id === wire.me) return [];
+    const app = appVersion(m.app);
+    if (!app) return [];
+    return ['version' in app ? t('sync.app_version', { version: app.version }) : app.other];
   }
 
   /// A tooltip is drawn as text: the line's separator is a character there.
@@ -168,9 +225,14 @@
   const TAGS = {
     loading: 'sync.loading_badge',
     opening: 'sync.badge_opening',
+    resolving: 'sync.badge_resolving',
+    'no-peers': 'sync.badge_no_peers',
+    'no-connect': 'sync.badge_no_connect',
+    slow: 'sync.badge_slow',
     failed: 'sync.badge_failed',
     unopenable: 'sync.badge_unopenable',
-  } as const;
+    elsewhere: 'sync.badge_elsewhere',
+  } as const satisfies Record<NonNullable<MemberTag>, string>;
 </script>
 
 <!-- A double click in here is not the picture's. -->
@@ -222,9 +284,41 @@
             </div>
           </div>
         {:else}
+          <!-- This viewer's own film, which the room is not watching: first the
+               question, for somebody who may change the room's film, then the
+               standing line with the way back. -->
+          {#if sync.own && sync.asking}
+            <div class="note wait" role="status">
+              <Glyph name="film" size={18} />
+              <div class="note-text">
+                <b>{t('sync.ask')}</b>
+                <span>{t('sync.ask_hint', { title: roomTitle })}</span>
+                {#if sync.cannotOpen.length}<span>{t('sync.cannot_open', { names: joinList(sync.cannotOpen) })}</span>{/if}
+                <div class="note-acts">
+                  <button class="btn-fill room-sm" onclick={showOwnToRoom}>{t('sync.show_everyone')}</button>
+                  <button class="btn-quiet room-sm" onclick={keepOwnToSelf}>{t('sync.just_me')}</button>
+                </div>
+              </div>
+            </div>
+          {:else if sync.own}
+            <div class="note wait" role="status">
+              <Glyph name="film" size={18} />
+              <div class="note-text">
+                <b>{t('sync.elsewhere')}</b>
+                <span>{t('sync.elsewhere_room', { title: roomTitle })}</span>
+                <div class="note-acts">
+                  {#if wire.timeline.content}
+                    <button class="btn-fill room-sm" onclick={() => void goBack()}>{t('sync.back_to_room')}</button>
+                  {/if}
+                  {#if wire.mayDrive}
+                    <button class="btn-quiet room-sm" onclick={showOwnToRoom}>{t('sync.show_everyone')}</button>
+                  {/if}
+                </div>
+              </div>
+            </div>
           <!-- A failure stands rather than fades: the window is empty while the
                room plays on, and nothing retries it by itself (`retryOpen`). -->
-          {#if sync.failed}
+          {:else if sync.failed}
             <div class="note bad" role="status">
               <Glyph name="warn" size={18} />
               <div class="note-text">
@@ -281,6 +375,22 @@
               </div>
             </div>
           {/if}
+          <!-- The room went on without somebody (`Member.late`): said, with why,
+               and the host may ask it to wait again. -->
+          {#each late as m (m.id)}
+            <div class="note wait" role="status">
+              <Glyph name="clock" size={18} />
+              <div class="note-text">
+                <b>{t('sync.late_one', { name: m.name || t('sync.anon'), reason: whyOf(memberState(m, null).tag) })}</b>
+                <span>{t('sync.late_hint')}</span>
+                {#if wire.isHost && wire.can('wait')}
+                  <div class="note-acts">
+                    <button class="btn-quiet room-sm" onclick={() => keepWaiting(m.id)}>{t('sync.keep_waiting')}</button>
+                  </div>
+                {/if}
+              </div>
+            </div>
+          {/each}
           {#if wire.error}
             <div class="note bad" role="status">
               <Glyph name="warn" size={18} />
@@ -331,7 +441,13 @@
                   </span>
                   {#if line.length}<span class="room-sub"><Parts {line} wrap /></span>{/if}
                 </span>
-                {#if state.tag}
+                <!-- The host hands the role over from the row of whom it goes to. -->
+                {#if face === 'room' && wire.isHost && member.id !== wire.me && wire.can('host')}
+                  <button class="btn-quiet room-sm who-act" onclick={() => makeHost(member.id)}>{t('sync.make_host')}</button>
+                {/if}
+                {#if state.late}
+                  <span class="tag bad" data-tip={t('sync.late_hint')}>{t('sync.badge_late')}</span>
+                {:else if state.tag}
                   <span class="tag {state.tag === 'failed' || state.tag === 'unopenable' ? 'bad' : 'wait'}">
                     {t(TAGS[state.tag])}
                   </span>
@@ -831,6 +947,12 @@
   .who-ok {
     flex: none;
     color: var(--ok);
+  }
+
+  button.who-act {
+    flex: none;
+    min-height: 26px;
+    padding: 2px 10px;
   }
 
   .room-rules {

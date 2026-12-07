@@ -8,6 +8,9 @@ import {
   faceOf,
   initialOf,
   inviteLink,
+  appVersion,
+  cannotOpen,
+  lateMembers,
   lengths,
   memberState,
   whoColor,
@@ -81,7 +84,7 @@ describe('a member', () => {
   });
 
   it('has the tick when ready, and the dot of the connection', () => {
-    expect(memberState(member(), null)).toEqual({ tag: null, holding: false, dot: 'good' });
+    expect(memberState(member(), null)).toEqual({ tag: null, holding: false, late: false, dot: 'good' });
     expect(memberState(member(), 'fair-net').dot).toBe('fair');
     expect(memberState(member(), 'poor-play').dot).toBe('poor');
   });
@@ -91,6 +94,7 @@ describe('a member', () => {
     expect(memberState(member({ ready: false, reason: 'buffering' }), 'good')).toEqual({
       tag: 'loading',
       holding: true,
+      late: false,
       dot: 'fair',
     });
   });
@@ -105,9 +109,54 @@ describe('a member', () => {
     expect(memberState(member({ reason: 'unopenable' }), 'good')).toEqual({
       tag: 'unopenable',
       holding: false,
+      late: false,
       dot: 'poor',
     });
     expect(memberState(member({ reason: 'failed' }), null).tag).toBe('failed');
+  });
+});
+
+describe('a member the room waits for, or stopped waiting for', () => {
+  it('has a word for each swarm reason', () => {
+    for (const reason of ['resolving', 'no-peers', 'no-connect', 'slow'] as const) {
+      expect(memberState(member({ ready: false, reason }), null).tag).toBe(reason);
+    }
+  });
+
+  it('is late when the relay went on without them, and still says why', () => {
+    // Ready by the relay's answer, not by theirs.
+    expect(memberState(member({ ready: true, late: true, reason: 'no-peers' }), null)).toEqual({
+      tag: 'no-peers',
+      holding: false,
+      late: true,
+      dot: 'poor',
+    });
+    expect(lateMembers([member({ id: 'a', late: true }), member({ id: 'b' }), member({ id: 'me', late: true })], 'me').map((m) => m.id)).toEqual(['a']);
+  });
+
+  it('is watching something else without being a fault', () => {
+    expect(memberState(member({ reason: 'elsewhere' }), 'good')).toEqual({ tag: 'elsewhere', holding: false, late: false, dot: 'good' });
+  });
+});
+
+describe('who could not open it', () => {
+  const torrentRef = { kind: 'torrent' as const, magnet: 'magnet:?', infoHash: 'ab', index: 0, file: '', title: 'T', duration: 1 };
+  it('counts only the players that said what they open', () => {
+    const ms = [member({ id: 'a', caps: ['url'] }), member({ id: 'b', caps: ['torrent'] }), member({ id: 'c' }), member({ id: 'me', caps: [] })];
+    expect(cannotOpen(torrentRef, ms, 'me').map((m) => m.id)).toEqual(['a']);
+    expect(cannotOpen({ kind: 'hidden' }, ms, 'me')).toEqual([]);
+    // A page needs yt-dlp; a file on a server does not.
+    const url = (u: string) => ({ kind: 'url' as const, url: u, title: 'T', duration: 1 });
+    expect(cannotOpen(url('https://video.test/watch?v=1'), ms, 'me').map((m) => m.id)).toEqual(['b']);
+    expect(cannotOpen(url('https://cdn.test/film.mp4?sig=1'), ms, 'me')).toEqual([]);
+    expect(cannotOpen(null, ms, 'me')).toEqual([]);
+  });
+
+  it('reads a version out of our own players only', () => {
+    expect(appVersion('fp2/2.0.0-beta.84')).toEqual({ version: '2.0.0-beta.84' });
+    expect(appVersion('fp1/1.53.0')).toEqual({ version: '1.53.0' });
+    expect(appVersion('other/3')).toEqual({ other: 'other/3' });
+    expect(appVersion('')).toBeNull();
   });
 });
 

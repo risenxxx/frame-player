@@ -1,7 +1,7 @@
 # The watch-together wire, as a field list — the one contract two languages have
 # to keep.
 #
-# `server/protocol.go` and `src/lib/sync/protocol.ts` are the same messages
+# `services/relay/internal/wire/protocol.go` and `src/lib/sync/protocol.ts` are the same messages
 # written twice, and a rename on one side costs nothing anywhere: JSON decoding
 # does not complain about a field it did not find, it leaves a zero. What that
 # buys you is a room where somebody presses pause and nothing happens, with no
@@ -32,19 +32,38 @@
 # The shared timeline. `at`, `rev` and `by` are the relay's to fill in.
 timeline	content,tracks,paused,position,speed,at,rev,by
 
-# One participant, as everyone else sees them.
-member	id,name,ready,reason,link
+# One participant, as everyone else sees them. `late`, `away`, `app` and `caps`
+# are omitted when empty; `app`/`caps` are whatever that member's `hello` said;
+# `away` is a member whose connection was lost and who may still come back
+# (relay cap "resume").
+member	id,name,ready,reason,link,late,away,app,caps
 
 # client → relay
-client:hello	t,ver,room,name
+#
+# `wait` and `host` are message types an older relay answers with
+# `bad_message`: a client sends them only when `welcome.caps` lists "wait" /
+# "host". The new *fields* (`hello.app`, `hello.caps`, `ready.progress`) need
+# no such care — an older relay ignores a field it does not know.
+# `hello.resume` is the token a previous `welcome.resume` handed out;
+# `hello.recreate` asks for a room that no longer exists to be made again under
+# its code. Both are fields, so an older relay ignores them. A player that can
+# resume says so with "resume" in `hello.caps`; without it a lost connection is
+# leaving, as before.
+client:hello	t,ver,room,name,app,caps,resume,recreate
 client:timeline	t,timeline
-client:ready	t,ready,reason,link
+client:ready	t,ready,reason,link,progress
 client:mode	t,hostOnly,shareAudio,shareSubs
+client:wait	t,id
+client:host	t,to
 client:ping	t,c
 client:bye	t
 
 # relay → client
-server:welcome	t,ver,room,me,host,hostOnly,shareAudio,shareSubs,members,timeline,waiting,now
+# `welcome.caps` is the relay's own feature list (see `RelayCaps`); an older
+# relay sends no such field, which a client reads as "none". `welcome.resume`
+# is this member's way back after a lost connection ("" from a relay without
+# the "resume" cap — or absent from an older one).
+server:welcome	t,ver,room,me,host,hostOnly,shareAudio,shareSubs,members,timeline,waiting,caps,resume,now
 server:timeline	t,content,tracks,paused,position,speed,at,rev,by
 server:members	t,members,host,hostOnly,shareAudio,shareSubs,waiting
 server:pong	t,c,s

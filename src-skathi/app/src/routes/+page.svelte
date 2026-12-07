@@ -17,6 +17,7 @@
   import PreciseHint from '$lib/components/PreciseHint.svelte';
   import MiniButton from '$lib/components/MiniButton.svelte';
   import Osc from '$lib/components/Osc.svelte';
+  import PreviewLayer from '$lib/components/PreviewLayer.svelte';
   import ResizeEdges from '$lib/components/ResizeEdges.svelte';
   import LoadingOverlay from '$lib/components/LoadingOverlay.svelte';
   import CastScreen from '$lib/components/CastScreen.svelte';
@@ -82,6 +83,7 @@
     openRememberedTorrent,
     checkFeedUpdate,
     opening,
+    turnOnPortForwarding,
   } from '$lib/open.svelte';
   import {
     catalog,
@@ -366,12 +368,17 @@
        playing the previous one, and covering a moving picture with a status
        plate for ninety seconds reads as the player dying. There the chip is
        enough, because there is something to look at. -->
-  {#if opening.busy || (sync.opening && !player.hasFile)}
+  <!-- And it stays after the load for the room's own film until frames come
+       (`startingRoomFilm`): the plate used to go with the `loadfile`, and a
+       torrent at 0 bytes then showed a black window with the swarm's state
+       nowhere on it. -->
+  {#if opening.busy || (sync.opening && !player.hasFile) || sync.startingRoomFilm}
     <LoadingOverlay
-      label={opening.label}
+      label={sync.startingRoomFilm && !opening.busy ? t('sync.starting') : opening.label}
       sub={opening.swarmAdvice ?? opening.torrentLabel ?? (sync.opening ? t('sync.opening') : null)}
       since={opening.since}
       progress={opening.progress}
+      action={opening.portFix ? { label: t('torrent.port_turn_on'), run: () => void turnOnPortForwarding() } : null}
     />
   {:else if upscale.preparingSince}
     <LoadingOverlay
@@ -461,6 +468,7 @@
 
   {#if !startScreen.showEmpty}
   <Osc gone={oscGone.on} />
+  <PreviewLayer />
   {/if}
 
   <!-- After the bar, so it paints over it: its shield keeps the pointer off

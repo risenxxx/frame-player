@@ -16,6 +16,7 @@ import { installCounters, installSeekHold, installStep } from '../dev/mpv';
 import { installRzProbe } from '../dev/rz-probe';
 import { installSeekbarDriversMac } from '../dev/seekbar-macos';
 import { installSeekbarDriversWindows } from '../dev/seekbar-windows';
+import { installScrim } from '../dev/scrim';
 import { installSeq } from '../dev/seq';
 import { installSettingsDrive } from '../dev/settings-drive';
 import { installGlassWarmupSwitch, installStartLog } from '../dev/start-log';
@@ -66,6 +67,7 @@ try {
   installStartLog();
   installGlassWarmupSwitch();
   installSeq();
+  installScrim();
   installSettingsDrive();
   installMenuDrive();
   installCounters();

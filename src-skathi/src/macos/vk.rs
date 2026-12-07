@@ -226,6 +226,26 @@ pub struct VkEnv {
 }
 
 unsafe impl Send for VkEnv {}
+/// Shared between playback's render thread and the preview core's (mpv/preview.rs) when it is made with
+/// [`VkEnv::shared`]: Vulkan's device calls are thread-safe but for the queue, which both mpv contexts
+/// then take through `lock_queue`.
+unsafe impl Sync for VkEnv {}
+
+/// The one queue's lock, for a device two render contexts draw on (`mpv_vulkan_init_params.lock_queue`).
+static QUEUE: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+extern "C" fn lock_queue(_ctx: *mut c_void, _family: u32, _index: u32) {
+    let mut held = QUEUE.0.lock().unwrap_or_else(|e| e.into_inner());
+    while *held {
+        held = QUEUE.1.wait(held).unwrap_or_else(|e| e.into_inner());
+    }
+    *held = true;
+}
+
+extern "C" fn unlock_queue(_ctx: *mut c_void, _family: u32, _index: u32) {
+    *QUEUE.0.lock().unwrap_or_else(|e| e.into_inner()) = false;
+    QUEUE.1.notify_one();
+}
 
 /// The Vulkan loader and MoltenVK the app ships, never a system or Homebrew one: an installed copy's
 /// `Contents/Frameworks/libvulkan.1.dylib` with its ICD file in `Contents/Resources/vulkan/icd.d`,
@@ -257,6 +277,15 @@ pub fn library() -> String {
 
 impl VkEnv {
     pub fn new() -> Result<Self, String> {
+        Self::make(false)
+    }
+
+    /// A device more than one mpv render context draws on: each takes the queue through the lock above.
+    pub fn shared() -> Result<Self, String> {
+        Self::make(true)
+    }
+
+    fn make(shared: bool) -> Result<Self, String> {
         check_layout()?;
         let lib = library();
         unsafe {
@@ -350,8 +379,8 @@ impl VkEnv {
                 features: &*features,
                 queue_family_index: family,
                 queue_count: 1,
-                lock_queue: None,
-                unlock_queue: None,
+                lock_queue: shared.then_some(lock_queue as extern "C" fn(*mut c_void, u32, u32)),
+                unlock_queue: shared.then_some(unlock_queue as extern "C" fn(*mut c_void, u32, u32)),
                 queue_ctx: std::ptr::null_mut(),
             });
             Ok(Self {
@@ -372,8 +401,14 @@ impl VkEnv {
         }
     }
 
-    pub fn init_params(&mut self) -> *mut c_void {
-        (&mut *self.init as *mut InitParams).cast()
+    /// mpv reads the struct while the render context is created and keeps none of it.
+    pub fn init_params(&self) -> *mut c_void {
+        (&*self.init as *const InitParams).cast_mut().cast()
+    }
+
+    /// A 10-bit slot (`'l10r'` / `A2R10G10B10`) for a PQ picture nobody but us shows (the preview's).
+    pub fn slot_pq10(&self, width: u32, height: u32) -> Result<Slot, String> {
+        self.slot_on(IoSurface::bgr10(width, height), width, height, false, false)
     }
 
     /// `eight`: a `'BGRA'` / `B8G8R8A8_UNORM` slot (section 17), else `'RGhA'` / half float.

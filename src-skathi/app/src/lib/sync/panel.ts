@@ -7,6 +7,7 @@
  * member's copy matches is their own knowledge, and there is no field for it.
  */
 
+import { capFor } from './caps';
 import { CODE_ALPHABET, CODE_LENGTH, normalizeCode, type ContentRef, type Member } from './protocol';
 import { levelOf, type LinkWord, type QualityLevel } from './quality';
 
@@ -73,7 +74,26 @@ export function initialOf(name: string): string {
   return '';
 }
 
-export type MemberTag = 'loading' | 'opening' | 'failed' | 'unopenable' | null;
+/**
+ * The word at a member's row's end. Each not-ready reason has its own, because
+ * each asks something different of whoever is waiting: a release nobody seeds,
+ * a network that lets no peer in and a download slower than the film are three
+ * conversations, and "loading" was all of them.
+ */
+export type MemberTag =
+  | 'loading'
+  | 'opening'
+  | 'resolving'
+  | 'no-peers'
+  | 'no-connect'
+  | 'slow'
+  | 'failed'
+  | 'unopenable'
+  | 'elsewhere'
+  | null;
+
+/** The reasons sent while not ready that have a word of their own. */
+const WAIT_TAGS: ReadonlySet<string> = new Set(['opening', 'resolving', 'no-peers', 'no-connect', 'slow']);
 
 export interface MemberState {
   /// The word at the row's end; null is the tick.
@@ -81,6 +101,9 @@ export interface MemberState {
   /// The room is standing still for this member, as opposed to one it has
   /// stopped waiting for.
   holding: boolean;
+  /// Not ready, and the room went on without them (`Member.late`): the row
+  /// says so, and the host may ask the room to wait again.
+  late: boolean;
   /// The dot on the circle: the worse of readiness and the connection.
   dot: QualityLevel;
 }
@@ -92,15 +115,50 @@ export interface MemberState {
  */
 export function memberState(member: Member, link: LinkWord | null): MemberState {
   const reason = member.reason ?? '';
+  const late = member.late === true;
   const holding = !member.ready;
-  if (reason === 'failed' || reason === 'unopenable') return { tag: reason, holding, dot: 'poor' };
+  if (reason === 'failed' || reason === 'unopenable') return { tag: reason, holding, late: false, dot: 'poor' };
   const level: QualityLevel = link ? levelOf(link) : 'good';
-  if (member.ready) return { tag: null, holding, dot: level };
+  // Watching something else is not a fault: the dot is still their connection.
+  if (reason === 'elsewhere') return { tag: 'elsewhere', holding: false, late: false, dot: level };
+  if (member.ready && !late) return { tag: null, holding, late, dot: level };
   return {
-    tag: reason === 'opening' ? 'opening' : 'loading',
+    tag: WAIT_TAGS.has(reason) ? (reason as MemberTag) : 'loading',
     holding,
-    dot: level === 'poor' ? 'poor' : 'fair',
+    late,
+    dot: level === 'poor' || late ? 'poor' : 'fair',
   };
+}
+
+/**
+ * The members the room has stopped waiting for, for the line that says it is
+ * playing without them.
+ */
+export function lateMembers(members: readonly Member[], me: string): Member[] {
+  return members.filter((m) => m.late === true && m.id !== me);
+}
+
+/**
+ * Who in the room could not open this, as far as their players said
+ * (`Member.caps`). A member whose player said nothing — an older build — is not
+ * counted: not knowing is not a reason to warn.
+ */
+export function cannotOpen(ref: ContentRef | null, members: readonly Member[], me: string): Member[] {
+  const need = capFor(ref);
+  if (!need) return [];
+  return members.filter((m) => m.id !== me && Array.isArray(m.caps) && !m.caps.includes(need));
+}
+
+/**
+ * A member's player as a person reads it: `fp2/2.0.0-beta.84` is version
+ * 2.0.0-beta.84 of this player. Anything else is shown as it came, which is
+ * what a third-party client named itself.
+ */
+export function appVersion(app: string | undefined): { version: string } | { other: string } | null {
+  const raw = (app ?? '').trim();
+  if (!raw) return null;
+  const ours = /^fp\d+\/(.+)$/.exec(raw);
+  return ours ? { version: ours[1] } : { other: raw };
 }
 
 /** Whom the room waits for besides this viewer: the first names, and how many more. */

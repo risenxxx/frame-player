@@ -60,3 +60,27 @@ A colour change cannot be checked by an assertion — a thumbnail of the right s
 cd src-tauri && FP_TEST_VIDEO=<abs path> FP_TEST_POS=600,1200,2100 FP_TEST_DUMP=/tmp/thumbs \
   cargo test --lib thumb_smoke -- --nocapture
 ```
+
+**Version 2, the exact frame under a resting cursor** comes from a second libmpv core where the host has one
+(`src-skathi/src/macos/preview*.rs`, ROADMAP-v2 V2-12), and from this service where it has not or the core refuses:
+a link, a file still downloading. The core is made with playback's crop and aspect, so its frame has the shape of the popup's box. It writes nothing to disk and works only when a viewer
+rests on the seekbar, so the private-file rules and the background budget hold for it by construction; the
+storyboard, the posters and everything unasked stay here.
+
+**Version 2, the storyboard of an HDR file playing as HDR** is drawn on that same layer, not by the page:
+each cell of an HDR file has a second picture, PQ in BT.2020 (`color::yuv444_16_to_pq`, cache v7), which
+is the signal the preview core writes there, so the cell and the exact frame meet in the same light. The
+page asks `thumbLayered` at each hover and then `thumbShow` instead of `thumbGet`, and tells the layer the
+order of its requests first (`previewAsked`), so a late answer never covers a newer one. An SDR file, or
+any file the host does not show as HDR, keeps the page's JPEGs.
+
+**On Windows the cell is tone-mapped as mpv maps the picture** before it goes on the layer
+(`src-skathi/src/windows/tonemap.rs`): there the core, like playback, draws to the display's peak, so an
+unmapped cell of a master above that peak was up to four times brighter than the exact frame replacing it.
+The model is libplacebo's colour map transcribed (spline curve per cone with the max-RGB film blend, and the
+perceptual gamut map, which runs for every P3 master), with every value read from playback's mpv
+(`read_params`), never assumed; it is baked into a 3D table per file and target. A change of mpv's
+tone-mapping options, of the target or of the libmpv build changes what the cell must match: a setting the
+model does not reproduce leaves the cells unmapped (logged), and a new libplacebo means checking the shader
+again (`msg-level=all=trace` through `FPUI_PREVIEW_EXTRA` prints it) and the pattern numbers in ROADMAP-v2
+V2-12 step 5. macOS needs none of it: its core writes PQ without tone mapping.
