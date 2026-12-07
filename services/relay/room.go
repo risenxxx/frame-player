@@ -48,6 +48,16 @@ var (
 // `setReady` — and the host can restart it by hand (`keepWaiting`).
 const readyGrace = 45 * time.Second
 
+// The longest one wait may last on progress alone.
+//
+// Progress is the member's own report, and a counter is cheap to grow: without
+// a ceiling one guest could hold a room paused for as long as they liked by
+// sending larger numbers. A genuine wait this long is better decided by a
+// person, so past it progress no longer extends the grace and the room goes on
+// with them `late` — and the host's `wait` (which restarts this as well) is
+// how it waits on.
+const readyHoldMax = 5 * time.Minute
+
 type room struct {
 	code string
 
@@ -87,6 +97,17 @@ type room struct {
 	// The last `progress` counter each not-ready member sent, so a larger one
 	// can be recognised as progress.
 	progress map[string]float64
+	// When each member's current wait began — `readyHoldMax` is counted from
+	// here, `readyGrace` from the last progress.
+	waitBegan map[string]time.Time
+	// The latest moment any call has brought into the room. Callers read the
+	// clock before they take `mu`, so a report stamped a moment *before* the
+	// sweeper let its member go can arrive after it did; measured against its
+	// own stamp it would find the grace still running and restart it, freezing
+	// the room again with nobody having asked. Every locked entry point moves
+	// its `now` up to this (`clockLocked`), so each decision is made against the
+	// room's own order of events.
+	latest time.Time
 
 	// Zero while anyone is here; the moment the last member left otherwise.
 	// The hub sweeps on it.
@@ -113,9 +134,20 @@ func newRoom(code string, now time.Time) *room {
 		reason:        map[string]string{},
 		link:          map[string]string{},
 		progress:      map[string]float64{},
+		waitBegan:     map[string]time.Time{},
 		emptySince:    now,
 		tl:            wire.Timeline{Speed: 1, At: now.UnixMilli()},
 	}
+}
+
+// clockLocked is `now`, or the latest moment the room has already seen if
+// that is later. See `latest`.
+func (r *room) clockLocked(now time.Time) time.Time {
+	if now.Before(r.latest) {
+		return r.latest
+	}
+	r.latest = now
+	return now
 }
 
 // ---- membership -------------------------------------------------------------
@@ -123,6 +155,7 @@ func newRoom(code string, now time.Time) *room {
 func (r *room) join(c *client, maxMembers int, now time.Time) (wire.Welcome, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now = r.clockLocked(now)
 	if len(r.members) >= maxMembers {
 		return wire.Welcome{}, errRoomFull
 	}
@@ -137,6 +170,7 @@ func (r *room) join(c *client, maxMembers int, now time.Time) (wire.Welcome, err
 	// behaviour — the others should wait for the person who just arrived — and
 	// `readyGrace` is what stops it lasting for ever if they never report.
 	r.notReadySince[c.id] = now
+	r.waitBegan[c.id] = now
 
 	w := wire.Welcome{
 		T:          "welcome",
@@ -163,6 +197,7 @@ func (r *room) join(c *client, maxMembers int, now time.Time) (wire.Welcome, err
 func (r *room) leave(id string, now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now = r.clockLocked(now)
 	if _, ok := r.members[id]; !ok {
 		return len(r.members) == 0
 	}
@@ -171,6 +206,7 @@ func (r *room) leave(id string, now time.Time) bool {
 	delete(r.reason, id)
 	delete(r.link, id)
 	delete(r.progress, id)
+	delete(r.waitBegan, id)
 	for i, m := range r.order {
 		if m == id {
 			r.order = append(r.order[:i], r.order[i+1:]...)
@@ -263,6 +299,7 @@ func (r *room) stampLocked(next wire.Timeline, by string, now time.Time) {
 func (r *room) setTimeline(from string, next wire.Timeline, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now = r.clockLocked(now)
 	if r.hostOnly && from != r.host {
 		// Refused, and then corrected: the guest changed their own player
 		// optimistically before sending, so leaving them on their own value
@@ -284,6 +321,7 @@ func (r *room) setTimeline(from string, next wire.Timeline, now time.Time) error
 func (r *room) setReady(id string, ready bool, reason, link string, progress float64, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now = r.clockLocked(now)
 	if _, ok := r.members[id]; !ok {
 		return
 	}
@@ -291,8 +329,10 @@ func (r *room) setReady(id string, ready bool, reason, link string, progress flo
 	if ready {
 		delete(r.notReadySince, id)
 		delete(r.progress, id)
+		delete(r.waitBegan, id)
 	} else if since, already := r.notReadySince[id]; !already {
 		r.notReadySince[id] = now
+		r.waitBegan[id] = now
 		r.progress[id] = progress
 	} else {
 		// **The grace runs from the last sign of progress.** A new reason
@@ -306,9 +346,13 @@ func (r *room) setReady(id string, ready bool, reason, link string, progress flo
 		// would otherwise freeze and release the room over and over, every
 		// time a few more bytes arrived; bringing them back into the wait is
 		// a decision for a person — the host's `keepWaiting`.
+		//
+		// And not past `readyHoldMax` of one wait: progress is a number the
+		// member reports, so it may keep a room waiting for a while but not
+		// for ever.
 		moved := reason != r.reason[id] || progress > r.progress[id]
 		r.progress[id] = progress
-		if moved && now.Sub(since) <= readyGrace {
+		if moved && now.Sub(since) <= readyGrace && now.Sub(r.waitBegan[id]) <= readyHoldMax {
 			r.notReadySince[id] = now
 		}
 	}
@@ -346,6 +390,7 @@ func (r *room) setReady(id string, ready bool, reason, link string, progress flo
 func (r *room) keepWaiting(from, id string, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now = r.clockLocked(now)
 	if from != r.host {
 		return errNotAllowed
 	}
@@ -356,6 +401,7 @@ func (r *room) keepWaiting(from, id string, now time.Time) error {
 		return nil
 	}
 	r.notReadySince[id] = now
+	r.waitBegan[id] = now
 	r.reconcileReadyLocked(now)
 	r.broadcastMembersLocked(now)
 	return nil
@@ -370,6 +416,7 @@ func (r *room) keepWaiting(from, id string, now time.Time) error {
 func (r *room) transferHost(from, to string, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now = r.clockLocked(now)
 	if from != r.host {
 		return errNotAllowed
 	}
@@ -391,6 +438,7 @@ func (r *room) transferHost(from, to string, now time.Time) error {
 func (r *room) setMode(from string, msg *wire.ClientMsg, now time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now = r.clockLocked(now)
 	if from != r.host {
 		return errNotAllowed
 	}
@@ -445,6 +493,7 @@ func (r *room) reconcileReadyLocked(now time.Time) {
 func (r *room) tick(now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	now = r.clockLocked(now)
 	before := r.rev
 	// Idempotent, so there is nothing to check first: it changes the room only
 	// when somebody has just aged past the grace.

@@ -32,6 +32,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -116,6 +117,9 @@ type probe struct {
 	waiting  []string
 	hostOnly bool
 	host     string
+	// What the relay said it understands (`welcome.caps`). `wait` and `host`
+	// are sent only when listed: an older relay answers them `bad_message`.
+	caps []string
 }
 
 type sample struct {
@@ -169,6 +173,7 @@ func (p *probe) readLoop() {
 			}
 			p.mu.Lock()
 			p.me, p.host, p.hostOnly = w.Me, w.Host, w.HostOnly
+			p.caps = w.Caps
 			p.members, p.waiting = w.Members, w.Waiting
 			p.tl, p.haveTL = w.Timeline, w.Timeline.Rev > 0
 			// A usable offset before the first ping completes.
@@ -375,6 +380,14 @@ func (p *probe) driveLoop() {
 				fmt.Println("  no such member")
 				continue
 			}
+			want := "host"
+			if line[0] == 'w' {
+				want = "wait"
+			}
+			if !p.relayHas(want) {
+				fmt.Printf("  this relay does not understand %q\n", want)
+				continue
+			}
 			if line[0] == 'w' {
 				p.send(map[string]any{"t": "wait", "id": id})
 			} else {
@@ -401,16 +414,28 @@ func (p *probe) driveLoop() {
 	}
 }
 
-// A member by name or id, as typed at the prompt.
+// A member by id or, failing that, by name, as typed at the prompt. Ids
+// first: a name may be anything, another member's id included.
 func (p *probe) memberID(who string) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, m := range p.members {
-		if m.ID == who || m.Name == who {
+		if m.ID == who {
+			return m.ID
+		}
+	}
+	for _, m := range p.members {
+		if m.Name == who {
 			return m.ID
 		}
 	}
 	return ""
+}
+
+func (p *probe) relayHas(cap string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Contains(p.caps, cap)
 }
 
 func pausedWord(p bool) string {
