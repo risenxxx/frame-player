@@ -1,0 +1,436 @@
+# Every subproject of the Windows library set that the recipe (windows-libmpv.txt) does not pin:
+# written by `build-windows-libs.ps1 -Resolve`, read by every other run. A git wrap is held to the
+# commit that run checked out, a WrapDB wrap to its archive hashes. Hashed into the set's name.
+git shaderc_cmake https://github.com/google/shaderc 337b018a12cd319f25b85f0237d5028b6e287205
+wrap bzip2
+  [wrap-file]
+  directory = bzip2-1.0.8
+  source_url = https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz
+  source_filename = bzip2-1.0.8.tar.gz
+  source_hash = ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/bzip2_1.0.8-2/get_source/bzip2-1.0.8.tar.gz
+  patch_filename = bzip2_1.0.8-2_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/bzip2_1.0.8-2/get_patch
+  patch_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/bzip2_1.0.8-2/bzip2_1.0.8-2_patch.zip
+  patch_hash = 60dbfc47880a78d9c8946f0dc689a771ddf503f6da904dabef1332904dcef561
+  wrapdb_version = 1.0.8-2
+  [provide]
+  dependency_names = bzip2
+wrap curl
+  [wrap-file]
+  directory = curl-8.12.1
+  source_url = https://github.com/curl/curl/releases/download/curl-8_12_1/curl-8.12.1.tar.xz
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/curl_8.12.1-2/get_source/curl-8.12.1.tar.xz
+  source_filename = curl-8.12.1.tar.xz
+  source_hash = 0341f1ed97a26c811abaebd37d62b833956792b7607ea3f15d001613c76de202
+  patch_filename = curl_8.12.1-2_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/curl_8.12.1-2/get_patch
+  patch_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/curl_8.12.1-2/curl_8.12.1-2_patch.zip
+  patch_hash = bfd8886cc76ccfab52b1b0472e6c682cdf5374a4c30be2427326f2f495de4eba
+  wrapdb_version = 8.12.1-2
+  [provide]
+  dependency_names = libcurl
+wrap dav1d
+  [wrap-git]
+  url = https://code.videolan.org/videolan/dav1d
+  revision = 1a368347e480004ee4b1edd38e4ac1cef509b5b9
+  depth = 1
+  clone-recursive = true
+  [provide]
+  dav1d = dav1d_dep
+wrap dlfcn-win32
+  [wrap-file]
+  directory = dlfcn-win32-1.4.2
+  source_url = https://github.com/dlfcn-win32/dlfcn-win32/archive/refs/tags/v1.4.2.tar.gz
+  source_filename = dlfcn-win32-1.4.2.tar.gz
+  source_hash = f61a874bc9163ab488accb364fd681d109870c86e8071f4710cbcdcbaf9f2565
+  patch_filename = dlfcn-win32_1.4.2-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/dlfcn-win32_1.4.2-1/get_patch
+  patch_hash = a1331bda3bd47e4b4a7fb91eb820c70e4d20e34615f8849d26d59602609e8db6
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/dlfcn-win32_1.4.2-1/dlfcn-win32-1.4.2.tar.gz
+  wrapdb_version = 1.4.2-1
+  [provide]
+  dl = dlfcn_win32_dep
+wrap expat
+  [wrap-file]
+  directory = expat-2.8.5
+  source_url = https://github.com/libexpat/libexpat/releases/download/R_2_8_5/expat-2.8.5.tar.xz
+  source_filename = expat-2.8.5.tar.xz
+  source_hash = 1e727b8933ec51a77a9a9d9afcf8e688bce45d907c13e36ab7393fe36e703182
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/expat_2.8.5-1/get_source/expat-2.8.5.tar.xz
+  patch_filename = expat_2.8.5-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/expat_2.8.5-1/get_patch
+  patch_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/expat_2.8.5-1/expat_2.8.5-1_patch.zip
+  patch_hash = 38120ab785e70f03e79a226e1849fcf4aaa406b05e69c30bb5d6826b8553dc04
+  wrapdb_version = 2.8.5-1
+  [provide]
+  dependency_names = expat
+wrap fontconfig
+  [wrap-file]
+  directory = fontconfig-2.18.3
+  source_url = https://gitlab.freedesktop.org/api/v4/projects/890/packages/generic/fontconfig/2.18.3/fontconfig-2.18.3.tar.xz
+  source_filename = fontconfig-2.18.3.tar.xz
+  source_hash = 4f7b554a38cdf78c033f666c8871f3749e14a094f65a07f630c91ed0b43d35e3
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/fontconfig_2.18.3-1/get_source/fontconfig-2.18.3.tar.xz
+  wrapdb_version = 2.18.3-1
+  [provide]
+  fontconfig = fontconfig_dep
+wrap freetype2
+  [wrap-file]
+  directory = freetype-2.15.0
+  source_url = https://download.savannah.gnu.org/releases/freetype/freetype-2.15.0.tar.xz
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/freetype2_2.15.0-1/get_source/freetype-2.15.0.tar.xz
+  source_filename = freetype-2.15.0.tar.xz
+  source_hash = 93cd47eb719c325107f2d3cf087d06299e944c3b48a40b55537302304dea1dd5
+  wrapdb_version = 2.15.0-1
+  [provide]
+  dependency_names = freetype2
+wrap fribidi
+  [wrap-file]
+  directory = fribidi-1.0.18
+  source_url = https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz
+  source_filename = fribidi-1.0.18.tar.xz
+  source_hash = 1de5e8073d035388b71d0b2d452b1da1f8caeea8a7702997b401fe1b6250727f
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/fribidi_1.0.18-1/get_source/fribidi-1.0.18.tar.xz
+  wrapdb_version = 1.0.18-1
+  [provide]
+  dependency_names = fribidi
+wrap google-brotli
+  [wrap-file]
+  directory = brotli-1.1.0
+  source_url = https://github.com/google/brotli/archive/v1.1.0.tar.gz
+  source_filename = brotli-1.1.0.tar.gz
+  source_hash = e720a6ca29428b803f4ad165371771f5398faba397edf6778837a18599ea13ff
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/google-brotli_1.1.0-3/brotli-1.1.0.tar.gz
+  patch_filename = google-brotli_1.1.0-3_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/google-brotli_1.1.0-3/get_patch
+  patch_hash = 77e75a3bb019a4b653195a15af17cc65c56fb8cced2519154fce4e6bb43c74e2
+  wrapdb_version = 1.1.0-3
+  [provide]
+  program_names = brotli
+  dependency_names = libbrotlicommon, libbrotlidec, libbrotlienc
+wrap harfbuzz
+  [wrap-file]
+  directory = harfbuzz-13.0.1
+  source_url = https://github.com/harfbuzz/harfbuzz/releases/download/13.0.1/harfbuzz-13.0.1.tar.xz
+  source_filename = harfbuzz-13.0.1.tar.xz
+  source_hash = 3553d943401c34ab9b8c75f35cdb8452ca660233b0e9d4a22395ce5245484bd7
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/harfbuzz_13.0.1-1/get_source/harfbuzz-13.0.1.tar.xz
+  wrapdb_version = 13.0.1-1
+  [provide]
+  dependency_names = harfbuzz, harfbuzz-cairo, harfbuzz-gobject, harfbuzz-icu, harfbuzz-subset
+wrap lcms2
+  [wrap-file]
+  directory = lcms2-2.20
+  source_url = https://github.com/mm2/Little-CMS/releases/download/lcms2.20/lcms2-2.20.tar.gz
+  source_filename = lcms2-2.20.tar.gz
+  source_hash = 18ff5504fa9cc8a2b1f3591180d90ead16c8a2ea78e530523b46eab70e1ca6b9
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/lcms2_2.20-1/get_source/lcms2-2.20.tar.gz
+  wrapdb_version = 2.20-1
+  [provide]
+  lcms2 = liblcms2_dep
+wrap libass
+  [wrap-git]
+  url = https://github.com/libass/libass
+  revision = 841c52561c39df6767e3948efa8e5307efb11f1f
+  depth = 1
+  clone-recursive = true
+wrap libjpeg-turbo
+  [wrap-file]
+  directory = libjpeg-turbo-3.2.0
+  source_url = https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.0/libjpeg-turbo-3.2.0.tar.gz
+  source_filename = libjpeg-turbo-3.2.0.tar.gz
+  source_hash = 6f30092cef9fb839779646608f4ee14ae3cbac989c47fa05e841b0841f09878e
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/libjpeg-turbo_3.2.0-1/get_source/libjpeg-turbo-3.2.0.tar.gz
+  patch_filename = libjpeg-turbo_3.2.0-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/libjpeg-turbo_3.2.0-1/get_patch
+  patch_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/libjpeg-turbo_3.2.0-1/libjpeg-turbo_3.2.0-1_patch.zip
+  patch_hash = c746b7b102de8f7660b9df30b2d68fd75dfbab45ed658eda257c1976e3371d2e
+  wrapdb_version = 3.2.0-1
+  [provide]
+  dependency_names = libjpeg, libturbojpeg
+wrap liblzma
+  [wrap-file]
+  directory = xz-5.2.12
+  source_url = http://tukaani.org/xz/xz-5.2.12.tar.xz
+  source_filename = xz-5.2.12.tar.xz
+  source_hash = f79a92b84101d19d76be833aecc93e68e56065b61ec737610964cd4f6c54ff2e
+  patch_filename = liblzma_5.2.12-3_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/liblzma_5.2.12-3/get_patch
+  patch_hash = bf9eb44c6ba8d5157d5fdcc35a3d5a7a9d409a6c4ae696122bbb9e2d9d12467a
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/liblzma_5.2.12-3/xz-5.2.12.tar.xz
+  wrapdb_version = 5.2.12-3
+  [provide]
+  liblzma = lzma_dep
+wrap libpng
+  [wrap-file]
+  directory = libpng-1.6.59
+  source_url = https://github.com/pnggroup/libpng/archive/v1.6.59.tar.gz
+  source_filename = libpng-1.6.59.tar.gz
+  source_hash = 2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/libpng_1.6.59-1/get_source/libpng-1.6.59.tar.gz
+  patch_filename = libpng_1.6.59-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/libpng_1.6.59-1/get_patch
+  patch_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/libpng_1.6.59-1/libpng_1.6.59-1_patch.zip
+  patch_hash = d20d5e20516a550817026b0074c4051ff4342da43f0600827316ea85f89d1d38
+  wrapdb_version = 1.6.59-1
+  [provide]
+  dependency_names = libpng
+wrap libpsl
+  [wrap-file]
+  directory = libpsl-0.23.3
+  source_url = https://github.com/rockdaboot/libpsl/releases/download/0.23.3/libpsl-0.23.3.tar.gz
+  source_filename = libpsl-0.23.3.tar.gz
+  source_hash = 93941f85a1e7bd593fa94f299233cb5dfc91cd144fd9a78a6ceb75001c5b03be
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/libpsl_0.23.3-1/get_source/libpsl-0.23.3.tar.gz
+  wrapdb_version = 0.23.3-1
+  [provide]
+  libpsl = libpsl_dep
+wrap libssh2
+  [wrap-file]
+  directory = libssh2-libssh2-1.11.1
+  source_url = https://github.com/libssh2/libssh2/archive/libssh2-1.11.1.tar.gz
+  source_filename = libssh2-1.11.1.tar.gz
+  source_hash = 82b35c61c78b475647bdc981a183c5b5ab0d979e1caee94186e8f9150f2b0d0d
+  patch_filename = libssh2_1.11.1-2_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/libssh2_1.11.1-2/get_patch
+  patch_hash = 652ff9402086a8aef6327ff843bc53adf3119dd45b179b76483eeacc7ad73f46
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/libssh2_1.11.1-2/libssh2-1.11.1.tar.gz
+  wrapdb_version = 1.11.1-2
+  [provide]
+  libssh2 = libssh2_dep
+wrap libunibreak
+  [wrap-file]
+  directory = libunibreak-6.1
+  source_url = https://github.com/adah1972/libunibreak/releases/download/libunibreak_6_1/libunibreak-6.1.tar.gz
+  source_filename = libunibreak-6.1.tar.gz
+  source_hash = cc4de0099cf7ff05005ceabff4afed4c582a736abc38033e70fdac86335ce93f
+  patch_filename = libunibreak_6.1-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/libunibreak_6.1-1/get_patch
+  patch_hash = 830688953398bcb5ca8d88e619b0babbb31de95b31f47234adb0245bce95cf14
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/libunibreak_6.1-1/libunibreak-6.1.tar.gz
+  wrapdb_version = 6.1-1
+  [provide]
+  dependency_names = libunibreak
+wrap libusb
+  [wrap-file]
+  directory = libusb-1.0.30
+  source_url = https://github.com/libusb/libusb/releases/download/v1.0.30/libusb-1.0.30.tar.bz2
+  source_filename = libusb-1.0.30.tar.bz2
+  source_hash = fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/libusb_1.0.30-1/get_source/libusb-1.0.30.tar.bz2
+  patch_filename = libusb_1.0.30-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/libusb_1.0.30-1/get_patch
+  patch_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/libusb_1.0.30-1/libusb_1.0.30-1_patch.zip
+  patch_hash = f38ed8dea259864a90639f85ddd4a4d589c569af202af637cb40344681604797
+  wrapdb_version = 1.0.30-1
+  [provide]
+  dependency_names = libusb-1.0
+wrap libuv
+  [wrap-file]
+  directory = libuv-v1.51.0
+  source_url = https://dist.libuv.org/dist/v1.51.0/libuv-v1.51.0.tar.gz
+  source_filename = libuv-v1.51.0.tar.gz
+  source_hash = 5f0557b90b1106de71951a3c3931de5e0430d78da1d9a10287ebc7a3f78ef8eb
+  patch_filename = libuv_1.51.0-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/libuv_1.51.0-1/get_patch
+  patch_hash = 0fb123dee5e74621a767a8f2a29dde7219c65a01a5fe63e3c8ffeed675a2d820
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/libuv_1.51.0-1/libuv-v1.51.0.tar.gz
+  wrapdb_version = 1.51.0-1
+  [provide]
+  libuv = libuv_dep
+wrap libxml2
+  [wrap-file]
+  directory = libxml2-2.15.4
+  source_url = https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/libxml2_2.15.4-1/get_source/libxml2-2.15.4.tar.xz
+  source_filename = libxml2-2.15.4.tar.xz
+  source_hash = 98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821
+  wrapdb_version = 2.15.4-1
+  [provide]
+  dependency_names = libxml-2.0
+wrap luajit
+  [wrap-file]
+  directory = LuaJIT-04dca7911ea255f37be799c18d74c305b921c1a6
+  source_url = https://github.com/LuaJIT/LuaJIT/archive/04dca7911ea255f37be799c18d74c305b921c1a6.tar.gz
+  source_filename = luajit-2.1.1720049189.tar.gz
+  source_hash = 346b028d9ba85e04b7e23a43cc51ec076574d2efc0d271d4355141b0145cd6e0
+  patch_filename = luajit_2.1.1720049189-3_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/luajit_2.1.1720049189-3/get_patch
+  patch_hash = f08a308599ff48ad73a8020ea592f1cd0f0b19bd9e9246a10503888d51889fe3
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/luajit_2.1.1720049189-3/luajit-2.1.1720049189.tar.gz
+  wrapdb_version = 2.1.1720049189-3
+  [provide]
+  dependency_names = luajit
+  program_names = luajit
+wrap lz4
+  [wrap-file]
+  directory = lz4-1.10.0
+  source_url = https://github.com/lz4/lz4/archive/v1.10.0.tar.gz
+  source_filename = lz4-1.10.0.tgz
+  source_hash = 537512904744b35e232912055ccf8ec66d768639ff3abe5788d90d792ec5f48b
+  patch_filename = lz4_1.10.0-2_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/lz4_1.10.0-2/get_patch
+  patch_hash = ce568b4e1a7a593bb233f3ec97af88ceb850524cef802fe3f916b21d8a79b6b6
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/lz4_1.10.0-2/lz4-1.10.0.tgz
+  wrapdb_version = 1.10.0-2
+  [provide]
+  liblz4 = liblz4_dep
+wrap mujs
+  [wrap-file]
+  directory = mujs-1.3.8
+  source_url = https://github.com/ArtifexSoftware/mujs/archive/refs/tags/1.3.8.tar.gz
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/mujs_1.3.8-1/mujs-1.3.8.tar.gz
+  source_filename = mujs-1.3.8.tar.gz
+  source_hash = 506d34882f2620a2fdeb6db63dbb7a8ffd98f417689d8f3c84f2feac275e39a9
+  patch_filename = mujs_1.3.8-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/mujs_1.3.8-1/get_patch
+  patch_hash = 20bf51cb657b22f02df05815677003f971da5896a7250940fd02bdabab5fe870
+  wrapdb_version = 1.3.8-1
+  [provide]
+  dependency_names = mujs
+  program_names = mujs, mujs-pp
+wrap nghttp2
+  [wrap-file]
+  directory = nghttp2-1.62.1
+  source_url = https://github.com/nghttp2/nghttp2/releases/download/v1.62.1/nghttp2-1.62.1.tar.xz
+  source_filename = nghttp2-1.62.1.tar.xz
+  source_hash = 2345d4dc136fda28ce243e0bb21f2e7e8ef6293d62c799abbf6f633a6887af72
+  patch_filename = nghttp2_1.62.1-3_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/nghttp2_1.62.1-3/get_patch
+  patch_hash = 4b53c0b0b89825ba61e542d9696b13f52ba33c80a7b6577d3d843aedf9572b1c
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/nghttp2_1.62.1-3/nghttp2-1.62.1.tar.xz
+  wrapdb_version = 1.62.1-3
+  [provide]
+  dependency_names = libnghttp2
+wrap proxy-libintl
+  [wrap-file]
+  directory = proxy-libintl-0.5
+  source_url = https://github.com/frida/proxy-libintl/archive/refs/tags/0.5.tar.gz
+  source_filename = proxy-libintl-0.5.tar.gz
+  source_hash = f7a1cbd7579baaf575c66f9d99fb6295e9b0684a28b095967cfda17857595303
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/proxy-libintl_0.5-1/proxy-libintl-0.5.tar.gz
+  wrapdb_version = 0.5-1
+  [provide]
+  intl = intl_dep
+wrap sdl2
+  [wrap-file]
+  directory = SDL2-2.32.8
+  source_url = https://github.com/libsdl-org/SDL/releases/download/release-2.32.8/SDL2-2.32.8.tar.gz
+  source_filename = SDL2-2.32.8.tar.gz
+  source_hash = 0ca83e9c9b31e18288c7ec811108e58bac1f1bb5ec6577ad386830eac51c787e
+  patch_filename = sdl2_2.32.8-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/sdl2_2.32.8-1/get_patch
+  patch_hash = 5df17ea39ca418826db20e96bd821fa52b5718dac64b6225119fb6588c2744f0
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/sdl2_2.32.8-1/SDL2-2.32.8.tar.gz
+  wrapdb_version = 2.32.8-1
+  [provide]
+  sdl2 = sdl2_dep
+  sdl2main = sdl2main_dep
+  sdl2_test = sdl2_test_dep
+wrap spirv-cross
+  [wrap-git]
+  url = https://github.com/KhronosGroup/SPIRV-Cross
+  revision = 41c2648c7d1d45b9c97922af2f6ad75e26802c29
+  depth = 1
+  clone-recursive = true
+  method = cmake
+wrap spng
+  [wrap-file]
+  directory = libspng-0.7.4
+  source_url = https://github.com/randy408/libspng/archive/refs/tags/v0.7.4.tar.gz
+  source_filename = libspng-0.7.4.tar.gz
+  source_hash = 47ec02be6c0a6323044600a9221b049f63e1953faf816903e7383d4dc4234487
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/spng_0.7.4-1/libspng-0.7.4.tar.gz
+  wrapdb_version = 0.7.4-1
+  [provide]
+  spng = spng_dep
+wrap uchardet
+  [wrap-file]
+  directory = uchardet-0.0.8
+  source_url = https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz
+  source_filename = uchardet-0.0.8.tar.xz
+  source_hash = e97a60cfc00a1c147a674b097bb1422abd9fa78a2d9ce3f3fdcc2e78a34ac5f0
+  patch_filename = uchardet_0.0.8-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/uchardet_0.0.8-1/get_patch
+  patch_hash = 08077037aabc920d461794e8d81596efe80b9a7d7792e090fd89db9c1dc9fd76
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/uchardet_0.0.8-1/uchardet-0.0.8.tar.xz
+  wrapdb_version = 0.0.8-1
+  [provide]
+  uchardet = uchardet_dep
+wrap wayland-protocols
+  [wrap-file]
+  directory = wayland-protocols-1.49
+  source_url = https://gitlab.freedesktop.org/wayland/wayland-protocols/-/releases/1.49/downloads/wayland-protocols-1.49.tar.xz
+  source_filename = wayland-protocols-1.49.tar.xz
+  source_hash = ec4c8f74942d6dff7ace8b4ce4764f0ef9ff618a935d974ea77edee2ad240b14
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/wayland-protocols_1.49-1/get_source/wayland-protocols-1.49.tar.xz
+  wrapdb_version = 1.49-1
+  [provide]
+  dependency_names = wayland-protocols
+wrap wayland
+  [wrap-file]
+  directory = wayland-1.26.0
+  source_url = https://gitlab.freedesktop.org/wayland/wayland/-/releases/1.26.0/downloads/wayland-1.26.0.tar.xz
+  source_filename = wayland-1.26.0.tar.xz
+  source_hash = 64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/wayland_1.26.0-1/get_source/wayland-1.26.0.tar.xz
+  wrapdb_version = 1.26.0-1
+  [provide]
+  dependency_names = wayland-client, wayland-cursor, wayland-egl, wayland-server
+  program_names = wayland-scanner
+wrap win-iconv
+  [wrap-file]
+  directory = win-iconv-0.0.9
+  source_url = https://github.com/win-iconv/win-iconv/archive/refs/tags/v0.0.9.tar.gz
+  source_filename = win-iconv-0.0.9.tar.gz
+  source_hash = f97e11b44576830bcb7363146f65dfe748f55f800da0ac876350ffb3f765d5de
+  patch_filename = win-iconv_0.0.9-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/win-iconv_0.0.9-1/get_patch
+  patch_hash = b732c2afe5c9bca0543093478ed6f21249f950f200667dc8dfae1ffb1f845694
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/win-iconv_0.0.9-1/win-iconv-0.0.9.tar.gz
+  wrapdb_version = 0.0.9-1
+  [provide]
+  dependency_names = iconv
+  program_names = win_iconv
+wrap xxhash
+  [wrap-file]
+  directory = xxHash-0.8.3
+  source_url = https://github.com/Cyan4973/xxHash/archive/v0.8.3.tar.gz
+  source_filename = xxHash-0.8.3.tar.gz
+  source_hash = aae608dfe8213dfd05d909a57718ef82f30722c392344583d3f39050c7f29a80
+  patch_filename = xxhash_0.8.3-2_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/xxhash_0.8.3-2/get_patch
+  patch_hash = c7f78fc2d08ec21ff1bae928d7bdcddb42713a07d9d973a885c59ea7f8cf6bc8
+  source_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/xxhash_0.8.3-2/xxHash-0.8.3.tar.gz
+  wrapdb_version = 0.8.3-2
+  [provide]
+  libxxhash = xxhash_dep
+wrap zlib
+  [wrap-file]
+  directory = zlib-1.3.2
+  source_url = https://zlib.net/zlib-1.3.2.tar.xz
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/zlib_1.3.2-1/get_source/zlib-1.3.2.tar.xz
+  source_filename = zlib-1.3.2.tar.xz
+  source_hash = d7a0654783a4da529d1bb793b7ad9c3318020af77667bcae35f95d0e42a792f3
+  patch_filename = zlib_1.3.2-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/zlib_1.3.2-1/get_patch
+  patch_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/zlib_1.3.2-1/zlib_1.3.2-1_patch.zip
+  patch_hash = 5ae7a2e92f823df118cfb8c1b23d94e3117864392b3446581d669049b2fba6dd
+  wrapdb_version = 1.3.2-1
+  [provide]
+  dependency_names = zlib
+wrap zstd
+  [wrap-file]
+  directory = zstd-1.6.0
+  source_url = https://github.com/facebook/zstd/releases/download/v1.6.0/zstd-1.6.0.tar.gz
+  source_filename = zstd-1.6.0.tar.gz
+  source_hash = 2ba599ae2a257976278e7e71e998433a387bfd18aa7b78678229fd5d84f5e9b8
+  source_fallback_url = https://wrapdb.mesonbuild.com/v2/zstd_1.6.0-1/get_source/zstd-1.6.0.tar.gz
+  patch_filename = zstd_1.6.0-1_patch.zip
+  patch_url = https://wrapdb.mesonbuild.com/v2/zstd_1.6.0-1/get_patch
+  patch_fallback_url = https://github.com/mesonbuild/wrapdb/releases/download/zstd_1.6.0-1/zstd_1.6.0-1_patch.zip
+  patch_hash = bc4cf73f66cb22234dfcb5ed994f43aa77c12f1382f7584a93ef83893cad5200
+  wrapdb_version = 1.6.0-1
+  [provide]
+  dependency_names = libzstd

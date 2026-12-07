@@ -44,9 +44,9 @@ const FFMPEG_BIN: &str = "ffmpeg";
 ///   that put it there;
 /// - `Contents/Helpers/ffmpeg` of a macOS bundle (`bundle-macos.sh`, which gives it the run path of
 ///   `Contents/Frameworks`);
-/// - beside the library set of a development run: `MPV_LIB_DIR/../ffmpeg-macos/bin` (macOS) or
-///   `MPV_LIB_DIR/../ffmpeg/bin` (Windows), the two folders this crate's README names;
-/// - in a test, the same two folders of the source tree.
+/// - beside the library set of a development run: `MPV_LIB_DIR/../ffmpeg-macos/bin` (macOS), or in
+///   `MPV_LIB_DIR` itself (Windows: `lib-win`, where the set puts the tool beside its DLLs);
+/// - in a test, the same folders of the source tree (`ffmpeg-macos/bin`, `lib-win`).
 pub(crate) fn ffmpeg_bin() -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
     if let Some(own) = std::env::var_os("FPUI_FFMPEG") {
@@ -61,13 +61,13 @@ pub(crate) fn ffmpeg_bin() -> Option<PathBuf> {
     if let Some(lib) = std::env::var_os("MPV_LIB_DIR") {
         let lib = PathBuf::from(lib);
         candidates.push(lib.join("../ffmpeg-macos/bin").join(FFMPEG_BIN));
-        candidates.push(lib.join("../ffmpeg/bin").join(FFMPEG_BIN));
+        candidates.push(lib.join(FFMPEG_BIN));
     }
     #[cfg(test)]
     {
         let tree = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
         candidates.push(tree.join("ffmpeg-macos/bin").join(FFMPEG_BIN));
-        candidates.push(tree.join("ffmpeg/bin").join(FFMPEG_BIN));
+        candidates.push(tree.join("lib-win").join(FFMPEG_BIN));
     }
     candidates.into_iter().find(|p| p.is_file())
 }

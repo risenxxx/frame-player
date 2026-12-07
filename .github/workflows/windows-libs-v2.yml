@@ -1,0 +1,618 @@
+# Version 2's Windows library set (src-skathi/patches/windows-libmpv.txt): built, tested, measured,
+# and published to the libs bucket once all of that is green (docs/v2-beta-release.md, "The libraries").
+#
+#   plan     the set's name for this commit (libs-v2.mjs key windows) and whether it is published. On
+#            `v2` a published set ends the run here: the branch that changed the set built, tested and
+#            published it before it was merged, so a push to v2 that only touches the host costs a
+#            minute, not hours. A set nobody published (its inputs changed on v2 itself) is built here.
+#   libs     builds the set with src-skathi/scripts/build-windows-libs.ps1 (mpv's own Windows CI recipe,
+#            FFmpeg as DLLs beside libmpv-2.dll), lists what its FFmpeg encodes, muxes and filters, runs
+#            ffmpeg.exe through what casting asks of it and libmpv through playback with no window and
+#            no sound, measures it against the set it replaces, and packs it as libs-v2.mjs names it.
+#            When patches/windows/libs.lock is empty (or `resolve` is asked for) the build takes the
+#            newest of every subproject the recipe does not pin and the artifact carries the lock it
+#            wrote, to be committed; such a set is never published (its name is not this commit's).
+#   app      the host against that set: clippy and the tests (the thumbnail decoder on a clip the set's
+#            ffmpeg.exe made, casting on loopback), then the release's own build and `vpk pack`, twice:
+#            with this set and with the one it replaces, so the package's size is measured, not added up.
+#   publish  after libs and app pass: the artifact's name must be this commit's key and its checksum
+#            must match, a set already published is left alone (names are content hashes: never
+#            overwritten), then the archive is uploaded first and the checksum second, as
+#            release-v2.yml's macOS step does. Only on a push to this repository's own branches or a
+#            manual run, never for a pull request. `publish_run_id` publishes an earlier green run's
+#            artifact without building again.
+#
+# What a GitHub runner cannot show: a GPU. The hardware H.264 encoders are checked to be listed and
+# tried once each; their result is reported, not required.
+name: Windows libraries v2
+
+on:
+  push:
+    branches: ['v2', 'v2-win-ffmpeg', 'v2-win-ffmpeg-*', 'v2-win-libs-*']
+    paths:
+      - 'src-skathi/patches/windows-libmpv.txt'
+      - 'src-skathi/patches/windows/**'
+      - 'src-skathi/patches/mpv-d3d11-overlay.diff'
+      - 'src-skathi/patches/ffmpeg-meson-*.diff'
+      - 'src-skathi/scripts/build-windows-libs.ps1'
+      - 'src-skathi/scripts/libmpv-smoke.py'
+      - 'src-skathi/scripts/libs-v2.mjs'
+      - 'src-skathi/scripts/layout-windows.sh'
+      - 'src-skathi/scripts/build-windows.sh'
+      - 'src-skathi/src/**'
+      - 'src-skathi/Cargo.*'
+      - '.github/workflows/windows-libs-v2.yml'
+  # Listed by GitHub only once this file is on the default branch; until then a push runs it.
+  workflow_dispatch:
+    inputs:
+      resolve:
+        description: 'Take the newest of every unpinned subproject and write a new lock'
+        type: boolean
+        default: false
+      publish_run_id:
+        description: 'Build nothing: publish the windows-libs-set artifact of this earlier green run of this workflow'
+        type: string
+        default: ''
+
+concurrency:
+  group: windows-libs-v2-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # The set this one replaces, and the FFmpeg it replaces beside it: the baseline of every
+  # measurement. The set is the one release-v2.yml fetched before this recipe (libs-v2.mjs key at
+  # the v2 commit this work began from); BtbN's build is the one version 1's fetch-libs.ps1 takes.
+  BASELINE_SET: v2-win-x64-1d75b0c379a1
+  BASELINE_FFMPEG: https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip
+  FP_LIBS_URL: ${{ vars.R2_PUBLIC_URL_LIBS || 'https://libs.frameplayer.app' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      sha: ${{ steps.plan.outputs.sha }}
+      name: ${{ steps.plan.outputs.name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: What this run does
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.publish_run_id }}
+          RESOLVE: ${{ inputs.resolve || false }}
+        run: |
+          set -euo pipefail
+          sha="$GITHUB_SHA"
+          if [ -n "$RUN_ID" ]; then
+            # Only a green run of this very workflow, built from this repository.
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
+            path="$(jq -r .path <<< "$run")"; conclusion="$(jq -r .conclusion <<< "$run")"
+            from="$(jq -r .head_repository.full_name <<< "$run")"
+            [ "${path%@*}" = .github/workflows/windows-libs-v2.yml ] || { echo "::error::run $RUN_ID is $path, not this workflow"; exit 1; }
+            [ "$conclusion" = success ] || { echo "::error::run $RUN_ID concluded $conclusion"; exit 1; }
+            [ "$from" = "$GITHUB_REPOSITORY" ] || { echo "::error::run $RUN_ID was built from $from"; exit 1; }
+            sha="$(jq -r .head_sha <<< "$run")"
+            git fetch -q --depth=1 origin "$sha"
+            git checkout -q "$sha"
+          fi
+          name="$(node src-skathi/scripts/libs-v2.mjs key windows)"
+          build=true
+          if [ -n "$RUN_ID" ]; then
+            build=false
+            echo "publishing run $RUN_ID (commit $sha), set \`$name\`" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$GITHUB_REF" = refs/heads/v2 ] && [ "$RESOLVE" != true ] && node src-skathi/scripts/libs-v2.mjs exists windows; then
+            build=false
+            echo "\`$name\` is published: nothing to build on v2" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          { echo "build=$build"; echo "sha=$sha"; echo "name=$name"; } >> "$GITHUB_OUTPUT"
+
+  libs:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 240
+    outputs:
+      # The name the set was packed under: a resolving run writes the lock, which is part of it.
+      name: ${{ steps.pack.outputs.name }}
+      resolved: ${{ steps.key.outputs.resolve }}
+    steps:
+      # The patches are applied with `git apply` and hashed into the set's name: LF, as committed.
+      - name: Line ends as committed
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: The set's name, and whether the lock is written
+        id: key
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="$(node src-skathi/scripts/libs-v2.mjs key windows)"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          if [ "${{ inputs.resolve || false }}" = true ] || ! grep -q '^wrap ' src-skathi/patches/windows/libs.lock; then
+            echo "resolve=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::resolving: the build takes the newest of every unpinned subproject and writes the lock"
+          else
+            echo "resolve=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "set: \`$name\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # A set already built for these inputs (a push that changed only the host, or a re-run) is
+      # taken from the cache and tested again; a resolving build is never cached, its lock is the point.
+      - name: A set built for these inputs
+        id: cache
+        if: steps.key.outputs.resolve != 'true'
+        uses: actions/cache@v6
+        with:
+          path: |
+            src-skathi/lib-win
+            src-skathi/ffmpeg
+          key: ${{ steps.key.outputs.name }}
+
+      - name: meson, ninja, NASM
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $meson = (Select-String -Path src-skathi/patches/windows-libmpv.txt -Pattern '^meson\s+(\S+)').Matches[0].Groups[1].Value
+          python -m pip install --disable-pip-version-check "meson==$meson" ninja
+          choco install nasm -y --no-progress
+
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $flags = @{}
+          if ('${{ steps.key.outputs.resolve }}' -eq 'true') { $flags.Resolve = $true }
+          ./src-skathi/scripts/build-windows-libs.ps1 -Work "$env:RUNNER_TEMP\wl" @flags
+
+      - name: The meson log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: meson-logs
+          path: ${{ runner.temp }}/wl/mpv/build/meson-logs
+          retention-days: 7
+
+      - name: The lock this run wrote
+        if: steps.key.outputs.resolve == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-libs-lock
+          path: src-skathi/patches/windows/libs.lock
+          retention-days: 30
+
+      - name: What its FFmpeg encodes, muxes, filters
+        shell: bash
+        run: |
+          set -euo pipefail
+          ff=src-skathi/lib-win/ffmpeg.exe
+          "$ff" -hide_banner -version
+          "$ff" -hide_banner -L | head -4
+          for list in encoders muxers devices hwaccels filters; do
+            echo "::group::-$list"; "$ff" -hide_banner -$list; echo "::endgroup::"
+          done
+          have() { "$ff" -hide_banner -"$1" 2>/dev/null | awk '{print $2}' | tr ',' '\n' | grep -qx "$2"; }
+          missing=0
+          for e in aac eac3 ac3 mov_text webvtt text png mpeg4 h263 wrapped_avframe pcm_s16le h264_nvenc h264_qsv h264_amf h264_mf; do
+            have encoders "$e" || { echo "::error::encoder $e is missing"; missing=1; }
+          done
+          for m in mp4 mov hls mpegts webvtt srt matroska spdif null adts latm; do
+            have muxers "$m" || { echo "::error::muxer $m is missing"; missing=1; }
+          done
+          have devices lavfi || { echo "::error::the lavfi device is missing"; missing=1; }
+          # The decoders' hardware, as mpv's hwdec=auto-safe meets it: d3d11va, dxva2, then NVDEC (cuda).
+          # AV1 has no NVDEC here: the meson port never checks for CUVIDAV1PICPARAMS, which configure
+          # requires for it, so AV1 on an NVIDIA card goes through d3d11va alone.
+          for c in h264 hevc av1; do
+            hw="$("$ff" -hide_banner -h decoder=$c | grep 'hardware devices' || true)"; echo "$c: $hw"
+            want="d3d11va dxva2 cuda"; [ "$c" = av1 ] && want="d3d11va dxva2"
+            for d in $want; do
+              grep -qw "$d" <<< "$hw" || { echo "::error::the $c decoder has no $d"; missing=1; }
+            done
+          done
+          for f in bwdif scale format pan volume aecho lowpass amix color testsrc2 sine; do
+            have filters "$f" || { echo "::error::filter $f is missing"; missing=1; }
+          done
+          count() { "$ff" -hide_banner -"$1" 2>/dev/null | awk 'f{n++} /^ *-+ *$/{f=1} END{print n+0}'; }
+          {
+            echo "| list | entries |"; echo "|---|---|"
+            for l in encoders decoders muxers demuxers devices; do echo "| $l | $(count $l) |"; done
+            echo "| filters | $("$ff" -hide_banner -filters 2>/dev/null | grep -c -- '->') |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $missing
+
+      - name: ffmpeg.exe does what casting asks
+        shell: bash
+        run: |
+          set -euo pipefail
+          ff="$PWD/src-skathi/lib-win/ffmpeg.exe"
+          mkdir -p "$RUNNER_TEMP/smoke" && cd "$RUNNER_TEMP/smoke"
+          run() { echo "+ ffmpeg $*"; "$ff" -hide_banner -loglevel error -nostdin -y "$@"; }
+          streams() { "$ff" -hide_banner -i "$1" 2>&1 | grep -E '^ *Stream' || true; }
+          # The clip the casting tests make (cast/tests.rs), longer.
+          run -f lavfi -i testsrc2=size=320x240:rate=25:duration=10 -f lavfi -i sine=frequency=440:duration=10 \
+            -c:v mpeg4 -g 25 -c:a ac3 -ac 6 -shortest clip.mkv
+          printf '1\n00:00:01,000 --> 00:00:03,000\nFirst line\n\n2\n00:00:05,000 --> 00:00:08,000\nSecond line\n' > lines.srt
+          # Stream copy into MP4 (prepare.rs, nothing to transcode).
+          run -i clip.mkv -map 0 -c copy -movflags +faststart -f mp4 copy.mp4
+          # E-AC-3 and mov_text into MP4 (prepare.rs, a track the TV cannot decode, a subtitle).
+          run -i clip.mkv -i lines.srt -map 0:v:0 -map 0:a:0 -map 1:s:0 -c:v copy -c:a eac3 -b:a 640k -c:s mov_text \
+            -disposition:a:0 default -movflags +faststart -f mp4 eac3.mp4
+          # AAC stereo with the 5.1 fold, HLS in TS (cast/mod.rs `hls_prepare`).
+          mkdir -p hls
+          run -i clip.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 192k \
+            -af 'pan=stereo|c0=0.4142*c0+0.2929*c2+0.2929*c4+0.2929*c3|c1=0.4142*c1+0.2929*c2+0.2929*c5+0.2929*c3' \
+            -f hls -hls_time 4 -hls_playlist_type vod -hls_flags independent_segments \
+            -hls_segment_filename hls/seg%05d.ts hls/index.m3u8
+          # The fMP4 rendition with WebVTT beside it (airplay_hls.rs).
+          mkdir -p fmp4
+          (cd fmp4 && run -i ../clip.mkv -i ../lines.srt \
+            -map 0:v:0 -c:v copy -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_type fmp4 \
+              -hls_fmp4_init_filename video_init.mp4 -hls_segment_filename video_%05d.m4s video.m3u8 \
+            -map 0:a:0 -c:a eac3 -b:a 640k -f hls -hls_time 4 -hls_playlist_type vod -hls_segment_type fmp4 \
+              -hls_fmp4_init_filename a0_init.mp4 -hls_segment_filename a0_%05d.m4s a0.m3u8 \
+            -map 1:s:0 -c:s webvtt -f webvtt s0.vtt)
+          # DLNA's subtitle beside the stream (dlna/caption.rs).
+          run -i eac3.mp4 -map 0:s:0 -c:s text -f srt dlna.srt
+          # A film's own name, as a viewer gives it: the arguments must reach FFmpeg as Unicode,
+          # not through the ANSI code page (CommandLineToArgvW, the port's `shell32`).
+          cp clip.mkv 'фильм 映画.mkv'
+          run -i 'фильм 映画.mkv' -map 0 -c copy -f mp4 'фильм 映画.mp4'
+          # Passthrough's muxer, as mpv uses it for S/PDIF.
+          run -i clip.mkv -map 0:a:0 -c copy -f spdif passthrough.spdif
+          # "Convert for the TV": its picture chain, to nowhere.
+          run -i clip.mkv -vf 'bwdif=mode=send_frame:deint=interlaced,scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12' -f null -
+          for f in copy.mp4 eac3.mp4 hls/index.m3u8 fmp4/video.m3u8 fmp4/a0.m3u8; do echo "== $f"; streams "$f"; done
+          streams eac3.mp4 | grep -q 'Audio: eac3' || { echo "::error::no E-AC-3 in eac3.mp4"; exit 1; }
+          streams eac3.mp4 | grep -q 'Subtitle: mov_text' || { echo "::error::no mov_text in eac3.mp4"; exit 1; }
+          streams hls/index.m3u8 | grep -q 'Audio: aac.*stereo' || { echo "::error::no AAC stereo in the HLS rendition"; exit 1; }
+          grep -q 'First line' fmp4/s0.vtt
+          grep -q 'Second line' dlna.srt
+          [ -s passthrough.spdif ]
+          ls -l copy.mp4 eac3.mp4 hls fmp4 dlna.srt passthrough.spdif
+          # The hardware encoders, one frame each as convert.rs tries them. No GPU here, so each is
+          # expected to fail at the device; Media Foundation may find Windows' software H.264.
+          echo "| encoder | one frame on this runner |" >> "$GITHUB_STEP_SUMMARY"
+          echo "|---|---|" >> "$GITHUB_STEP_SUMMARY"
+          for e in h264_nvenc h264_qsv h264_amf h264_mf; do
+            if "$ff" -hide_banner -loglevel error -nostdin -f lavfi -i color=c=black:s=320x240:r=25:d=0.4 \
+                -frames:v 2 -pix_fmt nv12 -c:v "$e" -f null - 2> err.txt; then
+              echo "$e: encoded"; echo "| $e | encoded |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              why="$(tr '\r\n' '  ' < err.txt | cut -c1-200)"
+              echo "$e: listed, not usable here: $why"; echo "| $e | no: ${why//|/\/} |" >> "$GITHUB_STEP_SUMMARY"
+            fi
+          done
+
+      - name: libmpv plays with no window and no sound
+        shell: bash
+        run: |
+          set -euo pipefail
+          s="$(cygpath -w "$RUNNER_TEMP/smoke")"
+          python src-skathi/scripts/libmpv-smoke.py "$(cygpath -w "$PWD/src-skathi/lib-win")" "$s\\shots" \
+            "$s\\clip.mkv" "$s\\eac3.mp4" "$s\\hls\\index.m3u8" "$s\\fmp4\\video.m3u8" \
+            'av://lavfi:color=c=black:s=64x48:r=5:d=1' \
+            'av://lavfi:sine=frequency=220:duration=1,aecho=0.9:0.7:310:0.28,lowpass=f=1200,volume=0.5'
+
+      - name: Sizes against the set it replaces
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:RUNNER_TEMP 'baseline'
+          New-Item -ItemType Directory -Path $base | Out-Null
+          Invoke-WebRequest "$env:FP_LIBS_URL/$env:BASELINE_SET.tar.gz" -OutFile "$base/set.tar.gz"
+          & "$env:SystemRoot\System32\tar.exe" -xzf "$base/set.tar.gz" -C $base
+          Invoke-WebRequest $env:BASELINE_FFMPEG -OutFile "$base/ffmpeg.zip"
+          Expand-Archive "$base/ffmpeg.zip" -DestinationPath "$base/btbn"
+          $bin = (Get-ChildItem "$base/btbn" -Directory | Select-Object -First 1).FullName + '\bin'
+          # What the package carried: the old set's four files, BtbN's seven DLLs and its ffmpeg.exe
+          # (layout-windows.sh before this change).
+          $before = New-Item -ItemType Directory -Path "$base/ships"
+          Copy-Item "$base/lib-win/*.dll" $before
+          foreach ($l in 'avcodec', 'avformat', 'avutil', 'swscale', 'swresample', 'avfilter', 'avdevice') { Copy-Item "$bin/$l-*.dll" $before }
+          Copy-Item "$bin/ffmpeg.exe" $before
+          $after = Resolve-Path src-skathi/lib-win
+          function Measure-Set($dir, $name) {
+            $files = Get-ChildItem $dir -File | Where-Object Name -ne '.libs-key'
+            $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+            Compress-Archive -Path $files.FullName -DestinationPath $zip -CompressionLevel Optimal -Force
+            [pscustomobject]@{ files = $files; unpacked = ($files | Measure-Object Length -Sum).Sum; packed = (Get-Item $zip).Length }
+          }
+          $b = Measure-Set $before 'before'; $a = Measure-Set $after 'after'
+          $mb = { param($n) '{0:N1} MB' -f ($n / 1MB) }
+          $rows = @('| | before | after |', '|---|---|---|',
+            "| unpacked | $(& $mb $b.unpacked) | $(& $mb $a.unpacked) |",
+            "| zipped (deflate, as a package is) | $(& $mb $b.packed) | $(& $mb $a.packed) |", '',
+            '| file (before) | size |', '|---|---|') + ($b.files | Sort-Object Length -Descending | ForEach-Object { "| $($_.Name) | $(& $mb $_.Length) |" }) +
+            @('', '| file (after) | size |', '|---|---|') + ($a.files | Sort-Object Length -Descending | ForEach-Object { "| $($_.Name) | $(& $mb $_.Length) |" })
+          $rows | Add-Content $env:GITHUB_STEP_SUMMARY
+          $rows | Write-Host
+
+      - name: Pack the set
+        id: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="$(node src-skathi/scripts/libs-v2.mjs key windows)"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "packed as \`$name\`" >> "$GITHUB_STEP_SUMMARY"
+          node src-skathi/scripts/libs-v2.mjs pack windows "$RUNNER_TEMP/set"
+          ls -l "$RUNNER_TEMP/set"
+
+      - name: Upload the set
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-libs-set
+          path: ${{ runner.temp }}/set
+          retention-days: 30
+
+  app:
+    needs: libs
+    runs-on: windows-2025
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      RUST_TOOLCHAIN: '1.100.0'
+      VPK_VERSION: '1.2.161'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup toolchain
+        uses: moonrepo/setup-toolchain@v0
+        with:
+          auto-install: true
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+          # wasm32: fetch-skathi.mjs builds sk check's CSS checker.
+          targets: wasm32-unknown-unknown
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-skathi
+          key: v2-win-libs
+
+      - name: The set
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-libs-set
+          path: ${{ runner.temp }}/set
+
+      - name: Unpack the set
+        run: |
+          set -euo pipefail
+          /c/Windows/System32/tar.exe -xzf "$(cygpath -w "$RUNNER_TEMP/set/${{ needs.libs.outputs.name }}.tar.gz")" -C src-skathi
+          ls src-skathi/lib-win src-skathi/ffmpeg/lib
+
+      # The SDK the set carries, the runner's LLVM for bindgen's libclang and clang-cl (Skathi's C++
+      # parts), and the set's DLLs on PATH for the test binary.
+      - name: Build environment
+        run: |
+          set -euo pipefail
+          {
+            printf 'FFMPEG_DIR=%s\\src-skathi\\ffmpeg\n' "$GITHUB_WORKSPACE"
+            printf '%s\n' 'LIBCLANG_PATH=C:\Program Files\LLVM\bin'
+            printf '%s\n' 'CXXFLAGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
+          } >> "$GITHUB_ENV"
+          {
+            printf '%s\n' 'C:\Program Files\LLVM\bin'
+            printf '%s\\src-skathi\\lib-win\n' "$GITHUB_WORKSPACE"
+          } >> "$GITHUB_PATH"
+
+      - name: Setup .NET (vpk)
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install vpk
+        run: |
+          dotnet tool install -g vpk --version "$VPK_VERSION"
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Build (as the release does)
+        run: |
+          set -euo pipefail
+          PATH="/c/Windows/System32:$PATH" node src-skathi/scripts/fetch-skathi.mjs
+          (cd src-skathi/app && bun install --frozen-lockfile)
+          FP_VERSION="$(tr -d "[:space:]" < src-skathi/VERSION)"; export FP_VERSION
+          src-skathi/scripts/build-windows.sh
+
+      # After the build, as the release used to run them: fetch-skathi has put Skathi's packages in place.
+      - name: Clippy
+        working-directory: src-skathi
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      # The thumbnail decoder's tests read FP_TEST_VIDEO: a clip the set's own ffmpeg.exe makes, long
+      # enough for the positions they ask for (up to 59 s).
+      - name: Test
+        working-directory: src-skathi
+        run: |
+          set -euo pipefail
+          clip="$RUNNER_TEMP/thumbs.mkv"
+          lib-win/ffmpeg.exe -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25:duration=70 \
+            -c:v mpeg4 -g 50 "$clip"
+          FP_TEST_VIDEO="$(cygpath -w "$clip")"; export FP_TEST_VIDEO
+          cargo test --locked
+          cargo test --locked thumbs:: -- --nocapture
+
+      # The same build packed twice: with this set, and with what it replaces in its place.
+      - name: The package, before and after
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < src-skathi/VERSION)"
+          base="$RUNNER_TEMP/baseline"; mkdir -p "$base/ships"
+          curl -fsSL --retry 3 -o "$base/set.tar.gz" "$FP_LIBS_URL/$BASELINE_SET.tar.gz"
+          /c/Windows/System32/tar.exe -xzf "$(cygpath -w "$base/set.tar.gz")" -C "$(cygpath -w "$base")"
+          curl -fsSL --retry 3 -o "$base/ffmpeg.zip" "$BASELINE_FFMPEG"
+          unzip -q "$base/ffmpeg.zip" -d "$base/btbn"
+          bin="$(ls -d "$base"/btbn/*/bin)"
+          cp "$base"/lib-win/*.dll "$base/ships/"
+          for l in avcodec avformat avutil swscale swresample avfilter avdevice; do cp "$bin/$l"-*.dll "$base/ships/"; done
+          cp "$bin/ffmpeg.exe" "$base/ships/"
+          pack() {
+            MPV_WIN_DIR="$2" src-skathi/scripts/layout-windows.sh "layout-$1" "$version"
+            vpk pack -u FramePlayer2 -v "$version" -c win-x64-stable -r win-x64 -e FramePlayer2.exe \
+              --packTitle "Frame Player 2" --packAuthors "Frame Player" --shortcuts Desktop,StartMenuRoot \
+              --icon src-skathi/icons/icon.ico -p "layout-$1" -o "feed-$1"
+          }
+          pack before "$base/ships"
+          pack after src-skathi/lib-win
+          mb() { awk -v b="$1" 'BEGIN{printf "%.1f MB", b/1048576}'; }
+          size() { du -sb "$1" | cut -f1; }
+          {
+            echo "| package | before | after |"; echo "|---|---|---|"
+            echo "| unpacked (the install folder) | $(mb "$(size layout-before)") | $(mb "$(size layout-after)") |"
+            echo "| full package (.nupkg) | $(mb "$(size feed-before/*-full.nupkg)") | $(mb "$(size feed-after/*-full.nupkg)") |"
+            echo "| Setup.exe | $(mb "$(size feed-before/*-Setup.exe)") | $(mb "$(size feed-after/*-Setup.exe)") |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          ls -l layout-after
+
+  publish:
+    needs: [plan, libs, app]
+    # A green build of this commit's set, or an earlier run's named by hand; a resolving build's set
+    # is named after a lock nobody committed yet. Never for a pull request: the bucket's keys reach
+    # only pushes to this repository's branches and manual runs.
+    if: >-
+      !cancelled()
+      && !github.event.repository.fork
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && needs.plan.result == 'success'
+      && ((needs.plan.outputs.build == 'true' && needs.libs.result == 'success' && needs.app.result == 'success'
+           && needs.libs.outputs.resolved != 'true')
+          || inputs.publish_run_id != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # One publish at a time across branches: two runs naming the same set must not interleave
+    # their archive and checksum.
+    concurrency:
+      group: windows-libs-v2-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    env:
+      NAME: ${{ needs.plan.outputs.name }}
+      FP_LIBS_URL: ${{ vars.R2_PUBLIC_URL_LIBS }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      R2_BUCKET: ${{ vars.R2_BUCKET_LIBS }}
+      R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      HAS_R2: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' && secrets.R2_ACCOUNT_ID != '' }}
+    steps:
+      # The commit the set was built from, for its name and for the fetch that checks the upload.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - name: The set
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-libs-set
+          path: ${{ runner.temp }}/set
+          run-id: ${{ inputs.publish_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Check it
+        id: check
+        run: |
+          set -euo pipefail
+          key="$(node src-skathi/scripts/libs-v2.mjs key windows)"
+          [ "$key" = "$NAME" ] || { echo "::error::this commit names the set $key, the plan said $NAME"; exit 1; }
+          cd "$RUNNER_TEMP/set"
+          ls -l
+          [ "$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" = "$NAME.tar.gz $NAME.tar.gz.sha256 " ] \
+            || { echo "::error::the artifact is not $NAME.tar.gz and its .sha256"; exit 1; }
+          sha256sum -c "$NAME.tar.gz.sha256"
+          # Listed to a file: `grep -q` leaving early would cut tar's pipe, and pipefail fail the step.
+          tar -tzf "$NAME.tar.gz" > "$RUNNER_TEMP/set.list"
+          grep -qx 'lib-win/libmpv-2.dll' "$RUNNER_TEMP/set.list" || { echo "::error::$NAME.tar.gz has no lib-win/libmpv-2.dll"; exit 1; }
+          [ -n "$FP_LIBS_URL" ] && [ -n "$R2_BUCKET" ] && [ "$HAS_R2" = true ] \
+            || { echo "::error::the libs bucket is not configured (variables R2_PUBLIC_URL_LIBS, R2_BUCKET_LIBS; secrets R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY)"; exit 1; }
+          # Asked of the bucket itself, and only a 404 counts as absent: a lookup that failed must not
+          # read as permission to write over a published set.
+          if out="$(aws s3api head-object --bucket "$R2_BUCKET" --key "$NAME.tar.gz.sha256" --endpoint-url "$R2_ENDPOINT" 2>&1)"; then
+            echo "::notice::$NAME is published already: left as it is"
+            echo "\`$NAME\` was published already: nothing uploaded" >> "$GITHUB_STEP_SUMMARY"
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+          elif grep -qE '\(404\)|Not Found' <<< "$out"; then
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::could not tell whether $NAME is published: $out"
+            exit 1
+          fi
+
+      - name: Publish
+        if: steps.check.outputs.upload == 'true'
+        working-directory: ${{ runner.temp }}/set
+        run: |
+          set -euo pipefail
+          # The archive first, the checksum second: the fetch refuses an archive without one, and
+          # `exists` asks for the checksum, so a publish cut short reads as not published. Both writes
+          # are conditional, so this job never replaces an object it has not seen: a pair another
+          # upload (the fallback by hand) is writing stays that upload's.
+          put() { # key, file, condition...: 0 written, 2 the condition failed, 1 anything else
+            local err
+            if err="$(aws s3api put-object --bucket "$R2_BUCKET" --key "$1" --body "$2" "${@:3}" \
+                --endpoint-url "$R2_ENDPOINT" 2>&1 > /dev/null)"; then return 0; fi
+            if grep -qE 'PreconditionFailed|\(412\)' <<< "$err"; then return 2; fi
+            echo "::error::$1: $err"; return 1
+          }
+          sum="$(cut -d' ' -f1 "$NAME.tar.gz.sha256")"
+          rc=0; put "$NAME.tar.gz" "$NAME.tar.gz" --if-none-match '*' || rc=$?
+          if [ "$rc" = 2 ]; then
+            # An archive is there already. With its checksum beside it, somebody published meanwhile:
+            # theirs stands. Without, a publish was cut short: that archive, and only that one (its
+            # ETag), is replaced, unless it is this one already.
+            if aws s3api head-object --bucket "$R2_BUCKET" --key "$NAME.tar.gz.sha256" --endpoint-url "$R2_ENDPOINT" > /dev/null 2>&1; then
+              echo "::notice::$NAME was published by another upload meanwhile: left as it is"
+              exit 0
+            fi
+            etag="$(aws s3api head-object --bucket "$R2_BUCKET" --key "$NAME.tar.gz" --endpoint-url "$R2_ENDPOINT" --query ETag --output text)"
+            aws s3 cp "s3://$R2_BUCKET/$NAME.tar.gz" "$RUNNER_TEMP/orphan.tar.gz" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+            if [ "$(sha256sum "$RUNNER_TEMP/orphan.tar.gz" | cut -d' ' -f1)" != "$sum" ]; then
+              echo "::notice::an archive with no checksum (a publish cut short) is replaced"
+              put "$NAME.tar.gz" "$NAME.tar.gz" --if-match "$etag" \
+                || { echo "::error::the archive changed while this job looked at it: another upload is publishing $NAME"; exit 1; }
+            fi
+          elif [ "$rc" != 0 ]; then
+            exit 1
+          fi
+          rc=0; put "$NAME.tar.gz.sha256" "$NAME.tar.gz.sha256" --if-none-match '*' || rc=$?
+          if [ "$rc" = 2 ]; then
+            # Another upload wrote its checksum after this job wrote the archive: its own archive was
+            # written over this one's (this job never writes over an archive it has not seen), so the
+            # pair is theirs. The fetch below checks that it holds.
+            echo "::notice::$NAME was published by another upload meanwhile: the fetch below checks the pair"
+            exit 0
+          elif [ "$rc" != 0 ]; then
+            exit 1
+          fi
+          echo "published \`$NAME\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # What a release does with it: download, check the checksum, unpack.
+      - name: Fetch it back
+        run: node src-skathi/scripts/libs-v2.mjs fetch windows

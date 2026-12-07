@@ -486,7 +486,7 @@ proposes the same and does not add them).
   `SK_ADAPTER` for the row's logic on a one-card machine.
 - macOS: Apple silicon has one GPU; nothing to show there.
 
-### One compact FFmpeg on Windows (planned, 2026-12-06)
+### One compact FFmpeg on Windows (in progress, 2026-12-07)
 
 The Windows package is 148 MB against macOS's 61 MB, and most of the difference is FFmpeg shipped twice. In
 2.0.0-beta.83's full package (328 MB unpacked):
@@ -510,6 +510,30 @@ shared by libmpv, the decoder and the tool.
   and casts.
 - **Not this:** the Rust side (`[profile.release]` is Skathi's size profile since 2026-12-06), which was the smaller
   lever.
+- **Where it stands (2026-12-07):** `src-skathi/scripts/build-windows-libs.ps1` builds the set in CI
+  (`.github/workflows/windows-libs-v2.yml`): mpv's Windows recipe with FFmpeg 8.1.2 as DLLs from the same meson
+  subproject, `ffmpeg.exe` beside them, the SDK the thumbnail decoder compiles against; the release takes all of it
+  from the set and BtbN's build is gone from it. Kept: `avdevice` with the `lavfi` input alone (the onboarding demo
+  plays `av://lavfi:`, casting's tests and "Convert for the TV" make their test pictures with `-f lavfi`); encoders
+  AAC, E-AC-3, AC-3, `mov_text`, WebVTT, text (SRT), PNG, MPEG-4 Part 2 and H.263, its base (mpv's screenshots
+  and the tests' clips), `wrapped_avframe` and `pcm_s16le` (what `-f null` takes), and H.264 through NVENC, QSV, AMF and Media
+  Foundation (to be measured with a real GPU); muxers MP4/MOV, HLS, MPEG-TS, WebVTT, SRT, Matroska, ADTS, LATM,
+  S/PDIF (mpv's passthrough) and `null`; every decoder, demuxer, filter and protocol (playback decides those, and
+  they were not measured on real files). Left out: liblzma (LZMA-compressed TIFF only), and AV1 through NVDEC — the
+  meson port never checks for the type configure requires for it, so AV1 on an NVIDIA card is decoded through
+  d3d11va, which `hwdec=auto-safe` tries first; H.264 and HEVC keep NVDEC. Two of the port's defaults are turned
+  back on: `shell32` (without `CommandLineToArgvW` `ffmpeg.exe` read its arguments in the ANSI code page and a film
+  named outside it did not open — the Rust casting test with a Cyrillic path caught it) and `nvdec`.
+- **Sizes (CI, 2026-12-07):** the library folder (`lib-win` with what BtbN's build added to the package before) from
+  209.1 MB to 47.5 MB unpacked and from 89.4 MB to 20.0 MB zipped: `avcodec` 89.5 → 15.5 MB, `libmpv-2.dll`
+  47.9 → 20.3 MB (one FFmpeg, linked rather than inside it), `avfilter` 30.6 → 4.6 MB, `avformat` 19.0 → 3.1 MB,
+  `swscale` 12.4 → 1.1 MB, `avdevice` 4.7 → 0.03 MB. The package, the same build packed
+  twice with `vpk` (the workflow's last step): the install folder 317.3 → 155.8 MB, the full `.nupkg` 139.6 →
+  70.2 MB, `Setup.exe` 146.8 → 77.4 MB.
+- **Left for the Windows PC:** real files playing as before (and `hwdec-current` on a real GPU), thumbnails and
+  posters from real files, casts through each hardware H.264 encoder (NVENC, QSV, AMF; the runner has no GPU, only
+  Media Foundation's software H.264 encoded there); then the set is published (`docs/v2-beta-release.md`) and the
+  item is done.
 
 ### V2-12. Previews and posters through a preview core of mpv (planned, required for version 2, 2026-12-04)
 
