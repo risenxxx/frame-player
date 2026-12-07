@@ -261,7 +261,7 @@
       role="switch"
       aria-checked={debugLog.on}
       aria-label={t('report.verbose')}
-      disabled={busy}
+      disabled={busy || sending}
       onclick={() => void toggleVerbose()}
     >
       <span class="switch-knob"></span>
@@ -294,7 +294,7 @@
       class="iconbtn"
       data-tip={t('report.refresh')}
       aria-label={t('report.refresh')}
-      disabled={busy}
+      disabled={busy || sending}
       onclick={() => void collect()}
     >
       <Glyph name="refresh" size={17} />
