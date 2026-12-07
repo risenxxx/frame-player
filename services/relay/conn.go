@@ -223,6 +223,7 @@ func (s *server) handshake(ctx context.Context, conn *websocket.Conn, c *client,
 		}
 		return nil, wire.ErrBadMessage
 	}
+	room.welcomed(c)
 	return room, nil
 }
 

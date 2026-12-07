@@ -565,3 +565,32 @@ func TestAFailedWelcomeDoesNotRestartTheWindow(t *testing.T) {
 		t.Fatal("the failed welcome gave the seat a fresh two minutes")
 	}
 }
+
+// Two resumes overlapping, both of whose welcomes fail: the second still
+// carries the time the member first went away.
+func TestOverlappingResumesKeepTheWindow(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	a := testClient(h, "a")
+	wa, _ := r.join(a, 16, now)
+	b := testClient(h, "b")
+	if _, err := r.join(b, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.drop(a, now)
+	a2 := testClient(h, "a")
+	a3 := testClient(h, "a")
+	if _, err := r.join(a2, 16, now.Add(60*time.Second), wa.Resume); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.join(a3, 16, now.Add(61*time.Second), wa.Resume); err != nil {
+		t.Fatal(err)
+	}
+	r.drop(a2, now.Add(62*time.Second), a2.awaySince)
+	r.drop(a3, now.Add(90*time.Second), a3.awaySince)
+	r.tick(now.Add(ResumeWindow + time.Second))
+	if r.size() != 1 {
+		t.Fatal("overlapping resumes gave the seat a fresh window")
+	}
+}
