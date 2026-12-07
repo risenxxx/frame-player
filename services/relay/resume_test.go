@@ -365,8 +365,10 @@ func TestByeIsLeaving(t *testing.T) {
 	_, url := startRelay(t, nil)
 	host := dial(t, url)
 	host.hello("", "host")
+	// A guest that can come back, so a close without the goodbye would keep
+	// their row (away) and only `bye` takes it at once.
 	guest := dial(t, url)
-	guest.hello(host.room, "guest")
+	guest.helloWith(wire.ClientMsg{Room: host.room, Name: "guest"})
 	guest.send(wire.ClientMsg{T: "bye"})
 	_ = guest.conn.Close(websocket.StatusNormalClosure, "")
 	for {
@@ -521,5 +523,45 @@ func TestTheReplacedConnectionCannotActAsTheMember(t *testing.T) {
 	}
 	if r.tl.Rev == before {
 		t.Fatal("the member's own connection was refused")
+	}
+}
+
+// Ready again after the grace ran out but before the sweep saw it: the wait is
+// still over, and the next stall does not pause the room for a new one.
+func TestAWaitThatRanOutStaysOverWhenReadyComesFirst(t *testing.T) {
+	now := time.Now()
+	r, _, b := roomWithTwo(t, now)
+	r.setReady(b.id, false, "buffering", "", 0, now)
+	later := now.Add(readyGrace + time.Second)
+	r.setReady(b.id, true, "", "", 0, later)
+	r.setReady(b.id, false, "buffering", "", 0, later.Add(time.Second))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.readyLocked(b.id, later.Add(time.Second)) {
+		t.Fatal("a member let go once is waited for again")
+	}
+}
+
+// A resumed connection that fails before its welcome goes out keeps the window
+// the member first went away in; it does not start a new two minutes.
+func TestAFailedWelcomeDoesNotRestartTheWindow(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	a := testClient(h, "a")
+	wa, _ := r.join(a, 16, now)
+	b := testClient(h, "b")
+	if _, err := r.join(b, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.drop(a, now)
+	a2 := testClient(h, "a")
+	if _, err := r.join(a2, 16, now.Add(90*time.Second), wa.Resume); err != nil {
+		t.Fatal(err)
+	}
+	r.drop(a2, now.Add(91*time.Second), a2.awaySince)
+	r.tick(now.Add(ResumeWindow + time.Second))
+	if r.size() != 1 {
+		t.Fatal("the failed welcome gave the seat a fresh two minutes")
 	}
 }
