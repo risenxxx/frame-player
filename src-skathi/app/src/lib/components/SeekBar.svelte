@@ -160,7 +160,6 @@
   let shown = -1;
   $effect(() => {
     const w = trackW * (window.devicePixelRatio || 1);
-    // `scrubbing` and `settling` are not reactive; a gesture that holds them writes `seek.value`, which is.
     const owned = seek.dragging || seek.scrubbing || seek.settling || step.on;
     void [player.timePos, seek.value];
     if (chrome.idle || chrome.oscAway || !hasFile || player.paused || player.eofReached || playback.remote || owned || barDuration <= 0 || w < 1) {
@@ -206,8 +205,7 @@
     const end = player.cacheTime;
     // Not while a gesture owns the knob: `played` is then the gesture's place,
     // and the cache end is still the one from before the seek, so the band
-    // would mark what lies between them as cached. `scrubbing` and `settling`
-    // are not reactive; `played` and `cacheTime` re-run this when they end.
+    // would mark what lies between them as cached.
     if (seek.dragging || seek.scrubbing || seek.settling) return [];
     if (end === null || !(barDuration > 0)) return [];
     if (!isNetworkSource(player.filePath) || parseTorrentUrl(player.filePath ?? '')) return [];
