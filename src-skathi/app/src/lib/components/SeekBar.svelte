@@ -286,7 +286,7 @@
     class:held={seek.dragging}
     role="presentation"
     bind:this={seek.wrapEl}
-    onpointerdown={onSeekDown}
+    onpointerdown={(e) => onSeekDown(e, mini ? 'mini' : 'window')}
     onpointermove={onSeekMove}
     onpointerup={onSeekUp}
     onpointercancel={onSeekCancel}

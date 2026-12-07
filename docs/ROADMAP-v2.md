@@ -564,7 +564,20 @@ each read against the code as it stands on `v2-unified`. An eighth, the interfac
 is under "Considered", declined. The numbers start at V2-15: V2-13 and V2-14 are taken by drafts not committed yet.
 Paths are under `src-skathi/app/src/lib/` unless they say otherwise.
 
-### V2-15. Precise seeking: a threshold, and a switch per place (planned, 2026-12-06)
+### V2-15. Precise seeking: a threshold, and a switch per place (done, 2026-12-06; the on-screen check open)
+
+**Done.** As the steps say, with the recommendations taken: off in the window, on in the mini player; a
+threshold of each place's own (80 px in the window, the top of 60–80, since the habit it guards against is a
+pointer well above the bar; 40 px in the mini player), shown as a slider (0–160 px by 5) under its switch only
+while that switch is on, so one row per place and no shared value that is wrong for one of them. The switches
+and thresholds are `precise-prefs.svelte.ts` (localStorage, as the seekbar's other choices; to move into V2-3's
+layers with them), read at the press by the place the bar is in (`onSeekDown(e, place)`). Off, the drag is
+`seekFrac` again, version 1's absolute drag; the seek flags are untouched. The hint is the scale as a number
+(`seek.precise_scale`, one decimal, the locale's separator) past the threshold. The rows are in the seekbar's card
+of Settings → Appearance (`LookTab.svelte`), not in `LookChoices.svelte`, which is shown only where the bar can be
+a panel: the drag is the same on every bar. Not seen on screen yet; `kdrag` of `FPUI_GLASS_SEQ` with a lift
+measures the precise drag only with the window's switch on in its data directory.
+
 
 **Priority: high (the owner). Size: small, two or three days with the tests.**
 

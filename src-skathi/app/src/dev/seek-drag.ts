@@ -1,10 +1,13 @@
 // kdrag:<a>:<b>:<ms>[:<hz>[:<lift>]] of FPUI_GLASS_SEQ: the seekbar dragged by the host's pointer (FPUI_PTR_TEST=1),
 // pressed at fraction a, moved to b in <ms> with a move every 1000/<hz> ms whose place is read off the clock (as a
-// mouse's coalesced moves are), <lift> px above the bar's middle from the first move on (the precise seek), and
+// mouse's coalesced moves are), <lift> px above the bar's middle from the first move on, and
 // released there as AppKit releases after a drag (`dragup`). Measured while it runs: every painted frame (its
 // interval, the knob's place, `seek.value`), how long the page's own handlers took for each move, how long
 // `mpv.command` held the page's thread (`callTime`), how many seeks were sent and mpv's `seek` and
 // `playback-restart` events. One `[glass] kdrag` summary line at the end, and with `FPUI_GLASS_KDRAG_FRAMES=1` a line a frame.
+// Since V2-15 a lift is a precise drag only where precise seeking is on: the window's switch is off by default (its
+// data directory needs `frameplayer.preciseSeek.window = '1'`), and then the precise part begins past the threshold,
+// counted from the top of `.seekwrap`, not the bar's middle. kdrag numbers with a lift from before V2-15 do not compare.
 import { callTime, calls } from '$host/calls';
 import { mpv } from '$host/native';
 import { listenEvents } from '$host/mpv';

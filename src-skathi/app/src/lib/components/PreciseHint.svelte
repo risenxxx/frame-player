@@ -3,15 +3,27 @@
   /// the middle, on a slight shade, in the window and in the mini player alike (the owner, task 13 and
   /// after it). The popup by the track keeps the time, the chapter and nothing else; there the line
   /// stood beside them and pushed them up, in a mini player it had no room at all.
-  import { t } from '$lib/i18n.svelte';
+  ///
+  /// Only where precise seeking is switched on (ROADMAP-v2 V2-15): the dim line until the pointer passes
+  /// the threshold, then, white, the scale the drag has reached ("×0.3") in place of the sentence.
+  import { locale, t } from '$lib/i18n.svelte';
   import { player } from '$lib/player.svelte';
   import { seek } from '$lib/seek.svelte';
   import { mini } from '$lib/window-prefs.svelte';
 </script>
 
-{#if player.hasFile && seek.dragging}
+{#if player.hasFile && seek.dragging && seek.preciseOn}
   <div class="precise-hint" class:mini={mini.on} aria-hidden="true">
-    <span class:on={seek.precise}>{t('seek.precise_hint')}</span>
+    <!-- Past the threshold the scale starts at 1: the sentence stays until it reads below ×1.0. -->
+    {#if seek.precise && seek.preciseScale < 0.95}
+      <span class="on">
+        {t('seek.precise_scale', {
+          value: seek.preciseScale.toLocaleString(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
+        })}
+      </span>
+    {:else}
+      <span>{t('seek.precise_hint')}</span>
+    {/if}
   </div>
 {/if}
 
@@ -51,7 +63,7 @@
     line-height: 15px;
   }
 
-  /* Above the bar: the drag is the precise one. */
+  /* Past the threshold: the drag is the precise one, and the line is its scale. */
   .precise-hint > span.on {
     color: #fff;
   }
