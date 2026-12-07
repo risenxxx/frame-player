@@ -399,6 +399,16 @@ export async function stepFrame(delta: number) {
   }
   // Held for the whole step (the stepper may wait seconds for mpv), then for
   // `STEP_HOLD_MS` after it.
+  // What has happened by the time the step is pressed: a play, a seek or
+  // anything else published after it supersedes its pause — and so does
+  // another member's seek, Play, Pause or film (`roomMoveCount`), including
+  // one that arrives while the step is still running. Read before the step,
+  // not after it, or a move made during it would be the baseline.
+  const since = publishCount();
+  const moves = roomMoveCount();
+  // And the film it was on: the room changing film within the delay must not
+  // have this pause land on the new one, at the old one's position.
+  const film = JSON.stringify(wire.timeline.content);
   stepsInFlight += 1;
   let accepted = false;
   try {
@@ -411,14 +421,6 @@ export async function stepFrame(delta: number) {
   const gen = ++stepGen;
   clearTimeout(stepShareTimer);
   holdFor(STEP_HOLD_MS);
-  // A play, a seek or anything else published after the step supersedes its
-  // pause — within `STEP_SHARE_MS` or while the position is being read — and
-  // so does another member's seek, Play, Pause or film (`roomMoveCount`).
-  const since = publishCount();
-  const moves = roomMoveCount();
-  // And the film it was on: the room changing film within the delay must not
-  // have this pause land on the new one, at the old one's position.
-  const film = JSON.stringify(wire.timeline.content);
   const later = () => (stepShareTimer = setTimeout(share, STEP_SHARE_MS));
   const share = () => {
     if (gen !== stepGen) return;

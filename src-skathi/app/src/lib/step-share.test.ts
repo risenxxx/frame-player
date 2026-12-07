@@ -85,6 +85,17 @@ describe('a frame step in a room', () => {
     expect(published).toEqual([]);
   });
 
+  it('is not published over another member seeking while the step runs', async () => {
+    const pressed = stepFrame(1);
+    await vi.advanceTimersByTimeAsync(0);
+    room.moves++;
+    player.timePos = 11;
+    steps.shift()!(true);
+    await pressed;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(published).toEqual([]);
+  });
+
   it('sends only the frame of the last step, not an earlier one mid-step', async () => {
     await step(11);
     await vi.advanceTimersByTimeAsync(200);

@@ -226,7 +226,7 @@ class Wire {
 
   /// What this viewer does to playback is the room's: in a room, and on its film.
   get shared(): boolean {
-    return this.on && !this.elsewhere && !this.identifying;
+    return this.on && !this.elsewhere && !this.identifying && !this.awaitingRestore;
   }
 
   /// The relay listed this among what it understands.
@@ -247,7 +247,7 @@ class Wire {
   /// published when made here, and taken when made elsewhere. One answer, so
   /// two members cannot disagree about what the room does.
   shares(kind: TrackKind): boolean {
-    if (this.elsewhere || this.identifying) return false;
+    if (this.elsewhere || this.identifying || this.awaitingRestore) return false;
     return kind === 'audio' ? this.shareAudio : this.shareSubs;
   }
 }
@@ -439,6 +439,11 @@ export function movesRoom(prev: Timeline, next: Timeline): boolean {
   if (next.paused !== prev.paused || next.speed !== prev.speed) return true;
   if (JSON.stringify(next.content) !== JSON.stringify(prev.content)) return true;
   if (prev.paused) return next.position !== prev.position;
+  // The projection's slack is for a restatement of something else — the
+  // tracks (another member's track choice re-sends the position projected to
+  // now). A snapshot that changes nothing but the position is somebody's
+  // seek, however small.
+  if (JSON.stringify(next.tracks) === JSON.stringify(prev.tracks)) return true;
   return Math.abs(positionAt(prev, next.at) - next.position) > RESTATE_SLACK_S;
 }
 
@@ -1041,7 +1046,7 @@ export function publish(patch: TimelinePatch) {
  */
 export function publishState(paused: boolean, position: number, speed: number) {
   // Their own film's state is not the room's.
-  if (wire.elsewhere || wire.identifying) return;
+  if (wire.elsewhere || wire.identifying || wire.awaitingRestore) return;
   publish({ content: wire.timeline.content, tracks: wire.timeline.tracks, paused, position, speed });
 }
 

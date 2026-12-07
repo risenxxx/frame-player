@@ -500,7 +500,17 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   // Not while this viewer watches something else by choice: the room changing
   // film is not a reason to take theirs away. The chip names the room's new
   // film, and "back to the room's film" opens it.
-  if (heldSrc !== null && heldSrc === player.filePath && next.content && compareLocal(next.content, currentLocal()) === 'exact') {
+  // The restore a recreated room's guest held its own film back for
+  // (`wire.awaitingRestore`) has landed: the film is identified again, now
+  // against the room's — adopted when it is the room's film or a copy of it
+  // (a rip included), its own (and asked about) when it is another. Not
+  // opened over meanwhile: the identification decides.
+  const restoreLanded = restoreHeld && next.content !== null;
+  if (next.content) restoreHeld = false;
+  if (restoreLanded && heldSrc !== null && heldSrc === player.filePath) {
+    heldSrc = null;
+    void shareWhatIsPlaying();
+  } else if (heldSrc !== null && heldSrc === player.filePath && next.content && compareLocal(next.content, currentLocal()) === 'exact') {
     // The film held out of the room while the room's own was opening
     // (`identify` yielded) is the one the room moved to: it is the room's now.
     // Nothing loads, so no identification would end the hold — it ends here,
@@ -559,6 +569,7 @@ function onRoom(welcome: boolean) {
     followed.sub = null;
     framedRev = -1;
     tickLate = 0;
+    restoreHeld = false;
     clearTimeout(loadFailTimer);
   }
 }
@@ -1006,6 +1017,9 @@ async function shareWhatIsPlaying(openAt = roomOpens) {
 /// room's opening film — until a load identifies anew, or the room adopts it
 /// (`onTimeline`).
 let heldSrc: string | null = null;
+/// That hold is for a recreated room's restore (`identify`), which ends it
+/// with a new identification when it lands (`onTimeline`).
+let restoreHeld = false;
 
 async function identify(openAt: number, mark: number): Promise<'yield' | void> {
   const src = player.filePath;
@@ -1053,6 +1067,7 @@ async function identify(openAt: number, mark: number): Promise<'yield' | void> {
   // same film) or the wait ends (`onRoom` identifies it again).
   if (!room && wire.awaitingRestore) {
     wire.identifying = true;
+    restoreHeld = true;
     return 'yield';
   }
   // The film already being watched alone, said again (the room changed around

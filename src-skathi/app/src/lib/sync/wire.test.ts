@@ -128,6 +128,9 @@ describe('another member moving the room', () => {
 
   it('is a seek, a pause, a speed or another film', () => {
     expect(movesRoom(tl(), tl({ position: 75, at: 1_000_200 }))).toBe(true);
+    // Projected 30.2: a seek to 30.4 is inside the restatement's slack, but
+    // nothing else changed.
+    expect(movesRoom(tl(), tl({ position: 30.4, at: 1_000_200, rev: 2 }))).toBe(true);
     expect(movesRoom(tl(), tl({ paused: true, position: 30.2, at: 1_000_200 }))).toBe(true);
     expect(movesRoom(tl(), tl({ speed: 1.5, position: 30.2, at: 1_000_200 }))).toBe(true);
     expect(movesRoom(tl(), tl({ content: { kind: 'url', url: 'b', title: 'b', duration: 100 } }))).toBe(true);
