@@ -299,6 +299,13 @@ impl MpvModule {
         self.with_file
     }
 
+    /// Whether the main window draws in half float now (`windowHdr`, Skathi's report of its display): the
+    /// page asks for HDR output while an HDR file is open (`appWindow.hdrOutput`, hdr-text.svelte.ts), and
+    /// in half float DWM lets more of the picture through its translucent shades, which it compensates.
+    pub fn window_hdr(&self) -> bool {
+        self.core.ui.get().and_then(|ui| ui.display()).is_some_and(|d| d.output_hdr)
+    }
+
     /// The picture's presents since its file's playback began (mpv.rs `picture_presents`): 0 until the first
     /// frame of the file now loading is on its way to the screen.
     pub fn picture_presents(&self) -> u32 {

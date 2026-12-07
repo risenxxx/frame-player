@@ -732,6 +732,15 @@ the routes other than `child` (`FPUI_ROUTE`, a developer's switch: no viewer is 
    by the display's current headroom on Metal (Skathi's author asked to look on an EDR display in #286), the fall to
    brighter-than-white under `dynamic-range-limit: standard`, and the fallback to the content's headroom when a
    display reports no current one.
+   **State, 2026-12-07 (`v2-hdr-text`, stacked on `v2-12-preview-core`):** steps 1 to 4 done. The pin is Skathi
+   `f708c543`, with no change to the player's code for the move. The page asks for HDR output while an HDR file is
+   open (`appWindow.hdrOutput`, `shell/hdr-text.svelte.ts`); the 1x1 surface of the prototypes is gone. The tones,
+   the rules and the title bar's mark in two `currentColor` masks are the prototypes' (`Overrides.svelte`,
+   `AppMark.svelte`). On Windows the host reports when the window is in half float (`windowHdr`) and the shades
+   and plates take the denser alphas the prototype used there (`hdr-tones.ts` `halfFloatAlpha`). `sk check` gives
+   no SK4009. Measured on macOS (built-in XDR display, classic bar over the flat 1000-nit part): the times and icons
+   read 1.45 times SDR white (#e8e8ec at 1.8), as in the prototype; an SDR file never switches the window; an SDR
+   file opened after an HDR one switches it back to 8 bits. Not yet seen on Windows.
 
 **Windows on an HDR desktop (2026-12-06, SDR white 240 nits, peak 1038, headroom 4.3):** the popup matches playback
 within one PQ code on flat patches (about 1000 nits and a 90-nit grey) for the HDR clips, and for the SDR clip after

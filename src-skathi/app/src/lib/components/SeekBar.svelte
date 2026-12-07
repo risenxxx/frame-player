@@ -702,6 +702,12 @@
     .hovertip.hdr:not([data-place='near']):not([data-place='overlap']) .tiptext {
       background: rgba(16, 16, 22, 0.85);
     }
+
+    /* Windows, the window in half float (shell/hdr-text.svelte.ts `halfFloatAlpha`): what 0.85 lets
+       through in the 8-bit window. */
+    :global(html[data-hdr-window]) .hovertip.hdr:not([data-place='near']):not([data-place='overlap']) .tiptext {
+      background: rgba(16, 16, 22, 0.944);
+    }
   }
 
   .hovertip:not([data-place='near']):not([data-place='overlap']) .hover-chapter {

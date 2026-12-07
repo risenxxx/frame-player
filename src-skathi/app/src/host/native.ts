@@ -33,6 +33,12 @@ export interface OptionalCalls {
   picturePresents(): number;
   /** Whether the process was started with a file to open. */
   startedWithFile(): boolean;
+  /**
+   * Windows: whether the main window draws in half float now (Skathi's report of its display). DWM composes
+   * such a window over the picture in linear light, so the page's translucent shades let more through
+   * (shell/hdr-text.svelte.ts).
+   */
+  windowHdr(): boolean;
   /** Windows: the pointer's last move, sent to the window again. */
   pointerRefresh(): void;
   /** macOS: the demo's backdrop is laid out in the window, in units of `unit` CSS px (0: not). */
