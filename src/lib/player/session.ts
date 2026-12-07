@@ -353,13 +353,27 @@ function applyPendingAttachments() {
   })();
 }
 
+/// How many loads have begun (`loadFiles` calls). A caller that must not land
+/// over a load somebody started after it reads this (`loadsBegun`).
+let loads = 0;
+
+export function loadsBegun(): number {
+  return loads;
+}
+
 /**
  * Several files become an mpv playlist: the first plays, the rest queue.
  * Subtitle and audio files are separated out and attached to the video instead
  * — the whole set usually arrives in one drop.
+ *
+ * `yieldToNewer`: give up before the `loadfile` if another load began while
+ * `beforeLoad` was awaited — for a load nobody asked for just now (the room's
+ * film put back), which must not replace a film the viewer opened meanwhile.
+ * The newer load owns the opening indicator, so returning says nothing.
  */
-export async function loadFiles(paths: string[]) {
+export async function loadFiles(paths: string[], opts: { yieldToNewer?: boolean } = {}) {
   if (paths.length === 0) return;
+  const mine = ++loads;
   const videos: string[] = [];
   const subs: string[] = [];
   const audios: string[] = [];
@@ -416,6 +430,7 @@ export async function loadFiles(paths: string[]) {
   }
 
   await hooks.beforeLoad?.(videos[0]);
+  if (opts.yieldToNewer && mine !== loads) return;
   pendingAttach = [
     ...subs.map((path) => ({ kind: 'sub' as const, path })),
     ...audios.map((path) => ({ kind: 'audio' as const, path })),

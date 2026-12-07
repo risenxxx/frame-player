@@ -37,7 +37,7 @@ import { untrack } from 'svelte';
 import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
-import { hasYtdlp, loadFiles, player, positionNow } from '../player.svelte';
+import { hasYtdlp, loadFiles, loadsBegun, player, positionNow } from '../player.svelte';
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { parseTorrentUrl } from '../source';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
@@ -607,8 +607,9 @@ async function openContent(ref: ContentRef | null) {
     sync.opening = true;
     if (ref.kind === 'url') {
       roomLoad = { src: ref.url, at: performance.now() };
+      const at = loadsBegun();
       await loadFiles([ref.url]);
-      if (run.stale) return putBackReturned();
+      if (run.stale) return putBackReturned(at + 1);
     } else {
       const info = await addTorrent(ref.magnet);
       if (run.stale) return;
@@ -625,8 +626,9 @@ async function openContent(ref: ContentRef | null) {
         return;
       }
       roomLoad = { src: file.url, at: performance.now() };
+      const at = loadsBegun();
       await loadFiles([file.url]);
-      if (run.stale) return putBackReturned();
+      if (run.stale) return putBackReturned(at + 1);
       await queueTorrent(videos, file.url);
     }
     loadedAt = performance.now();
@@ -653,14 +655,19 @@ let returnedTo: { content: ContentRef | null; src: string } | null = null;
  * Undo a stale open's `loadfile`. Making the open stale stops what it has not
  * done yet; a `loadfile` already sent is mpv's, and it loads the other film
  * over the one the room went back to. While the room is still on that film,
- * it is loaded again — the reconciler puts it at the room's position.
+ * and no other load has begun since the stale one (`load` is its number), it
+ * is loaded again — the reconciler puts it at the room's position.
  */
-function putBackReturned() {
+function putBackReturned(load: number) {
   const back = returnedTo;
   returnedTo = null;
   if (!back || !wire.on || !sameContent(wire.timeline.content, back.content)) return;
+  // Not over a film the viewer opened meanwhile — a load begun after the stale
+  // one is theirs (a film of a member's own is theirs), now or while this one
+  // waits in `beforeLoad`.
+  if (loadsBegun() !== load) return;
   openedFor = back.content;
-  void loadFiles([back.src]).catch((e) => console.warn('[sync] could not reload the room\'s film:', e));
+  void loadFiles([back.src], { yieldToNewer: true }).catch((e) => console.warn('[sync] could not reload the room\'s film:', e));
 }
 
 /**
