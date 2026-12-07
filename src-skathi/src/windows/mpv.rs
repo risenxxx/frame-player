@@ -2216,13 +2216,19 @@ impl Layer {
         // (measured, KNOWN-ISSUES 50).
         let uncovered = !s.fs_moving_picture() && laid_out().is_some_and(|(k, _)| size != (w as u32, h as u32) && !laid_covers(k, self.size, w as u32, h as u32));
         if self.chain.is_some() && self.hdr != Some(want_hdr) {
-            if let Some(v) = &s.visual {
-                let _ = v.SetContent(None::<&windows::core::IUnknown>);
+            // The other kind of chain (the display's mode, or the viewer's HDR output choice, changed): made at
+            // the size the visual shows and handed over as a resize's is, by `presented_size` after its first
+            // frame, so the visual keeps the old chain's last frame until then. Emptied first, the visual showed
+            // the black backstop for a frame at each switch of the choice (measured at 60 fps, one captured frame).
+            let size = s.chain_size;
+            self.chain = Some(self.make_chain(dev, size, want_hdr)?);
+            self.hdr = Some(want_hdr);
+            self.size = size;
+            let wake = SK_WAKE.load(Ordering::Relaxed);
+            if !wake.is_null() {
+                (*wake).force.store(true, Ordering::Relaxed);
             }
-            s.chain = None;
-            self.chain = None;
-        }
-        if self.chain.is_none() {
+        } else if self.chain.is_none() {
             let chain = self.make_chain(dev, size, want_hdr)?;
             if let Some(v) = &s.visual {
                 let _ = v.SetContent(&chain);
@@ -3338,6 +3344,8 @@ impl Core {
             .filter(|(k, _)| !matches!(k.as_str(), "wid" | "vo" | "gpu-api" | "gpu-context"))
             .filter_map(|(k, v)| text(v).map(|v| (k.clone(), v)))
             .collect();
+        // The viewer's HDR output choice, before any thread draws (hdr_choice.rs).
+        crate::hdr_choice::start(all.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         for (k, v) in [
             ("vo", "libmpv"),
             ("target-trc", "linear"),
@@ -3604,7 +3612,7 @@ impl Core {
                                         "[frameplayer mpv] layer target: {} (display hdr {}, SDR white {:?} nits, peak {:?} nits, output choice {}{})",
                                         if hdr { format!("HDR10, SDR white {white:.0}, peak {peak_nits:.0}") } else { format!("8-bit sRGB, target-trc {sdr_trc}") },
                                         d.hdr, d.sdr_white_nits, d.peak_nits, if sdr { "SDR" } else { "Auto" },
-                                        if told.is_some() { "; from on_display_change" } else { "" }
+                                        if told.is_some() { "; display from on_display_change" } else { "" }
                                     );
                                     layer_set = key;
                                 }

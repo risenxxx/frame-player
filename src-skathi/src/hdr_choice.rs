@@ -36,6 +36,15 @@ pub fn store(sdr: bool) -> Option<bool> {
     Some(sdr)
 }
 
+/// The choice mpv is started with (the last `target-colorspace-hint` of its options; none is Auto), taken
+/// before any thread draws, so that a start with SDR chosen never makes an HDR target first. Logged.
+pub fn start<'a>(options: impl DoubleEndedIterator<Item = (&'a str, &'a str)>) {
+    let hint = options.rev().find(|(k, _)| *k == "target-colorspace-hint").map(|(_, v)| v);
+    let sdr = parse(hint).unwrap_or(false);
+    SDR.store(sdr, Ordering::Relaxed);
+    eprintln!("[fpui hdr] output choice at start: {}", if sdr { "SDR (tone-mapped, 8-bit sRGB)" } else { "Auto (HDR where the display is in HDR)" });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,6 +61,10 @@ mod tests {
         assert!(sdr());
         assert_eq!(store(true), None);
         assert_eq!(store(false), Some(false));
+        assert!(!sdr());
+        start([("target-colorspace-hint", "auto"), ("vo", "libmpv"), ("target-colorspace-hint", "no")].into_iter());
+        assert!(sdr());
+        start([("vo", "libmpv")].into_iter());
         assert!(!sdr());
     }
 }

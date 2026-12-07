@@ -1645,6 +1645,8 @@ impl Core {
         if let Some((_, v)) = all.iter().rev().find(|(k, _)| k == "target-trc") {
             *PAGE_TRC.lock().unwrap() = v.clone();
         }
+        // The viewer's HDR output choice, before any thread draws (hdr_choice.rs).
+        crate::hdr_choice::start(all.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         // Linear only where the surfaces are half float: HDR files (the control thread sets it), or
         // every file with FPUI_SDR8=0.
         if !exp::sdr_auto() {
