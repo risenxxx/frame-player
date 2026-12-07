@@ -780,6 +780,27 @@ non-modal form: the dialog covers the picture and takes the pointer, so it canno
 **Open question.** Whether the menu entry and `I` open the overlay and the dialog is reached from it (recommended:
 the overlay is the quick look and the dialog stays one click away), or two entries and two keys.
 
+### V2-27. A slow torrent member is not seeked into what they have not downloaded (planned, 2026-12-07)
+
+**Priority: medium (the owner). Size: medium.**
+
+In a room watching a torrent, a member whose swarm is slow is brought to the room's position like everybody else:
+the reconciler seeks them there (`reconcile` in `lib/sync/apply.svelte.ts`, past the drift band), and when the room
+is ahead of what their copy has on disk that seek lands in a region with no data. They then wait on pieces for a
+part of the file the swarm was not fetching, while the part they had is left behind, and the room's readiness is
+held on a wait that the seek itself made longer. Since the readiness grace runs from progress, the room now plays
+on without such a member (`late`), so this is what decides whether they ever catch up.
+
+**What it would do.** Not seek a member whose source is a torrent into a position that is not buffered here
+(`positionBuffered` in `lib/torrent/state.svelte.ts`, the buffer map the previews already ask): they keep playing
+what they have, at their own place, and the room's row says how far behind they are.
+
+**Open question.** How to bring them to the room's position once the data is there: a seek as soon as the room's
+position is inside a buffered range (and how much margin past it), a speed-up within the drift band while the gap
+is small, or a button ("Catch up with the room") that the member presses. And whether the download should be
+steered toward the room's position meanwhile (librqbit's piece priority follows the playhead today), which helps
+the catch-up and costs the member's own playback.
+
 ## Presets
 
 ### V2-7. Presets: "close to VLC", "close to mpv", … (planned)

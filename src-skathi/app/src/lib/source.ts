@@ -111,6 +111,69 @@ export function magnetFor(
 }
 
 /**
+ * Whether a tracker address carries somebody's own key.
+ *
+ * A private tracker hands each member an announce URL with their passkey in it
+ * — in the path (`/announce/<32 hex>`, `/<key>/announce`) or in the query
+ * (`?passkey=`, `?uk=`, `?authkey=`). That URL is an account: whoever announces
+ * with it is counted as its owner, ratio and bans included. So it may reopen a
+ * torrent on this machine and must never travel to anybody else's.
+ *
+ * A heuristic, and deliberately an eager one: a public tracker wrongly taken for
+ * a private one costs a guest one tracker out of several, and the DHT still
+ * finds the swarm; the other mistake gives somebody's account away.
+ */
+export function isPersonalTracker(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url.trim());
+  } catch {
+    // Not even a URL: nothing is known about what it carries, so it stays home.
+    return true;
+  }
+  if (u.username || u.password) return true;
+  for (const key of u.searchParams.keys()) {
+    if (/^(pass_?key|pk|uk|auth(_?key)?|token|key|secret|uid|user(_?id)?|torrent_pass|api_?key|sid|session|jwt|sign(ature)?|hash)$/i.test(key)) {
+      return true;
+    }
+  }
+  // A long run of letters and digits as a path segment is a key, not a name:
+  // public trackers announce at `/announce`, never at `/<32 characters>/announce`.
+  return u.pathname.split('/').some((seg) => /^[A-Za-z0-9_-]{16,}$/.test(seg) && /\d/.test(seg));
+}
+
+/**
+ * A magnet as it may be handed to somebody else: the info hash, the name and the
+ * trackers that are nobody's in particular (`isPersonalTracker`).
+ *
+ * Everything else is dropped rather than vetted — `xs`, `as` and `ws` are URLs
+ * too, and a `.torrent` link on a private tracker carries the same key the
+ * announce URL does. What is left is enough: the hash is the torrent.
+ */
+export function shareableMagnet(magnet: string): string {
+  const query = magnet.trim().replace(/^magnet:\?/i, '');
+  const kept: string[] = [];
+  for (const pair of query.split('&')) {
+    const eq = pair.indexOf('=');
+    if (eq < 0) continue;
+    const key = pair.slice(0, eq).toLowerCase();
+    const raw = pair.slice(eq + 1);
+    if (key === 'xt' || key === 'dn') {
+      kept.push(pair);
+    } else if (key === 'tr' || /^tr\.\d+$/.test(key)) {
+      let url: string;
+      try {
+        url = decodeURIComponent(raw.replace(/\+/g, ' '));
+      } catch {
+        continue;
+      }
+      if (!isPersonalTracker(url)) kept.push(`tr=${encodeURIComponent(url)}`);
+    }
+  }
+  return `magnet:?${kept.join('&')}`;
+}
+
+/**
  * Whether a SOCKS5 address can possibly work.
  *
  * A shape check and nothing more, for the settings field to answer before the

@@ -299,6 +299,16 @@ class Opening {
   });
 
   /**
+   * The advice is that peers are known and none will connect, and the one
+   * switch that can change that is off: offered beside the advice as a button
+   * (`turnOnPortForwarding`). Off by default, and only ever turned on by a
+   * person — it opens a port on their router.
+   */
+  portFix = $derived(
+    this.swarmAdvice !== null && (torrent.status?.peers_seen ?? 0) > 0 && !torrentPrefs.portForward,
+  );
+
+  /**
    * The second line, when a torrent is what is slow.
    *
    * mpv's own answer to "why is nothing happening" over a torrent is
@@ -759,6 +769,30 @@ export async function togglePortForward() {
     showOsd(t('torrent.port_restarted'));
   }
   await refreshPortStatus();
+}
+
+/**
+ * The waiting plate's one-click answer to "peers are seen, none connect": turn
+ * port forwarding on and carry on with the same film.
+ *
+ * The setting is baked into the session, so turning it on ends the stream —
+ * which is why this reopens the torrent it was playing (`openTorrentById`, with
+ * the season queued and the position remembered as for any reopen) instead of
+ * leaving the viewer on a stopped one.
+ */
+export async function turnOnPortForwarding() {
+  if (torrentPrefs.portForward) return;
+  const src = player.filePath;
+  const open = src ? parseTorrentUrl(src) : null;
+  const id = open ? torrentId(open.infoHash, open.index) : null;
+  const stopped = await setPortForward(true);
+  if (stopped) {
+    torrent.info = null;
+    torrent.status = null;
+  }
+  showOsd(t('torrent.port_turned_on'));
+  void refreshPortStatus();
+  if (stopped && id) await openTorrentById(id);
 }
 
 /**

@@ -31,19 +31,26 @@
  * stalled on the network, the reconciler stands down entirely.
  */
 
+import { getVersion } from '$host/app';
 import { setProperty } from '$host/mpv';
 
+import { formatTime } from '../format';
 import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
-import { isNetworkSource, loadFiles, player, positionNow } from '../player.svelte';
+import { overlays } from '../overlays.svelte';
+import { hasYtdlp, isNetworkSource, loadFiles, player, positionNow } from '../player.svelte';
 import { queueTorrent } from '../playlist.svelte';
+import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
 import { addTorrent, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
 import { followRoomTrack } from '../tracks.svelte';
+import { parseTorrentUrl } from '../source';
+import { clientCaps } from './caps';
 import { compareLocal, contentOf, localOpen, restated, sameContent, type MatchVerdict } from './content';
+import { cannotOpen } from './panel';
 import { correctionFor, deadbandFor, speedChanged } from './drift';
-import { readinessOf } from './ready';
+import { progressOf, readinessOf, type Swarm } from './ready';
 import { UNSETTLED, combine, netLevel, playLevel, pruneDisruptions, settle } from './quality';
 import type { ContentRef, Timeline, TrackKind } from './protocol';
 
@@ -54,9 +61,11 @@ import {
   netStats,
   publishContent,
   publishSettling,
+  reportedReadiness,
   reportLink,
   reportReady,
   serverNow,
+  setClientInfo,
   targetPosition,
   wire,
 } from './wire.svelte';
@@ -96,10 +105,42 @@ class Sync {
   /// The content this viewer said to go on with their own file for
   /// (`contentKey`), so that the panel does not ask again on every look at it.
   keptFor = $state('');
+  /**
+   * What this viewer is watching instead of the room's film, by choice — a
+   * file they opened themselves while the room was on something else. Null
+   * while they watch with the room. `wire.elsewhere` is the same fact for the
+   * modules that may only reach the wire.
+   *
+   * It used to be nothing at all: a guest in a host-only room who opened
+   * another file was silently out of the room, still refused pause and seek on
+   * their own film, and nothing on screen said either.
+   */
+  own = $state<{ ref: ContentRef; src: string } | null>(null);
+  /// The file was opened by somebody who may change the room's film, and the
+  /// panel is asking whether to show it to everybody or watch it alone.
+  asking = $state(false);
+  /// The members who could not open `own` if it became the room's
+  /// (`cannotOpen`), named in the question.
+  cannotOpen = $state<string[]>([]);
 
   /// This player is holding the room up.
   get holdingUp(): boolean {
     return wire.on && wire.waiting.includes(wire.me);
+  }
+
+  /**
+   * The room's film is open here and has not started playing yet.
+   *
+   * The loading overlay goes when mpv is handed the file, which for a torrent
+   * is long before its first byte: a guest sat in front of a black window with
+   * nothing to say what it was waiting for. This keeps a plate up — the swarm,
+   * the peers — until frames are produced (`syncNotePlaybackRestart`).
+   */
+  get startingRoomFilm(): boolean {
+    if (!wire.on || wire.elsewhere || this.opening || !player.hasFile) return false;
+    const c = wire.timeline.content;
+    if (!c || (c.kind !== 'torrent' && c.kind !== 'url')) return false;
+    return this.match === 'exact' && startedSrc !== player.filePath;
   }
 }
 
@@ -135,6 +176,14 @@ let loadedAt = 0;
 /// them. `playback-restart` is the event that means frames are being produced;
 /// it fires again on every seek, which only re-states what is already true.
 let startedSrc = $state<string | null>(null);
+/// The wall clock, written once a second while a resolve of the room's magnet
+/// runs, for the readiness effect's `progressOf`. Nothing else reads it.
+let second = $state(0);
+/// Told once per room that the others do not see what this guest opened.
+let toldNotShared = false;
+/// The file of the room's film last open here, so "back to the room's film"
+/// can reopen a local copy without asking for it again.
+let roomCopy: { content: ContentRef; src: string } | null = null;
 /// The speed last written for drift correction, so the reconciler does not
 /// rewrite mpv's `speed` every second with a value a hair from the last.
 let correctedSpeed = 0;
@@ -172,6 +221,12 @@ const AFTER_LOAD_MS = 10_000;
  */
 export function initSync() {
   initWire({ timeline: onTimeline, room: onRoom });
+  // Which build this is and what it opens, for the others' rows and their
+  // publish warning. The version arrives later than the first join could.
+  void getVersion()
+    .catch(() => '')
+    .then((v) => setClientInfo(`fp2/${v || '?'}`, () => clientCaps(hasYtdlp())));
+  provideRoomRows(roomReport);
 
   // Readiness. The relay freezes the room while anybody is not ready, which is
   // what makes watching a torrent together bearable — so this has to be honest
@@ -181,17 +236,33 @@ export function initSync() {
   // every mistake is invisible from outside, so it is pinned by tests rather
   // than by reading an effect.
   $effect(() => {
+    const swarm = roomSwarm();
+    // A magnet of the room's being resolved: counted by its clock (`progressOf`),
+    // which is why the second's tick is read here and only here.
+    const resolving = sync.opening && torrent.resolving;
     const { ready, reason } = readinessOf({
       hasFile: player.hasFile,
       // See `startedSrc`: "a file is open" is not "playback began".
       playing: startedSrc === player.filePath,
       stalled: player.stalled,
       opening: sync.opening,
+      resolving,
       failed: sync.failed,
       unopenable: sync.unopenable !== null,
       roomHasContent: wire.timeline.content !== null,
+      elsewhere: wire.elsewhere,
+      swarm,
     });
-    reportReady(ready, reason);
+    const s = torrent.status;
+    reportReady(
+      ready,
+      reason,
+      progressOf({
+        resolvingMs: resolving ? Math.max(0, second - torrent.resolvingSince) : null,
+        bytes: swarm && s ? s.total_done : null,
+        cachePct: player.cacheBuffering,
+      }),
+    );
   });
 
   // The room's track choices, per kind and only for the kinds the room shares.
@@ -228,6 +299,7 @@ export function initSync() {
     const timer = setInterval(() => {
       reconcile();
       assessLink();
+      if (sync.opening && torrent.resolving) second = Date.now();
     }, TICK_MS);
     return () => clearInterval(timer);
   });
@@ -240,6 +312,42 @@ export function initSync() {
     if (stalled && !wasStalled) noteDisruption();
     wasStalled = stalled;
   });
+}
+
+/**
+ * The room as the issue report shows it: states and numbers, never a title or a
+ * name — members are numbered in join order, and the report's redaction runs
+ * over all of it besides (their names are among its literals).
+ */
+function roomReport(): Array<[string, string]> | null {
+  if (wire.phase === 'off') return null;
+  const ms = wire.members;
+  const no = (id: string) => {
+    const i = ms.findIndex((m) => m.id === id);
+    return i < 0 ? '?' : `#${i + 1}`;
+  };
+  const me = reportedReadiness();
+  const c = wire.timeline.content;
+  const mine = [
+    sync.opening ? 'opening the room\'s film' : '',
+    sync.failed ? 'open failed' : '',
+    sync.startingRoomFilm ? 'waiting for the first frame' : '',
+    wire.elsewhere ? `watching something else (${sync.own?.ref.kind ?? '?'})${sync.asking ? ', asked whether to share it' : ''}` : '',
+    sync.unopenable ? 'cannot open it here' : '',
+  ].filter(Boolean);
+  const rows: Array<[string, string]> = [
+    ['Room', `${wire.phase}, ${ms.length} member${ms.length === 1 ? '' : 's'}, this player ${no(wire.me)} (${wire.isHost ? 'host' : 'guest'})`],
+    ['Rules', `${wire.hostOnly ? 'host only' : 'everybody drives'}, audio ${wire.shareAudio ? 'shared' : 'own'}, subtitles ${wire.shareSubs ? 'shared' : 'own'}`],
+    ['Relay understands', wire.caps.length ? wire.caps.join(', ') : 'nothing beyond version 1'],
+    ['Room\'s film', c ? `${c.kind}, ${wire.timeline.paused ? 'paused' : 'playing'} at ${formatTime(wire.timeline.position)}, speed ${wire.timeline.speed}, rev ${wire.timeline.rev}` : 'none'],
+    ['Here', `${mine.length ? mine.join(', ') : 'with the room'}; match ${sync.match}; reported ${me.ready ? 'ready' : 'not ready'}${me.reason ? ` (${me.reason})` : ''}${me.progress ? `, progress ${me.progress}` : ''}`],
+    ['Waiting for', wire.waitingFor.length ? wire.waitingFor.map((m) => `${no(m.id)} ${m.reason || 'no reason'}`).join(', ') : 'nobody'],
+  ];
+  for (const m of ms) {
+    const state = m.late ? `late (${m.reason || 'no reason'})` : m.ready ? `ready${m.reason ? ` (${m.reason})` : ''}` : `not ready (${m.reason || 'no reason'})`;
+    rows.push([`Member ${no(m.id)}`, [state, m.link || '', m.app || '', m.id === wire.host ? 'host' : ''].filter(Boolean).join(', ')]);
+  }
+  return rows;
 }
 
 /**
@@ -266,6 +374,24 @@ function assessLink() {
   disruptions = pruneDisruptions(disruptions, now);
   linkSettled = settle(linkSettled, combine(netLevel(netStats()), playLevel(disruptions, now)), now);
   reportLink(linkSettled.word);
+}
+
+/**
+ * The swarm of the room's torrent as open here, while it is what playback waits
+ * on; null for anything else — a local file, a stream, somebody else's film.
+ */
+function roomSwarm(): Swarm | null {
+  const s = torrent.status;
+  const c = wire.timeline.content;
+  if (!s || s.state !== 'live' || c?.kind !== 'torrent' || wire.elsewhere) return null;
+  const open = parseTorrentUrl(player.filePath ?? '');
+  if (!open || open.infoHash.toLowerCase() !== c.infoHash.toLowerCase()) return null;
+  // What the film needs: its size over its length, at the room's speed. An
+  // average — a variable bitrate is faster in places — but the question is
+  // whether waiting can ever end, and an average answers it.
+  const length = player.duration > 0 ? player.duration : c.duration;
+  const need = s.file_size > 0 && length > 0 ? (s.file_size / length) * (wire.timeline.speed || 1) : 0;
+  return { peers: s.peers, seen: s.peers_seen, downBps: s.down_bps, needBps: need };
 }
 
 function currentLocal() {
@@ -295,7 +421,12 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   // means a different film, and every second of delay is a second of the wrong
   // one. Handled before the self-check, because our own publish is exactly what
   // tells us the open we started is the one the room settled on.
-  if (!sameContent(next.content, openedFor) && !restated(next.content, openedFor)) void openContent(next.content);
+  // Not while this viewer watches something else by choice: the room changing
+  // film is not a reason to take theirs away. The chip names the room's new
+  // film, and "back to the room's film" opens it.
+  if (!wire.elsewhere && !sameContent(next.content, openedFor) && !restated(next.content, openedFor)) {
+    void openContent(next.content);
+  }
   if (fromSelf) return;
   // Everything else goes through the ordinary path, so there is one place that
   // decides whether this player may be touched at all.
@@ -323,6 +454,9 @@ function onRoom() {
     sync.failed = false;
     sync.failedReason = '';
     sync.keptFor = '';
+    endElsewhere();
+    toldNotShared = false;
+    roomCopy = null;
     openedFor = null;
     followed.audio = null;
     followed.sub = null;
@@ -345,6 +479,8 @@ function onRoom() {
 async function openContent(ref: ContentRef | null) {
   const run = opens.begin();
   openedFor = ref;
+  // Opening the room's film is going back to the room, whoever asked for it.
+  endElsewhere();
   had = 'unknown';
   sync.unopenable = null;
   sync.failed = false;
@@ -456,6 +592,11 @@ function reportOpenFailure(reason: string) {
  */
 function reconcile() {
   if (!wire.on || !player.hasFile) return;
+  // Their own film: nothing about the room's timeline applies to it.
+  if (wire.elsewhere) {
+    restoreSpeed();
+    return;
+  }
   // **Alone in a room there is nothing to keep in step with**, and correcting
   // anyway is not merely pointless — it is self-inflicted. Every publish stamps
   // its `at` when the relay receives it while its `position` was read a moment
@@ -607,19 +748,115 @@ async function shareWhatIsPlaying() {
   // The file changed again while the hash was being read.
   if (!wire.on || player.filePath !== src) return;
   openedHash = src && ref?.kind === 'file' && ref.hash ? { src, hash: ref.hash } : null;
-  if (sameContent(ref, wire.timeline.content)) {
+  const room = wire.timeline.content;
+  if (sameContent(ref, room)) {
     openedFor = ref;
     if (ref?.kind === 'file') had = 'exact';
+    if (ref && src) roomCopy = { content: ref, src };
+    endElsewhere();
     return;
   }
   // Their own copy of the room's film, not a film for the room: see `localOpen`.
   const waiting = sync.unopenable !== null;
-  if (localOpen(wire.timeline.content, ref, player.duration, { waiting, had }) === 'copy') return;
-  // A guest in a host-only room is simply watching something else; `publish`
-  // refuses and says so rather than pretending.
-  if (!wire.mayDrive) return;
+  if (localOpen(room, ref, player.duration, { waiting, had }) === 'copy') {
+    if (room && src) roomCopy = { content: room, src };
+    endElsewhere();
+    return;
+  }
+  if (!ref || !src) return;
+  // **Another film, and whose it is now is a question.** Nothing to ask in a
+  // room watching nothing, or with nobody else in it, or for the next episode
+  // of the room's own torrent (a season watched together advances like that).
+  const sameTorrent =
+    ref.kind === 'torrent' && room?.kind === 'torrent' && ref.infoHash === room.infoHash.toLowerCase();
+  const alone = wire.members.length < 2;
+  const blocked = cannotOpen(ref, wire.members, wire.me);
+  if (wire.mayDrive && (!room || alone || sameTorrent) && blocked.length === 0) {
+    shareOwn(ref, src);
+    return;
+  }
+  const already = wire.elsewhere;
+  sync.own = { ref, src };
+  wire.elsewhere = true;
+  if (wire.mayDrive) {
+    // Asked once per excursion: the next file of their own queue is still
+    // theirs, and the chip goes on offering to show it.
+    if (!already) {
+      sync.asking = true;
+      sync.cannotOpen = blocked.map((m) => m.name || t('sync.anon'));
+      overlays.room = true;
+    }
+    return;
+  }
+  // A guest in a host-only room: their film, and the room is told nothing.
+  // Said once — the chip says it for as long as it is true.
+  if (!toldNotShared) {
+    toldNotShared = true;
+    showOsd(t('sync.not_shared'), { sub: t('sync.not_shared_sub') });
+  }
+}
+
+/// Make the film open here the room's.
+function shareOwn(ref: ContentRef, src: string) {
+  endElsewhere();
   openedFor = ref;
-  published = ref && src ? { ref, src } : null;
+  published = { ref, src };
   sync.unopenable = null;
   publishContent(ref, player.timePos, player.paused);
+}
+
+function endElsewhere() {
+  sync.own = null;
+  sync.asking = false;
+  sync.cannotOpen = [];
+  wire.elsewhere = false;
+}
+
+/**
+ * "Show to everyone": the film this viewer opened becomes the room's, from
+ * where they are in it. Only for somebody who may drive, and only while that
+ * film is still the one open.
+ */
+export function showOwnToRoom() {
+  const own = sync.own;
+  if (!own || !wire.mayDrive || player.filePath !== own.src) {
+    sync.asking = false;
+    return;
+  }
+  shareOwn(own.ref, own.src);
+}
+
+/// "Just me": their film stays theirs; the chip and the panel keep saying so.
+export function keepOwnToSelf() {
+  sync.asking = false;
+}
+
+/**
+ * "Back to the room's film". A torrent or a stream is opened as on joining; a
+ * local file is the copy last open here when there was one, and the open
+ * dialog otherwise — the room cannot send it.
+ */
+export async function backToRoom(): Promise<boolean> {
+  if (!wire.on) return false;
+  const room = wire.timeline.content;
+  if (!room) {
+    endElsewhere();
+    return true;
+  }
+  if (room.kind === 'torrent' || room.kind === 'url') {
+    endElsewhere();
+    await openContent(room);
+    return true;
+  }
+  if (roomCopy && restated(roomCopy.content, room)) {
+    endElsewhere();
+    openedFor = room;
+    await loadFiles([roomCopy.src]);
+    return true;
+  }
+  // Nothing to reopen: the viewer picks their copy, and `shareWhatIsPlaying`
+  // judges it as it judges any file opened in a room. Still elsewhere until
+  // then — a dialog closed without a choice leaves them on their own film.
+  if (!isOurOwn(room)) sync.unopenable = room;
+  return false;
 }

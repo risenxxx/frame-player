@@ -209,14 +209,15 @@ export function wantExact(isPreview: boolean): boolean {
 /// the *start* of the gesture: letting the drag run and then not telling anybody
 /// would leave this player somewhere else in the film with nothing to say why.
 function roomRefuses(): boolean {
-  if (!wire.on || wire.mayDrive) return false;
+  // A guest's own film is theirs: see `refusedByRoom`.
+  if (!wire.shared || wire.mayDrive) return false;
   showOsd(t('sync.host_only'));
   return true;
 }
 
 /// Tell the room where a finished gesture left the film.
 function shareSeek(position: number) {
-  if (!wire.on) return;
+  if (!wire.shared) return;
   // The room's speed, not mpv's, which may be bent by drift correction — see
   // `share` in playback.svelte.ts.
   publishState(player.paused, Math.max(0, position), wire.timeline.speed || 1);

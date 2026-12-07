@@ -34,7 +34,7 @@ import { releaseHash } from '$host/files';
 import { displayName } from '../format';
 import { isPrivatePath } from '../history.svelte';
 import { isNetworkSource } from '../player.svelte';
-import { magnetFor, parseTorrentUrl, sourceId } from '../source';
+import { magnetFor, parseTorrentUrl, shareableMagnet, sourceId } from '../source';
 import { rememberedTorrent, type TorrentInfo } from '../torrent.svelte';
 import type { ContentRef } from './protocol';
 
@@ -243,7 +243,13 @@ export async function contentOf(
       // magnet, and a guest whose network filters UDP then sat through ninety
       // seconds of nothing. The torrent itself names the tracker the host found
       // it through, so it travels with the hash.
-      magnet: known?.magnet ?? magnetFor(torrent.infoHash, name, live?.trackers),
+      //
+      // **But not a tracker that carries somebody's key.** A private tracker's
+      // announce URL has the member's passkey in it, the remembered magnet is
+      // the one they pasted, and this one goes to everybody in the room — who
+      // would then announce as them. `shareableMagnet` keeps the hash, the
+      // name and the trackers that are nobody's in particular.
+      magnet: shareableMagnet(known?.magnet ?? magnetFor(torrent.infoHash, name, live?.trackers)),
       infoHash: torrent.infoHash.toLowerCase(),
       index: torrent.index,
       file: file?.path ?? '',
