@@ -54,7 +54,7 @@ import { backBufferFor, parseTorrentUrl } from './source';
 import { armVideoReady, enterStartScreen, startScreen } from './start-screen.svelte';
 import { fileArrived, fileOpenFailed, fileOpening, quietUi } from './chrome.svelte';
 import { cancelStep, schedulePrewarm, step, USE_STEP_ENGINE } from './step-engine.svelte';
-import { syncNoteFileLoaded, syncNotePlaybackRestart } from './sync/apply.svelte';
+import { syncNoteFileLoaded, syncNoteLoadFailed, syncNotePlaybackRestart } from './sync/apply.svelte';
 import { maybeStartThumbs } from './thumbs.svelte';
 import { slideTitle, title } from './title.svelte';
 import { attachTorrentSubtitles, releaseTorrent, torrent } from './torrent.svelte';
@@ -124,6 +124,9 @@ export const playerHooks: PlayerHooks = {
   // A demo that could not open with its sound plays without it, and says
   // nothing: the failure is not one of anything the viewer opened.
   loadFailed: () => {
+    // Read before `fileOpenFailed`, which is the end of the attempt. A room
+    // is told when what failed was its film.
+    syncNoteLoadFailed(opening.attempting);
     fileOpenFailed();
     if (!demoLoadFailed()) reportLoadFailure();
   },

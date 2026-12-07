@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { DEFAULT_RELAY, relayUrl, setRelayUrl, socketUrl } from './wire.svelte';
+import { DEFAULT_RELAY, missedInARow, relayUrl, setRelayUrl, socketUrl } from './wire.svelte';
 
 // `socketUrl` turns a setting a person typed into the address a socket opens,
 // and it is worth a test for the reason the rest of this suite exists: both ways
@@ -78,5 +78,28 @@ describe('socketUrl', () => {
     expect(socketUrl('file:///etc/passwd')).toBeNull();
     expect(socketUrl('javascript:alert(1)')).toBeNull();
     expect(socketUrl('http://')).toBeNull();
+  });
+});
+
+describe('the watchdog', () => {
+  // A socket whose network went away says nothing until TCP gives up, minutes
+  // later; the pings the clock loop sends are what notices. Three missed in a
+  // row close it and open another.
+  const ping = (c: number, answered = false) => ({ c, answered });
+
+  it('counts only the pings that have had their chance', () => {
+    // Sent 200 ms ago: not missed yet, whatever it turns out to be.
+    expect(missedInARow([ping(10_000)], 10_200)).toBe(0);
+    expect(missedInARow([ping(10_000)], 12_000)).toBe(1);
+  });
+
+  it('counts in a row, and an answer ends the run', () => {
+    const log = [ping(0, true), ping(10_000), ping(12_000), ping(14_000)];
+    expect(missedInARow(log, 16_000)).toBe(3);
+    expect(missedInARow([ping(0), ping(10_000, true), ping(12_000)], 16_000)).toBe(1);
+  });
+
+  it('skips the youngest ping rather than letting it end the run', () => {
+    expect(missedInARow([ping(0), ping(2_000), ping(4_000), ping(5_900)], 6_000)).toBe(3);
   });
 });

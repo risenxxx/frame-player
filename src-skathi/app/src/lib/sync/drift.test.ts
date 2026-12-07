@@ -97,6 +97,22 @@ describe('correctionFor, while paused', () => {
     expect(correctionFor(PAUSED_TOLERANCE_S + 0.01, 1, true, BAND)).toEqual({ do: 'seek' });
     expect(PAUSED_TOLERANCE_S).toBeLessThan(HARD_SEEK_S);
   });
+
+  it('meets a frame stepped by somebody else when asked to, to the frame', () => {
+    // One frame at 24 fps is 42 ms: far under the tolerance, so a step one
+    // member made left the others where they were.
+    const frame = 1 / 24;
+    expect(correctionFor(frame * 1.5, 1, true, BAND)).toEqual({ do: 'nothing' });
+    expect(correctionFor(frame * 1.5, 1, true, BAND, frame)).toEqual({ do: 'seek' });
+    expect(correctionFor(-frame * 1.5, 1, true, BAND, frame)).toEqual({ do: 'seek' });
+    expect(correctionFor(frame * 0.5, 1, true, BAND, frame)).toEqual({ do: 'nothing' });
+    // A frame longer than the tolerance (a slideshow) is no looser than it.
+    expect(correctionFor(PAUSED_TOLERANCE_S + 0.01, 1, true, BAND, 1)).toEqual({ do: 'seek' });
+  });
+
+  it('asks nothing of the frame while playing', () => {
+    expect(correctionFor(0.06, 1, false, BAND, 1 / 24)).toEqual(correctionFor(0.06, 1, false, BAND));
+  });
 });
 
 describe('speedChanged', () => {

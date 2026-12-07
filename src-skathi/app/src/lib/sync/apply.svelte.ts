@@ -31,22 +31,24 @@
  * stalled on the network, the reconciler stands down entirely.
  */
 
+import { untrack } from 'svelte';
 import { getVersion } from '$host/app';
-import { setProperty } from '$host/mpv';
+import { getProperty, setProperty } from '$host/mpv';
 
+import { endOfFile } from '../endscreen.svelte';
 import { formatTime } from '../format';
 import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
 import { overlays } from '../overlays.svelte';
 import { hasYtdlp, isNetworkSource, loadFiles, player, positionNow } from '../player.svelte';
-import { queueTorrent } from '../playlist.svelte';
+import { playlist, queueTorrent } from '../playlist.svelte';
 import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
 import { addTorrent, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
 import { followRoomTrack } from '../tracks.svelte';
 import { parseTorrentUrl } from '../source';
-import { clientCaps } from './caps';
+import { capFor, clientCaps } from './caps';
 import { compareLocal, contentOf, localOpen, restated, sameContent, type MatchVerdict } from './content';
 import { cannotOpen } from './panel';
 import { correctionFor, deadbandFor, speedChanged } from './drift';
@@ -61,6 +63,7 @@ import {
   netStats,
   publishContent,
   publishSettling,
+  publishState,
   reportedReadiness,
   reportLink,
   reportReady,
@@ -79,6 +82,27 @@ const TICK_MS = 1000;
 /// moment and the demuxer is still working. Correcting against that would seek
 /// to the start and then back.
 const SETTLE_AFTER_LOAD_MS = 1500;
+
+/**
+ * How far before its end a file counts as ended for the reconciler.
+ *
+ * At the end of a file (`keep-open`, mpv parked on the last frame) a room that
+ * is still "playing" has a target that runs on past the end: the reconciler
+ * unpaused a player with nothing left to play and sought it past its end every
+ * second. Standing still is the answer while the room's target is this close to
+ * the end or beyond it; a target further back is somebody who sought back, and
+ * is followed.
+ */
+const END_MARGIN_S = 1;
+
+/**
+ * How long after a failed load of the room's source the failure stands.
+ *
+ * The same grace as `open.svelte.ts`'s, for the same reason: mpv's ytdl hook
+ * raises an `end-file` error on its way to succeeding, so a verdict on the
+ * event itself would call a stream that is about to play a failure.
+ */
+const LOAD_FAIL_GRACE_MS = 2500;
 
 class Sync {
   /// What the room is watching that this player cannot open by itself: a local
@@ -187,6 +211,31 @@ let roomCopy: { content: ContentRef; src: string } | null = null;
 /// The speed last written for drift correction, so the reconciler does not
 /// rewrite mpv's `speed` every second with a value a hair from the last.
 let correctedSpeed = 0;
+/**
+ * The paused revision this player has already been brought to frame by frame.
+ *
+ * A paused room shows one frame, and a frame is far under the paused tolerance
+ * (`PAUSED_TOLERANCE_S`): a frame stepped by one member left the others a frame
+ * or five away for good. So a paused timeline is met to the frame once (`frame`
+ * below), and only once — an exact seek lands on the first frame at or after
+ * its target, up to a frame away from it, and a second try would land in the
+ * same place, every second, for as long as the room stayed paused.
+ */
+let framedRev = -1;
+/// The length of one frame of the file open here, seconds; 0 while not known.
+let frame = 0;
+/// When the last load of the room's source failed, and the wait before it
+/// counts (`LOAD_FAIL_GRACE_MS`).
+let loadFailedAt = 0;
+let loadFailTimer: ReturnType<typeof setTimeout> | undefined;
+/// When a file last loaded here (`file-loaded`), against which a failure is
+/// judged: `loadedAt` is also stamped when the room's open is merely issued.
+let fileLoadedAt = 0;
+/// The worst lateness of the reconciler's tick since joining, for the report:
+/// a hidden or minimised window keeps its timers (Skathi's background tick), and
+/// this is the number that says so on a viewer's machine.
+let tickLate = 0;
+let lastTick = 0;
 
 /// When the room's timeline last arrived, and the moments this player had to be
 /// hauled back since — the playback half of the quality dot (`quality.ts`).
@@ -298,12 +347,28 @@ export function initSync() {
   // the component instead of outliving it — which under HMR means one extra
   // reconciler per edit, each writing mpv's `speed` on its own schedule.
   $effect(() => {
+    lastTick = performance.now();
     const timer = setInterval(() => {
+      const now = performance.now();
+      if (wire.on) tickLate = Math.max(tickLate, now - lastTick - TICK_MS);
+      lastTick = now;
       reconcile();
       assessLink();
       if (sync.opening && torrent.resolving) second = Date.now();
     }, TICK_MS);
     return () => clearInterval(timer);
+  });
+
+  // The end of the room's film: see `noteEnded`. Read once per ending — what
+  // it reads besides is not a reason to run it again.
+  $effect(() => {
+    if (endOfFile.ended) untrack(noteEnded);
+  });
+
+  // The room is gone with the relay that held it: said where the viewer is
+  // looking, as well as in the panel.
+  $effect(() => {
+    if (wire.error === 'room_gone') untrack(() => showOsd(t('sync.err_room_gone')));
   });
 
   // A stall on the source is a disruption — but only its onset, and only once
@@ -343,10 +408,11 @@ function roomReport(): Array<[string, string]> | null {
     ['Relay understands', wire.caps.length ? wire.caps.join(', ') : 'nothing beyond version 1'],
     ['Room\'s film', c ? `${c.kind}, ${wire.timeline.paused ? 'paused' : 'playing'} at ${formatTime(targetPosition())}, speed ${wire.timeline.speed}, rev ${wire.timeline.rev}` : 'none'],
     ['Here', `${mine.length ? mine.join(', ') : 'with the room'}; match ${sync.match}; reported ${me.ready ? 'ready' : 'not ready'}${me.reason ? ` (${me.reason})` : ''}${me.progress ? `, progress ${me.progress}` : ''}`],
+    ['Reconciler tick', `worst ${Math.round(tickLate)} ms late`],
     ['Waiting for', wire.waitingFor.length ? wire.waitingFor.map((m) => `${no(m.id)} ${m.reason || 'no reason'}`).join(', ') : 'nobody'],
   ];
   for (const m of ms) {
-    const state = m.late ? `late (${m.reason || 'no reason'})` : m.ready ? `ready${m.reason ? ` (${m.reason})` : ''}` : `not ready (${m.reason || 'no reason'})`;
+    const state = m.away ? 'away (reconnecting)' : m.late ? `late (${m.reason || 'no reason'})` : m.ready ? `ready${m.reason ? ` (${m.reason})` : ''}` : `not ready (${m.reason || 'no reason'})`;
     rows.push([`Member ${no(m.id)}`, [state, m.link || '', m.app || '', m.id === wire.host ? 'host' : ''].filter(Boolean).join(', ')]);
   }
   return rows;
@@ -440,7 +506,7 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   reconcile();
 }
 
-function onRoom() {
+function onRoom(welcome: boolean) {
   // **Joining a room while something is already playing has to say so**, and
   // the absence of this was the bug that made the feature look broken end to
   // end: `syncNoteFileLoaded` only fires when a file *loads*, so somebody who
@@ -453,6 +519,7 @@ function onRoom() {
   // Only when the room has nothing: if it is already watching something, that
   // is what this player should be opening, not overwriting.
   if (wire.on && !wire.timeline.content && player.hasFile && !wire.elsewhere) void shareWhatIsPlaying();
+  if (welcome) restateAlone();
   if (!wire.on) {
     // Leaving a room must not leave the film running at a corrected speed.
     restoreSpeed();
@@ -467,7 +534,29 @@ function onRoom() {
     openedFor = null;
     followed.audio = null;
     followed.sub = null;
+    framedRev = -1;
+    tickLate = 0;
+    clearTimeout(loadFailTimer);
   }
+}
+
+/**
+ * Back in a room nobody else is in, on its film: this player is the room.
+ *
+ * The relay pauses a film when its last connected member goes (a lost
+ * connection included), where it had reached; the film went on here meanwhile
+ * ("the film goes on here"). With somebody else in the room the room's pause
+ * stands and the reconciler applies it; alone, there is nobody to keep in step
+ * with (`reconcile` stands down), so the room would go on saying "paused, five
+ * minutes ago" to whoever joins next. What plays here is said instead.
+ */
+function restateAlone() {
+  const tl = wire.timeline;
+  if (wire.members.length > 1 || !wire.shared || !wire.mayDrive || !tl.content || !player.hasFile) return;
+  if (sync.match !== 'exact' && sync.match !== 'rip') return;
+  const here = positionNow();
+  if (player.paused === tl.paused && Math.abs(here - targetPosition()) < 1) return;
+  publishState(player.paused, here, tl.speed || 1);
 }
 
 /**
@@ -514,6 +603,14 @@ async function openContent(ref: ContentRef | null) {
       return;
     }
 
+    // A web page's video needs yt-dlp, and a player without one cannot open it
+    // at all: said at once, rather than after mpv has tried and failed in
+    // silence — the readiness stayed "opening" for that, and the room let the
+    // member go as one still loading.
+    if (ref.kind === 'url' && capFor(ref) === 'url' && !hasYtdlp()) {
+      reportOpenFailure(t('sync.needs_ytdlp'));
+      return;
+    }
     sync.opening = true;
     if (ref.kind === 'url') {
       await loadFiles([ref.url]);
@@ -634,6 +731,12 @@ function reconcile() {
   // to a position that means nothing in it.
   if (sync.unopenable && sync.match === 'unknown') return;
   if (sync.match === 'mismatch') return;
+  // At the end of the file, with the room at the end or past it: nothing to
+  // play forward into. See `END_MARGIN_S`.
+  if (endOfFile.ended && targetPosition() >= player.duration - END_MARGIN_S) {
+    restoreSpeed();
+    return;
+  }
 
   if (player.paused !== tl.paused) {
     // An absolute set rather than `cycle`: a toggle against a mirror that has
@@ -652,9 +755,12 @@ function reconcile() {
   // tenth of a second: over a nearby relay the offset is known to a few
   // milliseconds, and accepting fifteen times that was the room "holding to
   // about a tenth of a second and then not trying".
-  const plan = correctionFor(drift, tl.speed, tl.paused, deadbandFor(wire.uncertainty));
+  // A paused room is met to the frame, once per revision: see `framedRev`.
+  const toFrame = tl.paused && frame > 0 && framedRev !== tl.rev;
+  const plan = correctionFor(drift, tl.speed, tl.paused, deadbandFor(wire.uncertainty), toFrame ? frame : undefined);
   switch (plan.do) {
     case 'seek':
+      if (tl.paused) framedRev = tl.rev;
       noteDisruption();
       restoreSpeed();
       // The file's own exact/keyframe verdict, the same one every other seek in
@@ -719,7 +825,8 @@ export function syncNotePlaybackRestart() {
  * and saying it anyway would be a second revision for one change.
  */
 export async function syncNoteFileLoaded() {
-  loadedAt = performance.now();
+  loadedAt = fileLoadedAt = performance.now();
+  void readFrame(player.filePath);
   if (!wire.on) return;
   // Not the room's until it is known to be: see `wire.identifying`. Only the
   // newest load may end the window, or a slow read of an earlier file would
@@ -734,6 +841,79 @@ export async function syncNoteFileLoaded() {
 }
 
 let identifyRun = 0;
+
+/// The length of a frame of what has just loaded, for `framedRev`. Read rather
+/// than observed: it is needed once per file, and only in a room.
+async function readFrame(src: string | null) {
+  frame = 0;
+  for (const name of ['container-fps', 'estimated-vf-fps']) {
+    const fps = await getProperty(name, 'double').catch(() => null);
+    if (player.filePath !== src) return;
+    if (typeof fps === 'number' && fps >= 4 && fps <= 300) {
+      frame = 1 / fps;
+      return;
+    }
+  }
+}
+
+/**
+ * mpv could not open a file (`end-file` with an error).
+ *
+ * When it is the room's — its stream, or a file of its torrent — the room is
+ * told this player could not open it (`sync.failed`), after the same grace the
+ * link box gives a failure. Without this a stream that failed left the readiness
+ * at "opening" for good: nothing is open, the room has a film, nothing failed as
+ * far as anybody knew. Called from the page's `loadFailed` hook with what was
+ * being opened.
+ */
+export function syncNoteLoadFailed(path: string) {
+  const c = wire.timeline.content;
+  if (!wire.on || wire.elsewhere || !c || !isRoomSource(c, path)) return;
+  const at = performance.now();
+  loadFailedAt = at;
+  clearTimeout(loadFailTimer);
+  loadFailTimer = setTimeout(() => {
+    // Something loaded since — the ytdl hook's error on the way to a stream —
+    // or the room moved on, or this is not the newest failure.
+    if (loadFailedAt !== at || fileLoadedAt > at || !wire.on || sync.failed) return;
+    const now = wire.timeline.content;
+    if (!now || !isRoomSource(now, path)) return;
+    reportOpenFailure(
+      now.kind === 'url'
+        ? capFor(now) === 'url' && !hasYtdlp()
+          ? t('sync.needs_ytdlp')
+          : ''
+        : t('torrent.stream_failed'),
+    );
+  }, LOAD_FAIL_GRACE_MS);
+}
+
+/// The source mpv was given is the room's film: its stream, or a file of its
+/// torrent (served from this player's own loopback address).
+function isRoomSource(c: ContentRef, path: string): boolean {
+  if (c.kind === 'url') return c.url === path;
+  if (c.kind !== 'torrent') return false;
+  const open = parseTorrentUrl(path);
+  return !!open && open.infoHash.toLowerCase() === c.infoHash.toLowerCase();
+}
+
+/**
+ * The room's film reached its end here.
+ *
+ * Somebody who may drive says so: the room pauses at the end — its length —
+ * instead of running on past it, so the others stand at the end too rather
+ * than being carried forward into nothing. Only for the room's own film, and
+ * only once: a room already paused has nothing to be told. Whoever may drive
+ * also moves the room on to the next file (`onReachedEnd`); the others follow.
+ */
+function noteEnded() {
+  if (!wire.shared || !wire.mayDrive) return;
+  const tl = wire.timeline;
+  if (!tl.content || tl.paused) return;
+  if (sync.match !== 'exact' && sync.match !== 'rip') return;
+  if (!(player.duration > 0)) return;
+  publishState(true, player.duration, tl.speed || 1);
+}
 
 /**
  * Wait for the length of a local file, which is not there yet when the file is loaded (its event comes
@@ -758,6 +938,9 @@ async function durationKnown(src: string | null) {
 async function shareWhatIsPlaying() {
   if (!wire.on) return;
   const src = player.filePath;
+  // Where the room's film was open here before this file replaced it — read
+  // now, before this file's verdict overwrites it.
+  const prevRoomSrc = roomCopy?.src ?? null;
   await durationKnown(src);
   const ref = await contentOf(src, {
     title: player.mediaTitle,
@@ -794,9 +977,16 @@ async function shareWhatIsPlaying() {
   // of the room's own torrent (a season watched together advances like that).
   const sameTorrent =
     ref.kind === 'torrent' && room?.kind === 'torrent' && ref.infoHash === room.infoHash.toLowerCase();
+  // The next (or previous) entry of the queue the room's film played from —
+  // the next episode in a folder, played on by itself or by the viewer — goes
+  // on for the room as the next file of its torrent does. Only the
+  // neighbouring entry: a jump elsewhere in the queue is a choice, and asked
+  // about like any other.
+  const at = (path: string | null) => playlist.entries.findIndex((e) => e.path === path);
+  const sameQueue = !!prevRoomSrc && at(prevRoomSrc) >= 0 && at(src) >= 0 && Math.abs(at(src) - at(prevRoomSrc)) === 1;
   const alone = wire.members.length < 2;
   const blocked = cannotOpen(ref, wire.members, wire.me);
-  if (wire.mayDrive && (!room || alone || sameTorrent) && blocked.length === 0) {
+  if (wire.mayDrive && (!room || alone || sameTorrent || sameQueue) && blocked.length === 0) {
     shareOwn(ref, src);
     return;
   }
@@ -832,6 +1022,7 @@ function shareOwn(ref: ContentRef, src: string) {
   endElsewhere();
   openedFor = ref;
   published = { ref, src };
+  roomCopy = { content: ref, src };
   sync.unopenable = null;
   publishContent(ref, player.timePos, player.paused);
 }

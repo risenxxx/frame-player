@@ -31,6 +31,7 @@ import { jumpToChapter, openEntry, playback } from './playback.svelte';
 import { chapterAt, player, skipKind } from './player.svelte';
 import { ADVANCE_MS, ensurePoster, neighbour, playlist, type PlaylistEntry } from './playlist.svelte';
 import { step } from './step-engine.svelte';
+import { wire } from './sync/wire.svelte';
 
 /// Fetch the poster this many seconds before the end, so the card is not blank
 /// at the moment it appears. One decode, and only when a queue exists.
@@ -206,7 +207,7 @@ export function onReachedEnd() {
     if (next) await ensurePoster(next.path);
     if (prev) await ensurePoster(prev.path);
   })();
-  if (!next || !playlist.autoAdvance) return;
+  if (!next || !playlist.autoAdvance || roomHolds()) return;
   endOfFile.advancing = true;
   endOfFile.seq++;
   clearTimeout(advanceTimer);
@@ -220,11 +221,22 @@ export function onReachedEnd() {
     // Re-read rather than closing over `next`: the countdown outlives several
     // frames, and the queue can be edited from the panel while it runs.
     const target = neighbour(1);
-    if (!target) return;
+    if (!target || roomHolds()) return;
     const from = player.filePath;
     openEntry(target);
     void announceNext(from, target.path, target.title);
   }, ADVANCE_MS);
+}
+
+/**
+ * In a room, the queue moves on only for somebody who may move the room: the
+ * next file they open is the room's (`shareWhatIsPlaying`), and everybody else
+ * follows it there. Anybody else counting down would open a file of their own
+ * — refused in a room only the host drives, and a film of their own beside the
+ * room's in any other.
+ */
+function roomHolds(): boolean {
+  return wire.shared && !wire.mayDrive;
 }
 
 /// How long the announcement waits for the next file to be on screen.
