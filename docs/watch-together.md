@@ -372,9 +372,11 @@ closed because the server restarted — instead of blaming the code.
   revision 0, with nothing playing, to a player that had been in that room as
   somebody else), the player republishes the timeline it *held* — the film,
   paused or playing, projected to now — rather than the last thing it published
-  itself, which could be an hour old; and a player that was the host restates
-  the room's rules. A guest who is back first restates the film and leaves the
-  rules at the relay's defaults.
+  itself, which could be an hour old — on the clock offset it had before the
+  drop. Whoever is host of the remade room — the first back, host before or
+  not — restates the rules it held, before the film, when they differ from the
+  relay's defaults: a host-only room would otherwise come back open to
+  everybody. As version 1 does.
 - **Alone on the room's film, the player is the room.** The relay pauses a film
   when its last member drops, but the film went on playing here; with nobody
   else in the room the reconciler stands down, so the room would have gone on

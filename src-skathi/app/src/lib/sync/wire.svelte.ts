@@ -374,10 +374,9 @@ let recreateRetried = false;
 /// What the last `welcome` said the relay understands, kept across a drop:
 /// a `hello` is sent before the next one says it again.
 let relayCaps: string[] = [];
-/// Who this player was in the room before the socket went, and whether it was
-/// the host — to tell a return from a room made again after a restart.
+/// Who this player was in the room before the socket went — to tell a return
+/// from a room made again after a restart.
 let lastMe = '';
-let wasHost = false;
 
 let samples: Sample[] = [];
 /// The last few pings, answered or not. The clock estimator only ever sees the
@@ -488,7 +487,6 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   beenIn = '';
   relayCaps = [];
   lastMe = '';
-  wasHost = false;
   clearTimeout(retryTimer);
   clearTimeout(pingTimer);
   stopWatch();
@@ -681,7 +679,6 @@ function handle(msg: ServerMsg) {
       const heldRules = { hostOnly: wire.hostOnly, shareAudio: wire.shareAudio, shareSubs: wire.shareSubs };
       const heldAt = serverNow();
       const resumed = returning && msg.me === lastMe;
-      const hostBefore = wasHost;
       wire.phase = 'joined';
       wire.room = msg.room;
       // A room this player created is the room a reconnect goes back to: the
@@ -696,7 +693,6 @@ function handle(msg: ServerMsg) {
       relayCaps = wire.caps;
       resume = msg.resume ? { room: msg.room, token: msg.resume } : null;
       lastMe = msg.me;
-      wasHost = msg.me === msg.host;
       applyRules(msg);
       wire.members = msg.members;
       wire.waiting = msg.waiting;
@@ -724,7 +720,21 @@ function handle(msg: ServerMsg) {
       // Restate what the relay cannot know after a reconnect: whether we are
       // ready, and — for a room it has just made again — where the room was.
       sendReady();
-      if (restoring) restore(held, heldAt, hostBefore ? heldRules : null);
+      // A room made afresh at revision 0 has the relay's default rules, and a
+      // host-only room would come back open to everybody: whoever is its host
+      // now — the first back, guest or not before — restates the rules it
+      // held, before the film, so no timeline from anybody else lands between.
+      if (
+        returning &&
+        msg.timeline.rev === 0 &&
+        wire.isHost &&
+        (heldRules.hostOnly !== msg.hostOnly ||
+          heldRules.shareAudio !== msg.shareAudio ||
+          heldRules.shareSubs !== msg.shareSubs)
+      ) {
+        setRoomRules(heldRules);
+      }
+      if (restoring) restore(held, heldAt);
       onRoomCb(true);
       break;
     }
@@ -742,7 +752,6 @@ function handle(msg: ServerMsg) {
       break;
     case 'members':
       noteMembership(msg.members, msg.host);
-      wasHost = msg.host === wire.me;
       wire.members = msg.members;
       wire.host = msg.host;
       applyRules(msg);
@@ -1136,16 +1145,12 @@ export function missedInARow(log: readonly { c: number; answered: boolean }[], n
 
 /**
  * A room the relay forgot and this player has just made again (`recreate`):
- * where it was — the film, paused or playing, projected to now — and, from the
- * host it had, its rules. The first member back is the host of the new room;
- * one who was a guest restates the film and leaves the rules at their
- * defaults, which are the relay's.
+ * where it was — the film, paused or playing, as this player was showing it,
+ * projected to now on the clock it had before the drop. The rules go first, in
+ * the welcome, from whoever is host of the new room (the first back).
  */
-function restore(held: Timeline, at: number, rules: RoomRules | null) {
+function restore(held: Timeline, at: number) {
   wire.event = { kind: 'restored', name: '', at: performance.now() };
-  // The rules first: a room made again starts with nobody restricted, and a
-  // timeline from somebody else could land between the two.
-  if (rules && wire.isHost) setRoomRules(rules);
   publish({
     content: held.content,
     tracks: held.tracks,
