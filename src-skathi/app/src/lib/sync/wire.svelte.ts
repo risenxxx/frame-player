@@ -389,6 +389,15 @@ const PING_LOG = 8;
 /// usable value before the first round trip completes.
 let offset = 0;
 let publishedUntil = 0;
+/// A hold of its own (`holdFor`), apart from `publishedUntil`: the echo of an
+/// earlier publish clears that one, and must not end a frame step's hold.
+let heldUntil = 0;
+/// How many timelines this player has published — for a deferred publish to
+/// tell that something newer has gone since it was scheduled (`stepFrame`).
+let publishes = 0;
+export function publishCount(): number {
+  return publishes;
+}
 
 /// What we last told the relay about ourselves, so a reconnect can restate it
 /// without waiting for the next thing to change.
@@ -431,7 +440,8 @@ export function targetPosition(): number {
  * echo would send it forward again, which reads as the film twitching.
  */
 export function publishSettling(): boolean {
-  return performance.now() < publishedUntil;
+  const now = performance.now();
+  return now < publishedUntil || now < heldUntil;
 }
 
 /**
@@ -440,7 +450,7 @@ export function publishSettling(): boolean {
  * against the timeline it is about to replace would undo it.
  */
 export function holdFor(ms: number) {
-  publishedUntil = Math.max(publishedUntil, performance.now() + ms);
+  heldUntil = Math.max(heldUntil, performance.now() + ms);
 }
 
 /**
@@ -517,6 +527,7 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   progressPhase = '';
   offset = 0;
   publishedUntil = 0;
+  heldUntil = 0;
   if (!opts.quiet) wire.error = null;
   onRoomCb(false);
 }
@@ -700,15 +711,20 @@ function handle(msg: ServerMsg) {
       wire.net = null;
       pingsSent = 0;
       schedulePing();
+      // A room the relay forgot and made again, which this player can put
+      // back as it was (`restore`).
+      const restoring =
+        returning && !resumed && msg.timeline.rev === 0 && !msg.timeline.content && !!held.content && wire.mayDrive;
       // Authoritative: a handshake describes the room as it is now, and a room
-      // that has been created afresh counts revisions from zero again.
-      applyTimeline(msg.timeline, true);
+      // that has been created afresh counts revisions from zero again. Not
+      // handed on when it is about to be restored: an empty room passing
+      // through would close the film here, and the restore's echo open it again.
+      if (restoring) wire.timeline = msg.timeline;
+      else applyTimeline(msg.timeline, true);
       // Restate what the relay cannot know after a reconnect: whether we are
       // ready, and — for a room it has just made again — where the room was.
       sendReady();
-      if (returning && !resumed && msg.timeline.rev === 0 && !msg.timeline.content && held.content) {
-        restore(held, heldAt, hostBefore ? heldRules : null);
-      }
+      if (restoring) restore(held, heldAt, hostBefore ? heldRules : null);
       onRoomCb(true);
       break;
     }
@@ -858,6 +874,7 @@ export type TimelinePatch = Pick<Timeline, 'content' | 'tracks' | 'paused' | 'po
  * every one of them would be a seek on somebody else's machine.
  */
 export function publish(patch: TimelinePatch) {
+  publishes++;
   if (!wire.on) return;
   if (!wire.mayDrive) {
     wire.error = 'not_allowed';
@@ -1126,14 +1143,14 @@ export function missedInARow(log: readonly { c: number; answered: boolean }[], n
  */
 function restore(held: Timeline, at: number, rules: RoomRules | null) {
   wire.event = { kind: 'restored', name: '', at: performance.now() };
-  if (wire.mayDrive) {
-    publish({
-      content: held.content,
-      tracks: held.tracks,
-      paused: held.paused,
-      position: positionAt(held, at),
-      speed: held.speed || 1,
-    });
-  }
+  // The rules first: a room made again starts with nobody restricted, and a
+  // timeline from somebody else could land between the two.
   if (rules && wire.isHost) setRoomRules(rules);
+  publish({
+    content: held.content,
+    tracks: held.tracks,
+    paused: held.paused,
+    position: positionAt(held, at),
+    speed: held.speed || 1,
+  });
 }

@@ -828,6 +828,13 @@ export async function syncNoteFileLoaded() {
   loadedAt = fileLoadedAt = performance.now();
   void readFrame(player.filePath);
   if (!wire.on) return;
+  // A failure said before this was provisional (`syncNoteLoadFailed`): the
+  // room's own film has now opened — a stream slower than the grace to resolve.
+  const c = wire.timeline.content;
+  if (sync.failed && c && player.filePath && isRoomSource(c, player.filePath)) {
+    sync.failed = false;
+    sync.failedReason = '';
+  }
   // Not the room's until it is known to be: see `wire.identifying`. Only the
   // newest load may end the window, or a slow read of an earlier file would
   // open it for the file that replaced it.
@@ -894,7 +901,9 @@ function isRoomSource(c: ContentRef, path: string): boolean {
   if (c.kind === 'url') return c.url === path;
   if (c.kind !== 'torrent') return false;
   const open = parseTorrentUrl(path);
-  return !!open && open.infoHash.toLowerCase() === c.infoHash.toLowerCase();
+  // The file too: a failure of one file must not be charged to its neighbour
+  // the room moved on to within the grace.
+  return !!open && open.infoHash.toLowerCase() === c.infoHash.toLowerCase() && open.index === c.index;
 }
 
 /**
@@ -939,8 +948,9 @@ async function shareWhatIsPlaying() {
   if (!wire.on) return;
   const src = player.filePath;
   // Where the room's film was open here before this file replaced it — read
-  // now, before this file's verdict overwrites it.
-  const prevRoomSrc = roomCopy?.src ?? null;
+  // now, before this file's verdict overwrites it. Not while watching
+  // something else ("Just me"): a film opened then is never the room's.
+  const prev = wire.elsewhere ? null : roomCopy;
   await durationKnown(src);
   const ref = await contentOf(src, {
     title: player.mediaTitle,
@@ -983,7 +993,10 @@ async function shareWhatIsPlaying() {
   // neighbouring entry: a jump elsewhere in the queue is a choice, and asked
   // about like any other.
   const at = (path: string | null) => playlist.entries.findIndex((e) => e.path === path);
-  const sameQueue = !!prevRoomSrc && at(prevRoomSrc) >= 0 && at(src) >= 0 && Math.abs(at(src) - at(prevRoomSrc)) === 1;
+  // And only from the film the room is still on: after the room moved to
+  // something else, the old copy's neighbour is a new choice.
+  const prevSrc = prev && sameContent(prev.content, room) ? prev.src : null;
+  const sameQueue = !!prevSrc && at(prevSrc) >= 0 && at(src) >= 0 && Math.abs(at(src) - at(prevSrc)) === 1;
   const alone = wire.members.length < 2;
   const blocked = cannotOpen(ref, wire.members, wire.me);
   if (wire.mayDrive && (!room || alone || sameTorrent || sameQueue) && blocked.length === 0) {

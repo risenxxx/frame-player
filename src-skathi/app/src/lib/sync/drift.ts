@@ -90,8 +90,9 @@ export type Correction =
  *
  * `frame`, while paused: the length of one frame, when the room is to be met to
  * the frame rather than to `PAUSED_TOLERANCE_S` — a frame stepped by somebody
- * is far under the tolerance, and the room's still picture is the frame. The
- * caller asks for it once per paused revision (an exact seek lands up to a
+ * is far under the tolerance, and the room's still picture is the frame. More
+ * than half a frame away is another frame, so a single step either way is met.
+ * The caller asks for it once per paused revision (an exact seek lands up to a
  * frame past its target, and would land there again).
  */
 export function correctionFor(
@@ -106,7 +107,7 @@ export function correctionFor(
 
   if (paused) {
     // No speed to bend, and a still frame is exactly where a difference shows.
-    const tolerance = frame && frame > 0 ? Math.min(frame, PAUSED_TOLERANCE_S) : PAUSED_TOLERANCE_S;
+    const tolerance = frame && frame > 0 ? Math.min(frame / 2, PAUSED_TOLERANCE_S) : PAUSED_TOLERANCE_S;
     return size > tolerance ? { do: 'seek' } : { do: 'nothing' };
   }
   if (size > HARD_SEEK_S) return { do: 'seek' };

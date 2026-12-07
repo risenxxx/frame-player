@@ -258,8 +258,29 @@
     else keepWaiting(id);
   }
 
-  /// Escape closes the menu and gives the focus back to its button, before the panel hears it.
+  /// The menu's keys are the menu's, never the player's: Space and Enter press
+  /// the focused item (Space is pause to the window), the arrows move between
+  /// items (volume to the window), Escape closes it and gives the focus back to
+  /// its button, before the panel hears it.
   function menuKey(e: KeyboardEvent, id: string) {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.stopPropagation();
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      e.stopPropagation();
+      const items = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('button')];
+      if (items.length === 0) return;
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      const next =
+        e.key === 'Home' ? 0
+        : e.key === 'End' ? items.length - 1
+        : at < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1)
+        : (at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+      items[next].focus();
+      return;
+    }
     if (e.key !== 'Escape') return;
     e.preventDefault();
     e.stopPropagation();

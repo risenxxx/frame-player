@@ -15,6 +15,8 @@
  *   sake, which lists it; nothing here is warned about on it.
  *
  * Version 1 lists `ready-progress` and `host-transfer` too; they are not read.
+ * `resume` is the one word the relay does read — it holds a dropped member's
+ * seat only for a player that lists it — and the wire adds it to this list.
  */
 import type { ContentRef } from './protocol';
 
@@ -41,9 +43,13 @@ export function capFor(ref: ContentRef | null): ClientCap | null {
   return null;
 }
 
+/// Streaming protocols mpv speaks itself, with no page in between to read.
+const NATIVE = /^(rtsps?|rtmp[es]?|rtmpt[es]?|srt|udp|rtp|mmsh?|mmst):$/i;
+
 function isDirect(url: string): boolean {
   try {
-    return DIRECT.test(new URL(url).pathname);
+    const u = new URL(url);
+    return NATIVE.test(u.protocol) || DIRECT.test(u.pathname);
   } catch {
     return false;
   }

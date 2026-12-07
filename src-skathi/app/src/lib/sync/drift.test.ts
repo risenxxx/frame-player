@@ -105,7 +105,11 @@ describe('correctionFor, while paused', () => {
     expect(correctionFor(frame * 1.5, 1, true, BAND)).toEqual({ do: 'nothing' });
     expect(correctionFor(frame * 1.5, 1, true, BAND, frame)).toEqual({ do: 'seek' });
     expect(correctionFor(-frame * 1.5, 1, true, BAND, frame)).toEqual({ do: 'seek' });
-    expect(correctionFor(frame * 0.5, 1, true, BAND, frame)).toEqual({ do: 'nothing' });
+    // One step, either way: the timestamps of neighbouring frames differ by a
+    // frame, give or take rounding, so a frame-wide threshold missed it.
+    expect(correctionFor(frame * 0.98, 1, true, BAND, frame)).toEqual({ do: 'seek' });
+    expect(correctionFor(-frame * 0.98, 1, true, BAND, frame)).toEqual({ do: 'seek' });
+    expect(correctionFor(frame * 0.4, 1, true, BAND, frame)).toEqual({ do: 'nothing' });
     // A frame longer than the tolerance (a slideshow) is no looser than it.
     expect(correctionFor(PAUSED_TOLERANCE_S + 0.01, 1, true, BAND, 1)).toEqual({ do: 'seek' });
   });

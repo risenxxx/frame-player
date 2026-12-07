@@ -63,7 +63,7 @@ import {
   castToggleMute,
   castTogglePause,
 } from './cast.svelte';
-import { holdFor, publishState, wire } from './sync/wire.svelte';
+import { holdFor, publishCount, publishState, wire } from './sync/wire.svelte';
 import { raiseCurtain } from './curtain.svelte';
 import { formatTime } from './format';
 import { nextSpeed } from './speed';
@@ -388,11 +388,14 @@ export async function stepFrame(delta: number) {
   if (!wire.shared) return;
   holdFor(STEP_HOLD_MS);
   clearTimeout(stepShareTimer);
+  // A play, a seek or anything else published after the step supersedes its
+  // pause — within `STEP_SHARE_MS` or while the position is being read.
+  const since = publishCount();
   stepShareTimer = setTimeout(() => {
     void (async () => {
       // Read, not the mirror: it can lag a step.
       const pos = await getProperty('time-pos', 'double').catch(() => null);
-      if (!wire.shared) return;
+      if (!wire.shared || publishCount() !== since || !playback.paused) return;
       publishState(true, clampPosition(typeof pos === 'number' ? pos : player.timePos), wire.timeline.speed || 1);
     })();
   }, STEP_SHARE_MS);

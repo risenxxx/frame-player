@@ -173,8 +173,11 @@ every other peer.
   were. Stepping now publishes a pause at the frame reached, 250 ms after the
   last step (a held key steps several times a second), and keeps the reconciler
   off this player for a second meanwhile — in a playing room it would otherwise
-  unpause and seek back before the pause had reached anybody. A paused room is
-  met to the frame (`correctionFor`'s `frame`), **once per revision**: an exact
+  unpause and seek back before the pause had reached anybody. A play or a seek
+  inside those 250 ms supersedes the step's pause rather than being followed by
+  it. A paused room is met to the frame (`correctionFor`'s `frame`: more than
+  half a frame off, since neighbouring frames' times differ by a frame give or
+  take rounding), **once per revision**: an exact
   seek lands on the first frame at or after its target, up to a frame away, and
   a second try would land there again every second for as long as the room
   stayed paused. A guest in a host-only room is refused a step, as a seek.
