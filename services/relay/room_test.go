@@ -64,8 +64,8 @@ func roomWithTwo(t *testing.T, now time.Time) (*room, *client, *client) {
 	if _, err := r.join(b, 16, now); err != nil {
 		t.Fatal(err)
 	}
-	r.setReady(a.id, true, "", "", now)
-	r.setReady(b.id, true, "", "", now)
+	r.setReady(a.id, true, "", "", 0, now)
+	r.setReady(b.id, true, "", "", 0, now)
 	if err := r.setTimeline(a.id, playing(0), now); err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestJoiningFreezesTheRoomUntilTheNewcomerIsReady(t *testing.T) {
 		t.Fatalf("waiting = %v, want [%s]", members["waiting"], c.id)
 	}
 
-	r.setReady(c.id, true, "", "", now)
+	r.setReady(c.id, true, "", "", 0, now)
 	if r.snapshot().Paused {
 		t.Fatal("the room stayed frozen after everyone was ready")
 	}
@@ -162,7 +162,7 @@ func TestWhatAMemberIsWaitingOnReachesTheOthers(t *testing.T) {
 	if _, err := r.join(c, 16, now); err != nil {
 		t.Fatal(err)
 	}
-	r.setReady(c.id, false, "opening", "", now)
+	r.setReady(c.id, false, "opening", "", 0, now)
 	if got := memberReason(t, a, c.id); got != "opening" {
 		t.Fatalf("reason = %q, want %q", got, "opening")
 	}
@@ -170,14 +170,14 @@ func TestWhatAMemberIsWaitingOnReachesTheOthers(t *testing.T) {
 	// The readiness answer is the same on both sides of this; only the reason
 	// moved, and that alone has to be broadcast.
 	drainOf(t, a, "members")
-	r.setReady(c.id, false, "buffering", "", now)
+	r.setReady(c.id, false, "buffering", "", 0, now)
 	if got := memberReason(t, a, c.id); got != "buffering" {
 		t.Fatalf("reason = %q, want %q", got, "buffering")
 	}
 
 	// And it is dropped when there is nothing left to say, rather than standing
 	// next to a member the room is no longer waiting for.
-	r.setReady(c.id, true, "", "", now)
+	r.setReady(c.id, true, "", "", 0, now)
 	if got := memberReason(t, a, c.id); got != "" {
 		t.Fatalf("reason = %q after becoming ready, want it gone", got)
 	}
@@ -224,7 +224,7 @@ func TestAHumanPauseSurvivesTheThawing(t *testing.T) {
 	if err := r.setTimeline(a.id, paused, now); err != nil {
 		t.Fatal(err)
 	}
-	r.setReady(c.id, true, "", "", now)
+	r.setReady(c.id, true, "", "", 0, now)
 
 	if !r.snapshot().Paused {
 		t.Fatal("a pause somebody asked for was lifted by the relay when buffering ended")
@@ -246,7 +246,7 @@ func TestResumingWhileSomebodyLoadsMeansResumeWhenTheyAreDone(t *testing.T) {
 	if !r.snapshot().Paused {
 		t.Fatal("the room resumed while a member was still loading")
 	}
-	r.setReady(c.id, true, "", "", now)
+	r.setReady(c.id, true, "", "", 0, now)
 	if r.snapshot().Paused {
 		t.Fatal("the room did not resume once everyone was ready")
 	}
@@ -383,7 +383,7 @@ func TestASlowMemberCostsOnlyThemselves(t *testing.T) {
 		if _, err := r.join(c, 16, now); err != nil {
 			t.Fatal(err)
 		}
-		r.setReady(c.id, true, "", "", now)
+		r.setReady(c.id, true, "", "", 0, now)
 	}
 
 	// The slow member's outbox fills immediately and stays full. The room must
@@ -421,7 +421,7 @@ func TestAMemberAgeingOutOfTheGraceIsAnnounced(t *testing.T) {
 	if _, err := r.join(watcher, 16, now); err != nil {
 		t.Fatal(err)
 	}
-	r.setReady(watcher.id, true, "", "", now)
+	r.setReady(watcher.id, true, "", "", 0, now)
 	if _, err := r.join(stuck, 16, now); err != nil {
 		t.Fatal(err)
 	}
@@ -534,18 +534,18 @@ func TestTheQualityWordReachesTheOthers(t *testing.T) {
 	now := time.Now()
 	r, a, b := roomWithTwo(t, now)
 
-	r.setReady(b.id, true, "", "fair-net", now)
+	r.setReady(b.id, true, "", "fair-net", 0, now)
 	if got := memberField(t, a, b.id, "link"); got != "fair-net" {
 		t.Fatalf("link = %q, want %q", got, "fair-net")
 	}
 
 	drainOf(t, a, "members")
-	r.setReady(b.id, true, "", "good", now)
+	r.setReady(b.id, true, "", "good", 0, now)
 	if got := memberField(t, a, b.id, "link"); got != "good" {
 		t.Fatalf("link = %q, want %q", got, "good")
 	}
 
-	r.setReady(b.id, true, "", "", now)
+	r.setReady(b.id, true, "", "", 0, now)
 	if got := memberField(t, a, b.id, "link"); got != "" {
 		t.Fatalf("link = %q after it was cleared, want it gone", got)
 	}
@@ -564,4 +564,161 @@ func memberField(t *testing.T, c *client, id, field string) string {
 	}
 	t.Fatalf("%s is not in the member list", id)
 	return ""
+}
+
+// ---- readiness by progress, the host's "keep waiting", host transfer --------
+
+// The member's flag as the newest `members` message `c` received has it.
+func memberFlag(t *testing.T, c *client, id, field string) bool {
+	t.Helper()
+	members, _ := lastOf(t, c, "members")["members"].([]any)
+	for _, m := range members {
+		row, _ := m.(map[string]any)
+		if row["id"] == id {
+			v, _ := row[field].(bool)
+			return v
+		}
+	}
+	t.Fatalf("%s is not in the member list", id)
+	return false
+}
+
+// A guest whose torrent is still finding peers outlived a grace counted from
+// the join: the player's own resolve timeout is twice as long, so they were
+// dropped from the wait while doing nothing wrong. Progress restarts it.
+func TestProgressKeepsTheRoomWaiting(t *testing.T) {
+	now := time.Now()
+	r, a, _ := roomWithTwo(t, now)
+	c := testClient(testHub(), "c")
+	if _, err := r.join(c, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.setReady(c.id, false, "no-peers", "", 0, now)
+
+	// A new reason forty seconds in restarts the clock…
+	t1 := now.Add(40 * time.Second)
+	r.setReady(c.id, false, "downloading", "", 0, t1)
+	// …and a growing counter forty seconds after that restarts it again.
+	t2 := t1.Add(40 * time.Second)
+	r.setReady(c.id, false, "downloading", "", 1000, t2)
+	r.tick(t2.Add(40 * time.Second))
+	if !r.snapshot().Paused {
+		t.Fatal("the room stopped waiting for a member who was still getting somewhere")
+	}
+
+	// The same counter again is not progress.
+	t3 := t2.Add(30 * time.Second)
+	r.setReady(c.id, false, "downloading", "", 1000, t3)
+	r.tick(t2.Add(readyGrace + time.Second))
+	if r.snapshot().Paused {
+		t.Fatal("a counter that did not grow kept the room waiting")
+	}
+	if !memberFlag(t, a, c.id, "late") {
+		t.Fatal("the others were not told the room is playing without them")
+	}
+}
+
+// Once the room has gone on without somebody, their progress does not stop it
+// again: a slow download would otherwise freeze and release the room every
+// time a few more bytes arrived.
+func TestProgressAfterTheGraceDoesNotRefreezeTheRoom(t *testing.T) {
+	now := time.Now()
+	r, a, _ := roomWithTwo(t, now)
+	c := testClient(testHub(), "c")
+	if _, err := r.join(c, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.setReady(c.id, false, "slow", "", 10, now)
+	late := now.Add(readyGrace + time.Second)
+	r.tick(late)
+	if r.snapshot().Paused {
+		t.Fatal("not released after the grace")
+	}
+	r.setReady(c.id, false, "buffering", "", 5000, late.Add(time.Second))
+	if r.snapshot().Paused {
+		t.Fatal("a late member's progress froze the room again")
+	}
+
+	// Becoming ready clears `late`.
+	drainOf(t, a, "members")
+	r.setReady(c.id, true, "", "", 0, late.Add(2*time.Second))
+	if memberFlag(t, a, c.id, "late") {
+		t.Fatal("still late after reporting ready")
+	}
+}
+
+func TestTheHostCanKeepWaiting(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	c := testClient(testHub(), "c")
+	if _, err := r.join(c, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.setReady(c.id, false, "no-peers", "", 0, now)
+	late := now.Add(readyGrace + time.Second)
+	r.tick(late)
+	if r.snapshot().Paused {
+		t.Fatal("not released after the grace")
+	}
+
+	if err := r.keepWaiting(b.id, c.id, late); err != errNotAllowed {
+		t.Fatalf("a guest kept the room waiting: err = %v", err)
+	}
+	if err := r.keepWaiting(a.id, c.id, late); err != nil {
+		t.Fatal(err)
+	}
+	if !r.snapshot().Paused {
+		t.Fatal("the host asked to wait and the room played on")
+	}
+	if memberFlag(t, b, c.id, "late") {
+		t.Fatal("still marked late after the host chose to wait")
+	}
+	// A member who is not holding anything up is a no-op, not an error.
+	if err := r.keepWaiting(a.id, b.id, late); err != nil {
+		t.Fatalf("waiting for a ready member: %v", err)
+	}
+}
+
+func TestTheHostCanHandTheRoleOver(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+
+	if err := r.transferHost(b.id, b.id, now); err != errNotAllowed {
+		t.Fatalf("a guest made themselves host: err = %v", err)
+	}
+	if err := r.transferHost(a.id, b.id, now); err != nil {
+		t.Fatal(err)
+	}
+	if r.host != b.id {
+		t.Fatalf("host = %s, want %s", r.host, b.id)
+	}
+	if got := lastOf(t, a, "members")["host"]; got != b.id {
+		t.Fatalf("broadcast host = %v, want %s", got, b.id)
+	}
+	// The old host is a guest now, and a host-only room treats them as one.
+	if err := r.setMode(a.id, &wire.ClientMsg{T: "mode", HostOnly: ptr(true)}, now); err != errNotAllowed {
+		t.Fatalf("the former host still changes the rules: err = %v", err)
+	}
+	// Naming somebody who already left changes nothing.
+	if err := r.transferHost(b.id, "mgone", now); err != nil || r.host != b.id {
+		t.Fatalf("transfer to a departed member: err = %v, host = %s", err, r.host)
+	}
+}
+
+func TestMembersCarryTheirPlayer(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	a := testClient(h, "a")
+	a.app, a.caps = "fp1/1.0.0", []string{"torrent", "url"}
+	w, err := r.join(a, 16, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(w.Caps) == 0 {
+		t.Fatal("welcome did not announce what the relay understands")
+	}
+	if w.Members[0].App != "fp1/1.0.0" || len(w.Members[0].Caps) != 2 {
+		t.Fatalf("member = %+v", w.Members[0])
+	}
 }

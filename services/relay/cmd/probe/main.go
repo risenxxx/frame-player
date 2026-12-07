@@ -65,7 +65,8 @@ func main() {
 	conn.SetReadLimit(wire.MaxFrameBytes)
 
 	p := &probe{conn: conn, ctx: ctx, skew: *skew}
-	p.send(map[string]any{"t": "hello", "ver": wire.ProtocolVersion, "room": *room, "name": *name})
+	p.send(map[string]any{"t": "hello", "ver": wire.ProtocolVersion, "room": *room, "name": *name,
+		"app": "probe/1", "caps": []string{"url"}})
 
 	if *hold > 0 {
 		// A member who has not reported is a member the room waits for. Holding
@@ -173,7 +174,7 @@ func (p *probe) readLoop() {
 			// A usable offset before the first ping completes.
 			p.offset = float64(w.Now - time.Now().Add(p.skew).UnixMilli())
 			p.mu.Unlock()
-			fmt.Printf("\n  room %s   you are %s   host %s\n\n", w.Room, w.Me, w.Host)
+			fmt.Printf("\n  room %s   you are %s   host %s   relay caps %v\n\n", w.Room, w.Me, w.Host, w.Caps)
 
 		case "timeline":
 			var m wire.TimelineMsg
@@ -205,10 +206,19 @@ func (p *probe) readLoop() {
 				if !mem.Ready {
 					mark = " (loading)"
 				}
+				if mem.Late {
+					mark = " (late)"
+				}
+				if mem.Reason != "" {
+					mark += " [" + mem.Reason + "]"
+				}
+				if mem.App != "" {
+					mark += " " + mem.App
+				}
 				if mem.ID == m.Host {
 					mark += " (host)"
 				}
-				names = append(names, mem.Name+mark)
+				names = append(names, mem.Name+"/"+mem.ID+mark)
 			}
 			mode := ""
 			if m.HostOnly {
@@ -329,7 +339,8 @@ func (p *probe) openFakeFilm() {
 }
 
 func (p *probe) driveLoop() {
-	fmt.Println("  commands: p = pause/play, <seconds> = seek, o = open a test film, r/n = ready, q = quit")
+	fmt.Println("  commands: p = pause/play, <seconds> = seek, o = open a test film, r = ready,")
+	fmt.Println("            n [reason] [progress] = not ready, w <name|id> = keep waiting, h <name|id> = make host, q = quit")
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -344,8 +355,31 @@ func (p *probe) driveLoop() {
 			p.openFakeFilm()
 		case line == "r":
 			p.send(map[string]any{"t": "ready", "ready": true})
-		case line == "n":
-			p.send(map[string]any{"t": "ready", "ready": false})
+		case line == "n" || strings.HasPrefix(line, "n "):
+			// `n slow 1200`: not ready, with a reason and a progress counter,
+			// so the grace-by-progress rule can be driven by hand.
+			msg := map[string]any{"t": "ready", "ready": false}
+			f := strings.Fields(line)
+			if len(f) > 1 {
+				msg["reason"] = f[1]
+			}
+			if len(f) > 2 {
+				if v, err := strconv.ParseFloat(f[2], 64); err == nil {
+					msg["progress"] = v
+				}
+			}
+			p.send(msg)
+		case strings.HasPrefix(line, "w ") || strings.HasPrefix(line, "h "):
+			id := p.memberID(strings.TrimSpace(line[2:]))
+			if id == "" {
+				fmt.Println("  no such member")
+				continue
+			}
+			if line[0] == 'w' {
+				p.send(map[string]any{"t": "wait", "id": id})
+			} else {
+				p.send(map[string]any{"t": "host", "to": id})
+			}
 		case line == "p":
 			if !have {
 				fmt.Println("  nothing is playing yet")
@@ -365,6 +399,18 @@ func (p *probe) driveLoop() {
 			p.send(map[string]any{"t": "timeline", "timeline": next})
 		}
 	}
+}
+
+// A member by name or id, as typed at the prompt.
+func (p *probe) memberID(who string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, m := range p.members {
+		if m.ID == who || m.Name == who {
+			return m.ID
+		}
+	}
+	return ""
 }
 
 func pausedWord(p bool) string {

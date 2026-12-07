@@ -114,17 +114,20 @@ func TestWireFieldsMatchSharedContract(t *testing.T) {
 		v    any
 	}{
 		{"timeline", tl},
-		{"member", Member{ID: "m1", Name: "n", Ready: true, Reason: "buffering", Link: "good"}},
+		{"member", Member{ID: "m1", Name: "n", Ready: true, Reason: "buffering", Link: "good",
+			Late: true, App: "fp1/1.0.0", Caps: []string{"torrent"}}},
 
-		{"client:hello", ClientMsg{T: "hello", Ver: 1, Room: "ABC123", Name: "n"}},
+		{"client:hello", ClientMsg{T: "hello", Ver: 1, Room: "ABC123", Name: "n", App: "fp1/1.0.0", Caps: []string{"torrent"}}},
 		{"client:timeline", ClientMsg{T: "timeline", Timeline: &tl}},
-		{"client:ready", ClientMsg{T: "ready", Ready: &yes, Reason: "buffering", Link: "good"}},
+		{"client:ready", ClientMsg{T: "ready", Ready: &yes, Reason: "buffering", Link: "good", Progress: 3}},
 		{"client:mode", ClientMsg{T: "mode", HostOnly: &yes, ShareAudio: &yes, ShareSubs: &yes}},
+		{"client:wait", ClientMsg{T: "wait", ID: "m1"}},
+		{"client:host", ClientMsg{T: "host", To: "m1"}},
 		{"client:ping", ClientMsg{T: "ping", C: 99}},
 		{"client:bye", ClientMsg{T: "bye"}},
 
 		{"server:welcome", Welcome{T: "welcome", Ver: 1, Room: "ABC123", Me: "m1", Host: "m1",
-			ShareAudio: true, Members: []Member{}, Timeline: tl, Waiting: []string{}, Now: 1}},
+			ShareAudio: true, Members: []Member{}, Timeline: tl, Waiting: []string{}, Caps: RelayCaps, Now: 1}},
 		{"server:timeline", NewTimelineMsg(tl)},
 		{"server:members", MembersMsg{T: "members", Members: []Member{}, Host: "m1", ShareAudio: true, Waiting: []string{}}},
 		{"server:pong", Pong{T: "pong", C: 1, S: 2}},
@@ -158,6 +161,9 @@ func TestValidateRejectsWhatARoomMustNeverSee(t *testing.T) {
 		{"timeline with no timeline", ClientMsg{T: "timeline"}},
 		{"ready with no flag", ClientMsg{T: "ready"}},
 		{"mode with nothing to change", ClientMsg{T: "mode"}},
+		{"wait for nobody", ClientMsg{T: "wait"}},
+		{"host to nobody", ClientMsg{T: "host"}},
+		{"host to an absurd id", ClientMsg{T: "host", To: strings.Repeat("m", 64)}},
 		{"NaN position", ClientMsg{T: "timeline", Timeline: &Timeline{Position: math.NaN(), Speed: 1}}},
 		{"infinite position", ClientMsg{T: "timeline", Timeline: &Timeline{Position: math.Inf(1), Speed: 1}}},
 		{"negative position", ClientMsg{T: "timeline", Timeline: &Timeline{Position: -1, Speed: 1}}},
@@ -188,6 +194,39 @@ func TestValidateNormalises(t *testing.T) {
 	}
 	if msg.Name != "ab" {
 		t.Errorf("name = %q, want %q — control characters must not reach other viewers", msg.Name, "ab")
+	}
+}
+
+// What a member says about their own player is bounded and cleaned, never
+// refused: losing the hello over a long version string would lose the member.
+func TestHelloAppAndCapsAreBounded(t *testing.T) {
+	caps := []string{"torrent", " url ", "", "a\x01b", strings.Repeat("x", 40)}
+	for i := 0; i < 10; i++ {
+		caps = append(caps, "extra")
+	}
+	msg := ClientMsg{T: "hello", Ver: 1, App: strings.Repeat("v", 50), Caps: caps}
+	if err := msg.Validate(); err != nil {
+		t.Fatalf("rejected: %v", err)
+	}
+	if n := len([]rune(msg.App)); n != MaxAppRunes {
+		t.Errorf("app is %d runes, want %d", n, MaxAppRunes)
+	}
+	if len(msg.Caps) != MaxCaps {
+		t.Fatalf("caps = %v, want %d entries", msg.Caps, MaxCaps)
+	}
+	if msg.Caps[1] != "url" || msg.Caps[2] != "ab" || len([]rune(msg.Caps[3])) != MaxCapRunes {
+		t.Errorf("caps = %q — trimmed, cleaned and cut is what was expected", msg.Caps)
+	}
+}
+
+func TestNegativeProgressIsNoProgress(t *testing.T) {
+	no := false
+	msg := ClientMsg{T: "ready", Ready: &no, Progress: -5}
+	if err := msg.Validate(); err != nil {
+		t.Fatalf("rejected: %v — the readiness answer beside it would be lost", err)
+	}
+	if msg.Progress != 0 {
+		t.Errorf("progress = %v, want 0", msg.Progress)
 	}
 }
 
