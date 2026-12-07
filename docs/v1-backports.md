@@ -408,3 +408,62 @@ episode DLNA takes and one it does not (or pin nothing and use two
 containers); advance and watch which connect is made. Version 1's DLNA
 refusal fallback (`fallbackToCast`) already disconnects first and is the
 model.
+
+## 14. Casting: what reaches the television belongs to the load that sends it
+
+**What.** Version 2 binds everything a load sends to the load: the title is
+read with the path a start admitted, before its first wait, and kept on the
+session for every reload inside it; every start and track switch compares an
+attempt number after every wait; and the host numbers its loads (Cast and
+DLNA) so that an older one sends nothing after a newer one, DLNA's loads run
+one at a time, and a DLNA disconnect supersedes a load still retrying `Play`.
+See the version 2 bullet "the television is told the title of what it plays"
+in [rules/casting](rules/casting.md). Version 1 has none of this. Its paths
+that could send something of a private source are reported to the owner
+separately and are not listed here; the rest, **from source**:
+
+- **No ordering between loads.** Two `castCurrentFile` calls can overlap (the
+  end screen's countdown during a prepare, two device clicks during a
+  connect, the DLNA fallback from a poll); each one's `cast_load`,
+  `dlna_load`, `airplay_open`/`airplay_replace` lands when its own prepare
+  ends, so an older file can replace a newer one on the television, under its
+  own title. After `endCast` and a fresh start, a prepare that was not
+  canceled passes the `cast.active` check and loads onto the new session.
+  On the host, `Cmd::Load` and `SetAVTransportURI` go out in call order, and
+  DLNA's `attach_subtitle` attaches to whichever registration is current, so
+  an older load still converting its subtitle can put its caption on the
+  newer registration.
+- **The wrong title, a public one.** The same late reads as version 2 had
+  (`player.displayTitle` after a prepare, a connect or a torrent's lead) send
+  another public file's title with the cast file's stream when the player
+  moved during the wait — the queue, an end-screen card (`playEntry` straight
+  from `EndScreen.svelte`, which bypasses the guard that ends a cast when a
+  file is opened), or a skip already on its way.
+- **`advancing` holes.** `dlnaSwitchSub` sets `session.advancing` for a whole
+  DLNA load, so a file opened meanwhile does not end the session, and its
+  `finally` clears the flag of a `castFollow` in flight. `castFollow` keeps it
+  set through the whole prepare of the next file (up to half a minute), with
+  the same effect. `poll()` checks `advancing` before its await but not after,
+  so an `ended`/`stopped` that comes back mid-follow can advance twice or fall
+  back to Cast.
+- **Track switches during a follow** read the player at call time while
+  `castSrcPath` still names the previous file: the audio switch, the DLNA
+  subtitle reload and the AirPlay rendition rebuild take the next file's
+  title or tracks.
+- **Container tags in a prepared copy.** The prepare commands do not drop the
+  source's metadata (no `-map_metadata -1`), so an embedded title tag goes
+  into the served copy. Direct play and DLNA send the original file anyway;
+  whether a receiver shows the tag is **not checked**.
+
+**Gain.** The television shows the title of what it plays, and a stop or a
+newer start is never overtaken by an older load.
+
+**Risk.** The DLNA one-load-at-a-time lock makes a newer load (or a
+disconnect) wait for the command an older one has on the wire, up to one
+SOAP timeout.
+
+**Check before porting.** While casting to a Cast device and to a DLNA
+television, switch videos several times quickly (next, previous, another
+file, the queue advancing by itself) and check that the television's title
+always matches what it plays; disconnect while a slow television is still
+starting and check it does not start again.
