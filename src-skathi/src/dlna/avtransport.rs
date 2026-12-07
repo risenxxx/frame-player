@@ -169,8 +169,9 @@ pub(super) async fn load_url(
     let mut playing = false;
     let mut starting = false;
     let mut refusal: Option<String> = None;
-    // Whether the renderer answered anything during the budget: only then is "never started" its
-    // refusal and not a television that went away.
+    // Whether the renderer answered the status asked after the last `Play`: only then is "never
+    // started" its refusal and not a television that went away — one that answered first and then
+    // stopped answering included.
     let mut heard = false;
     let deadline = std::time::Instant::now() + PLAY_BUDGET;
     loop {
@@ -185,12 +186,15 @@ pub(super) async fn load_url(
             // apart from a file the television cannot decode.
             Err(e) => {
                 eprintln!("[dlna] {e}");
-                heard |= answered(&e);
                 refusal = Some(e);
             }
         }
-        if let Ok(info) = soap(client, &control, AVTRANSPORT, "GetTransportInfo", "").await {
-            heard = true;
+        let info = soap(client, &control, AVTRANSPORT, "GetTransportInfo", "").await;
+        heard = match &info {
+            Ok(_) => true,
+            Err(e) => answered(e),
+        };
+        if let Ok(info) = info {
             match tag(&info, "CurrentTransportState").unwrap_or("") {
                 "PLAYING" => {
                     playing = true;

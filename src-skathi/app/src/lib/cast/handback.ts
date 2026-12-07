@@ -89,20 +89,23 @@ export async function endCast(opts: {
   session.airplayReceiver = null;
   session.currentDevice = null;
   cast.transport = 'cast';
-  // Let go and cleared: a start waiting for this end may begin.
-  ended();
   showOsd(opts.osd);
-  if (!wasActive || !opts.resumeLocal || !player.hasFile) return;
-
-  const target = lastTime > 0 ? lastTime : cast.time;
-  if (target > 0 && Number.isFinite(target)) {
-    // The frame stepper may have left mpv decoding backward when the cast began.
-    await frameStepBeforeSeek();
-    await command('seek', [target, 'absolute']).catch(() => {});
-  }
-  const unpause = session.resumeUnpaused && !opts.resumePaused;
-  if (unpause) {
-    await setProperty('pause', false).catch(() => {});
+  try {
+    if (!wasActive || !opts.resumeLocal || !player.hasFile) return;
+    const target = lastTime > 0 ? lastTime : cast.time;
+    if (target > 0 && Number.isFinite(target)) {
+      // The frame stepper may have left mpv decoding backward when the cast began.
+      await frameStepBeforeSeek();
+      await command('seek', [target, 'absolute']).catch(() => {});
+    }
+    const unpause = session.resumeUnpaused && !opts.resumePaused;
+    if (unpause) {
+      await setProperty('pause', false).catch(() => {});
+    }
+  } finally {
+    // Let go, cleared and handed back: a start waiting for this end may begin — not before the
+    // handback, whose seek and unpause would otherwise land on the session that start makes.
+    ended();
   }
 }
 

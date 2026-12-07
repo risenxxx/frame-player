@@ -49,7 +49,7 @@ import { neighbour, playEntry, playlist, type PlaylistEntry } from '../playlist.
 import { airplayFallback, airplayNeedsCopy, airplaySelection, prepareAirPlayCopy, prepareAirPlayHls } from './airplay';
 import { deviceKind, dlnaRefusal, dlnaRefused, extensionOf, mimeAdvertised, refusedKey, transportFor } from './devices';
 import { endCast, endSettled, stopPoll } from './handback';
-import { cannotOpenText, convertFailureText, convertTarget } from './conversion';
+import { cannotOpenText, convertAudioIndex, convertFailureText, convertTarget } from './conversion';
 import { airplayVerdict, castVerdict, conversionLimit, resolveCastSource } from './ladder';
 import { castMode } from './prefs';
 import { dlnaSubtitle, hlsVariant, prepareForCast, prepareHls, selectedAudioParams } from './prepare';
@@ -495,11 +495,13 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
   if (!IS_MAC) return false;
   if (!keep) fellBack = false;
   // In charge from here: a start still waiting for another device ends where it is.
-  beginAttempt();
+  const mine = beginAttempt();
   await endSettled();
+  if (!live(mine)) return false;
   const path = player.filePath;
   if (!path) return false;
   const resolved = await resolveCastSource(path);
+  if (!live(mine)) return false;
   if ('refuse' in resolved) {
     showOsd(resolved.refuse);
     return false;
@@ -517,6 +519,7 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
     return false;
   }
   const verdict = await airplayVerdict(src);
+  if (!live(mine)) return false;
   if (verdict.kind === 'refuse') {
     showOsd(verdict.reason);
     return false;
@@ -557,10 +560,10 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
       castPath = hls ? await prepareAirPlayHls(src) : await prepareAirPlayCopy(src);
     } catch (e) {
       console.warn('airplay prepare failed:', e);
-      if (cast.active) await endCast({ osd: t('cast.prepare_failed'), resumeLocal: false });
+      if (cast.active && live(mine)) await endCast({ osd: t('cast.prepare_failed'), resumeLocal: false });
       return false;
     }
-    if (!cast.active) return false;
+    if (!cast.active || !live(mine)) return false;
     if (!hls) {
       session.preparedPath = castPath;
       session.preparedHidden = hidden;
@@ -834,8 +837,11 @@ async function fallbackToCast(reason: 'refused' | 'silent'): Promise<boolean> {
     const convertible = verdict?.kind === 'refuse' ? !!verdict.convert : (await conversionLimit()) === null;
     if (!live(mine)) return true;
     const why = cannotOpenText(video, extensionOf(src));
+    // `endCast` takes the next attempt number before its first wait; a start that began while it
+    // waited has taken a newer one, and the old device's offer is not made over it.
+    const ended = session.attempt + 1;
     await endCast({ osd: why, resumeLocal: true });
-    if (convertible) await offerConversion(device, why, false, file);
+    if (convertible && live(ended)) await offerConversion(device, why, false, file);
     return true;
   }
 
@@ -932,7 +938,7 @@ export async function restartConversion(time: number, audioIndex?: number): Prom
   const device = session.currentDevice;
   const target = session.conversion?.target;
   if (!device || !target || !cast.active) return false;
-  return castConverted(device, target, true, { at: time, audioIndex, paused: pausedThrough() });
+  return castConverted(device, target, true, { at: time, audioIndex: audioIndex ?? session.convertAudio, paused: pausedThrough() });
 }
 
 /// Whether the television is to stand paused once a restarted conversion plays: it is paused now,
@@ -1008,15 +1014,17 @@ async function castConverted(
   // the first wait and kept through a restart, so a second seek while one is starting begins yet
   // another (which supersedes this one) rather than reaching the renderer raw, on a clock that
   // counts from where the stream begins.
-  session.convertSeek = dlna ? (time) => void castConverted(device, 'ts', true, { at: time, paused: pausedThrough() }) : null;
+  session.convertSeek = dlna ? (time) => void castConverted(device, 'ts', true, { at: time, audioIndex: session.convertAudio, paused: pausedThrough() }) : null;
   const position = opts.at ?? player.timePos;
   cast.time = position;
   noteSession({ state: cast.state, error: null, fetches: 0 });
 
   // The local film goes on while the first seconds are encoded, as it does through a prepare.
   showOsd(t('cast.converting'), { sticky: true });
-  const audioIndex = opts.audioIndex ?? (await selectedAudioParams()).audioIndex;
-  if (!live(mine)) return false;
+  // Counted among the film's own tracks, as the host counts them. A dub beside the film cannot be
+  // carried: the conversion starts with the film's first track instead.
+  const selected = player.audioTracks.find((track) => track.selected);
+  const audioIndex = opts.audioIndex ?? (selected ? convertAudioIndex(player.audioTracks, selected) : null) ?? 0;
   let info;
   try {
     info = await castConvertStart({ path: src, target, position, audioIndex });
@@ -1032,6 +1040,7 @@ async function castConverted(
     return false;
   }
   session.conversion = info;
+  session.convertAudio = audioIndex;
   session.convertOffset = dlna ? info.start : 0;
   cast.duration = info.duration;
   cast.notice = t(dlna ? 'cast.convert_note_dlna' : 'cast.convert_note');
@@ -1062,11 +1071,17 @@ async function castConverted(
   if (!live(mine)) return false;
   // A seek begins the stream again with Play; the television stays as the viewer left it, as the
   // transport's own seek keeps it (resume, seek, pause again).
-  if (session.pauseAfterLoad) {
-    await transportControl(cast.transport, { action: 'pause', value: null }).catch((e) => console.warn('convert pause failed:', e));
+  // Toggled again while a command was on its way: the latest choice is the one that stands.
+  let paused: boolean = false;
+  while (session.pauseAfterLoad !== paused) {
+    const want: boolean = session.pauseAfterLoad;
+    await transportControl(cast.transport, { action: want ? 'pause' : 'play', value: null }).catch((e) =>
+      console.warn('convert pause failed:', e),
+    );
     if (!live(mine)) return false;
-    cast.state = 'paused';
+    paused = want;
   }
+  if (paused) cast.state = 'paused';
   startPoll();
   return true;
 }

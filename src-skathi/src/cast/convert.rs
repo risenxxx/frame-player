@@ -679,6 +679,10 @@ struct Run {
     limit: usize,
     /// The current run's ffmpeg, while it runs. Replaced only under this lock.
     child: Option<std::process::Child>,
+    /// Encoders replaced and not yet reaped. Whichever launch takes the hand-over next reaps every
+    /// one of them before it spawns, so a run decided later than another that took an encoder, but
+    /// launched before it, still never writes beside that encoder.
+    retired: Vec<std::process::Child>,
     /// When the current run's output last moved, and whether it ever did.
     moved_at: Option<Instant>,
     encoded: bool,
@@ -731,7 +735,6 @@ struct Launch {
     start: f64,
     segment: usize,
     length: Option<f64>,
-    replaced: Option<std::process::Child>,
 }
 
 impl Conversion {
@@ -764,18 +767,22 @@ impl Conversion {
         run.encoded = false;
         run.killed_for = None;
         let length = (self.plan.target == Target::Hls && limit < self.segments).then(|| (limit - segment) as f64 * SEGMENT);
-        Some(Launch { generation: run.generation, start, segment, length, replaced: run.child.take() })
+        if let Some(child) = run.child.take() {
+            run.retired.push(child);
+        }
+        Some(Launch { generation: run.generation, start, segment, length })
     }
 
-    /// Start a decided run: the run it replaced is ended and reaped first, so one encoder writes
-    /// into the directory at a time. The hand-over is serialized: a run decided while an earlier
-    /// hand-over still holds the encoder it took waits for that one to be reaped and for its own
-    /// predecessor to be registered (and so handed to it) or to have ended itself.
+    /// Start a decided run: every run replaced so far is ended and reaped first, so one encoder
+    /// writes into the directory at a time. The hand-over is serialized, and the encoders to reap
+    /// are read under it rather than taken when the run was decided: two seeks in a row may reach
+    /// the hand-over in either order, and the first to get it reaps what both replaced.
     fn launch(self: &Arc<Self>, launch: Launch) {
         let me = self.clone();
         std::thread::spawn(move || {
             let handoff = me.handoff.lock().unwrap_or_else(|p| p.into_inner());
-            if let Some(mut old) = launch.replaced {
+            let retired = std::mem::take(&mut me.lock().retired);
+            for mut old in retired {
                 let _ = old.kill();
                 let _ = old.wait();
             }
@@ -978,12 +985,14 @@ impl Conversion {
     /// Ends the conversion: no run starts again, its own running encoder is killed (never another
     /// conversion's, nor a prepare's), its files go.
     pub(crate) fn stop(&self) {
-        let child = {
+        let children = {
             let mut run = self.lock();
             run.stopped = true;
-            run.child.take()
+            let mut children = std::mem::take(&mut run.retired);
+            children.extend(run.child.take());
+            children
         };
-        if let Some(mut child) = child {
+        for mut child in children {
             let _ = child.kill();
             let _ = child.wait();
         }

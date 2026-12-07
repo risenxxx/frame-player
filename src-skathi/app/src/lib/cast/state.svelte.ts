@@ -300,6 +300,9 @@ class Session {
   dlnaSubPath: string | null = null;
   /// The conversion this session plays (`castConverted`), or null for a file as it is or prepared.
   conversion: ConvertInfo | null = null;
+  /// The sound track that conversion carries, by its place among the film's own tracks: what a
+  /// restart (a DLNA seek) begins again with — not the local pick, which may be a dub it refused.
+  convertAudio = 0;
   /// Seconds the transport's clock is behind the film's: where a DLNA conversion's stream begins
   /// (the renderer counts from it). 0 for everything else.
   convertOffset = 0;

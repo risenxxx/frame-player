@@ -375,6 +375,32 @@ describe('tracks while the picture is converted', () => {
     expect(cast.state).toBe('paused');
   });
 
+  it('a dub the conversion refused is not what a seek begins it again with', async () => {
+    await converting(renderer, 'ts');
+    // The dub is picked locally; the television keeps the film's own track.
+    player.audioTracks = [track(1, 'English'), { ...track(2, 'Dub'), external: true, selected: true } as unknown as Track];
+    castSeek(200);
+    await settle();
+    expect(host.convertStart.at(-1)!.arg).toMatchObject({ position: 200, audioIndex: 0 });
+  });
+
+  it('a pause pressed again while the first is on its way leaves it playing', async () => {
+    await converting(renderer, 'ts');
+    castSeek(200);
+    await settle();
+    castTogglePause();
+    const pause = host.held<undefined>();
+    vi.mocked(hostCast.transportControl).mockImplementationOnce(() => pause.promise);
+    host.convertStart.at(-1)!.answer.resolve(info('ts', 200));
+    await settle();
+    // Pressed again before the television answered the pause.
+    castTogglePause();
+    pause.resolve(undefined);
+    await settle();
+    expect(hostCast.transportControl).toHaveBeenLastCalledWith('dlna', { action: 'play', value: null });
+    expect(cast.state).not.toBe('paused');
+  });
+
   it('a seek while it plays does not pause it', async () => {
     await converting(renderer, 'ts');
     castSeek(200);
