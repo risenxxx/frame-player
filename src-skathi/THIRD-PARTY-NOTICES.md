@@ -14,8 +14,8 @@ executable, so you may replace any of them with your own build. On Windows see
 
 **Source code.** Every component below is unmodified upstream code except mpv
 and libplacebo, whose changes are listed next, and the build files of FFmpeg,
-nv-codec-headers and libvpl on Windows, also listed. The "Source" link for each
-goes to the project that publishes it. In Frame Player's repository,
+nv-codec-headers, libvpl and shaderc on Windows, also listed. The "Source" link
+for each goes to the project that publishes it. In Frame Player's repository,
 <https://github.com/risenxxx/frame-player>, `scripts/build-macos-libs.sh --v2`
 fetches and builds the macOS set and records the exact versions, checksums and
 configure flags, and `src-skathi/scripts/build-windows-libs.ps1` builds the
@@ -38,6 +38,8 @@ published in `src-skathi/patches/` of the repository:
 **Modifications to nv-codec-headers.** `meson.build`, by `src-skathi/scripts/build-windows-libs.ps1`: A build file of ours, src-skathi/patches/windows/ffnvcodec/meson.build, added beside the headers, which have no meson build of their own, so that the Windows build can use them as a subproject. No source is changed.
 
 **Modifications to libvpl.** `meson.build`, by `src-skathi/scripts/build-windows-libs.ps1`: A build file of ours, src-skathi/patches/windows/vpl/meson.build, added beside the dispatcher's sources, which have no meson build of their own, so that the Windows build can use them as a subproject. No source is changed.
+
+**Modifications to shaderc.** `third_party/CMakeLists.txt`, by `src-skathi/scripts/build-windows-libs.ps1`: One setting of the build file: `GLSLANG_ENABLE_INSTALL` is set with an `if`/`else` on `SKIP_GLSLANG_INSTALL` instead of from a generator expression, the same change mpv's own Windows build script makes when it builds shaderc through meson's CMake module. No source code is changed.
 
 **Which version of the LGPL.** Version 2.1 or later, on both systems: FFmpeg is
 built without `--enable-version3` on macOS and with its `version3` option

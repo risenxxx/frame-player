@@ -654,8 +654,8 @@ function renderV2() {
   w();
   w('**Source code.** Every component below is unmodified upstream code except mpv');
   w('and libplacebo, whose changes are listed next, and the build files of FFmpeg,');
-  w('nv-codec-headers and libvpl on Windows, also listed. The "Source" link for each');
-  w("goes to the project that publishes it. In Frame Player's repository,");
+  w('nv-codec-headers, libvpl and shaderc on Windows, also listed. The "Source" link');
+  w("for each goes to the project that publishes it. In Frame Player's repository,");
   w('<https://github.com/risenxxx/frame-player>, `scripts/build-macos-libs.sh --v2`');
   w('fetches and builds the macOS set and records the exact versions, checksums and');
   w('configure flags, and `src-skathi/scripts/build-windows-libs.ps1` builds the');

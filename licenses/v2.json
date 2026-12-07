@@ -441,6 +441,12 @@
       "file": "meson.build",
       "build": "src-skathi/scripts/build-windows-libs.ps1",
       "summary": "A build file of ours, src-skathi/patches/windows/vpl/meson.build, added beside the dispatcher's sources, which have no meson build of their own, so that the Windows build can use them as a subproject. No source is changed."
+    },
+    {
+      "project": "shaderc",
+      "file": "third_party/CMakeLists.txt",
+      "build": "src-skathi/scripts/build-windows-libs.ps1",
+      "summary": "One setting of the build file: `GLSLANG_ENABLE_INSTALL` is set with an `if`/`else` on `SKIP_GLSLANG_INSTALL` instead of from a generator expression, the same change mpv's own Windows build script makes when it builds shaderc through meson's CMake module. No source code is changed."
     }
   ],
   "windows": [

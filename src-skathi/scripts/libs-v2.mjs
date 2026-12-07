@@ -102,7 +102,10 @@ async function fetchSet(which) {
   const set = SETS[which];
   const name = setName(which);
   const stamp = join(skathi, set.dirs[0], '.libs-key');
-  if (existsSync(stamp) && readFileSync(stamp, 'utf8').trim() === name && existsSync(join(skathi, set.marker))) {
+  // Every directory of the set, not only the one holding the stamp: a checkout whose SDK was deleted
+  // would otherwise be told the set is here by the command the build sends it back to.
+  const here = existsSync(join(skathi, set.marker)) && set.dirs.every((d) => existsSync(join(skathi, d)));
+  if (existsSync(stamp) && readFileSync(stamp, 'utf8').trim() === name && here) {
     console.log(`libs: ${name} already here`);
     return;
   }

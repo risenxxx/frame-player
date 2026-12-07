@@ -217,7 +217,8 @@ jobs:
           streams eac3.mp4 | grep -q 'Audio: eac3' || { echo "::error::no E-AC-3 in eac3.mp4"; exit 1; }
           streams eac3.mp4 | grep -q 'Subtitle: mov_text' || { echo "::error::no mov_text in eac3.mp4"; exit 1; }
           streams hls/index.m3u8 | grep -q 'Audio: aac.*stereo' || { echo "::error::no AAC stereo in the HLS rendition"; exit 1; }
-          grep -q 'First line' fmp4/s0.vtt && grep -q 'Second line' dlna.srt
+          grep -q 'First line' fmp4/s0.vtt
+          grep -q 'Second line' dlna.srt
           [ -s passthrough.spdif ]
           ls -l copy.mp4 eac3.mp4 hls fmp4 dlna.srt passthrough.spdif
           # The hardware encoders, one frame each as convert.rs tries them. No GPU here, so each is
