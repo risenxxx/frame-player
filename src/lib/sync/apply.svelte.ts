@@ -573,12 +573,16 @@ let returnedTo: { content: ContentRef | null; src: string } | null = null;
  */
 function putBackReturned(load: number) {
   const back = returnedTo;
-  returnedTo = null;
-  if (!back || !wire.on || !sameContent(wire.timeline.content, back.content)) return;
+  if (!back || !wire.on || !sameContent(wire.timeline.content, back.content)) {
+    returnedTo = null;
+    return;
+  }
   // Not over a film the viewer opened meanwhile — a load begun after the stale
   // one is theirs (a film of a member's own is theirs), now or while this one
-  // waits in `beforeLoad`.
+  // waits in `beforeLoad`. Nor consumed by an older completion that is turned
+  // away here: a newer stale open (the room went A, C, back to B) still needs it.
   if (loadsBegun() !== load) return;
+  returnedTo = null;
   openedFor = back.content;
   void loadFiles([back.src], { yieldToNewer: true }).catch((e) => console.warn('[sync] could not reload the room\'s film:', e));
 }
@@ -862,8 +866,9 @@ async function shareWhatIsPlaying() {
   // torrent has already been told about the first episode.
   const cannot = room?.kind === ref?.kind ? [] : membersWhoCannot(ref);
   const alone = wire.members.length < 2;
-  // Carrying on with the room's own film: the next episode of its torrent, or
-  // the next entry of the queue the room's film was playing from.
+  // Carrying on with the room's own film: another file of its torrent (any of
+  // them — a season pack is one release the room chose), or the next entry of
+  // the queue the room's film was playing from.
   const sameTorrent =
     room?.kind === 'torrent' && ref?.kind === 'torrent' && room.infoHash === ref.infoHash;
   // The neighbouring entry only: jumping to another place in the queue is a

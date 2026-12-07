@@ -241,7 +241,11 @@ usually a stretch they have not downloaded, so the seek lands on a hole, the
 player stalls on it, the room waits for them (or plays on without them, once
 45 s pass with nothing arriving), and the next correction sends them further
 ahead into another hole. The buffer map (`torrent.buffered`) already says what
-has arrived; the reconciler does not read it.
+has arrived; the reconciler does not read it. It says it in bytes, not in time:
+on a variable-bitrate file a position read proportionally can look covered
+while its bytes are missing, so the guard needs a time-to-byte mapping (the
+demuxer's index, or mpv's `demuxer-cache-state` ranges) or has to be a
+best-effort margin.
 
 The plan: never seek a torrent member into a region their map does not cover.
 What to do instead is the open question, with three candidates — **catch up by
