@@ -292,7 +292,16 @@ export function shareableMagnet(magnet: string): string {
     .split('&')
     .filter((part) => {
       const eq = part.indexOf('=');
-      if (eq < 0 || part.slice(0, eq).toLowerCase() !== 'tr') return true;
+      if (eq < 0) return true;
+      // The name decoded too: `%74r=` is a tracker to whatever reads the magnet,
+      // and compared raw it went out with its passkey.
+      let name: string;
+      try {
+        name = decodeURIComponent(part.slice(0, eq));
+      } catch {
+        return false;
+      }
+      if (name.toLowerCase() !== 'tr') return true;
       let tracker: string;
       try {
         tracker = decodeURIComponent(part.slice(eq + 1).replace(/\+/g, ' '));

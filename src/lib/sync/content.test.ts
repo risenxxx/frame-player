@@ -227,6 +227,13 @@ describe('the trackers a room may be handed', () => {
       `magnet:?xt=urn:btih:${'a'.repeat(40)}`,
     );
   });
+
+  it('reads a percent-escaped parameter name as the tracker it is', () => {
+    const priv = encodeURIComponent('https://t.example.org/announce?passkey=secret123');
+    const bt = `magnet:?xt=urn:btih:${'a'.repeat(40)}`;
+    expect(shareableMagnet(`${bt}&%74r=${priv}`)).toBe(bt);
+    expect(shareableMagnet(`${bt}&%E0%A4%A=x`)).toBe(bt);
+  });
 });
 
 describe('localOpen: a guest who may drive opens a local file', () => {

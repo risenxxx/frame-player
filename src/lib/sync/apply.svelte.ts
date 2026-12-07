@@ -477,6 +477,13 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
       openedFor = next.content;
       privateSrc = null;
       sync.ask = null;
+      // And an open of the room's previous film still on its way is not wanted:
+      // left current, it would load that film over this one when it lands.
+      // Made stale here; if its `loadfile` has already gone, it puts this film
+      // back itself (`putBackReturned`), since mpv loads what it was sent.
+      opens.begin();
+      sync.opening = false;
+      returnedTo = player.filePath ? { content: next.content, src: player.filePath } : null;
     } else if (!wire.elsewhere) {
       void openContent(next.content);
     }
@@ -556,6 +563,7 @@ async function openContent(ref: ContentRef | null) {
   // The previous attempt's failure is not this one's: its timer firing while
   // this film resolves would report the wrong film as unopenable.
   forgetRoomLoad();
+  returnedTo = null;
   openedFor = ref;
   had = 'unknown';
   sync.ask = null;
@@ -597,7 +605,7 @@ async function openContent(ref: ContentRef | null) {
     if (ref.kind === 'url') {
       roomLoad = { src: ref.url, at: performance.now() };
       await loadFiles([ref.url]);
-      if (run.stale) return;
+      if (run.stale) return putBackReturned();
     } else {
       const info = await addTorrent(ref.magnet);
       if (run.stale) return;
@@ -615,7 +623,7 @@ async function openContent(ref: ContentRef | null) {
       }
       roomLoad = { src: file.url, at: performance.now() };
       await loadFiles([file.url]);
-      if (run.stale) return;
+      if (run.stale) return putBackReturned();
       await queueTorrent(videos, file.url);
     }
     loadedAt = performance.now();
@@ -630,6 +638,26 @@ async function openContent(ref: ContentRef | null) {
   } finally {
     if (!run.stale) sync.opening = false;
   }
+}
+
+/**
+ * The film the room went back to while an open of another one was on its way,
+ * and where it is open here (`onTimeline`).
+ */
+let returnedTo: { content: ContentRef | null; src: string } | null = null;
+
+/**
+ * Undo a stale open's `loadfile`. Making the open stale stops what it has not
+ * done yet; a `loadfile` already sent is mpv's, and it loads the other film
+ * over the one the room went back to. While the room is still on that film,
+ * it is loaded again — the reconciler puts it at the room's position.
+ */
+function putBackReturned() {
+  const back = returnedTo;
+  returnedTo = null;
+  if (!back || !wire.on || !sameContent(wire.timeline.content, back.content)) return;
+  openedFor = back.content;
+  void loadFiles([back.src]).catch((e) => console.warn('[sync] could not reload the room\'s film:', e));
 }
 
 /**
@@ -672,11 +700,14 @@ export async function shareHere() {
   const pending = sync.ask;
   sync.ask = null;
   const src = player.filePath;
+  // The room this was asked in: the hash can take seconds, and a viewer who
+  // moved to another room meanwhile did not ask to show it there.
+  const room = `${wire.room}/${wire.me}`;
   const ref =
     pending && pending.src === src
       ? pending.ref
       : await contentOf(src, { title: player.mediaTitle, duration: player.duration, torrent: torrent.info });
-  if (!wire.on || player.filePath !== src) return;
+  if (!wire.on || `${wire.room}/${wire.me}` !== room || player.filePath !== src) return;
   publishOpened(ref, src);
 }
 
@@ -946,6 +977,8 @@ export async function syncNoteFileLoaded() {
   await shareWhatIsPlaying();
 }
 
+let shareRun = 0;
+
 /**
  * Tell the room what this player has open.
  *
@@ -956,6 +989,9 @@ export async function syncNoteFileLoaded() {
  */
 async function shareWhatIsPlaying() {
   if (!wire.on) return;
+  // Only the newest identification may act: A, then B, then A again before the
+  // first read ended passes the path check below with the first A's answer.
+  const mark = ++shareRun;
   const src = player.filePath;
   // Where this player was on the room's film before this file replaced it —
   // read now, before the new file's verdict overwrites it.
@@ -967,7 +1003,7 @@ async function shareWhatIsPlaying() {
     torrent: torrent.info,
   });
   // The file changed again while the hash was being read.
-  if (!wire.on || !src || player.filePath !== src) return;
+  if (!wire.on || !src || player.filePath !== src || mark !== shareRun) return;
   openedHash = ref?.kind === 'file' && ref.hash ? { src, hash: ref.hash } : null;
   const room = wire.timeline.content;
   if (sameContent(ref, room)) {
@@ -991,6 +1027,10 @@ async function shareWhatIsPlaying() {
     }
     return;
   }
+  // "Just me" said about this file stands until the viewer shows it themselves
+  // (`shareHere`): every membership change runs this again for a room with
+  // nothing on, and the member it was said because of leaving is not consent.
+  if (privateSrc !== null && privateSrc === src) return;
   // Only for a new kind of source: a member who could not open the room's
   // torrent has already been told about the first episode.
   const cannot = room?.kind === ref?.kind ? [] : membersWhoCannot(ref);
