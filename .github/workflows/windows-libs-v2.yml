@@ -571,21 +571,45 @@ jobs:
         run: |
           set -euo pipefail
           # The archive first, the checksum second: the fetch refuses an archive without one, and
-          # `exists` asks for the checksum, so a publish cut short reads as not published.
-          aws s3 cp "$NAME.tar.gz" "s3://$R2_BUCKET/$NAME.tar.gz" --endpoint-url "$R2_ENDPOINT" --only-show-errors
-          # The checksum is what makes a set published: written only where none is, so a publish
-          # racing this one cannot be overwritten (an archive with no checksum beside it may be).
-          if ! err="$(aws s3api put-object --bucket "$R2_BUCKET" --key "$NAME.tar.gz.sha256" --body "$NAME.tar.gz.sha256" \
-              --if-none-match '*' --endpoint-url "$R2_ENDPOINT" 2>&1 > /dev/null)"; then
-            grep -qE 'PreconditionFailed|\(412\)' <<< "$err" || { echo "::error::$err"; exit 1; }
-            # Another upload (a hand one, the fallback) published this name after the lookup. Its
-            # archive and this run's may have crossed: the pair stands only if the checksums agree.
-            aws s3 cp "s3://$R2_BUCKET/$NAME.tar.gz.sha256" remote.sha256 --endpoint-url "$R2_ENDPOINT" --only-show-errors
-            if [ "$(cut -d' ' -f1 remote.sha256)" != "$(cut -d' ' -f1 "$NAME.tar.gz.sha256")" ]; then
-              echo "::error::$NAME was published by another upload while this one ran, with a different checksum, and this run's archive may have replaced it: the pair no longer matches. Upload one artifact's archive and checksum together by hand (docs/v2-beta-release.md, \"The libraries\")."
-              exit 1
+          # `exists` asks for the checksum, so a publish cut short reads as not published. Both writes
+          # are conditional, so this job never replaces an object it has not seen: a pair another
+          # upload (the fallback by hand) is writing stays that upload's.
+          put() { # key, file, condition...: 0 written, 2 the condition failed, 1 anything else
+            local err
+            if err="$(aws s3api put-object --bucket "$R2_BUCKET" --key "$1" --body "$2" "${@:3}" \
+                --endpoint-url "$R2_ENDPOINT" 2>&1 > /dev/null)"; then return 0; fi
+            if grep -qE 'PreconditionFailed|\(412\)' <<< "$err"; then return 2; fi
+            echo "::error::$1: $err"; return 1
+          }
+          sum="$(cut -d' ' -f1 "$NAME.tar.gz.sha256")"
+          rc=0; put "$NAME.tar.gz" "$NAME.tar.gz" --if-none-match '*' || rc=$?
+          if [ "$rc" = 2 ]; then
+            # An archive is there already. With its checksum beside it, somebody published meanwhile:
+            # theirs stands. Without, a publish was cut short: that archive, and only that one (its
+            # ETag), is replaced, unless it is this one already.
+            if aws s3api head-object --bucket "$R2_BUCKET" --key "$NAME.tar.gz.sha256" --endpoint-url "$R2_ENDPOINT" > /dev/null 2>&1; then
+              echo "::notice::$NAME was published by another upload meanwhile: left as it is"
+              exit 0
             fi
-            echo "::notice::$NAME was published by another upload meanwhile, with the same checksum"
+            etag="$(aws s3api head-object --bucket "$R2_BUCKET" --key "$NAME.tar.gz" --endpoint-url "$R2_ENDPOINT" --query ETag --output text)"
+            aws s3 cp "s3://$R2_BUCKET/$NAME.tar.gz" "$RUNNER_TEMP/orphan.tar.gz" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+            if [ "$(sha256sum "$RUNNER_TEMP/orphan.tar.gz" | cut -d' ' -f1)" != "$sum" ]; then
+              echo "::notice::an archive with no checksum (a publish cut short) is replaced"
+              put "$NAME.tar.gz" "$NAME.tar.gz" --if-match "$etag" \
+                || { echo "::error::the archive changed while this job looked at it: another upload is publishing $NAME"; exit 1; }
+            fi
+          elif [ "$rc" != 0 ]; then
+            exit 1
+          fi
+          rc=0; put "$NAME.tar.gz.sha256" "$NAME.tar.gz.sha256" --if-none-match '*' || rc=$?
+          if [ "$rc" = 2 ]; then
+            # Another upload wrote its checksum after this job wrote the archive: its own archive was
+            # written over this one's (this job never writes over an archive it has not seen), so the
+            # pair is theirs. The fetch below checks that it holds.
+            echo "::notice::$NAME was published by another upload meanwhile: the fetch below checks the pair"
+            exit 0
+          elif [ "$rc" != 0 ]; then
+            exit 1
           fi
           echo "published \`$NAME\`" >> "$GITHUB_STEP_SUMMARY"
 

@@ -477,7 +477,10 @@ Where it differs from "CI" above:
   push to this repository's own branches (`v2-win-ffmpeg*`, `v2-win-libs-*`, `v2`) or a manual run, never
   for a pull request. So a branch that changes the set has it published before it is merged, and the
   release finds it. Its `publish` asks the bucket itself whether the checksum is there and stops on any
-  answer but yes or not found, and writes the checksum only where none is. On `v2` the workflow runs too, but a first job asks whether this commit's set is
+  answer but yes or not found, and both of its writes are conditional: it never writes over an archive it
+  has not seen (one left without a checksum by a publish cut short is replaced by its ETag) nor over a
+  checksum, and it fetches the set back at the end, so a pair it finds being written by another upload
+  stays that upload's. On `v2` the workflow runs too, but a first job asks whether this commit's set is
   published and ends the run when it is: a push to `v2` that touches only the host costs a minute, and
   only a set whose inputs changed on `v2` itself is built (hours) and published there. A release whose
   Windows set is missing stops, never builds it, and names the `windows-libs-v2.yml` run for its commit
@@ -488,7 +491,8 @@ Where it differs from "CI" above:
   repository's secrets, and its `publish` job fails for want of them): download the `windows-libs-set`
   artifact of a run whose `libs` and `app` jobs passed (`v2-win-x64-<hash>.tar.gz`
   and `.sha256`, the name `libs-v2.mjs key windows` prints for that commit), check it with
-  `sha256sum -c`, and upload the archive first and the checksum second:
+  `sha256sum -c`, make sure no run of the workflow is publishing the same name, and upload the archive
+  first and the checksum second:
   `aws s3 cp v2-win-x64-<hash>.tar.gz s3://$R2_BUCKET_LIBS/` and the same for `.tar.gz.sha256`, with
   `--endpoint-url https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com` and the bucket's keys; then
   `FP_LIBS_URL=$R2_PUBLIC_URL_LIBS node src-skathi/scripts/libs-v2.mjs exists windows` says whether it is
