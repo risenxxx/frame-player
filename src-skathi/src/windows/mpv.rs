@@ -856,6 +856,17 @@ impl Wake {
     }
 }
 
+/// The kind of chain the render thread draws into from its last turn on: 0 none yet, 1 8-bit, 2 HDR10.
+static RENDER_KIND: AtomicU32 = AtomicU32::new(0);
+
+/// A render even when mpv has no new frame, now.
+fn kick_sk_forced() {
+    let wake = SK_WAKE.load(Ordering::Relaxed);
+    if !wake.is_null() {
+        unsafe { &*wake }.kick(true);
+    }
+}
+
 /// glass.rs: the glass box changed; wake the render thread (it decides whether to draw again).
 pub fn kick_sk() {
     let wake = SK_WAKE.load(Ordering::Relaxed);
@@ -2161,10 +2172,7 @@ impl Layer {
             let (kind, at) = *TARGET_KIND.lock().unwrap();
             let ready = kind == self.hdr && at.is_some_and(|t| t.elapsed() >= TARGET_SETTLE);
             if !ready && since.elapsed() < KIND_GIVE_UP {
-                let wake = SK_WAKE.load(Ordering::Relaxed);
-                if !wake.is_null() {
-                    (*wake).force.store(true, Ordering::Relaxed);
-                }
+                kick_sk_forced();
                 return;
             }
             eprintln!("[frameplayer mpv] sk-layer: chain of the other kind shown after {} ms{}", since.elapsed().as_millis(), if ready { "" } else { " (mpv's target not confirmed)" });
@@ -2294,6 +2302,7 @@ impl Layer {
             }
         }
         let Some(chain) = &self.chain else { return Ok(None) };
+        RENDER_KIND.store(if self.hdr == Some(true) { 2 } else { 1 }, Ordering::Release);
         // A frame is drawn from here until this is called again; a hold set meanwhile waits for that.
         LAID_TURN.store(true, Ordering::Release);
         if LAID_HOLD.load(Ordering::Acquire) {
@@ -3641,6 +3650,21 @@ impl Core {
                                 let peak_nits = std::env::var("FPUI_LAYER_PEAK").ok().and_then(|v| v.parse::<f32>().ok()).or(d.peak_nits).filter(|p| *p >= white).unwrap_or(1000.0).round();
                                 let key = if hdr { (1, white as i64, peak_nits as i64) } else { (0, 0, 0) };
                                 if key != layer_set {
+                                    // A switch of kind on the sklayer route: mpv's target moves only once the render
+                                    // thread has begun a turn on a chain of the new kind. A turn already rendering into
+                                    // the old chain would otherwise draw with the new target, and that wrong frame is the
+                                    // one the visual holds while the new chain settles (measured: 4 of 22 playing switches,
+                                    // ~230 ms of a near-black, red or washed-out picture). A redraw is asked for (paused);
+                                    // after 150 ms the target moves anyway.
+                                    if told.is_some() && layer_set.0 >= 0 && (layer_set.0 == 1) != hdr {
+                                        let want = if hdr { 2 } else { 1 };
+                                        let t0 = Instant::now();
+                                        kick_sk_forced();
+                                        while RENDER_KIND.load(Ordering::Acquire) != want && t0.elapsed() < Duration::from_millis(150) {
+                                            std::thread::sleep(Duration::from_millis(2));
+                                        }
+                                        eprintln!("[frameplayer mpv] layer target: the render thread on the new chain after {} ms{}", t0.elapsed().as_millis(), if RENDER_KIND.load(Ordering::Acquire) == want { "" } else { " (not confirmed)" });
+                                    }
                                     if hdr {
                                         set("target-trc", "pq");
                                         set("target-prim", "bt.2020");
