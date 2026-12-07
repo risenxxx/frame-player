@@ -733,6 +733,55 @@ describe('the end of a converted episode', () => {
   });
 });
 
+describe('the end of a session and the file open meanwhile', () => {
+  it('a file opened while the session ends is not sought to its place nor unpaused', async () => {
+    player.paused = false;
+    expect(await castCurrentFile(renderer)).toBe(true);
+    player.filename = 'film.avi';
+    let release!: () => void;
+    vi.mocked(hostCast.transportDisconnect).mockImplementationOnce(() => new Promise((r) => (release = () => r(120))));
+    vi.mocked(mpv.command).mockClear();
+    vi.mocked(mpv.setProperty).mockClear();
+    const ending = endCast({ osd: '', resumeLocal: true });
+    await settle();
+    // Another file is opened while the renderer is let go.
+    player.filePath = '/f/another.mp4';
+    release();
+    await ending;
+    player.filename = null;
+    expect(mpv.command).not.toHaveBeenCalledWith('seek', expect.anything());
+    expect(mpv.setProperty).not.toHaveBeenCalledWith('pause', false);
+  });
+});
+
+describe('the queue onto a file of another kind', () => {
+  it('a file to be converted, reached from a direct session, ends that session before the offer', async () => {
+    const tv: TvDevice = { ...chromecast, key: 'q' };
+    player.filePath = '/f/film.mp4';
+    props['video-format'] = 'h264';
+    expect(await castCurrentFile(tv)).toBe(true);
+    player.filePath = '/f/next.avi';
+    player.paused = true;
+    props['video-format'] = 'mpeg4';
+    vi.mocked(mpv.command).mockClear();
+    expect(await castCurrentFile(tv, { keepSession: true })).toBe(false);
+    expect(cast.active).toBe(false);
+    expect(hostCast.transportDisconnect).toHaveBeenCalled();
+    expect(cast.offer?.path).toBe('/f/next.avi');
+    // The file open here stays where it is: not sought to the previous one's place.
+    expect(mpv.command).not.toHaveBeenCalledWith('seek', expect.anything());
+  });
+
+  it('repeat-all on one entry hands the same file over again', async () => {
+    expect(await castCurrentFile(renderer)).toBe(true);
+    player.tracksOf = '/f/film.avi';
+    vi.mocked(hostCast.dlnaLoad).mockClear();
+    const again = { index: 0, path: '/f/film.avi', title: 'Film' } as unknown as Parameters<typeof castFollow>[0];
+    expect(await castFollow(again)).toBe(true);
+    expect(hostCast.dlnaLoad).toHaveBeenCalledWith(expect.objectContaining({ path: '/f/film.avi' }));
+  });
+});
+
 describe('a conversion begun in place of something else', () => {
   it('a connect that fails after a live session was ended for it hands the film back playing', async () => {
     const both: TvDevice = { ...renderer, key: 'h', cast: chromecast.cast };

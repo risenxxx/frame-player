@@ -159,7 +159,9 @@ class Cast {
   /// a popup lasts a second while the viewer is looking at the television.
   notice = $state<string | null>(null);
   /// "Convert for the TV?", asked and not yet answered (`CastConvertDialog`).
-  offer = $state<ConvertOffer | null>(null);
+  /// Raw, not proxied: `device` keeps the very object the session holds, which `acceptConversion`
+  /// compares by identity to reuse the live connection. Replaced whole, never edited in place.
+  offer = $state.raw<ConvertOffer | null>(null);
   /// The session plays a conversion made on this machine while it plays.
   converting = $state(false);
 

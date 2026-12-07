@@ -119,10 +119,7 @@ export async function castCurrentFile(
   const title = receiverTitle(path);
   const resolved = await resolveCastSource(path);
   if (!live(mine)) return false;
-  if ('refuse' in resolved) {
-    showOsd(resolved.refuse);
-    return false;
-  }
+  if ('refuse' in resolved) return cannotStart(keep, resolved.refuse);
   // A torrent that is still downloading has exactly one path to a television,
   // and it is not a choice: nothing can be prepared from bytes that have not
   // arrived, and the segmenter would cost the release its codecs even if it
@@ -154,10 +151,17 @@ export async function castCurrentFile(
       // Following the queue inside a conversion the viewer already accepted: the next episode is
       // converted too, without asking again.
       if (keep && session.conversion) return castConverted(device, session.conversion.target, true);
-      return offerConversion(device, verdict.reason, !keep);
+      // The queue reached it inside a session playing something else: that session ends first, so
+      // the television is not left on the previous file while the viewer decides — and the file
+      // open here is not sought to where that one was.
+      if (keep && cast.active) {
+        const ended = session.attempt + 1;
+        await endCast({ osd: verdict.reason, resumeLocal: false });
+        if (!live(ended)) return false;
+      }
+      return offerConversion(device, verdict.reason, !keep, path);
     }
-    showOsd(verdict.reason);
-    return false;
+    return cannotStart(keep, verdict.reason);
   }
   await clearConversion();
   if (!live(mine)) return false;
@@ -717,7 +721,8 @@ async function pollOnce(mine: number) {
       if (await castAdvance(1, { auto: true })) return;
       // The next entry's start may have ended the session itself, with its own reason (a dub the
       // conversion cannot carry): that is what stays, not a second end saying playback finished.
-      if (!cast.active) return;
+      // Or something newer (a seek beginning a conversion again) has the session: not this poll's.
+      if (!cast.active || !live(mine)) return;
       await endCast({ osd: t('cast.ended'), resumeLocal: true, resumePaused: true });
       return;
     case 'stopped':
@@ -815,9 +820,12 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
     // Its track list too (`tracksOf`), which arrives a beat after the path and the
     // duration: the conversion's sound track is chosen from it, and the previous
     // file's dub beside the film would refuse a file that has none.
+    // Repeat-all on a one-entry queue opens the same file again: there the path does not move, and
+    // that file's own track list is the right one.
+    const same = entry.path === before;
     const arrived = () => {
       const path = player.filePath;
-      return !!path && path !== before && player.duration > 0 && player.tracksOf === path;
+      return !!path && (same ? path === before : path !== before) && player.duration > 0 && player.tracksOf === path;
     };
     const deadline = Date.now() + FOLLOW_TIMEOUT_MS;
     while (!arrived() && Date.now() < deadline) {
@@ -832,7 +840,16 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
     }
     await setProperty('pause', true).catch(() => {});
     if (!live(mine) || !cast.active) return false;
-    return await castCurrentFile(device, { keepSession: true });
+    // The next file is its own: a renderer refusing it may still go round by the Cast ladder, even
+    // after the previous one used the session's fallback (or was converted).
+    fellBack = false;
+    // The start below takes the next attempt number. One that fails without ending the session
+    // would leave the television on the previous file: it is ended here — unless something newer
+    // (a seek, another start) has the session now, which is not this hand-over's to end.
+    const child = session.attempt + 1;
+    const ok = await castCurrentFile(device, { keepSession: true });
+    if (!ok && live(child) && cast.active) await endCast({ osd: t('cast.err_load'), resumeLocal: false });
+    return ok;
   } finally {
     session.advancing = false;
   }
@@ -918,6 +935,15 @@ async function fallbackToCast(reason: 'refused' | 'silent'): Promise<boolean> {
 
 /// What the last failed Cast start told the viewer, for the fallback to end the session with.
 let lastFailure: string | null = null;
+
+/// A start that cannot go on, with why. Inside a live session (the queue reached the file) the
+/// session ends with it, so the television is not left playing the previous file — and the file open
+/// here is not sought to that one's place; otherwise it is said.
+async function cannotStart(keep: boolean, reason: string): Promise<false> {
+  if (keep && cast.active) await endCast({ osd: reason, resumeLocal: false });
+  else showOsd(reason);
+  return false;
+}
 
 /**
  * What the television is told the film is called — read in the same breath as the path a start
@@ -1078,10 +1104,7 @@ async function castConverted(
   }
   const resolved = await resolveCastSource(path);
   if (!live(mine)) return false;
-  if (!('src' in resolved)) {
-    showOsd('refuse' in resolved ? resolved.refuse : t('cast.convert_incomplete'));
-    return false;
-  }
+  if (!('src' in resolved)) return cannotStart(keep, 'refuse' in resolved ? resolved.refuse : t('cast.convert_incomplete'));
   const src = resolved.src;
   const dlna = target === 'ts';
   // No transport is tried after a conversion: it is already the last rung.

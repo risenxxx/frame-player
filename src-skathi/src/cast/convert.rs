@@ -973,12 +973,20 @@ impl Conversion {
             run.killed_for = Some(why);
             run.stopped = true;
             run.outcome = Some(Err(why.into()));
-            let child = run.child.take();
+            // Ended inside the hand-over, as every replaced encoder is: moved to `retired` under
+            // this lock, so a `stop` that comes first finds it there and reaps it before it returns,
+            // and reaped here under `handoff` otherwise. Taken out and killed beside the hand-over,
+            // it could still be writing after `stop` had returned.
+            let Some(child) = run.child.take() else { return };
+            run.retired.push(child);
             drop(run);
-            if let Some(mut child) = child {
-                let _ = child.kill();
-                let _ = child.wait();
+            let handoff = self.handoff.lock().unwrap_or_else(|p| p.into_inner());
+            let retired = std::mem::take(&mut self.lock().retired);
+            for mut old in retired {
+                let _ = old.kill();
+                let _ = old.wait();
             }
+            drop(handoff);
             return;
         }
     }
@@ -1225,8 +1233,11 @@ pub async fn start(service: &Arc<CastService>, a: ConvertArgs) -> Result<Convert
             return Err(if skip.is_empty() { "no_encoder" } else { "encoder_failed" }.into());
         };
         let plan = Plan::new(a.target, encoder, &probed, audio_index);
-        // The whole of what is left, and room to spare: the encoder runs ahead to the end.
-        let need = plan.estimate(duration - start);
+        // Room for what this conversion can come to hold, and to spare. HLS: the whole film — the
+        // playlist offers all of it, and a seek back fills the part before the start inside this same
+        // conversion, with no second check. DLNA: what is left from the start, since a seek there is
+        // a new conversion with a check of its own.
+        let need = plan.estimate(if a.target == Target::Hls { duration } else { duration - start });
         if free_bytes(&base).is_some_and(|free| free < need + DISK_SPARE) {
             return Err("no_space".into());
         }

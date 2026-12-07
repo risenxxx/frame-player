@@ -122,9 +122,9 @@ pub(super) async fn load_url(
     caption: Option<(String, &'static str)>,
     live: bool,
 ) -> Result<(), String> {
-    // One load at a time, and only the newest: asked before every command, so an older load stops
-    // where it is the moment a newer one has been asked for, and the newer one waits for it to.
-    let _turn = service.loading.lock().await;
+    // Only the newest load, asked before every command and after every answer, so an older load stops
+    // where it is the moment a newer one has been asked for. The caller holds `service.loading` from
+    // before it registered anything (`begin_turn` in mod.rs), so the newer one waits for this to.
     let superseded = || (!service.newest_load(ticket)).then(|| super::SUPERSEDED.to_string());
     if let Some(e) = superseded() {
         return Err(e);
@@ -173,6 +173,11 @@ pub(super) async fn load_url(
     );
     if let Err(e) = soap(client, control, AVTRANSPORT, "SetAVTransportURI", &args).await {
         eprintln!("[dlna] {e}");
+        // Failed after a newer load was asked for: whatever it says, it is about a load nobody
+        // waits for, and the state is the newer one's.
+        if let Some(e) = superseded() {
+            return Err(e);
+        }
         set_state(&state, |s| {
             s.state = "error".into();
             s.error = Some("load_failed".into());
@@ -257,6 +262,9 @@ pub(super) async fn load_url(
             break;
         }
         tokio::time::sleep(PLAY_RETRY).await;
+    }
+    if let Some(e) = superseded() {
+        return Err(e);
     }
     match play_outcome(playing, starting, heard) {
         PlayOutcome::Started => {}

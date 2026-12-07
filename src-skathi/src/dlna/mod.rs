@@ -198,6 +198,14 @@ impl DlnaService {
         self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
     }
 
+    /// A load's turn: taken before it registers anything with the LAN server and held to its end, so
+    /// an older load still running never replaces the file, the stream or the subtitle a newer one
+    /// registered. `None` when a newer load was asked for while this one waited.
+    async fn begin_turn(&self, ticket: u64) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        let turn = self.loading.lock().await;
+        self.newest_load(ticket).then_some(turn)
+    }
+
     /// Whether load `ticket` is still the newest.
     pub(super) fn newest_load(&self, ticket: u64) -> bool {
         self.loads.load(std::sync::atomic::Ordering::SeqCst) == ticket
@@ -472,6 +480,7 @@ pub async fn load(
     // Taken before anything is registered: a newer load from here on replaces the served file, and
     // this one sends the renderer nothing more.
     let ticket = service.begin_load();
+    let _turn = service.begin_turn(ticket).await.ok_or(SUPERSEDED)?;
     let (ip, advertised, control) = renderer_snapshot(service)?;
     let file = std::path::PathBuf::from(&path);
     if !file.is_file() {
@@ -522,6 +531,7 @@ pub async fn load_url(
     subtitle: Option<String>,
 ) -> Result<(), String> {
     let ticket = service.begin_load();
+    let _turn = service.begin_turn(ticket).await.ok_or(SUPERSEDED)?;
     let (_, advertised, control) = renderer_snapshot(service)?;
     // The torrent path arrives with a MIME the frontend picked from its own
     // table; the renderer's list still gets the last word on how to spell it.
@@ -556,6 +566,7 @@ pub async fn load_converted(
     // Before the conversion is registered: a seek that starts it again while this load still talks
     // to the renderer supersedes it, and this load's token (gone by then) is never sent.
     let ticket = service.begin_load();
+    let _turn = service.begin_turn(ticket).await.ok_or(SUPERSEDED)?;
     let (ip, advertised, control) = renderer_snapshot(service)?;
     let conversion = crate::cast::convert::current(cast_service).ok_or("no conversion")?;
     if conversion.info.target != crate::cast::convert::Target::Ts {

@@ -142,6 +142,9 @@ async function dlnaSwitchSub(track: Track | null): Promise<void> {
   }
   if (next === session.dlnaSubPath) return;
   const hidden = isPrivatePath(src);
+  // The session this reload belongs to: a reply that arrives after the queue (or anything else)
+  // started another one says nothing about it.
+  const mine = session.attempt;
   session.dlnaSubPath = next;
   // The load begins with a Stop, and the poll must not read that as the
   // viewer stopping the film — the same guard as moving to the next episode.
@@ -154,13 +157,14 @@ async function dlnaSwitchSub(track: Track | null): Promise<void> {
       hidden,
       subtitle: next,
     });
+    if (session.attempt !== mine) return;
     noteMime(mime);
     showOsd(track!.parts ?? track!.label);
   } catch (e) {
     console.warn('dlna subtitle switch failed:', e);
     session.advancing = false;
     // A newer load (another subtitle picked, the queue) took the renderer over: nothing ended.
-    if (loadSuperseded(String(e))) return;
+    if (session.attempt !== mine || loadSuperseded(String(e))) return;
     // A reload the renderer refused says so in the report, with the MIME this load offered.
     const refusal = dlnaRefusal(String(e));
     if (refusal) noteRefusal(refusal.phase, refusal.mime);

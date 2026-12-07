@@ -43,6 +43,9 @@ export async function endCast(opts: {
 }): Promise<void> {
   // Whatever was in flight for this session (a start, a poll, a conversion) is no longer in charge.
   session.attempt++;
+  // The file the session handed back belongs to: another opened while this end waits (for the
+  // encoder, for the transport) is not sought to this one's place nor unpaused on its account.
+  const file = player.filePath;
   stopPoll();
   suspendThumbs(false);
   // A session that failed before its first poll still gets a record.
@@ -92,14 +95,14 @@ export async function endCast(opts: {
   cast.transport = 'cast';
   showOsd(opts.osd);
   try {
-    if (!wasActive || !opts.resumeLocal || !player.hasFile) return;
+    if (!wasActive || !opts.resumeLocal || !player.hasFile || player.filePath !== file) return;
     const target = lastTime > 0 ? lastTime : cast.time;
     if (target > 0 && Number.isFinite(target)) {
       // The frame stepper may have left mpv decoding backward when the cast began.
       await frameStepBeforeSeek();
       await command('seek', [target, 'absolute']).catch(() => {});
     }
-    const unpause = session.resumeUnpaused && !opts.resumePaused;
+    const unpause = session.resumeUnpaused && !opts.resumePaused && player.filePath === file;
     if (unpause) {
       await setProperty('pause', false).catch(() => {});
     }

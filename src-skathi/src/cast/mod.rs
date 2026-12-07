@@ -132,9 +132,10 @@ pub struct CastService {
     /// for: an older load that reaches the receiver's connection after a newer one sends nothing,
     /// so the receiver never ends on an older item — nor shows its title.
     loads: AtomicU64,
-    /// Held from a load's check that it is still the newest to its LOAD being queued on the
-    /// connection: a newer load's check and send come wholly before or wholly after it.
-    load_turn: Mutex<()>,
+    /// Held from a load's check that it is still the newest, through its registration, to its LOAD
+    /// being queued on the connection: a newer load's registration and send come wholly before or
+    /// wholly after it, so an older load never replaces the token a newer one sent.
+    load_turn: tokio::sync::Mutex<()>,
     /// A test's pause between a conversion's probe and its install: the window a stop must close.
     #[cfg(test)]
     pub(crate) convert_pause: AtomicU64,
@@ -355,7 +356,7 @@ pub async fn load(
     // From here to the send, one load at a time, and only the newest: two loads that both bound
     // their server would otherwise register and send in either order, the receiver ending on the
     // older item — under the older item's title — while its token no longer served anything.
-    let _turn = service.load_turn.lock().unwrap_or_else(|p| p.into_inner());
+    let _turn = service.load_turn.lock().await;
     if !service.newest_load(ticket) {
         return Err(SUPERSEDED.into());
     }
@@ -405,6 +406,12 @@ pub async fn load_converted(service: &Arc<CastService>, position: f64, title: Op
         (session.device.ip.clone(), session.cmd_tx.clone())
     };
     let device_ip: IpAddr = device_ip.parse().map_err(|_| "bad device ip".to_string())?;
+    // The turn is taken before the conversion is registered: two loads of the same conversion would
+    // otherwise each register a token, and the older one could replace the token the newer one sent.
+    let _turn = service.load_turn.lock().await;
+    if !service.newest_load(ticket) {
+        return Err(SUPERSEDED.into());
+    }
     let url = serve_conversion(service, device_ip, conversion.clone(), "application/x-mpegURL").await?;
     let current = service.lock().session.as_ref().is_some_and(|s| s.cmd_tx.same_channel(&cmd_tx));
     if !current {
@@ -420,7 +427,6 @@ pub async fn load_converted(service: &Arc<CastService>, position: f64, title: Op
         position,
         hls_format: Some("ts".into()),
     };
-    let _turn = service.load_turn.lock().unwrap_or_else(|p| p.into_inner());
     if !service.newest_load(ticket) {
         return Err(SUPERSEDED.into());
     }
