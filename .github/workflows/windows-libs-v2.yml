@@ -575,8 +575,18 @@ jobs:
           aws s3 cp "$NAME.tar.gz" "s3://$R2_BUCKET/$NAME.tar.gz" --endpoint-url "$R2_ENDPOINT" --only-show-errors
           # The checksum is what makes a set published: written only where none is, so a publish
           # racing this one cannot be overwritten (an archive with no checksum beside it may be).
-          aws s3api put-object --bucket "$R2_BUCKET" --key "$NAME.tar.gz.sha256" --body "$NAME.tar.gz.sha256" \
-            --if-none-match '*' --endpoint-url "$R2_ENDPOINT" > /dev/null
+          if ! err="$(aws s3api put-object --bucket "$R2_BUCKET" --key "$NAME.tar.gz.sha256" --body "$NAME.tar.gz.sha256" \
+              --if-none-match '*' --endpoint-url "$R2_ENDPOINT" 2>&1 > /dev/null)"; then
+            grep -qE 'PreconditionFailed|\(412\)' <<< "$err" || { echo "::error::$err"; exit 1; }
+            # Another upload (a hand one, the fallback) published this name after the lookup. Its
+            # archive and this run's may have crossed: the pair stands only if the checksums agree.
+            aws s3 cp "s3://$R2_BUCKET/$NAME.tar.gz.sha256" remote.sha256 --endpoint-url "$R2_ENDPOINT" --only-show-errors
+            if [ "$(cut -d' ' -f1 remote.sha256)" != "$(cut -d' ' -f1 "$NAME.tar.gz.sha256")" ]; then
+              echo "::error::$NAME was published by another upload while this one ran, with a different checksum, and this run's archive may have replaced it: the pair no longer matches. Upload one artifact's archive and checksum together by hand (docs/v2-beta-release.md, \"The libraries\")."
+              exit 1
+            fi
+            echo "::notice::$NAME was published by another upload meanwhile, with the same checksum"
+          fi
           echo "published \`$NAME\`" >> "$GITHUB_STEP_SUMMARY"
 
       # What a release does with it: download, check the checksum, unpack.
