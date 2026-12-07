@@ -196,14 +196,73 @@
     return { level: levelOf(word), tip };
   }
 
+  /**
+   * The second line of a member's row: what they are doing, in words — and
+   * only that. Which build they run went to the row's tooltip, where the one
+   * person who needs it (somebody comparing two players) finds it, and the
+   * rest of the room does not read a version number under every name.
+   */
+  function statusOf(member: Member): { text: string; wait: boolean } {
+    if (member.away) return { text: t('sync.badge_away'), wait: false };
+    const badge = badgeFor(member);
+    if (member.late) {
+      return { text: badge ? t('sync.status_late_why', { reason: badge }) : t('sync.status_late'), wait: false };
+    }
+    if (badge) return { text: badge, wait: !member.ready };
+    return { text: t('sync.status_watching'), wait: false };
+  }
+
+  /**
+   * What the host can do about one member, for the row's "⋯" menu.
+   *
+   * A menu rather than a button per row (the owner's variant B): "Make host"
+   * is wanted once an evening, and as a button on every row it fought the
+   * status for the row's right edge. The menu also has room for what comes
+   * next — removing somebody from the room — without the row growing again.
+   */
+  function actionsFor(member: Member): { label: string; run: () => void }[] {
+    if (!wire.isHost || member.id === wire.me) return [];
+    const out: { label: string; run: () => void }[] = [];
+    if (wire.relayHas('host') && !member.away) {
+      out.push({ label: t('sync.make_host'), run: () => transferHost(member.id) });
+    }
+    if (member.late && wire.relayHas('wait')) {
+      out.push({ label: t('sync.keep_waiting'), run: () => keepWaitingFor(member.id) });
+    }
+    return out;
+  }
+
+  /// Whose "⋯" menu is open, if anybody's.
+  let menuFor = $state<string | null>(null);
+
   const verdict = $derived.by(() => {
     if (!wire.timeline.content || sync.match === 'unknown') return '';
     return t(`sync.match_${sync.match}` as 'sync.match_exact');
   });
 </script>
 
+<!-- Both in the capture phase. A click: the dialog's sheet stops clicks from
+     bubbling, so a click elsewhere in it never reached a window listener and
+     the menu stayed open; the menu and its own "⋯" are left to their buttons.
+     Escape: the player's hotkeys listen on the window too and would close the
+     whole dialog — taken first, and only while a menu is open. -->
+<svelte:window
+  onpointerdowncapture={(e) => {
+    if (menuFor && !(e.target instanceof Element && e.target.closest('.room-more-wrap'))) menuFor = null;
+  }}
+  onkeydowncapture={(e) => {
+    if (e.key === 'Escape' && menuFor) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      menuFor = null;
+    }
+  }}
+/>
+
 <Dialog title={t('sync.title')} variant="link" {onclose}>
-  {#if wire.on}
+  <!-- `present`, not `on`: while the connection is being re-established this
+       is still the room the viewer is in, not a form for getting into one. -->
+  {#if wire.present}
     <!-- ---- in a room ---- -->
     <div class="room-code">
       <span class="room-code-value">{formatCode(wire.room)}</span>
@@ -218,6 +277,13 @@
         {/if}
       </div>
     </div>
+
+    {#if wire.reconnecting}
+      <p class="room-waiting">
+        {t('sync.reconnecting')}
+        <span class="room-sub">{t('sync.reconnecting_hint')}</span>
+      </p>
+    {/if}
 
     {#if wire.late.length}
       <!-- The members the room went on without. Each is its own line, with the
@@ -290,9 +356,13 @@
         {#each wire.members as member (member.id)}
           <!-- Hoisted to the top of the block because `{@const}` may only be an
                immediate child of one, not of the `<li>` it is used in. -->
-          {@const badge = badgeFor(member)}
+          {@const status = statusOf(member)}
           {@const link = linkOf(member)}
-          <li class="room-person">
+          {@const actions = actionsFor(member)}
+          <!-- Which build they run, as their player said, is the row's
+               tooltip: the first thing to know when two members see a room
+               differently, and nothing anybody else needs to read. -->
+          <li class="room-person" class:away={member.away} data-tip={member.app || undefined}>
             <svg class="room-person-ico" viewBox="0 0 16 16" aria-hidden="true">
               <path
                 d="M8 8.2a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2Zm-4.6 4.9c0-2.5 2.1-3.9 4.6-3.9s4.6 1.4 4.6 3.9"
@@ -302,26 +372,54 @@
                 stroke-linecap="round"
               />
             </svg>
-            <span class="room-name">{member.name || t('sync.anon')}</span>
-            {#if member.id === wire.host}<span class="room-badge">{t('sync.host_badge')}</span>{/if}
-            {#if member.id === wire.me}<span class="room-badge">{t('sync.you')}</span>{/if}
-            <!-- The accent is for the member the room is actually standing
-                 still for; a verdict about somebody it has stopped waiting for
-                 is a note, not an alarm. -->
-            {#if badge}
-              <span class="room-badge" class:loading={!member.ready}>{badge}</span>
-            {/if}
-            <!-- Which build they run, as their player said — the first thing to
-                 know when two members see a room differently. Shown as sent:
-                 it is a version, not a sentence. -->
-            {#if member.app}<span class="room-app" data-tip={member.app}>{member.app}</span>{/if}
-            {#if wire.isHost && member.id !== wire.me && wire.relayHas('host')}
-              <button class="btn-outline room-small room-make-host" onclick={() => transferHost(member.id)}>
-                {t('sync.make_host')}
-              </button>
-            {/if}
+            <div class="room-who">
+              <div class="room-who-top">
+                <span class="room-name">{member.name || t('sync.anon')}</span>
+                {#if member.id === wire.host}<span class="room-badge">{t('sync.host_badge')}</span>{/if}
+                {#if member.id === wire.me}<span class="room-badge">{t('sync.you')}</span>{/if}
+              </div>
+              <!-- The accent is for the member the room is actually standing
+                   still for; anything else is a note. -->
+              <div class="room-status" class:loading={status.wait}>{status.text}</div>
+            </div>
+            <!-- The row's right edge is the status and nothing else: the dot
+                 says how well they keep up, and the menu after it is quiet
+                 until the row is pointed at. -->
             {#if link}
               <span class="room-link {link.level}" role="img" data-tip={link.tip} aria-label={link.tip}></span>
+            {/if}
+            {#if actions.length}
+              <div class="room-more-wrap">
+                <button
+                  class="room-more"
+                  aria-label={t('sync.member_actions', { name: member.name || t('sync.anon') })}
+                  aria-haspopup="menu"
+                  aria-expanded={menuFor === member.id}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    menuFor = menuFor === member.id ? null : member.id;
+                  }}
+                >
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <circle cx="3" cy="8" r="1.5" fill="currentColor" />
+                    <circle cx="8" cy="8" r="1.5" fill="currentColor" />
+                    <circle cx="13" cy="8" r="1.5" fill="currentColor" />
+                  </svg>
+                </button>
+                {#if menuFor === member.id}
+                  <div class="room-menu" role="menu">
+                    {#each actions as action (action.label)}
+                      <button
+                        role="menuitem"
+                        onclick={() => {
+                          menuFor = null;
+                          action.run();
+                        }}>{action.label}</button
+                      >
+                    {/each}
+                  </div>
+                {/if}
+              </div>
             {/if}
           </li>
         {/each}
@@ -738,33 +836,131 @@
     background: #f87171;
   }
 
-  .room-app {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    color: #6f6f7a;
-    font-size: 11px;
-  }
-
   /* Smaller than the panel's own buttons: they sit inside a row of text. Two
      classes against the shared `button.btn-outline` (0,1,1), as `.room-copy`
      does above. */
-  .room-waiting .room-small,
-  .room-person .room-small {
+  .room-waiting .room-small {
     flex: none;
     height: 24px;
     padding: 0 9px;
     font-size: 11.5px;
   }
 
-  /* Pushed to the far end with the dot, so the names stay a column. */
-  .room-person .room-make-host {
-    margin-left: auto;
+  /* Name and status stacked; takes the row's slack, so the dot and the menu
+     button form a column at the far end. */
+  .room-who {
+    flex: 1;
+    min-width: 0;
   }
 
-  .room-person .room-make-host + .room-link {
-    margin-left: 0;
+  .room-who-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .room-status {
+    margin-top: 1px;
+    color: #8a8a96;
+    font-size: 11.5px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The one status worth the accent: it is why the room is standing still. */
+  .room-status.loading {
+    color: #c7cbff;
+  }
+
+  /* Somebody on their way back: still listed, still themselves, quieter. */
+  .room-person.away .room-name,
+  .room-person.away .room-person-ico {
+    opacity: 0.55;
+  }
+
+  .room-more-wrap {
+    position: relative;
+    flex: none;
+  }
+
+  /* Present but quiet at rest, so the row reads as a name and a status; full
+     strength when the row is pointed at or focused — and always on a screen
+     with no pointer to hover with. */
+  .room-more {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: #c9c9d2;
+    cursor: pointer;
+    opacity: 0.35;
+    transition: opacity 0.12s;
+  }
+
+  .room-more svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .room-person:hover .room-more,
+  .room-person:focus-within .room-more,
+  .room-more[aria-expanded='true'] {
+    opacity: 1;
+  }
+
+  .room-more:hover,
+  .room-more:focus-visible {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  @media (hover: none) {
+    .room-more {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .room-more {
+      transition: none;
+    }
+  }
+
+  .room-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    z-index: 3;
+    min-width: 170px;
+    padding: 4px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 9px;
+    background: #24242c;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.5);
+  }
+
+  .room-menu button {
+    display: block;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: #e8e8ec;
+    font-size: 13px;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .room-menu button:hover,
+  .room-menu button:focus-visible {
+    background: rgba(129, 140, 248, 0.3);
   }
 
   /* A note, not an alarm: the room is playing, and this says who it is playing
@@ -784,9 +980,4 @@
     margin-top: 6px;
   }
 
-  /* The one badge worth the accent: it is the reason the room is standing still. */
-  .room-badge.loading {
-    background: rgba(99, 102, 241, 0.22);
-    color: #c7cbff;
-  }
 </style>

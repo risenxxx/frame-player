@@ -1053,6 +1053,16 @@ fn create_main_window(app: &tauri::App) {
             // Or an inactive window cannot be dragged and a double click on it
             // lands as a pause — see the ActivationGate rule in window.md.
             .accept_first_mouse(true)
+            // A minimized or hidden window keeps its timers. WebKit otherwise
+            // throttles a page it cannot see and suspends it after a few
+            // minutes, and in a shared room that page is the reconciler, the
+            // readiness report and the clock loop: the room would go on
+            // waiting for — or drifting away from — a viewer who merely
+            // minimized the window. mpv plays on regardless; what stops is
+            // everything that keeps it in step. macOS 14+ (WebKit's policy);
+            // a no-op on Windows, where WebView2 is not told the window was
+            // minimized (wry never sets `IsVisible`).
+            .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
             // Shown from the frontend once it has a black background, with the
             // three-second safety net in `setup` behind it.
             .visible(false);

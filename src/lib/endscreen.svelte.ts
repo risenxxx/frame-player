@@ -30,6 +30,7 @@ import { jumpToChapter, openEntry, playback } from './playback.svelte';
 import { chapterAt, player, skipKind } from './player.svelte';
 import { ADVANCE_MS, ensurePoster, neighbour, playlist } from './playlist.svelte';
 import { step } from './step-engine.svelte';
+import { roomHoldsAdvance } from './sync/wire.svelte';
 
 /// Fetch the poster this many seconds before the end, so the card is not blank
 /// at the moment it appears. One decode, and only when a queue exists.
@@ -171,6 +172,17 @@ export function cancelAdvance() {
   endOfFile.advancing = false;
 }
 
+/// The end, judged again: a dropped connection came back while this player sat
+/// at the end of its film, and what `roomHoldsAdvance` said then — every
+/// reconnecting member looks like one who may not drive — may no longer hold.
+/// Nothing if the film is not at its end, a countdown already runs or the
+/// viewer put the end screen away.
+export function reachedEndAgain() {
+  if (!player.eofReached || endOfFile.advancing || endOfFile.dismissed) return;
+  endHandled = false;
+  onReachedEnd();
+}
+
 /// Put the end screen away and leave the last frame in view. A countdown would
 /// take the frame away again in a few seconds, so it goes too.
 export function dismissEnd() {
@@ -192,11 +204,16 @@ export function onReachedEnd() {
     if (prev) await ensurePoster(prev.path);
   })();
   if (!next || !playlist.autoAdvance) return;
+  // In a room, the next film is the room's to choose — see `roomHoldsAdvance`.
+  if (roomHoldsAdvance()) return;
   endOfFile.advancing = true;
   endOfFile.seq++;
   clearTimeout(advanceTimer);
   advanceTimer = setTimeout(() => {
     endOfFile.advancing = false;
+    // Asked again: the room may have been joined, or a dropped connection
+    // come back, while the countdown ran.
+    if (roomHoldsAdvance()) return;
     // Re-read rather than closing over `next`: the countdown outlives several
     // frames, and the queue can be edited from the panel while it runs.
     const target = neighbour(1);

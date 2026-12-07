@@ -299,15 +299,110 @@ stopped the clock.
 "No such room, check the code" — to a viewer who had typed nothing. Now a
 `hello` with **`recreate`** and a code makes a room under that code if none
 exists; the first member back is its host, and a player that sends it (the
-player from this round on; an older one never does) republishes the timeline
-it last published (a `welcome` at revision 0 is a room that starts from
-nothing). A room the sweeper closes is marked so under its own lock, so a
+player from this round on; an older one never does) restates what it was
+showing when the connection went — the room's timeline as this player held it,
+projected to now, not the last one it published itself, which may be a film
+the room has since left — if it is the new host (the first one back; a second
+restatement would undo the first), with the room's rules too, or a
+host-only room would come back open to everybody (a `welcome` at revision 0 is
+a room that starts from nothing). The code a reconnect asks for is the one the
+`welcome` named, so a room this player *created* is asked for by its code too.
+Leaving while the connection is down has no socket to say goodbye on, so the
+player opens one just to resume the seat and send `bye` — otherwise the relay
+would hold the seat, and a host's controls, for the whole resume window. A room the sweeper closes is marked so under its own lock, so a
 handshake that found it a moment earlier is told `no_room` (and, with
 `recreate`, makes it again) instead of joining a room nobody else can reach.
 A code is not worth guarding against being *created*: a room made
 under a code nobody else knows is a room for one. A relay that does not know
 `recreate` still answers `no_room`, and the player says what happened — the room
 closed because the server restarted — instead of blaming the code.
+
+### What the player does about it
+
+The relay's half is above; the player's is the other half of each point.
+
+- **The token lives in memory, for one room.** A player that restarts is a new
+  member, which is what everybody would expect; a token written to disk would
+  be a credential kept for nothing.
+- **A watchdog, because the relay is not the first to know.** A socket that died
+  without closing looks exactly like a quiet one. A ping left unanswered for
+  2.5 s switches the clock loop to a ping a second, and three unanswered in a
+  row close the socket and reconnect at once — as the same member, so the
+  others see a moment of "reconnecting", if that. The clock loop waking up
+  fifteen seconds later than it asked to is a machine that slept, and the socket
+  is reconnected rather than trusted; the window coming back into view sends a
+  ping straight away. Not while the page is hidden, where a browser may run
+  timers late for its own reasons.
+- **"Reconnecting…" from the first second.** The chip and the panel used to say
+  nothing for six retries (about thirty seconds) and then "server unreachable";
+  and the panel, seeing no connection, fell back to "create or join" while the
+  player was on its way back into the same room. `wire.present` (joined *or*
+  reconnecting) is what the room's surfaces read now; `wire.on` stays what
+  publishing checks, because there is no socket to publish into.
+- **`no_room` on a reconnect is not "check the code".** Nobody typed one. A
+  reconnect asks for `recreate`; a relay that does not know it still answers
+  `no_room`, and the player says the room closed because the server restarted —
+  in the panel and as a popup — instead.
+- **A member whose connection dropped is said, not removed.** The chip announces
+  "X lost the connection — reconnecting…" rather than "X left", and the row stays
+  in the list, dimmed. The room going on without somebody (`late`) is announced
+  on the chip as well; it used to be only in the panel.
+
+## The end of a film
+
+The shared timeline does not know how long the film is, and that was a loop.
+At the end mpv parks on the last frame and pauses itself (`keep-open`); the
+reconciler saw a player paused in a playing room and unpaused it, and later —
+the room's projection running on past the end — seeked past it; each of those
+turned `eof-reached` off and on again, and the end screen's countdown started
+over every time. And every member moved on to *their* next file on their own:
+in a host-only room a guest's queue decided the evening.
+
+- **At the end, the reconciler stands still** (`atEnd`): parked on the last frame
+  and the room at (or past) the end, it neither unpauses nor seeks. "At the end"
+  is a second of slack for a *playing* room, whose projection runs on past the
+  length, and 50 ms for a *paused* one, which was put there — so a seek or a
+  frame step back from the end is the room moving and is followed.
+- **The member who got there first tells the room**: a pause at the length of
+  the file (`syncNoteReachedEnd`), if they may drive and the film ending is the
+  room's (`exact` or `rip`, never a film of their own the room cannot vouch
+  for); anybody else just holds.
+  Once the room says it is over, a member who joins later is not seeked into a
+  position the file does not have.
+- **Moving on is for whoever may drive the room** (`roomHoldsAdvance`, which
+  reads `present`, so a guest reconnecting at the end holds too): the end
+  screen's countdown runs only for them, asked again when it fires, and everybody else follows when the
+  room's next film is published. In a room where everybody may drive, two
+  members moving on to the same next episode publish the same film, which the
+  others' players recognise as one (`sameContent`).
+
+## A link that cannot be opened
+
+A room watching a web page that only yt-dlp can read sent a member without
+yt-dlp to mpv anyway, which failed with nothing said: the member sat at
+"opening" and held the room until the grace let them go. Now a link that names
+a page (`looksLikePage`: `.html`, `.php`, `.aspx` and the like) is reported as
+unopenable at once on a player with no yt-dlp, with where to install it. The
+test is positive on purpose: the first version passed only known media
+extensions and turned away stream addresses that have none, which mpv plays by
+itself. Everything else goes to mpv, and its `end-file` error for the room's own
+film becomes the room's failure (`syncNoteLoadFailed`) after the same 2.5 s
+grace the link box gives — mpv's ytdl hook raises one on the way to succeeding.
+The attempt being judged is forgotten when the room's film changes or the room
+is left, so a failure of the last film is never reported as this one's.
+
+## A minimized window
+
+mpv plays on whatever the window does; what a page the browser cannot see
+loses is its timers — and in a room those are the reconciler, the readiness
+report and the clock loop. WebKit throttles a hidden page and suspends it after
+a few minutes, so on macOS the main window is built with background throttling
+off (`BackgroundThrottlingPolicy::Disabled`, macOS 14+). On Windows the setting
+does not exist, and wry never tells WebView2 the window was minimized
+(`IsVisible` stays true), so whether Chromium's own occlusion tracking throttles
+it there is a measurement still to be made on a real machine; the watchdog
+above is written so that a late timer costs a reconnect as the same member,
+not a place in the room.
 
 ## The host can hand the role over
 
@@ -446,9 +541,21 @@ codebase already had the mechanism, built for casting:
 
 Only one action is `solo` — refused while a room is on — and it is the A–B loop,
 which holds playback inside a segment that drift correction would fight once a
-second for as long as the loop lasts. Frame stepping is `personal` rather than
-`solo`, because a frame is an order of magnitude below the deadband and the room
-is paused anyway. Repeat mode is `personal` for a subtler reason: a viewer whose
+second for as long as the loop lasts. Frame stepping was `personal`, on the
+argument that a frame is an order of magnitude below the deadband — true of one
+frame, not of the five a viewer actually presses: past the paused tolerance
+(0.25 s) the reconciler hauled them back within a second. It is `shared` now: a
+step is a pause on that frame, published once the stepping stops
+(`publishStep`, 350 ms after the last step, so a held key is one publish and not
+thirty a second), and the reconciler stands down from the first step. The
+receiving end needed the other half: a step is 42 ms at 24 fps, inside the
+paused tolerance, so a member already on the same frame stayed on the old one.
+A paused room whose position *changes* while it stays paused is followed to the
+frame (`STEP_ALIGN_S`, 4 ms — under a 240 fps frame) by the first pass that gets
+past the reconciler's guards after it arrived, so a step that lands while a file
+is still settling is applied once it has; the once-a-second pass keeps the
+ordinary tolerance. A pending step publish is dropped if the room changes film
+within its 350 ms. Repeat mode is `personal` for a subtler reason: a viewer whose
 file loops while the room moves on ends up on different content, and that heals
 itself, because the room's content is opened.
 
