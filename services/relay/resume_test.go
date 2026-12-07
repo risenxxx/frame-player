@@ -262,6 +262,7 @@ func TestKeepWaitingEndsLate(t *testing.T) {
 // The grace is 45 seconds, not "45 to 60": the sweep that notices it runs every
 // second.
 func TestTheSweepIsFrequentEnoughToBePrecise(t *testing.T) {
+	t.Setenv("RELAY_SWEEP", "")
 	if got := defaultConfig().SweepInterval; got > time.Second {
 		t.Fatalf("sweep every %v — the grace would really be up to %v", got, readyGrace+got)
 	}
@@ -290,6 +291,9 @@ func TestRecreateMakesTheRoomUnderItsCode(t *testing.T) {
 func (p *peer) helloWith(msg wire.ClientMsg) map[string]any {
 	p.t.Helper()
 	msg.T, msg.Ver = "hello", wire.ProtocolVersion
+	if msg.Caps == nil {
+		msg.Caps = []string{"resume"}
+	}
 	p.send(msg)
 	w := p.next("welcome")
 	p.me, _ = w["me"].(string)
@@ -318,7 +322,7 @@ func (p *peer) awaitAway(id string, want bool) {
 func TestResumeOverTheWire(t *testing.T) {
 	_, url := startRelay(t, func(c *Config) { c.PingInterval = 200 * time.Millisecond; c.WriteTimeout = 200 * time.Millisecond })
 	host := dial(t, url)
-	w := host.hello("", "host")
+	w := host.helloWith(wire.ClientMsg{Name: "host"})
 	token, _ := w["resume"].(string)
 	if token == "" {
 		t.Fatal("welcome carried no resume token")
@@ -396,4 +400,94 @@ func containsAny(list []any, want string) bool {
 		}
 	}
 	return false
+}
+
+// ---- review follow-ups ----------------------------------------------------------
+
+// A player that did not say it can resume reconnects as somebody new, so its
+// seat — and in a host-only room the controls — is not held for it.
+func TestAPlayerThatCannotResumeIsGoneAtOnce(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	old, b := legacyClient(h, "old"), testClient(h, "b")
+	r.join(old, 16, now)
+	r.join(b, 16, now)
+	r.drop(old, now)
+	if r.size() != 1 || r.host != b.id {
+		t.Fatalf("size %d, host %s — a legacy player's seat was held for it", r.size(), r.host)
+	}
+}
+
+// With everybody away, the host's role waits for whoever is back first rather
+// than sitting with another dropped connection.
+func TestWithEverybodyAwayTheFirstBackIsHost(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	r.drop(b, now)
+	r.leave(a, now)
+	if r.host != "" {
+		t.Fatalf("host = %s — the role went to a dropped connection", r.host)
+	}
+	c := testClient(testHub(), "c")
+	w, _ := r.join(c, 16, now)
+	if w.Host != c.id {
+		t.Fatalf("host = %s, want the newcomer", w.Host)
+	}
+}
+
+func TestTheRoleIsNotHandedToADroppedConnection(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	r.drop(b, now)
+	if err := r.transferHost(a.id, b.id, now); err != nil || r.host != a.id {
+		t.Fatalf("err %v, host %s", err, r.host)
+	}
+}
+
+// The window is the token's, not the sweep's.
+func TestAnExpiredTokenIsRefusedBeforeTheSweep(t *testing.T) {
+	now := time.Now()
+	r, a, _ := roomWithTwo(t, now)
+	token, idA := r.tokens[a.id], a.id
+	r.drop(a, now)
+	c := testClient(testHub(), "a")
+	w, err := r.join(c, 16, now.Add(ResumeWindow+time.Second), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Me == idA {
+		t.Fatal("an expired token came back as the member")
+	}
+}
+
+// A new film restarts the wait of somebody still not ready whose wait had run
+// out, rather than letting them go again on the old clock.
+func TestANewFilmRestartsAnExpiredWait(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	r.setReady(b.id, false, "slow", "", 0, now)
+	at := now.Add(readyGrace + time.Second)
+	r.tick(at)
+	other := wire.Timeline{Content: json.RawMessage(`{"kind":"url","url":"y"}`), Speed: 1}
+	if err := r.setTimeline(a.id, other, at); err != nil {
+		t.Fatal(err)
+	}
+	r.tick(at.Add(time.Second))
+	if !r.snapshot().Paused {
+		t.Fatal("the new film let the member go on the old clock")
+	}
+}
+
+// A room the sweeper closed cannot be joined through a pointer found before.
+func TestAClosedRoomCannotBeJoined(t *testing.T) {
+	cfg := defaultConfig()
+	cfg.RoomTTL = time.Minute
+	h := newHub(cfg)
+	now := time.Now()
+	r, _ := h.create(now)
+	h.sweep(now.Add(2 * time.Minute))
+	if _, err := r.join(testClient(h, "late"), 16, now.Add(2*time.Minute)); err != errNoRoom {
+		t.Fatalf("err = %v, want no_room", err)
+	}
 }
