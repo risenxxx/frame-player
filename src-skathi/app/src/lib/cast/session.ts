@@ -125,7 +125,13 @@ export async function castCurrentFile(
   // and it is not a choice: nothing can be prepared from bytes that have not
   // arrived, and the segmenter would cost the release its codecs even if it
   // could. So it is DLNA or an honest refusal.
-  if ('stream' in resolved) return castTorrentStream(device, resolved.stream, keep);
+  if ('stream' in resolved) {
+    // The queue inside a converted session: the encoder and its stream end before the torrent's
+    // stream takes the renderer, as before any other file that needs no conversion.
+    await clearConversion();
+    if (!live(mine)) return false;
+    return castTorrentStream(device, resolved.stream, keep);
+  }
   const src = resolved.src;
   const transport = opts.forceTransport ?? transportFor(device, src);
   if (transport === 'dlna') {
