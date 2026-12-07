@@ -1065,7 +1065,9 @@
     min-width: 180px;
     padding: 5px;
     border-radius: var(--r2);
-    background: var(--plate);
+    /* --plate is translucent in the glass themes, and the row under the menu
+       read through it; the sheet colour under it keeps its tint and stops that. */
+    background: linear-gradient(var(--plate), var(--plate)), rgb(var(--sheet-rgb));
     border: 1px solid var(--plate-line);
     box-shadow: var(--shade);
     outline: none;
