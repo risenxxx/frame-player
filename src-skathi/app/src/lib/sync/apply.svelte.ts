@@ -495,7 +495,17 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   // Not while this viewer watches something else by choice: the room changing
   // film is not a reason to take theirs away. The chip names the room's new
   // film, and "back to the room's film" opens it.
-  if (wire.elsewhere && next.content && compareLocal(next.content, currentLocal()) === 'exact') {
+  if (heldSrc !== null && heldSrc === player.filePath && next.content && compareLocal(next.content, currentLocal()) === 'exact') {
+    // The film held out of the room while the room's own was opening
+    // (`identify` yielded) is the one the room moved to: it is the room's now.
+    // Nothing loads, so no identification would end the hold — it ends here,
+    // and the open it was waiting for is no longer wanted.
+    heldSrc = null;
+    openedFor = next.content;
+    opens.begin();
+    sync.opening = false;
+    wire.identifying = false;
+  } else if (wire.elsewhere && next.content && compareLocal(next.content, currentLocal()) === 'exact') {
     // The room moved to the very film this viewer kept to themselves: it is the
     // room's film now, so they are back in the room without opening anything.
     openedFor = next.content;
@@ -956,13 +966,22 @@ async function shareWhatIsPlaying(openAt = roomOpens) {
   // (`'yield'`): a slower, superseded read must not open the window while the
   // newer one still reads.
   const mark = ++shareRun;
+  const src = player.filePath;
   let held = false;
   try {
     held = (await identify(openAt, mark)) === 'yield';
   } finally {
-    if (mark === shareRun && !held) wire.identifying = false;
+    if (mark === shareRun) {
+      heldSrc = held ? src : null;
+      if (!held) wire.identifying = false;
+    }
   }
 }
+
+/// The file kept out of the room by an identification that yielded to the
+/// room's opening film — until a load identifies anew, or the room adopts it
+/// (`onTimeline`).
+let heldSrc: string | null = null;
 
 async function identify(openAt: number, mark: number): Promise<'yield' | void> {
   const src = player.filePath;
