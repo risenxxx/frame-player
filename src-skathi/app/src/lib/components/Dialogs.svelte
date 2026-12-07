@@ -52,6 +52,7 @@
   import { subs } from '$lib/subs.svelte';
   import { answerVpnAsk, net, torrentPositions, watchedFiles } from '$lib/torrent.svelte';
   import { popupMenu } from '$lib/popup-menu.svelte';
+  import { selectTrack } from '$lib/tracks.svelte';
 
   /// What the context menu cannot do by itself, for whichever of the two menus shows it.
   const ctxActions: MenuActions = {
@@ -224,6 +225,8 @@
     device={cast.offer.device.name}
     reason={cast.offer.reason}
     subtitles={player.subTracks.some((track) => track.selected || track.secondary)}
+    ownAudio={player.audioTracks.some((track) => track.selected && track.external) ? player.audioTracks.filter((track) => !track.external) : []}
+    onPickAudio={(track) => selectTrack('audio', track)}
     onAnswer={(convert) => (convert ? void acceptConversion() : declineConversion())}
   />
 {/if}

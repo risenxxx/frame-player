@@ -440,6 +440,25 @@ describe('tracks while the picture is converted', () => {
     expect(cast.active).toBe(false);
   });
 
+  it('a stop while the previous session is let go for the conversion is not overridden by it', async () => {
+    await converting(chromecast, 'hls');
+    // The conversion is accepted for the renderer: the Cast session ends first, slowly.
+    const stopped = host.held<undefined>();
+    vi.mocked(hostCast.castConvertStop).mockImplementationOnce(() => stopped.promise);
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const accepted = acceptConversion();
+    await settle();
+    const starts = host.convertStart.length;
+    // The viewer stops while it is being let go: that is the last word.
+    const stop = endCast({ osd: '', resumeLocal: false });
+    stopped.resolve(undefined);
+    expect(await accepted).toBe(false);
+    await stop;
+    await settle();
+    expect(host.convertStart).toHaveLength(starts);
+    expect(cast.active).toBe(false);
+  });
+
   it('a dub the conversion refused is not what a seek begins it again with', async () => {
     await converting(renderer, 'ts');
     // The dub is picked locally; the television keeps the film's own track.

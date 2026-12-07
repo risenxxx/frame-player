@@ -781,9 +781,13 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
     await playEntry(entry);
     // Wait for mpv to actually be on the new file: everything below reads its
     // properties, and reading them a beat early describes the previous episode.
+    // Its track list too (`tracksOf`), which arrives a beat after the path and the
+    // duration: the conversion's sound track is chosen from it, and the previous
+    // file's dub beside the film would refuse a file that has none.
     const deadline = Date.now() + FOLLOW_TIMEOUT_MS;
     while (Date.now() < deadline) {
-      if (player.filePath && player.filePath !== before && player.duration > 0) break;
+      const path = player.filePath;
+      if (path && path !== before && player.duration > 0 && player.tracksOf === path) break;
       await new Promise((r) => setTimeout(r, 60));
     }
     await setProperty('pause', true).catch(() => {});
@@ -931,7 +935,11 @@ export async function acceptConversion(): Promise<boolean> {
   // The session ended here left mpv paused: the new one hands back to what was before it.
   const resumeUnpaused = cast.active ? session.resumeUnpaused : undefined;
   if (cast.active && !same) {
+    // `endCast` takes the next attempt number before its first wait; a start (or a stop) that came
+    // while it waited has taken a newer one, and this answer does not override it.
+    const ended = session.attempt + 1;
     await endCast({ osd: t('cast.converting'), resumeLocal: false });
+    if (!live(ended)) return false;
     // The file may have changed while the session ended; `castConverted` reads the one open now.
     if (stale()) return false;
   }

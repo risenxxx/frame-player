@@ -9,8 +9,10 @@
   /// **Neither answer is the default button**: converting loads the machine and fills its disk,
   /// and a keystroke meant for something else must not start it.
   import Dialog from '$lib/components/Dialog.svelte';
+  import Parts from '$lib/components/Parts.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
   import { t } from '$lib/i18n.svelte';
+  import type { Track } from '$lib/player.svelte';
 
   interface Props {
     /// The television's name, as its row says it.
@@ -19,10 +21,15 @@
     reason: string;
     /// A subtitle is on in the player, and a converted picture carries none.
     subtitles: boolean;
+    /// The film's own sound tracks, offered while the selected one is a dub from a separate file —
+    /// which a conversion cannot carry, and which the dialog would otherwise leave no way to change,
+    /// since it holds the player's own track menu out of reach. Empty when no choice is needed.
+    ownAudio: readonly Track[];
+    onPickAudio: (track: Track) => void;
     onAnswer: (convert: boolean) => void;
   }
 
-  let { device, reason, subtitles, onAnswer }: Props = $props();
+  let { device, reason, subtitles, ownAudio, onPickAudio, onAnswer }: Props = $props();
 </script>
 
 <Dialog title={t('cast.convert_title')} variant="link" onclose={() => onAnswer(false)}>
@@ -30,6 +37,14 @@
   <div class="convert-reason">{reason}</div>
   <div class="convert-body">{t('cast.convert_what')}</div>
   {#if subtitles}<div class="convert-body">{t('cast.convert_no_subs')}</div>{/if}
+  {#if ownAudio.length}
+    <div class="convert-body">{t('cast.convert_external_audio')}. {t('cast.convert_pick_audio')}</div>
+    <div class="convert-audio">
+      {#each ownAudio as track (track.id)}
+        <button class="btn-outline btn-sm" onclick={() => onPickAudio(track)}><Parts line={track.parts ?? [track.label]} /></button>
+      {/each}
+    </div>
+  {/if}
   <div class="note wait"><Glyph name="warn" />{t('cast.convert_cost')}</div>
   {#snippet footer()}
     <button class="btn-outline" onclick={() => onAnswer(false)}>{t('cast.convert_cancel')}</button>
@@ -50,6 +65,13 @@
     color: var(--fg);
     font-size: 13.5px;
     line-height: 1.45;
+  }
+
+  .convert-audio {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 12px;
   }
 
   .convert-body {

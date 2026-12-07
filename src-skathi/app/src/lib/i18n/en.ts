@@ -520,6 +520,7 @@ export const en = {
   'cast.convert_cost': 'This computer converts the film at full load, several times faster than it plays, and keeps a temporary copy about the size of the film until you stop casting. It serves the TV the whole time, so keep it on and awake.',
   'cast.convert_no_subs': 'Subtitles are not sent to the TV.',
   'cast.convert_external_audio': 'A sound track from a separate file cannot go with the converted picture',
+  'cast.convert_pick_audio': 'Choose one of the film’s own sound tracks to convert with:',
   'cast.convert_accept': 'Convert',
   'cast.convert_cancel': 'Cancel',
   'cast.converting': 'Converting for the TV…',
