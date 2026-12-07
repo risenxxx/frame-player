@@ -199,6 +199,11 @@ Two decisions sit next to that:
   of the evening. Bringing them back into the wait is a person's decision —
   **the host's `wait` message**, "keep waiting for X", which restarts that
   member's grace and freezes the room as their arrival did.
+- **Progress extends one wait for five minutes at most.** The counter is the
+  member's own report, and a counter is cheap to grow; without a ceiling one
+  guest could keep a room paused for as long as they liked. A wait that long is
+  better decided by a person, so past it the room goes on and the host's `wait`
+  is how it waits on.
 - **Letting someone go is said out loud.** The member entry carries **`late`**:
   not ready by their own report, and no longer waited for. `ready` stays true —
   it is the relay's answer to "does the room wait" — and `late` is what lets the

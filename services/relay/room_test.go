@@ -722,3 +722,52 @@ func TestMembersCarryTheirPlayer(t *testing.T) {
 		t.Fatalf("member = %+v", w.Members[0])
 	}
 }
+
+// Progress is the member's own number, so it may extend one wait but not for
+// ever: past `readyHoldMax` the room goes on, and only the host brings it back.
+func TestProgressCannotHoldTheRoomForever(t *testing.T) {
+	now := time.Now()
+	r, a, _ := roomWithTwo(t, now)
+	c := testClient(testHub(), "c")
+	if _, err := r.join(c, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	at := now
+	for i := 1; at.Sub(now) < readyHoldMax+time.Minute; i++ {
+		at = at.Add(30 * time.Second)
+		r.setReady(c.id, false, "slow", "", float64(i), at)
+		r.tick(at)
+	}
+	r.tick(at.Add(readyGrace + time.Second))
+	if r.snapshot().Paused {
+		t.Fatal("a growing counter held the room past the ceiling")
+	}
+	if err := r.keepWaiting(a.id, c.id, at.Add(readyGrace+time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !r.snapshot().Paused {
+		t.Fatal("the host's wait did not bring the room back to waiting")
+	}
+}
+
+// A report read off the clock just before the sweeper let its member go, and
+// applied just after, must not restart the grace: the room had already gone on.
+func TestALateArrivingReportDoesNotRefreezeTheRoom(t *testing.T) {
+	now := time.Now()
+	r, _, _ := roomWithTwo(t, now)
+	c := testClient(testHub(), "c")
+	if _, err := r.join(c, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.setReady(c.id, false, "slow", "", 1, now)
+	r.tick(now.Add(readyGrace + time.Millisecond))
+	if r.snapshot().Paused {
+		t.Fatal("not released after the grace")
+	}
+	// Stamped before the release, processed after it.
+	r.setReady(c.id, false, "slow", "", 2, now.Add(readyGrace-time.Millisecond))
+	r.tick(now.Add(readyGrace + 2*time.Millisecond))
+	if r.snapshot().Paused {
+		t.Fatal("a report stamped before the release froze the room again")
+	}
+}
