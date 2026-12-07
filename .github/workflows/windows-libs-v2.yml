@@ -152,9 +152,12 @@ jobs:
           done
           have devices lavfi || { echo "::error::the lavfi device is missing"; missing=1; }
           # The decoders' hardware, as mpv's hwdec=auto-safe meets it: d3d11va, dxva2, then NVDEC (cuda).
+          # AV1 has no NVDEC here: the meson port never checks for CUVIDAV1PICPARAMS, which configure
+          # requires for it, so AV1 on an NVIDIA card goes through d3d11va alone.
           for c in h264 hevc av1; do
             hw="$("$ff" -hide_banner -h decoder=$c | grep 'hardware devices' || true)"; echo "$c: $hw"
-            for d in d3d11va dxva2 cuda; do
+            want="d3d11va dxva2 cuda"; [ "$c" = av1 ] && want="d3d11va dxva2"
+            for d in $want; do
               grep -qw "$d" <<< "$hw" || { echo "::error::the $c decoder has no $d"; missing=1; }
             done
           done
