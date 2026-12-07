@@ -25,6 +25,10 @@ export interface DlnaDevice {
   name: string;
   model: string;
   ip: string;
+  /// The SSDP `LOCATION` the description was read from — what the device
+  /// check reads again. Nothing in `control_url` says where it is (a Samsung's
+  /// control URL is `/upnp/control/AVTransport1`, its description under `/dmr/`).
+  location: string;
   control_url: string;
   rendering_url: string | null;
   /// What the renderer said it accepts (`ConnectionManager::GetProtocolInfo`).

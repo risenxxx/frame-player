@@ -95,7 +95,7 @@ const renderer: TvDevice = {
   name: 'Bedroom',
   model: 'TV',
   ip: '127.0.0.3',
-  dlna: { id: 'd', name: 'Bedroom', model: 'TV', ip: '127.0.0.3', control_url: 'http://127.0.0.3/ctl', rendering_url: null, mimes: ['video/x-msvideo'] },
+  dlna: { id: 'd', name: 'Bedroom', model: 'TV', ip: '127.0.0.3', location: 'http://127.0.0.3/description.xml', control_url: 'http://127.0.0.3/ctl', rendering_url: null, mimes: ['video/x-msvideo'] },
 };
 
 const flush = () => new Promise((r) => setTimeout(r, 0));

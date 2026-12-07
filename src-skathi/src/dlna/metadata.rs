@@ -122,7 +122,25 @@ fn mime_candidates(ext: &str) -> &'static [&'static str] {
         "mkv" => &["video/x-matroska", "video/x-mkv", "video/mkv"],
         "mp4" | "m4v" => &["video/mp4"],
         "mov" => &["video/quicktime", "video/mp4"],
-        "avi" => &["video/avi", "video/x-msvideo", "video/x-ms-avi", "video/msvideo"],
+        "avi" => &[
+            "video/avi",
+            "video/x-msvideo",
+            "video/x-ms-avi",
+            "video/msvideo",
+            "video/x-avi",
+            "video/divx",
+            "video/x-divx",
+        ],
+        // A DivX file is an AVI: a renderer that lists only the AVI names plays it too.
+        "divx" => &[
+            "video/divx",
+            "video/x-divx",
+            "video/avi",
+            "video/x-msvideo",
+            "video/x-ms-avi",
+            "video/msvideo",
+            "video/x-avi",
+        ],
         "ts" | "m2ts" | "mts" => &[
             "video/mp2t",
             "video/mp2ts",
@@ -165,18 +183,22 @@ pub(super) fn extension_of(source: &str) -> String {
 /// a file to a renderer that lists `video/x-msvideo`. So the load went out
 /// naming a type no device accepts, and the failure looked like the television
 /// refusing the file.
-pub(super) fn negotiate_mime(advertised: &[String], ext: &str, wanted: &str) -> String {
+///
+/// Borrowed from `wanted` or from the table, so a `'static` preference gives a
+/// `'static` answer: the LAN server keeps the same spelling as its
+/// `Content-Type` (`serve_one_file`).
+pub(super) fn negotiate_mime<'a>(advertised: &[String], ext: &str, wanted: &'a str) -> &'a str {
     let candidates = mime_candidates(ext);
     if let Some(m) = candidates
         .iter()
         .find(|c| advertised.iter().any(|a| a.eq_ignore_ascii_case(c)))
     {
-        return (*m).to_string();
+        return m;
     }
     if candidates.is_empty() || candidates.iter().any(|c| c.eq_ignore_ascii_case(wanted)) {
-        return wanted.to_string();
+        return wanted;
     }
-    candidates[0].to_string()
+    candidates[0]
 }
 
 #[cfg(test)]
@@ -201,6 +223,12 @@ mod tests {
         // Case is not a difference.
         let shouty = vec!["VIDEO/X-MATROSKA".to_string()];
         assert_eq!(negotiate_mime(&shouty, "mkv", "video/x-matroska"), "video/x-matroska");
+        // The AVI and DivX aliases a Samsung-era Sink list carries.
+        let divx: Vec<String> = vec!["video/x-divx".into()];
+        assert_eq!(negotiate_mime(&divx, "avi", "video/x-msvideo"), "video/x-divx");
+        assert_eq!(negotiate_mime(&divx, "divx", "video/x-msvideo"), "video/x-divx");
+        assert_eq!(negotiate_mime(&["video/x-avi".to_string()], "avi", "video/x-msvideo"), "video/x-avi");
+        assert_eq!(negotiate_mime(&["video/avi".to_string()], "divx", "video/x-msvideo"), "video/avi");
     }
 
     #[test]

@@ -422,5 +422,134 @@ async fn the_growing_stream_follows_the_encoder_to_its_end() {
     assert_eq!((got, ended), (5000, "error"));
     convert::stop(&cast);
     crate::cast::release_server(&cast);
+}
+
+/// The device check on a renderer laid out as a Samsung is: the description it reads is the one
+/// the row was found at, an address that is not a description is a failure with its status, and a
+/// description with nothing to push to says what it does have.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_device_check_reads_the_location_and_says_why_it_failed() {
+    let renderer = fake::start(Habits { samsung_paths: true, ..Default::default() }).await;
+    let device = renderer.device();
+    assert!(device.control_url.ends_with("/upnp/control/AVTransport1"), "{}", device.control_url);
+    assert!(device.location.ends_with("/dmr/description.xml"), "{}", device.location);
+
+    let by = |lines: &[CheckLine]| -> std::collections::HashMap<String, (String, String)> {
+        lines.iter().map(|l| (l.id.clone(), (l.state.clone(), l.detail.clone()))).collect()
+    };
+    let lines = diagnose("127.0.0.1".into(), None, Some(device.location.clone())).await;
+    let found = by(&lines);
+    assert_eq!(found["dlna_renderer"], ("ok".into(), "Test renderer · Fake Loopback".into()));
+    assert_eq!(found["avtransport"], ("ok".into(), device.control_url.clone()));
+    assert_eq!(found["seeking"].0, "ok");
+
+    // What the page used to guess from the control URL: the origin, which is no description.
+    let origin = format!("http://{}/", renderer.addr);
+    let lines = diagnose("127.0.0.1".into(), None, Some(origin.clone())).await;
+    let found = by(&lines);
+    assert!(!found.contains_key("dlna_renderer"), "{lines:?}");
+    assert_eq!(found["dlna_description"], ("fail".into(), format!("{origin} · HTTP 404 Not Found")));
+
+    // A description that reads and has no AVTransport: the type and the services it does list.
+    let lines = diagnose("127.0.0.1".into(), None, Some(renderer.server_location())).await;
+    let found = by(&lines);
+    assert_eq!(
+        found["avtransport"],
+        (
+            "fail".into(),
+            "urn:schemas-upnp-org:device:MediaServer:1 · services: urn:schemas-upnp-org:service:ContentDirectory:1, urn:schemas-upnp-org:service:ConnectionManager:1".into()
+        )
+    );
+
+    // Nobody listening: the transport's error, not an empty line.
+    let closed = {
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let gone = format!("http://127.0.0.1:{closed}/dmr/description.xml");
+    let lines = diagnose("127.0.0.1".into(), None, Some(gone.clone())).await;
+    let (state, detail) = by(&lines)["dlna_description"].clone();
+    assert_eq!(state, "fail");
+    assert!(detail.starts_with(&format!("{gone} · connection failed")), "{detail}");
+}
+
+/// A session on the Samsung-shaped renderer is the same session: the paths are its own business.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_samsung_shaped_renderer_plays() {
+    let dir = scratch("dlna-samsung");
+    let file = dir.join("clip.mp4");
+    blob(&file, 5000);
+    let tv = fake::start(Habits { samsung_paths: true, ..Default::default() }).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    connect(&service, tv.device()).unwrap();
+    load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap();
+    state_is(&service, &cast, "playing").await;
+    disconnect(&service, &cast).await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The type the metadata names is the type the server answers with: an AVI the renderer lists as
+/// `video/avi` was served as `application/octet-stream`, a mismatch a strict renderer refuses.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_served_type_is_the_negotiated_one() {
+    let dir = scratch("dlna-avi");
+    let file = dir.join("old.avi");
+    blob(&file, 4000);
+    let tv = fake::start(Habits { samsung_paths: true, ..Default::default() }).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    let mut device = tv.device();
+    device.mimes = vec!["video/mp4".into(), "video/avi".into()];
+    connect(&service, device).unwrap();
+    load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap();
+    let (didl, fetches) = {
+        let log = tv.log.lock().unwrap();
+        (log.didl[0].clone(), log.fetches.clone())
+    };
+    assert!(didl.contains("http-get:*:video/avi:"), "{didl}");
+    assert!(!fetches.is_empty());
+    for f in &fetches {
+        assert_eq!(f.content_type.as_deref(), Some("video/avi"), "{:?}", f.status);
+    }
+    disconnect(&service, &cast).await.unwrap();
+
+    // A renderer that lists none of the AVI names is still given one type in both places.
+    let mut device = tv.device();
+    device.mimes = vec!["video/mp4".into()];
+    connect(&service, device).unwrap();
+    load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap();
+    let (didl, fetch) = {
+        let log = tv.log.lock().unwrap();
+        (log.didl[1].clone(), log.fetches.last().cloned().unwrap())
+    };
+    assert!(didl.contains("http-get:*:video/x-msvideo:"), "{didl}");
+    assert_eq!(fetch.content_type.as_deref(), Some("video/x-msvideo"));
+    disconnect(&service, &cast).await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One extension for both answers: a file whose name holds a `#` (`clip.mov#1.mp4`, an MP4 to the
+/// file system) was negotiated as `mov` from the path cut at the `#` and as `mp4` from the encoded
+/// URL, so the server and the DIDL named two types.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_name_with_a_hash_is_one_type() {
+    let dir = scratch("dlna-hash");
+    let file = dir.join("clip.mov#1.mp4");
+    blob(&file, 4000);
+    let tv = fake::start(Habits::default()).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    let mut device = tv.device();
+    device.mimes = vec!["video/quicktime".into(), "video/mp4".into()];
+    connect(&service, device).unwrap();
+    load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap();
+    let (didl, fetches) = {
+        let log = tv.log.lock().unwrap();
+        (log.didl[0].clone(), log.fetches.clone())
+    };
+    assert!(didl.contains("http-get:*:video/mp4:"), "{didl}");
+    assert!(!fetches.is_empty());
+    for f in &fetches {
+        assert_eq!(f.content_type.as_deref(), Some("video/mp4"), "{:?}", f.status);
+    }
+    disconnect(&service, &cast).await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }

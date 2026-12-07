@@ -78,7 +78,9 @@ const DLNA_MIME: Record<string, string[]> = {
   mp4: ['video/mp4'],
   m4v: ['video/mp4'],
   mov: ['video/quicktime', 'video/mp4'],
-  avi: ['video/avi', 'video/x-msvideo', 'video/x-ms-avi', 'video/msvideo'],
+  avi: ['video/avi', 'video/x-msvideo', 'video/x-ms-avi', 'video/msvideo', 'video/x-avi', 'video/divx', 'video/x-divx'],
+  // A DivX file is an AVI: a renderer that lists only the AVI names plays it too.
+  divx: ['video/divx', 'video/x-divx', 'video/avi', 'video/x-msvideo', 'video/x-ms-avi', 'video/msvideo', 'video/x-avi'],
   ts: ['video/mp2t', 'video/mp2ts', 'video/vnd.dlna.mpeg-tts', 'video/x-mpegts'],
   m2ts: ['video/mp2t', 'video/mp2ts', 'video/vnd.dlna.mpeg-tts', 'video/x-mpegts'],
   mts: ['video/mp2t', 'video/mp2ts', 'video/vnd.dlna.mpeg-tts', 'video/x-mpegts'],

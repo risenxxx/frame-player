@@ -208,7 +208,10 @@ async fn serve_cast(shared: Arc<ServeShared>, req: Request<hyper::body::Incoming
             .unwrap_or("-"),
     );
     let res = serve_cast_inner(shared, req).await;
-    eprintln!("[cast] http {line} -> {}", res.status().as_u16());
+    // The type answered, beside the status: what a renderer that refuses a
+    // file it was told is `video/avi` was actually given.
+    let content_type = res.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("-");
+    eprintln!("[cast] http {line} -> {} type={content_type}", res.status().as_u16());
     res
 }
 
@@ -489,8 +492,11 @@ fn hls_mime(name: &str) -> &'static str {
     }
 }
 
-/// Content type the receiver probes by. Phase 1 casts direct-play files only,
-/// so this list is the direct-play list.
+/// Content type the receiver probes by: the direct-play list for Cast, and a
+/// real type for every common container besides, because the same server
+/// feeds DLNA and AirPlay. A DLNA load passes the type it negotiated with the
+/// renderer instead (`serve_one_file`); this is what everything else gets, and
+/// `application/octet-stream` only for what is not a known container.
 pub(super) fn cast_mime(name: &str) -> &'static str {
     match name.rsplit('.').next().unwrap_or("").to_ascii_lowercase().as_str() {
         "mp4" | "m4v" | "mov" => "video/mp4",
@@ -499,6 +505,15 @@ pub(super) fn cast_mime(name: &str) -> &'static str {
         // renderer that advertises video/x-matroska takes the file untouched.
         "mkv" => "video/x-matroska",
         "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        "divx" => "video/divx",
+        "ts" | "m2ts" | "mts" => "video/mp2t",
+        "mpg" | "mpeg" | "mpe" | "vob" => "video/mpeg",
+        "wmv" => "video/x-ms-wmv",
+        "asf" => "video/x-ms-asf",
+        "flv" => "video/x-flv",
+        "3gp" => "video/3gpp",
+        "ogv" => "video/ogg",
         "mp3" => "audio/mpeg",
         "m4a" | "aac" => "audio/mp4",
         "flac" => "audio/flac",
@@ -512,19 +527,24 @@ pub(super) fn cast_mime(name: &str) -> &'static str {
 /// fresh token and hand back the URL a device on `device_ip`'s subnet can fetch
 /// it from. The Cast path does this inline in `cast_load` with its own privacy
 /// and HLS rules; this is the same three steps for anything else that hands a
-/// television a URL — today the DLNA reconnaissance in dlna/.
+/// television a URL — DLNA and AirPlay.
+///
+/// `mime` is the `Content-Type` the file is served with; `None` is
+/// `cast_mime`'s answer for its name. A DLNA load passes what it put in the
+/// DIDL, so the metadata and the answer to the fetch name one type.
 pub(crate) async fn serve_one_file(
     service: &Arc<CastService>,
     device_ip: IpAddr,
     file: &std::path::Path,
     hidden: bool,
+    mime: Option<&'static str>,
 ) -> Result<String, String> {
     let (ip, port, shared) = ensure_server(service, device_ip).await?;
     let basename = file
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| "video".into());
-    let mime = cast_mime(&basename);
+    let mime = mime.unwrap_or_else(|| cast_mime(&basename));
     let token = format!("{:032x}", rand::random::<u128>());
     // The privacy rule travels with the server, not with the transport: a file
     // under a private root is served under its token plus the extension, so the
@@ -924,6 +944,10 @@ mod tests {
         assert_eq!(cast_mime("show.mkv"), "video/x-matroska");
         assert_eq!(cast_mime("song.opus"), "audio/ogg");
         assert_eq!(cast_mime("archive.rar"), "application/octet-stream");
+        assert_eq!(cast_mime("Old.AVI"), "video/x-msvideo");
+        assert_eq!(cast_mime("old.divx"), "video/divx");
+        assert_eq!(cast_mime("rec.m2ts"), "video/mp2t");
+        assert_eq!(cast_mime("dvd.vob"), "video/mpeg");
         assert_eq!(cast_mime_for(std::path::Path::new("/x/y/Z.M4V")), "video/mp4");
 
         assert_eq!(hls_mime("master.m3u8"), "application/x-mpegURL");

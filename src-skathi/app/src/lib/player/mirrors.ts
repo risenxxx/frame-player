@@ -87,6 +87,13 @@ export const OBSERVED = [
   // say anything.
   ['cache-buffering-state', 'int64', 'none'],
   ['paused-for-cache', 'flag', 'none'],
+  // How fast the cache is filling, bytes a second: the rate on the chip a
+  // stream's stall raises (TopBar). Absent without a cache.
+  ['cache-speed', 'int64', 'none'],
+  // The last timestamp the demuxer holds: the end of what a stream has cached
+  // ahead, drawn on the seekbar the way a torrent's pieces are. A double, read
+  // as one — never `demuxer-cache-state`, which is a node.
+  ['demuxer-cache-time', 'double', 'none'],
   ['ab-loop-a', 'string', 'none'],
   ['ab-loop-b', 'string', 'none'],
   ['video-rotate', 'int64', 'none'],
@@ -225,6 +232,12 @@ const RESYNC: Record<ObservedName, boolean> = {
   'osd-dimensions/mr': true,
   'osd-dimensions/mt': true,
   'osd-dimensions/mb': true,
+  // mpv reports these only when they change, so a lost one is not repeated:
+  // a rate that dropped to zero, or a cache end that stopped moving during a
+  // stall, would stand on the chip and the seekbar. Swept, and cleared when
+  // the source changes (`path`), so nothing of the previous file's is shown.
+  'cache-speed': true,
+  'demuxer-cache-time': true,
 
   // Re-reported by mpv on its own, so a dropped one costs a tick at most.
   'time-pos': false,
@@ -380,7 +393,11 @@ export function applyProperty(ev: PropertyChange) {
     }
     case 'duration': player.duration = ev.data ?? 0; break;
     case 'filename': player.filename = ev.data; break;
-    case 'path': player.filePath = ev.data; break;
+    case 'path':
+      player.filePath = ev.data;
+      player.cacheSpeed = null;
+      player.cacheTime = null;
+      break;
     case 'media-title': player.mediaTitle = ev.data; break;
     case 'volume':
       // Not an echo of a write the page has already moved past (`Setpoint`).
@@ -410,6 +427,8 @@ export function applyProperty(ev: PropertyChange) {
     case 'user-data/sublines/main': player.mainBox = ev.data ?? ''; break;
     case 'cache-buffering-state': player.cacheBuffering = ev.data; break;
     case 'paused-for-cache': player.stalled = ev.data ?? false; break;
+    case 'cache-speed': player.cacheSpeed = ev.data; break;
+    case 'demuxer-cache-time': player.cacheTime = ev.data; break;
     case 'ab-loop-a': player.loopA = parseAbPoint(ev.data); break;
     case 'ab-loop-b': player.loopB = parseAbPoint(ev.data); break;
     case 'video-rotate': player.videoRotate = ev.data ?? 0; break;

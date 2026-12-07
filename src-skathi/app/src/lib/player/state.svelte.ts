@@ -161,6 +161,12 @@ class Player {
   cacheBuffering = $state<number | null>(null);
   /// Playback is stopped waiting for the network, not by the viewer.
   stalled = $state(false);
+  /// How fast the network cache is filling, bytes a second, or null without a
+  /// cache.
+  cacheSpeed = $state<number | null>(null);
+  /// The last timestamp the demuxer has cached, seconds, or null without a
+  /// cache: the end of the band a stream draws on the seekbar.
+  cacheTime = $state<number | null>(null);
 
   /// Frames thrown away by the video output because they arrived too late to
   /// show, and by the decoder because it could not keep up. Which of the two

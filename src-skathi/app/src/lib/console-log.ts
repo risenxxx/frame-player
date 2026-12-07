@@ -27,6 +27,23 @@ let lines: string[] = [];
 let bytes = 0;
 let dropped = 0;
 let installed = false;
+let resizeLoops = 0;
+
+/// The engine's note that a ResizeObserver callback changed a size it then had to
+/// deliver in the next frame. Benign, and raised as an `error` event twice on every
+/// step of a window resize, so it buried the uncaught errors the log is kept for:
+/// it is counted instead (`resizeLoopCount`, the report's summary).
+const RESIZE_LOOP = 'ResizeObserver loop completed with undelivered notifications.';
+
+/// Whether an `error` event's message is that note and nothing else.
+export function isResizeLoop(message: unknown): boolean {
+  return message === RESIZE_LOOP;
+}
+
+/// How many of those notes were dropped from the log.
+export function resizeLoopCount(): number {
+  return resizeLoops;
+}
 
 export function setVerboseConsole(on: boolean) {
   verbose = on;
@@ -94,7 +111,10 @@ export function installConsoleLog() {
   if (typeof window !== 'undefined') {
     // What nobody caught is exactly what a report is for, and it never reaches
     // `console.error` on its own in a production build.
-    window.addEventListener('error', (e) => record('uncaught', [e.error ?? e.message]));
+    window.addEventListener('error', (e) => {
+      if (!e.error && isResizeLoop(e.message)) resizeLoops++;
+      else record('uncaught', [e.error ?? e.message]);
+    });
     window.addEventListener('unhandledrejection', (e) => record('unhandled', [e.reason]));
   }
 }
