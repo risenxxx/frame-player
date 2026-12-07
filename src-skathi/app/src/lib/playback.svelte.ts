@@ -63,7 +63,7 @@ import {
   castToggleMute,
   castTogglePause,
 } from './cast.svelte';
-import { holdFor, publishCount, publishState, wire } from './sync/wire.svelte';
+import { holdDuring, holdFor, publishCount, publishState, wire } from './sync/wire.svelte';
 import { raiseCurtain } from './curtain.svelte';
 import { formatTime } from './format';
 import { nextSpeed } from './speed';
@@ -383,8 +383,10 @@ let stepShareTimer: ReturnType<typeof setTimeout> | undefined;
  */
 export async function stepFrame(delta: number) {
   if (refusedByRoom()) return;
-  if (wire.shared) holdFor(STEP_HOLD_MS);
-  await stepBy(delta);
+  // Held for the whole step (the stepper may wait seconds for mpv), then for
+  // `STEP_HOLD_MS` after it.
+  if (wire.shared) await holdDuring(stepBy(delta));
+  else await stepBy(delta);
   if (!wire.shared) return;
   holdFor(STEP_HOLD_MS);
   clearTimeout(stepShareTimer);

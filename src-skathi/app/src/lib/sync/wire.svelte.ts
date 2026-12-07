@@ -391,6 +391,9 @@ let publishedUntil = 0;
 /// A hold of its own (`holdFor`), apart from `publishedUntil`: the echo of an
 /// earlier publish clears that one, and must not end a frame step's hold.
 let heldUntil = 0;
+/// Operations under way that the reconciler must leave alone however long they
+/// take (`holdDuring`): a frame step may wait seconds for mpv.
+let holding = 0;
 /// How many timelines this player has published — for a deferred publish to
 /// tell that something newer has gone since it was scheduled (`stepFrame`).
 let publishes = 0;
@@ -419,7 +422,9 @@ let progressSentAt = 0;
 let progressPhase = '';
 /// What this player says about itself in `hello` (`setClientInfo`).
 let clientApp = '';
-let clientCaps: () => readonly string[] = () => [];
+/// `null` until `setClientInfo`: a list without the open words would read to
+/// the others as a player that can open nothing (`cannotOpen`).
+let clientCaps: (() => readonly string[]) | null = null;
 
 /// The relay's clock, as well as we can tell. Whole milliseconds — see
 /// `relayClock`, which is where the reason lives and where it is tested.
@@ -440,7 +445,7 @@ export function targetPosition(): number {
  */
 export function publishSettling(): boolean {
   const now = performance.now();
-  return now < publishedUntil || now < heldUntil;
+  return now < publishedUntil || now < heldUntil || holding > 0;
 }
 
 /**
@@ -450,6 +455,16 @@ export function publishSettling(): boolean {
  */
 export function holdFor(ms: number) {
   heldUntil = Math.max(heldUntil, performance.now() + ms);
+}
+
+/** Stand the reconciler down until `work` settles, however long it takes. */
+export async function holdDuring<T>(work: Promise<T>): Promise<T> {
+  holding += 1;
+  try {
+    return await work;
+  } finally {
+    holding -= 1;
+  }
 }
 
 /**
@@ -563,9 +578,9 @@ function open(url: string) {
       ...(clientApp ? { app: clientApp } : {}),
       // `resume` beside what it can open: the relay holds a dropped member's
       // seat only for a player that says it will come back with the token.
-      // Inside the same guard, because a list without the open words would
-      // read to the others as a player that can open nothing (`cannotOpen`).
-      ...(clientApp ? { caps: [...clientCaps(), 'resume'] } : {}),
+      // The open words are known at once (`setClientInfo`); only the version
+      // waits, so a join before it still says `resume`.
+      ...(clientCaps ? { caps: [...clientCaps(), 'resume'] } : {}),
       ...(back && resume?.room === room ? { resume: resume.token } : {}),
       ...(sentRecreate ? { recreate: true } : {}),
     });
@@ -688,7 +703,8 @@ function releaseSeat(url: string, room: string, token: string) {
         ver: PROTOCOL_VERSION,
         room,
         name: displayName(),
-        ...(clientApp ? { app: clientApp, caps: [...clientCaps(), 'resume'] } : {}),
+        ...(clientApp ? { app: clientApp } : {}),
+        ...(clientCaps ? { caps: [...clientCaps(), 'resume'] } : {}),
         resume: token,
       } satisfies ClientMsg),
     );
@@ -775,8 +791,12 @@ function handle(msg: ServerMsg) {
       // host-only room would come back open to everybody: whoever is its host
       // now — the first back, guest or not before — restates the rules it
       // held, before the film, so no timeline from anybody else lands between.
+      // Not on a resume as the same member: the relay kept the room and its
+      // rules, and these may be older than a change of ours it applied just
+      // before the drop.
       if (
         returning &&
+        !resumed &&
         msg.timeline.rev === 0 &&
         wire.isHost &&
         (heldRules.hostOnly !== msg.hostOnly ||
@@ -1060,8 +1080,8 @@ const PROGRESS_EVERY_MS = 10_000;
  * The others' players read the second to warn before publishing a film
  * somebody cannot open; the relay reads neither.
  */
-export function setClientInfo(app: string, caps: () => readonly string[]) {
-  clientApp = app;
+export function setClientInfo(app: string | null, caps: () => readonly string[]) {
+  if (app !== null) clientApp = app;
   clientCaps = caps;
 }
 

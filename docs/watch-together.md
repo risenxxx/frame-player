@@ -331,9 +331,9 @@ stopped the clock.
 "No such room, check the code" — to a viewer who had typed nothing. Now a
 `hello` with **`recreate`** and a code makes a room under that code if none
 exists; the first member back is its host, and a player that sends it (the
-player from this round on; an older one never does) republishes the timeline
-it last published (a `welcome` at revision 0 is a room that starts from
-nothing). A room the sweeper closes is marked so under its own lock, so a
+player from this round on; an older one never does) restates the timeline it
+*held* (see "A room made again is told where it was" below; a `welcome` at
+revision 0 is a room that starts from nothing). A room the sweeper closes is marked so under its own lock, so a
 handshake that found it a moment earlier is told `no_room` (and, with
 `recreate`, makes it again) instead of joining a room nobody else can reach.
 A code is not worth guarding against being *created*: a room made
@@ -378,7 +378,8 @@ closed because the server restarted — instead of blaming the code.
   relay's defaults: a host-only room would otherwise come back open to
   everybody. Only that host restates the film: everybody's welcome may say
   revision zero if they raced in, and a second restatement would put the room
-  back on what that member last saw. As version 1 does.
+  back on what that member last saw. Version 1 does the same from its own
+  reconnect round on; a version 1 player from before it sends no `recreate`.
 - **Leaving while reconnecting gives the seat back.** There is no socket to
   say goodbye on, and the relay would hold the seat — and a host's controls —
   for the whole resume window; the player opens a socket of its own, resumes

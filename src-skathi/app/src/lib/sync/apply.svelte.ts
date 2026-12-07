@@ -94,6 +94,8 @@ const SETTLE_AFTER_LOAD_MS = 1500;
  * is followed.
  */
 const END_MARGIN_S = 1;
+/** Less than one frame at any rate a film has: a paused target this far behind the frame shown is another frame. */
+const STEP_BACK_S = 0.004;
 
 /**
  * How long after a failed load of the room's source the failure stands.
@@ -274,10 +276,13 @@ const AFTER_LOAD_MS = 10_000;
 export function initSync() {
   initWire({ timeline: onTimeline, room: onRoom });
   // Which build this is and what it opens, for the others' rows and their
-  // publish warning. The version arrives later than the first join could.
+  // publish warning. What it opens is known now; the version arrives later
+  // than the first join could, and only `app` waits for it.
+  const caps = () => clientCaps(hasYtdlp());
+  setClientInfo(null, caps);
   void getVersion()
     .catch(() => '')
-    .then((v) => setClientInfo(`fp2/${v || '?'}`, () => clientCaps(hasYtdlp())));
+    .then((v) => setClientInfo(`fp2/${v || '?'}`, caps));
   provideRoomRows(roomReport);
 
   // Readiness. The relay freezes the room while anybody is not ready, which is
@@ -753,8 +758,12 @@ function reconcile() {
   if (sync.unopenable && sync.match === 'unknown') return;
   if (sync.match === 'mismatch') return;
   // At the end of the file, with the room at the end or past it: nothing to
-  // play forward into. See `END_MARGIN_S`.
-  if (endOfFile.ended && targetPosition() >= player.duration - END_MARGIN_S) {
+  // play forward into. See `END_MARGIN_S`. Not for a paused room whose frame is
+  // behind the one shown here — a shared step back from the end, within the
+  // last second too — which is followed like any other paused target.
+  const target = targetPosition();
+  const steppedBack = tl.paused && target < positionNow() - STEP_BACK_S;
+  if (endOfFile.ended && target >= player.duration - END_MARGIN_S && !steppedBack) {
     restoreSpeed();
     return;
   }
