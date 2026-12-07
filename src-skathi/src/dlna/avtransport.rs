@@ -234,6 +234,10 @@ pub(super) async fn load_url(
                 refusal = Some(e);
             }
         }
+        // Superseded while `Play` was on the wire: no status probe for a load nobody waits for.
+        if let Some(e) = superseded() {
+            return Err(e);
+        }
         let info = soap(client, control, AVTRANSPORT, "GetTransportInfo", "").await;
         heard = match &info {
             Ok(_) => true,

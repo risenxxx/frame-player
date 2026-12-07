@@ -86,6 +86,12 @@ export async function castSwitchAudio(track: Track): Promise<void> {
       hidden,
       hls: session.sessionHls,
     });
+    // Another session took over while the copy was loaded: the copy is not this one's to record, and
+    // a private one is let go now rather than left behind.
+    if (session.attempt !== mine) {
+      if (!session.sessionHls && hidden) void castForgetPrepared({ path: prepared }).catch(() => {});
+      return;
+    }
     if (!session.sessionHls) {
       session.preparedPath = prepared;
       session.preparedHidden = hidden;

@@ -42,6 +42,7 @@ import {
 import { isPrivatePath } from '../history.svelte';
 import { t } from '../i18n.svelte';
 import { showOsd } from '../osd.svelte';
+import { displayName } from '../format';
 import { isNetworkSource, player } from '../player.svelte';
 import { suspendThumbs } from '../thumbs.svelte';
 import { IS_MAC } from '../platform';
@@ -154,11 +155,7 @@ export async function castCurrentFile(
       // The queue reached it inside a session playing something else: that session ends first, so
       // the television is not left on the previous file while the viewer decides — and the file
       // open here is not sought to where that one was.
-      if (keep && cast.active) {
-        const ended = session.attempt + 1;
-        await endCast({ osd: verdict.reason, resumeLocal: false });
-        if (!live(ended)) return false;
-      }
+      if (keep && cast.active && !(await endKept(verdict.reason))) return false;
       return offerConversion(device, verdict.reason, !keep, path);
     }
     return cannotStart(keep, verdict.reason);
@@ -848,7 +845,7 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
     // (a seek, another start) has the session now, which is not this hand-over's to end.
     const child = session.attempt + 1;
     const ok = await castCurrentFile(device, { keepSession: true });
-    if (!ok && live(child) && cast.active) await endCast({ osd: t('cast.err_load'), resumeLocal: false });
+    if (!ok && live(child) && cast.active) await endKept(t('cast.err_load'));
     return ok;
   } finally {
     session.advancing = false;
@@ -940,9 +937,23 @@ let lastFailure: string | null = null;
 /// session ends with it, so the television is not left playing the previous file — and the file open
 /// here is not sought to that one's place; otherwise it is said.
 async function cannotStart(keep: boolean, reason: string): Promise<false> {
-  if (keep && cast.active) await endCast({ osd: reason, resumeLocal: false });
+  if (keep && cast.active) await endKept(reason);
   else showOsd(reason);
   return false;
+}
+
+/// End a live session the queue moved on from, for `reason`, leaving the file open here at its own
+/// place (the television's clock is the previous file's) and playing again if the film was playing
+/// before the session paused it. False: something newer had the session by then.
+async function endKept(reason: string): Promise<boolean> {
+  const file = player.filePath;
+  const resume = session.resumeUnpaused;
+  // `endCast` takes the next attempt number before its first wait.
+  const ended = session.attempt + 1;
+  await endCast({ osd: reason, resumeLocal: false });
+  if (!live(ended)) return false;
+  if (resume && file && player.filePath === file) await setProperty('pause', false).catch(() => {});
+  return true;
 }
 
 /**
@@ -953,7 +964,10 @@ async function cannotStart(keep: boolean, reason: string): Promise<false> {
  * on `path` any more.
  */
 export function receiverTitle(path: string): string | null {
-  return player.filePath === path && !isPrivatePath(path) ? player.displayTitle : null;
+  if (player.filePath !== path || isPrivatePath(path)) return null;
+  // mpv's own title only when it arrived for this path: right after a switch the mirror can still
+  // hold the previous file's, private or not. Otherwise the name the path itself gives.
+  return player.mediaTitle && player.mediaTitleOf === path ? player.mediaTitle : displayName(path);
 }
 
 // ---- Converting the picture.
@@ -1097,11 +1111,7 @@ async function castConverted(
   // conversion carries. A dub beside the film cannot be carried: refused, never swapped for another
   // track — and a live session the queue was following ends with the reason.
   const audioIndex = opts.audioIndex ?? selectedConvertAudio();
-  if (audioIndex === null) {
-    if (keep && cast.active) await endCast({ osd: t('cast.convert_external_audio'), resumeLocal: true });
-    else showOsd(t('cast.convert_external_audio'));
-    return false;
-  }
+  if (audioIndex === null) return cannotStart(keep, t('cast.convert_external_audio'));
   const resolved = await resolveCastSource(path);
   if (!live(mine)) return false;
   if (!('src' in resolved)) return cannotStart(keep, 'refuse' in resolved ? resolved.refuse : t('cast.convert_incomplete'));
@@ -1178,7 +1188,8 @@ async function castConverted(
   cast.notice = t(dlna ? 'cast.convert_note_dlna' : 'cast.convert_note');
   noteConversion(info, 0);
 
-  await setProperty('pause', true).catch(() => {});
+  // Only the file the conversion is of: another the player reached meanwhile keeps its own state.
+  if (player.filePath === path) await setProperty('pause', true).catch(() => {});
   if (!live(mine)) return false;
   cast.state = 'loading';
   cast.time = dlna ? info.start : position;
@@ -1211,10 +1222,16 @@ async function castConverted(
   let paused: boolean = false;
   while (session.pauseAfterLoad !== paused) {
     const want: boolean = session.pauseAfterLoad;
-    await transportControl(cast.transport, { action: want ? 'pause' : 'play', value: null }).catch((e) =>
-      console.warn('convert pause failed:', e),
+    const done = await transportControl(cast.transport, { action: want ? 'pause' : 'play', value: null }).then(
+      () => true,
+      (e) => {
+        console.warn('convert pause failed:', e);
+        return false;
+      },
     );
     if (!live(mine)) return false;
+    // Refused: what the television does stays the poll's to report, and the wish is not retried.
+    if (!done) break;
     paused = want;
   }
   if (paused) cast.state = 'paused';

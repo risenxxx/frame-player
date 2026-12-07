@@ -591,7 +591,23 @@ describe('what reaches the television belongs to the file being cast', () => {
     player.filePath = path;
     player.filename = path.split('/').pop()!;
     player.mediaTitle = title;
+    player.mediaTitleOf = path;
   }
+
+  it('a title still mirrored from the private file before is not the next file\'s', async () => {
+    history.prefs = { enabled: true, excluded: ['/private'] };
+    on('/private/secret.avi', 'Secret');
+    // mpv is on the public file; its own title has not arrived yet.
+    player.filePath = '/f/film.avi';
+    player.filename = 'film.avi';
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    const started = acceptConversion();
+    await settle();
+    host.convertStart[0].answer.resolve(info('hls'));
+    await started;
+    expect(JSON.stringify(vi.mocked(hostCast.castLoadConverted).mock.calls)).not.toContain('Secret');
+    expect(hostCast.castLoadConverted).toHaveBeenCalledWith(expect.objectContaining({ title: 'film' }));
+  });
 
   it('a private file the player reaches while a conversion is made does not lend it its title', async () => {
     history.prefs = { enabled: true, excluded: ['/private'] };
@@ -639,6 +655,7 @@ describe('a sound track switched while the television plays a prepared copy', ()
     player.filePath = '/f/film.mkv';
     player.filename = 'film.mkv';
     player.mediaTitle = 'The film';
+    player.mediaTitleOf = '/f/film.mkv';
     props['video-format'] = 'h264';
     expect(await castCurrentFile(chromecast)).toBe(true);
     expect(session.castTitle).toBe('The film');
