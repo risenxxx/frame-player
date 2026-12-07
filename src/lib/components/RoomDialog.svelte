@@ -25,15 +25,18 @@
     formatCode,
     normalizeCode,
     type Member,
+    type ReadyReason,
     type RoomRules,
   } from '$lib/sync/protocol';
   import {
     displayName,
     joinRoom,
+    keepWaitingFor,
     leaveRoom,
     relayUrl,
     setDisplayName,
     setRoomRules,
+    transferHost,
     wire,
   } from '$lib/sync/wire.svelte';
   import { fmtSize } from '$lib/units';
@@ -141,10 +144,38 @@
    */
   function badgeFor(member: Member): string {
     const reason = member.reason ?? '';
-    if (reason === 'failed') return t('sync.badge_failed');
-    if (reason === 'unopenable') return t('sync.badge_unopenable');
-    if (member.ready) return '';
-    return reason === 'opening' ? t('sync.badge_opening') : t('sync.loading_badge');
+    // The verdicts that travel while ready: the room stopped waiting, and
+    // somebody needs telling why.
+    if (reason === 'failed' || reason === 'unopenable' || reason === 'elsewhere') return reasonText(reason);
+    // A member the room went on without is not ready either, by their own
+    // account — the row says what they are stuck on, the line above says the
+    // room is playing without them.
+    if (member.ready && !member.late) return '';
+    return reasonText(reason);
+  }
+
+  /// One word for what a member is doing, in this viewer's language — or the
+  /// general "loading" for a word this build has never heard of.
+  function reasonText(reason: string): string {
+    const words: Partial<Record<ReadyReason, string>> = {
+      opening: t('sync.badge_opening'),
+      resolving: t('sync.badge_resolving'),
+      'no-peers': t('sync.badge_no_peers'),
+      'no-connect': t('sync.badge_no_connect'),
+      slow: t('sync.badge_slow'),
+      failed: t('sync.badge_failed'),
+      unopenable: t('sync.badge_unopenable'),
+      elsewhere: t('sync.badge_elsewhere'),
+    };
+    return words[reason as ReadyReason] ?? t('sync.loading_badge');
+  }
+
+  /// "Playing without Anna: no peers" — said rather than left to a row that
+  /// silently stopped mattering when the relay's grace ran out.
+  function lateText(member: Member): string {
+    const name = member.name || t('sync.anon');
+    const reason = member.reason ? reasonText(member.reason) : '';
+    return reason ? t('sync.late_one', { name, reason }) : t('sync.late_plain', { name });
   }
 
   /**
@@ -187,6 +218,26 @@
         {/if}
       </div>
     </div>
+
+    {#if wire.late.length}
+      <!-- The members the room went on without. Each is its own line, with the
+           host's way to bring them back: the room stopped waiting because
+           nothing moved for 45 s, and whether that was right is a judgement
+           about people the relay cannot make. -->
+      <div class="room-waiting room-late">
+        {#each wire.late as member (member.id)}
+          <div class="room-late-row">
+            <span>{lateText(member)}</span>
+            {#if wire.isHost && wire.relayHas('wait')}
+              <button class="btn-outline room-small" onclick={() => keepWaitingFor(member.id)}>
+                {t('sync.keep_waiting')}
+              </button>
+            {/if}
+          </div>
+        {/each}
+        <span class="room-sub">{t('sync.late_hint')}</span>
+      </div>
+    {/if}
 
     {#if waitingNames.length}
       <p class="room-waiting">
@@ -259,6 +310,15 @@
                  is a note, not an alarm. -->
             {#if badge}
               <span class="room-badge" class:loading={!member.ready}>{badge}</span>
+            {/if}
+            <!-- Which build they run, as their player said — the first thing to
+                 know when two members see a room differently. Shown as sent:
+                 it is a version, not a sentence. -->
+            {#if member.app}<span class="room-app" data-tip={member.app}>{member.app}</span>{/if}
+            {#if wire.isHost && member.id !== wire.me && wire.relayHas('host')}
+              <button class="btn-outline room-small room-make-host" onclick={() => transferHost(member.id)}>
+                {t('sync.make_host')}
+              </button>
             {/if}
             {#if link}
               <span class="room-link {link.level}" role="img" data-tip={link.tip} aria-label={link.tip}></span>
@@ -676,6 +736,52 @@
 
   .room-link.poor::before {
     background: #f87171;
+  }
+
+  .room-app {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #6f6f7a;
+    font-size: 11px;
+  }
+
+  /* Smaller than the panel's own buttons: they sit inside a row of text. Two
+     classes against the shared `button.btn-outline` (0,1,1), as `.room-copy`
+     does above. */
+  .room-waiting .room-small,
+  .room-person .room-small {
+    flex: none;
+    height: 24px;
+    padding: 0 9px;
+    font-size: 11.5px;
+  }
+
+  /* Pushed to the far end with the dot, so the names stay a column. */
+  .room-person .room-make-host {
+    margin-left: auto;
+  }
+
+  .room-person .room-make-host + .room-link {
+    margin-left: 0;
+  }
+
+  /* A note, not an alarm: the room is playing, and this says who it is playing
+     without. The accent border stays with the wait above. */
+  .room-late {
+    border-color: rgba(255, 255, 255, 0.12);
+  }
+
+  .room-late-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .room-late-row + .room-late-row {
+    margin-top: 6px;
   }
 
   /* The one badge worth the accent: it is the reason the room is standing still. */

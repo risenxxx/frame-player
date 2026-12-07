@@ -197,6 +197,31 @@ image tracks, where there are times but no words, the list can only show times.
 Remembered for the file, undone in one press, and never written into the
 subtitle file itself.
 
+### 48. A slow torrent member is not sent where they have nothing
+
+In a room, a member whose torrent downloads slower than the room plays is
+corrected like anybody else: when they fall more than two seconds behind, the
+reconciler seeks them to the room's position. On a torrent that position is
+usually a stretch they have not downloaded, so the seek lands on a hole, the
+player stalls on it, the room waits for them (or plays on without them, once
+45 s pass with nothing arriving), and the next correction sends them further
+ahead into another hole. The buffer map (`torrent.buffered`) already says what
+has arrived; the reconciler does not read it.
+
+The plan: never seek a torrent member into a region their map does not cover.
+What to do instead is the open question, with three candidates — **catch up by
+speed** (play what they have, slightly fast, until the room's position is
+inside downloaded data; cheap, but can take minutes and the room watches
+somebody permanently behind), **wait** (hold them where their data ends, let
+the piece priority follow the room's position, and seek once it has arrived;
+needs the piece priority to be told about a position nobody is playing yet),
+or **rejoin at the nearest downloaded point** (seek to the furthest downloaded
+moment before the room's position and say how far behind they are). Which one
+reads as watching *together* has to be tried with a real slow swarm and real
+people. Where this lives: `reconcile()` in `src/lib/sync/apply.svelte.ts`, the
+buffer map in `src/lib/torrent/state.svelte.ts`, piece priority in
+`docs/torrents.md`.
+
 ## Under consideration
 
 No firm plans. Each of these is either large, dependent on somebody else's

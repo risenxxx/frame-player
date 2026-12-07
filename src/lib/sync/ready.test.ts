@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { isBusy, readinessOf, type Readiness } from './ready';
+import { RESOLVE_STEP_MS, isBusy, progressOf, readinessOf, type Readiness } from './ready';
 
 /// A guest in a room that is watching something, with their own copy playing.
 function guest(over: Partial<Readiness> = {}): Readiness {
@@ -113,5 +113,48 @@ describe('what the room is told', () => {
     // What the room needs from them now is a position, not an excuse.
     expect(reason({ failed: true })).toBe('');
     expect(reason({ unopenable: true })).toBe('');
+  });
+});
+
+describe('what a torrent is waiting on', () => {
+  const swarm = (over = {}) => ({ peers: 3, peersSeen: 10, downBps: 2e6, needBps: 1e6, ...over });
+
+  it('names the swarm when the swarm is the reason', () => {
+    const stalled = (s: object) => readinessOf(guest({ stalled: true, swarm: swarm(s) }));
+    expect(stalled({ peers: 0, peersSeen: 0 })).toEqual({ ready: false, reason: 'no-peers' });
+    expect(stalled({ peers: 0, peersSeen: 7 })).toEqual({ ready: false, reason: 'no-connect' });
+    expect(stalled({ downBps: 4e5 })).toEqual({ ready: false, reason: 'slow' });
+    // Fast enough, with peers: the wait is only the buffer filling.
+    expect(stalled({})).toEqual({ ready: false, reason: 'buffering' });
+    // An unknown length is no verdict on speed.
+    expect(stalled({ downBps: 1, needBps: 0 })).toEqual({ ready: false, reason: 'buffering' });
+  });
+
+  it('says nothing about a swarm while the film plays', () => {
+    expect(readinessOf(guest({ swarm: swarm({ peers: 0 }) }))).toEqual({ ready: true, reason: '' });
+  });
+
+  it('calls a resolve a resolve', () => {
+    expect(readinessOf(guest({ opening: true, resolving: true }))).toEqual({ ready: false, reason: 'resolving' });
+  });
+});
+
+describe('a viewer on another film', () => {
+  it('is not waited for, and says where they are', () => {
+    expect(readinessOf(guest({ elsewhere: true, playing: false }))).toEqual({ ready: true, reason: 'elsewhere' });
+  });
+
+  it('is still waited for while the room is being caught up with', () => {
+    expect(readinessOf(guest({ elsewhere: true, opening: true }))).toEqual({ ready: false, reason: 'opening' });
+  });
+});
+
+describe('progressOf', () => {
+  it('counts bytes, the cache, or the steps of a resolve', () => {
+    expect(progressOf({ resolvingMs: 0, bytes: 99, cachePct: 5 })).toBe(0);
+    expect(progressOf({ resolvingMs: RESOLVE_STEP_MS * 2 + 1, bytes: null, cachePct: null })).toBe(2);
+    expect(progressOf({ resolvingMs: null, bytes: 4096, cachePct: 5 })).toBe(4096);
+    expect(progressOf({ resolvingMs: null, bytes: null, cachePct: 40 })).toBe(40);
+    expect(progressOf({ resolvingMs: null, bytes: null, cachePct: null })).toBe(0);
   });
 });

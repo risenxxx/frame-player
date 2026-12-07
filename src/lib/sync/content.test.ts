@@ -1,6 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { DURATION_TOLERANCE, compareLocal, contentIdOf, contentOf, sameContent } from './content';
+import {
+  DURATION_TOLERANCE,
+  compareLocal,
+  contentIdOf,
+  contentOf,
+  localOpen,
+  sameContent,
+  shareableMagnet,
+  trackerIsPersonal,
+} from './content';
 import type { ContentRef } from './protocol';
 
 // What a room is watching is the one thing here whose wrong answer is both
@@ -179,5 +188,68 @@ describe('the magnet a room is handed', () => {
       torrent: live,
     });
     expect(ref).toHaveProperty('magnet', expect.not.stringContaining('&tr='));
+  });
+});
+
+describe('the trackers a room may be handed', () => {
+  it('keeps what anybody could have found', () => {
+    for (const tr of [
+      'udp://tracker.opentrackr.org:1337/announce',
+      'http://bt.example.org/ann?magnet',
+      'https://tracker.example.net:443/announce.php',
+    ]) {
+      expect(trackerIsPersonal(tr), tr).toBe(false);
+    }
+  });
+
+  it('drops an address that names its member', () => {
+    for (const tr of [
+      'https://tracker.example.org/announce.php?passkey=0123456789abcdef0123456789abcdef',
+      'http://bt.example.org/ann?uk=AbCdEfGhIj',
+      'https://t.example.org/a1b2c3d4e5f6a7b8c9d0e1f2/announce',
+      'http://user:pass@t.example.org/announce',
+      'not a url',
+    ]) {
+      expect(trackerIsPersonal(tr), tr).toBe(true);
+    }
+  });
+
+  it('strips them from a magnet and leaves the rest as it was', () => {
+    const pub = encodeURIComponent('udp://tracker.opentrackr.org:1337/announce');
+    const priv = encodeURIComponent('https://t.example.org/announce.php?passkey=0123456789abcdef0123');
+    const m = `magnet:?xt=urn:btih:${'a'.repeat(40)}&dn=Film&tr=${priv}&tr=${pub}`;
+    expect(shareableMagnet(m)).toBe(`magnet:?xt=urn:btih:${'a'.repeat(40)}&dn=Film&tr=${pub}`);
+    // With nothing public left it is a DHT magnet, and still a magnet.
+    expect(shareableMagnet(`magnet:?xt=urn:btih:${'a'.repeat(40)}&tr=${priv}`)).toBe(
+      `magnet:?xt=urn:btih:${'a'.repeat(40)}`,
+    );
+  });
+});
+
+describe('localOpen: a guest who may drive opens a local file', () => {
+  const mine = (over = {}) => file({ hash: 'other', title: 'my rip', ...over });
+  const asked = { waiting: true, had: 'unknown' as const };
+
+  it("takes the first file for a copy of the room's, whatever it is", () => {
+    expect(localOpen(file(), mine(), 5400, asked)).toBe('copy');
+    expect(localOpen(file(), mine({ duration: 60 }), 60, asked)).toBe('copy');
+    expect(localOpen(file(), { kind: 'hidden' }, 5400, asked)).toBe('copy');
+  });
+
+  it('never puts a copy in place of a film the room hides', () => {
+    expect(localOpen({ kind: 'hidden' }, mine({ duration: 60 }), 60, { waiting: true, had: 'rip' })).toBe('copy');
+  });
+
+  it('takes a file that cannot be the film for a change, once a copy was open', () => {
+    expect(localOpen(file(), mine({ duration: 1400 }), 1400, { waiting: true, had: 'rip' })).toBe('change');
+    expect(localOpen(file(), mine(), 5401, { waiting: true, had: 'rip' })).toBe('copy');
+    expect(localOpen(file(), mine(), 5400, { waiting: true, had: 'exact' })).toBe('change');
+  });
+
+  it('leaves everything else a change', () => {
+    expect(localOpen(file(), mine(), 5400, { waiting: false, had: 'unknown' })).toBe('change');
+    expect(localOpen(null, mine(), 5400, asked)).toBe('change');
+    expect(localOpen(torrent(1), mine(), 5400, asked)).toBe('change');
+    expect(localOpen(file(), url('https://a.example/v'), 5400, asked)).toBe('change');
   });
 });

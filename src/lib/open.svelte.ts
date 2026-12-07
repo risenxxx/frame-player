@@ -290,6 +290,21 @@ class Opening {
   });
 
   /**
+   * Whether to offer port forwarding beside that advice.
+   *
+   * Only where the advice is "peers are known and none connect" — the one
+   * reading port forwarding can change: most of a swarm sits behind NAT and can
+   * only ever dial in, so a machine nobody can dial is talking to the minority
+   * that accept connections. Never where it is already on. The setting stays
+   * off by default (it opens a router port for as long as a torrent is open —
+   * see `TorrentPrefs.portForward`); this is a way to choose it at the moment it
+   * matters, with the setting's own explanation beside the button.
+   */
+  portOffer = $derived(
+    this.swarmAdvice !== null && (torrent.status?.peers_seen ?? 0) > 0 && !torrentPrefs.portForward,
+  );
+
+  /**
    * The second line, when a torrent is what is slow.
    *
    * mpv's own answer to "why is nothing happening" over a torrent is
@@ -749,6 +764,34 @@ export async function togglePortForward() {
     showOsd(t('torrent.port_restarted'));
   }
   await refreshPortStatus();
+}
+
+/**
+ * Turn port forwarding on from the loading plate.
+ *
+ * The setting is baked into the session, so turning it on closes whatever was
+ * streaming (`togglePortForward`), and the torrent has to be opened again — from
+ * its info hash, since the metadata is cached beside the data, after which the
+ * watch history puts the position back.
+ *
+ * The reopening is the caller's (`reopenTorrentFile`), because a room reopens
+ * its own film its own way; this returns which file was playing, if a torrent's.
+ */
+export async function turnOnPortForward(): Promise<{ infoHash: string; index: number } | null> {
+  const ref = player.filePath ? parseTorrentUrl(player.filePath) : null;
+  if (!torrentPrefs.portForward) await togglePortForward();
+  return ref ? { infoHash: ref.infoHash, index: ref.index } : null;
+}
+
+/// Reopen a torrent's file after the session was rebuilt under it.
+export async function reopenTorrentFile(infoHash: string, index: number) {
+  try {
+    const info = await addTorrent(`magnet:?xt=urn:btih:${infoHash}`);
+    const file = info.files.find((f) => f.index === index);
+    if (file) await playTorrentFile(info, file);
+  } catch (e) {
+    showOsd(t('torrent.error'), { sub: torrentFailureText(e) });
+  }
 }
 
 /**

@@ -23,9 +23,12 @@
     /// Dim what is underneath: for a wait over a picture that has stopped,
     /// where the frame left on screen is stale and often stretched.
     shade?: boolean;
+    /// One thing the viewer can do about the wait, with what it does — the
+    /// port forwarding offer under "peers are known and none connect".
+    action?: { label: string; hint: string; run: () => void } | null;
   }
 
-  let { label, sub, since = 0, shade = false }: Props = $props();
+  let { label, sub, since = 0, shade = false, action = null }: Props = $props();
 
   /// Seconds on screen. A timer rather than something derived, because while a
   /// magnet resolves **nothing else on this box changes** — no percentage, no
@@ -68,6 +71,12 @@
            torrent stall is indistinguishable from a hung player. -->
       {#if sub}
         <span class="loading-sub">{sub}</span>
+      {/if}
+      {#if action}
+        <!-- The plate is a readout and lets clicks through to the picture;
+             the button is the one part of it that takes them. -->
+        <button class="btn-outline loading-action" onclick={action.run}>{action.label}</button>
+        <span class="loading-sub loading-hint">{action.hint}</span>
       {/if}
     </span>
   </div>
@@ -148,5 +157,20 @@
     color: #9a9aa6;
     font-size: 12px;
     line-height: 1.35;
+  }
+
+  /* Two classes against the shared `button.btn-outline`. */
+  .loading-text .loading-action {
+    align-self: flex-start;
+    margin-top: 9px;
+    height: 28px;
+    padding: 0 12px;
+    font-size: 12.5px;
+    pointer-events: auto;
+  }
+
+  .loading-hint {
+    margin-top: 4px;
+    font-size: 11.5px;
   }
 </style>

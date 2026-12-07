@@ -186,7 +186,13 @@
     const name = e.name || t('sync.anon');
     if (e.kind === 'joined') return t('sync.ev_joined', { name });
     if (e.kind === 'left') return t('sync.ev_left', { name });
-    return t('sync.ev_host', { name });
+    // A new host, said whichever way it happened — and to the one who got it,
+    // in the second person: the room's rules are theirs from now on.
+    if (e.left !== undefined) {
+      const left = e.left || t('sync.anon');
+      return e.me ? t('sync.ev_host_left_you', { left }) : t('sync.ev_host_left', { left, name });
+    }
+    return e.me ? t('sync.ev_host_you') : t('sync.ev_host', { name });
   }
 </script>
 

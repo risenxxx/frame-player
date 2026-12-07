@@ -40,10 +40,13 @@
   import AnnounceToast from '$lib/components/announce/Toast.svelte';
   import AnnouncePost from '$lib/components/announce/PostDialog.svelte';
   import { announce, initAnnounce } from '$lib/announce.svelte';
+  import RoomNotice from '$lib/components/RoomNotice.svelte';
   import {
+    backToRoom,
     initSync,
     sync,
   } from '$lib/sync/apply.svelte';
+  import { wire } from '$lib/sync/wire.svelte';
   import { invite } from '$lib/sync/link.svelte';
   import {
     togglePlayback,
@@ -79,6 +82,8 @@
     openRememberedTorrent,
     checkFeedUpdate,
     opening,
+    reopenTorrentFile,
+    turnOnPortForward,
   } from '$lib/open.svelte';
   import {
     catalog,
@@ -221,7 +226,7 @@
   // the curtain comes down (the room's own open, a torrent still resolving),
   // and an effect that only watched the plate had already run by then.
   $effect(() => {
-    if (curtain.bare && (opening.busy || (sync.opening && !player.hasFile))) curtainCovered();
+    if (curtain.bare && roomPlate()) curtainCovered();
   });
   // Lifts the subtitles clear of the control bar while it is up. Its own
   // effects rather than the chrome's: what it measures is the bar, but what it
@@ -248,6 +253,24 @@
   // from here like every other module's standing effects, and for the same
   // reason — a `$effect` at a module's top level throws `effect_orphan`.
   initSync();
+
+  /// The loading plate is up: an ordinary open, the room's own open before
+  /// mpv has anything (`sync.opening`), or the room's film loaded and not yet
+  /// started (`sync.awaitingStart`) — which a torrent at zero bytes can make
+  /// minutes of a black window with nothing on it but the room chip.
+  function roomPlate(): boolean {
+    return opening.busy || (sync.opening && !player.hasFile) || sync.awaitingStart;
+  }
+
+  /// "Turn on port forwarding" on the plate. Rebuilding the torrent session
+  /// closes the stream, so it is reopened: by the room's own open when it was
+  /// the room's film, by the torrent's own otherwise.
+  async function onPortOffer() {
+    const wasRoomFilm = wire.on && sync.canGoBack && sync.match === 'exact';
+    const ref = await turnOnPortForward();
+    if (wasRoomFilm) backToRoom();
+    else if (ref) await reopenTorrentFile(ref.infoHash, ref.index);
+  }
   // An invitation is *offered*, never obeyed: a custom scheme is a surface any
   // page on the internet can aim at, and a link that silently pulled a viewer
   // out of their film and into a stranger's room would be a far worse bargain
@@ -355,12 +378,21 @@
        makes: while the room switches films this player is still legitimately
        playing the previous one, and covering a moving picture with a status
        plate for ninety seconds reads as the player dying. There the chip is
-       enough, because there is something to look at. -->
-  {#if opening.busy || (sync.opening && !player.hasFile)}
+       enough, because there is something to look at.
+
+       The third half is the gap after that open: mpv has the room's film and
+       has not shown a frame of it. `opening.busy` belongs to opens this viewer
+       started, so the room's load left a black window there, with the swarm
+       advice — the one sentence that explains a torrent at zero bytes — on a
+       plate nobody could see. -->
+  {#if roomPlate()}
     <LoadingOverlay
       label={opening.label}
       sub={opening.swarmAdvice ?? opening.torrentLabel ?? (sync.opening ? t('sync.opening') : null)}
       since={opening.since}
+      action={opening.portOffer
+        ? { label: t('torrent.port_offer'), hint: t('torrent.port_hint'), run: () => void onPortOffer() }
+        : null}
     />
   {:else if upscale.preparingSince}
     <LoadingOverlay
@@ -392,6 +424,8 @@
     <SecondSubLine />
     <MainSubLine />
   {/if}
+
+  <RoomNotice idle={chrome.idle} />
 
   <TopBar
     idle={chrome.idle}
