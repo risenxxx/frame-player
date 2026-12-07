@@ -1190,7 +1190,8 @@ setup again.
 Three items asked for by the owner on 2026-12-07, one design: what goes wrong (V2-24), how the player is used
 (V2-25), and what viewers say (V2-26). Each is a new path by which something leaves this machine, so each is another
 privacy enforcement point (`docs/rules/sources-and-privacy.md` counts nine), each is stated in the welcome screen's
-step 5 (V2-9) before anything is sent, and each is switched in Settings → Privacy. Nothing here is built.
+step 5 (V2-9) before anything is sent, and each is switched in Settings → Privacy. Built: V2-26's sending and its
+intake; nothing else here.
 
 What they share:
 
@@ -1261,7 +1262,7 @@ how many viewers use the mini player, glass, presets.
 - **What the viewer sees:** Settings → Privacy shows the last payload as sent, readable, and the switch.
 - **The switch:** off until the viewer says yes in the welcome screen or Settings (to decide, below).
 
-### V2-26. Bug reports and feature requests from the player (planned, 2026-12-07)
+### V2-26. Bug reports and feature requests from the player (sending and the intake done, 2026-12-07; reading with agents planned)
 
 Today a report becomes a GitHub issue: the link carries a title, and the viewer attaches the saved file by hand. That
 needs a GitHub account and a public post, which is why most problems arrive as a sentence in a chat or not at all.
@@ -1271,6 +1272,13 @@ redacted report already built (`ReportDialog`) as an attachment the viewer can r
 the last crash if there is one (V2-24). An optional email for an answer, stored apart from the report. A frame of the
 film is never attached unless the viewer adds it, since it shows what was being watched. After sending: a short
 reference the viewer can quote, and nothing else to do.
+
+**Done (2026-12-07).** The report dialog has "Problem" and "Idea", a text field, an optional email and Send
+(`ReportDialog.svelte`, `feedbackBody` in `report-text.ts`, `src-skathi/src/feedback.rs`); the GitHub issue stays as a
+row below. The intake is `site/feedback/` behind the site's worker: gzip-compressed JSON, 2 MiB packed and 16 MiB
+unpacked, ten a day per address by the day's salted hash, the body in R2, the index and the email in D1, read by the
+owner with `bun run feedback` in `site/`. Not built yet: the crash id (V2-24 is not), the menu items in Help, the
+digest and everything under "Reading it with agents".
 
 **The intake.** `frameplayer.app/api/feedback` (the Worker): sizes capped (the text a few KB, the report 2 MB),
 rate-limited by the day's salted address, the body stored as one JSON object in R2 with attachments beside it, an

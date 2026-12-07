@@ -154,4 +154,11 @@ impl CatalogModule {
     pub fn catalog_torrent(&self, id: f64, url: String) {
         job(id, catalog::catalog_torrent(url));
     }
+
+    /// A problem report or a feature request, sent to the player's own intake (`feedback.rs`):
+    /// `body` is the JSON the page built from what the viewer read and pressed Send on. Here for
+    /// the same reason as the rest: a request to a server, answered by `done` with `{id}`.
+    pub fn feedback_send(&self, id: f64, body: String) {
+        job(id, crate::feedback::send(body));
+    }
 }

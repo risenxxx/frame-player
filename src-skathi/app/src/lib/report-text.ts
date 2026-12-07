@@ -175,3 +175,36 @@ export function redactedLine(counts: Record<string, number>): string {
     .map(([kind, n]) => `${kind} ×${n}`);
   return `\n## Replaced\n${parts.length ? parts.join(', ') : 'nothing'}\n`;
 }
+
+export type FeedbackKind = 'problem' | 'request';
+
+/**
+ * What "Send" posts to the intake (`feedback.rs` packs it, `site/feedback/`
+ * checks it): the viewer's words, the email if they gave one, and for a
+ * problem the report exactly as the dialog shows it. A request carries no
+ * report — it is about the player, not about this machine. The version and
+ * the system go in the shapes the intake accepts, so a build named oddly is
+ * not refused for its name.
+ */
+export function feedbackBody(p: {
+  kind: FeedbackKind;
+  message: string;
+  email: string;
+  report: string | null;
+  version: string;
+  os: string;
+}): string {
+  const plain = (s: string, allowed: RegExp, max: number) => {
+    const v = s.replace(allowed, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+    return v || 'unknown';
+  };
+  const email = p.email.trim();
+  return JSON.stringify({
+    kind: p.kind,
+    message: p.message.trim(),
+    email: email || null,
+    report: p.kind === 'problem' ? p.report : null,
+    version: plain(p.version, /[^0-9A-Za-z.+-]/g, 64).replace(/ /g, '-'),
+    os: plain(p.os, /[^0-9A-Za-z .,()_+-]/g, 120),
+  });
+}
