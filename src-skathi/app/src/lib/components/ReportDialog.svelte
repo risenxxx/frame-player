@@ -28,6 +28,7 @@
     buildReport,
     debugLog,
     issueUrl,
+    outbox,
     readableId,
     reportFileName,
     sendFeedback,
@@ -53,7 +54,7 @@
   let kind = $state<FeedbackKind>('problem');
   let message = $state('');
   let email = $state('');
-  let sending = $state(false);
+  const sending = $derived(outbox.sending);
   /// The intake's id once it answered; a second Send is not offered for the same words.
   let sentId = $state<string | null>(null);
   /// The host's word for a failure, kept until the next try.
@@ -122,7 +123,7 @@
 
   async function send() {
     if (!canSend) return;
-    sending = true;
+    outbox.sending = true;
     sendError = null;
     try {
       // The fields are locked while this runs, so the answer is about what is on screen.
@@ -132,8 +133,10 @@
     } catch (e) {
       console.warn('report send failed:', e);
       sendError = String(e);
+      // Said out loud too, for a dialog closed before the answer came.
+      showOsd(t(sendError === 'unconfirmed' ? 'report.send_unconfirmed' : 'report.send_failed_short'));
     } finally {
-      sending = false;
+      outbox.sending = false;
     }
   }
 
@@ -219,7 +222,9 @@
       <Glyph name="warn" />{t(
         sendError === 'too_many'
           ? 'report.send_too_many'
-          : problem
+          : sendError === 'unconfirmed'
+            ? 'report.send_unconfirmed'
+            : problem
             ? 'report.send_failed'
             : 'report.send_failed_request',
       )}

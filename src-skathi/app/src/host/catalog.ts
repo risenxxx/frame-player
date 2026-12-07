@@ -106,7 +106,7 @@ export function catalogTorrent<R>(arg: { url: string }): Promise<R> {
  * A problem report or a feature request, sent to the player's own intake (`feedback.rs`, in
  * `native:catalog` because that is the module whose calls are requests to a server). `body` is the
  * JSON the dialog built from what the viewer read; the answer is the short id they can quote, and an
- * error one of `too_many`, `too_large`, `refused`, `unreachable`.
+ * error one of `too_many`, `too_large`, `refused`, `unreachable`, `unconfirmed`.
  */
 export function feedbackSend(arg: { body: string }): Promise<{ id: string }> {
   return job('feedback.send', (m, n) => m.feedbackSend(n, arg.body), ABSENT);

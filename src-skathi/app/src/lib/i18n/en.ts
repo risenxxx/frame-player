@@ -1038,6 +1038,8 @@ export const en = {
   'report.send_failed': 'Could not send. Copy the report and open an issue on GitHub instead.',
   'report.sent_plain': 'Sent.',
   'report.send_failed_request': 'Could not send. Try again later, or open an issue on GitHub.',
+  'report.send_unconfirmed': 'No answer from the server in time. It may have arrived; wait a while before sending it again.',
+  'report.send_failed_short': 'Could not send the report',
   'report.send_too_many': 'Too many reports from this network today. Try tomorrow, or open an issue on GitHub.',
   'report.github': 'On GitHub',
   'report.github_hint': 'A public issue, if you have an account there.',

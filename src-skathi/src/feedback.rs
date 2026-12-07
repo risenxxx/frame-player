@@ -8,7 +8,8 @@
 //! it. Nothing is sent that the viewer did not press Send on, and nothing is retried later.
 //!
 //! The answer is the intake's short id, which the dialog shows so the viewer can quote it; an
-//! error is a short word the page tells apart (`too_many`, `too_large`, `refused`, `unreachable`).
+//! error is a short word the page tells apart (`too_many`, `too_large`, `refused`, `unreachable`,
+//! `unconfirmed`).
 use std::io::Write;
 use std::time::Duration;
 
@@ -72,7 +73,9 @@ pub async fn send(body: String) -> Result<Sent, String> {
         .await
         .map_err(|e| {
             eprintln!("[feedback] not sent: {e}");
-            "unreachable".to_string()
+            // A timeout may come after the body went out: the intake may have kept it, and the
+            // viewer is told so rather than told to send it again.
+            if e.is_timeout() { "unconfirmed" } else { "unreachable" }.to_string()
         })?;
     let status = res.status().as_u16();
     if status != 201 {

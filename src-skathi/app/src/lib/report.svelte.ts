@@ -59,6 +59,14 @@ class DebugLog {
 
 export const debugLog = new DebugLog();
 
+/// A send in flight, outside the dialog: closing the dialog does not cancel the host's request,
+/// so a reopened one must not offer Send for the same words while it runs.
+class Outbox {
+  sending = $state(false);
+}
+
+export const outbox = new Outbox();
+
 function applyState(s: LogState) {
   debugLog.on = s.verbose;
   debugLog.since = s.since;

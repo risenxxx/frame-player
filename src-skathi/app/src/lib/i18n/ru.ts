@@ -1063,6 +1063,8 @@ export const ru = {
   'report.send_failed': 'Не удалось отправить. Скопируйте отчёт и откройте issue на GitHub.',
   'report.sent_plain': 'Отправлено.',
   'report.send_failed_request': 'Не удалось отправить. Попробуйте позже или откройте issue на GitHub.',
+  'report.send_unconfirmed': 'Сервер не ответил вовремя. Возможно, отчёт дошёл; подождите, прежде чем отправлять его снова.',
+  'report.send_failed_short': 'Не удалось отправить отчёт',
   'report.send_too_many': 'Сегодня из этой сети отправлено слишком много отчётов. Попробуйте завтра или откройте issue на GitHub.',
   'report.github': 'На GitHub',
   'report.github_hint': 'Публичный issue, если у вас там есть аккаунт.',

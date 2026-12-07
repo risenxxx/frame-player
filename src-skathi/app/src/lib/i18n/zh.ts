@@ -956,6 +956,8 @@ export const zh = {
   'report.send_failed': '无法发送。请复制报告，改为在 GitHub 上提交问题。',
   'report.sent_plain': '已发送。',
   'report.send_failed_request': '无法发送。请稍后再试，或在 GitHub 上提交问题。',
+  'report.send_unconfirmed': '服务器未及时响应。报告可能已送达；请稍等再重新发送。',
+  'report.send_failed_short': '无法发送报告',
   'report.send_too_many': '今天从该网络发送的报告过多。请明天再试，或在 GitHub 上提交问题。',
   'report.github': '在 GitHub 上',
   'report.github_hint': '公开的问题，需要你有 GitHub 账号。',
