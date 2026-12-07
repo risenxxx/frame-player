@@ -151,6 +151,9 @@ export const sync = new Sync();
 /// slower. The same guard the track list, the torrent poll and the recents rail
 /// carry, and for the same reason.
 const opens = latest();
+/// How many room opens have begun — so a film's identification can tell an open
+/// that started after the film was loaded (not its to cancel) from one before.
+let roomOpens = 0;
 
 /// The content this player last acted on, so an echo of our own publish — or a
 /// re-statement of the same film with a title that arrived late — does not
@@ -485,6 +488,7 @@ function onRoom() {
  */
 async function openContent(ref: ContentRef | null) {
   const run = opens.begin();
+  roomOpens += 1;
   openedFor = ref;
   // Opening the room's film is going back to the room, whoever asked for it.
   endElsewhere();
@@ -604,6 +608,10 @@ function reconcile() {
     restoreSpeed();
     return;
   }
+  // Not yet known to be the room's film (`wire.identifying`): a copy of the
+  // same length reads `rip` before its hash arrives, and the room's pause or
+  // position applied to it then would stay on a film that proves to be private.
+  if (wire.identifying) return;
   // **Alone in a room there is nothing to keep in step with**, and correcting
   // anyway is not merely pointless — it is self-inflicted. Every publish stamps
   // its `at` when the relay receives it while its `position` was read a moment
@@ -725,9 +733,10 @@ export async function syncNoteFileLoaded() {
   // newest load may end the window, or a slow read of an earlier file would
   // open it for the file that replaced it.
   const mark = ++identifyRun;
+  const openAt = roomOpens;
   wire.identifying = true;
   try {
-    await shareWhatIsPlaying();
+    await shareWhatIsPlaying(openAt);
   } finally {
     if (mark === identifyRun) wire.identifying = false;
   }
@@ -755,7 +764,7 @@ async function durationKnown(src: string | null) {
  * reconciler for a second and a half, and a `members` message is not a reason
  * to stop keeping in step.
  */
-async function shareWhatIsPlaying() {
+async function shareWhatIsPlaying(openAt = roomOpens) {
   if (!wire.on) return;
   const src = player.filePath;
   await durationKnown(src);
@@ -783,6 +792,11 @@ async function shareWhatIsPlaying() {
     return;
   }
   if (!ref || !src) return;
+  // The room began opening its film after this one was loaded, while it was
+  // being identified: that is newer than the viewer's choice, and it lands over
+  // this film — nothing to cancel, ask or share. (Opened after the room's
+  // request instead, the film is the newer choice: see below.)
+  if (sync.opening && roomOpens !== openAt) return;
   // The film already being watched alone, said again (the room changed around
   // it): the choice made about it stands. Only a person shares it now.
   if (wire.elsewhere && sync.own?.src === src) {
@@ -855,9 +869,11 @@ export function showOwnToRoom() {
     return;
   }
   // From the standing line rather than the question: somebody may have joined
-  // since who cannot open it, and they are named before it is shown.
+  // since who cannot open it, and they are named before it is shown — also when
+  // the question is already up, naming somebody else.
   const blocked = cannotOpen(own.ref, wire.members, wire.me).map((m) => m.name || t('sync.anon'));
-  if (!sync.asking && blocked.length) {
+  const unnamed = blocked.some((name) => !sync.asking || !sync.cannotOpen.includes(name));
+  if (unnamed) {
     sync.cannotOpen = blocked;
     sync.asking = true;
     return;
