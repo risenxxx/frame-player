@@ -642,6 +642,12 @@ async function snapMiniToEdges() {
   if (!mini.on || !windowPrefs.snapMini || miniSwitch) return;
   try {
     const win = mainWindow;
+    // Nor while minimized: Windows moves a minimized window to (-32000, -32000), a move like any other,
+    // which the clamp below took for a place off the screen and turned into the work area's top-left
+    // corner; the glide there waited for frames a minimized window does not draw and landed on the
+    // restore, so the mini player came back in the corner (measured on Windows, every way of
+    // minimizing). The restore is a move too, and snaps from where the window really is.
+    if (await win.isMinimized()) return;
     const mon = await currentMonitor();
     if (!mon?.workArea) return;
     const dpr = await win.scaleFactor();
