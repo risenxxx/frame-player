@@ -467,6 +467,10 @@ export function joinRoom(code: string | null) {
 }
 
 export function leaveRoom(opts: { quiet?: boolean } = {}) {
+  // Leaving while the connection is down: there is no socket to say goodbye
+  // on, and the relay would keep the seat — and a host's controls — for the
+  // whole resume window. Come back on a socket of its own just to say it.
+  if (wire.reconnecting && resumeToken && roomUrl && wantRoom) releaseSeat(roomUrl, wantRoom, resumeToken);
   wantJoin = false;
   wantRoom = null;
   resumeToken = '';
@@ -577,6 +581,51 @@ function open(url: string) {
   };
 }
 
+/// How long a seat release may take before its socket is simply closed.
+const RELEASE_MS = 5000;
+
+/**
+ * Take back the seat a dropped connection left, after the viewer chose to
+ * leave: resume it and say `bye` at once. Nothing on this socket reaches the
+ * room's state here — the viewer has already left as far as the player is
+ * concerned — and any failure only means the relay lets the seat go when its
+ * window runs out, as it would have anyway.
+ */
+function releaseSeat(url: string, room: string, token: string) {
+  let sock: WebSocket;
+  try {
+    sock = new WebSocket(url);
+  } catch {
+    return;
+  }
+  const give = setTimeout(() => sock.close(), RELEASE_MS);
+  sock.onopen = () => {
+    sock.send(
+      JSON.stringify({
+        t: 'hello',
+        ver: PROTOCOL_VERSION,
+        room,
+        name: displayName(),
+        app: APP_PREFIX,
+        caps: [...CLIENT_CAPS],
+        resume: token,
+      } satisfies ClientMsg),
+    );
+  };
+  sock.onmessage = (ev) => {
+    try {
+      if ((JSON.parse(String(ev.data)) as ServerMsg).t === 'welcome') {
+        sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
+      }
+    } catch {
+      // closed below regardless
+    }
+    clearTimeout(give);
+    sock.close();
+  };
+  sock.onclose = () => clearTimeout(give);
+}
+
 function retry(url: string) {
   clearTimeout(retryTimer);
   const wait = RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)];
@@ -594,6 +643,8 @@ function fail(code: SyncError) {
   // panel goes back to "create or join", and the reason is said rather than
   // left to a code nobody typed.
   if (wire.reconnecting) {
+    // Refused: there is no seat left to release.
+    resumeToken = '';
     leaveRoom({ quiet: true });
     wire.error = code === 'no_room' ? 'room_closed' : code;
     onRoomCb();
@@ -704,7 +755,10 @@ function handle(msg: ServerMsg) {
         ) {
           setRoomRules(heldRules);
         }
-        if (held && wire.mayDrive) publish(held);
+        // The host only — the first one back. Everybody's welcome may say
+        // revision zero if they raced in, and a second restatement would put
+        // the room back on whatever *that* member last saw.
+        if (held && wire.isHost) publish(held);
       }
       onRoomCb();
       break;
@@ -907,8 +961,13 @@ export function publishStep(position: () => number) {
   if (!wire.on || wire.elsewhere || !wire.mayDrive) return;
   publishedUntil = performance.now() + PUBLISH_SETTLE_MS + STEP_PUBLISH_MS;
   clearTimeout(stepTimer);
+  // The film the step was on. Compared by its serialised form when the publish
+  // goes out: the room changing film within the delay must not have this
+  // pause land on the new one, at the old one's position.
+  const film = JSON.stringify(wire.timeline.content);
   stepTimer = setTimeout(() => {
     if (!wire.on || wire.elsewhere) return;
+    if (JSON.stringify(wire.timeline.content) !== film) return;
     publishState(true, position(), wire.timeline.speed || 1);
   }, STEP_PUBLISH_MS);
 }

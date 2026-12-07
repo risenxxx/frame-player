@@ -91,9 +91,10 @@ const END_SLACK_S = 1;
 const END_EXACT_S = 0.05;
 /// A paused room's position changing while it stays paused (a frame step, a
 /// seek between two still frames) is applied once it differs from here by more
-/// than this — a frame is 42 ms at 24 fps, and the reconciler's own tolerance
-/// for a paused room (a quarter of a second) would leave the step unfollowed.
-const STEP_ALIGN_S = 0.02;
+/// than this — a frame is 42 ms at 24 fps and 4.2 ms at 240, and the
+/// reconciler's own tolerance for a paused room (a quarter of a second) would
+/// leave the step unfollowed. Below any frame, above float noise.
+const STEP_ALIGN_S = 0.004;
 
 class Sync {
   /// What the room is watching that this player cannot open by itself: a local
@@ -212,6 +213,9 @@ let loadFailTimer: ReturnType<typeof setTimeout> | undefined;
 /// The timeline before the one that just arrived, for telling a paused room
 /// that *moved* (`STEP_ALIGN_S`) from one that only paused.
 let previousTl: Timeline | null = null;
+/// That move has not been applied yet: kept until the reconciler gets past its
+/// guards (a file still settling, a stall), not only for the one arrival.
+let alignPending = false;
 /// The speed last written for drift correction, so the reconciler does not
 /// rewrite mpv's `speed` every second with a value a hair from the last.
 let correctedSpeed = 0;
@@ -260,8 +264,10 @@ export function initSync() {
   $effect(() => {
     // Not cleared by a failed open of the room's film: the viewer's own film is
     // still the one on screen, and still not the room's.
+    // `present`: a moment of reconnecting does not turn the viewer's own film
+    // into the room's (which would, among other things, hold its queue).
     wire.elsewhere =
-      wire.on &&
+      wire.present &&
       wire.timeline.content !== null &&
       player.hasFile &&
       !sync.opening &&
@@ -477,16 +483,22 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
     // While elsewhere, the room's new film is not opened over the viewer's
     // own: the notice names it, and "Back to the room's film" opens it.
   }
-  if (fromSelf) return;
-  const movedWhilePaused =
+  // The same film by identity, or — for a local copy whose hash could not be
+  // read, which `sameContent` never calls the same — the very same reference
+  // the room has been carrying.
+  const sameFilm =
     prev !== null &&
+    (sameContent(prev.content, next.content) || JSON.stringify(prev.content) === JSON.stringify(next.content));
+  alignPending =
+    !fromSelf &&
+    sameFilm &&
     prev.paused &&
     next.paused &&
-    sameContent(prev.content, next.content) &&
     Math.abs(prev.position - next.position) > 1e-3;
+  if (fromSelf) return;
   // Everything else goes through the ordinary path, so there is one place that
   // decides whether this player may be touched at all.
-  reconcile(movedWhilePaused);
+  reconcile();
 }
 
 function onRoom() {
@@ -510,6 +522,7 @@ function onRoom() {
     restoreSpeed();
     forgetRoomLoad();
     previousTl = null;
+    alignPending = false;
     sync.unopenable = null;
     sync.opening = false;
     sync.failed = false;
@@ -716,7 +729,7 @@ function reportOpenFailure(reason: string) {
  * costs nothing here, because the next tick recomputes from a snapshot rather
  * than replaying anything.
  */
-function reconcile(movedWhilePaused = false) {
+function reconcile() {
   if (!wire.on || !player.hasFile) return;
   // **Alone in a room there is nothing to keep in step with**, and correcting
   // anyway is not merely pointless — it is self-inflicted. Every publish stamps
@@ -775,9 +788,12 @@ function reconcile(movedWhilePaused = false) {
   // about a tenth of a second and then not trying".
   let plan = correctionFor(drift, tl.speed, tl.paused, deadbandFor(wire.uncertainty));
   // A paused room that moved — somebody stepped a frame — is followed to the
-  // frame. Only on that arrival: the once-a-second pass keeps the ordinary
-  // tolerance, so two copies a few milliseconds apart are not seeked forever.
-  if (movedWhilePaused && tl.paused && plan.do === 'nothing' && Math.abs(drift) > STEP_ALIGN_S) {
+  // frame, once, on the first pass that gets this far after it arrived. The
+  // ordinary once-a-second pass keeps the ordinary tolerance, so two copies a
+  // few milliseconds apart are not seeked forever.
+  const align = alignPending;
+  alignPending = false;
+  if (align && tl.paused && plan.do === 'nothing' && Math.abs(drift) > STEP_ALIGN_S) {
     plan = { do: 'seek' };
   }
   switch (plan.do) {

@@ -302,10 +302,14 @@ exists; the first member back is its host, and a player that sends it (the
 player from this round on; an older one never does) restates what it was
 showing when the connection went — the room's timeline as this player held it,
 projected to now, not the last one it published itself, which may be a film
-the room has since left — and, if it is the new host, the room's rules, or a
+the room has since left — if it is the new host (the first one back; a second
+restatement would undo the first), with the room's rules too, or a
 host-only room would come back open to everybody (a `welcome` at revision 0 is
 a room that starts from nothing). The code a reconnect asks for is the one the
-`welcome` named, so a room this player *created* is asked for by its code too. A room the sweeper closes is marked so under its own lock, so a
+`welcome` named, so a room this player *created* is asked for by its code too.
+Leaving while the connection is down has no socket to say goodbye on, so the
+player opens one just to resume the seat and send `bye` — otherwise the relay
+would hold the seat, and a host's controls, for the whole resume window. A room the sweeper closes is marked so under its own lock, so a
 handshake that found it a moment earlier is told `no_room` (and, with
 `recreate`, makes it again) instead of joining a room nobody else can reach.
 A code is not worth guarding against being *created*: a room made
@@ -547,8 +551,11 @@ thirty a second), and the reconciler stands down from the first step. The
 receiving end needed the other half: a step is 42 ms at 24 fps, inside the
 paused tolerance, so a member already on the same frame stayed on the old one.
 A paused room whose position *changes* while it stays paused is followed to the
-frame on that arrival (`STEP_ALIGN_S`, 20 ms); the once-a-second pass keeps the
-ordinary tolerance. Repeat mode is `personal` for a subtler reason: a viewer whose
+frame (`STEP_ALIGN_S`, 4 ms — under a 240 fps frame) by the first pass that gets
+past the reconciler's guards after it arrived, so a step that lands while a file
+is still settling is applied once it has; the once-a-second pass keeps the
+ordinary tolerance. A pending step publish is dropped if the room changes film
+within its 350 ms. Repeat mode is `personal` for a subtler reason: a viewer whose
 file loops while the room moves on ends up on different content, and that heals
 itself, because the room's content is opened.
 

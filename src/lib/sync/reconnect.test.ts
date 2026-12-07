@@ -175,6 +175,19 @@ describe('a lost connection', () => {
     expect(second.last('mode')).toMatchObject({ hostOnly: true, shareAudio: true, shareSubs: false });
   });
 
+  it('leaving while reconnecting gives the seat back', async () => {
+    const first = await joined();
+    first.drop();
+    w.leaveRoom();
+    const release = FakeSocket.all.at(-1)!;
+    expect(release).not.toBe(first);
+    await release.open();
+    expect(release.last('hello')).toMatchObject({ room: 'ABC123', resume: 'TOKEN' });
+    release.receive(welcome());
+    expect(release.last('bye')).toBeTruthy();
+    expect(w.wire.present).toBe(false);
+  });
+
   it('a typed code that is not there is still the code', async () => {
     w.joinRoom('ZZZZZZ');
     const sock = FakeSocket.all.at(-1)!;
