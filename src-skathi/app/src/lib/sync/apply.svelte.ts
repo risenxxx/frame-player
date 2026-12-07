@@ -857,6 +857,7 @@ export async function syncNoteFileLoaded() {
 }
 
 let identifyRun = 0;
+let shareRun = 0;
 
 /// The length of a frame of what has just loaded, for `framedRev`. Read rather
 /// than observed: it is needed once per file, and only in a room.
@@ -955,6 +956,9 @@ async function durationKnown(src: string | null) {
  */
 async function shareWhatIsPlaying(openAt = roomOpens) {
   if (!wire.on) return;
+  // Only the newest identification may act: A, then B, then A again before the
+  // first read ended passes the path check below with the first A's answer.
+  const mark = ++shareRun;
   const src = player.filePath;
   // Where the room's film was open here before this file replaced it — read
   // now, before this file's verdict overwrites it. Not while watching
@@ -967,7 +971,7 @@ async function shareWhatIsPlaying(openAt = roomOpens) {
     torrent: torrent.info,
   });
   // The file changed again while the hash was being read.
-  if (!wire.on || player.filePath !== src) return;
+  if (!wire.on || player.filePath !== src || mark !== shareRun) return;
   openedHash = src && ref?.kind === 'file' && ref.hash ? { src, hash: ref.hash } : null;
   const room = wire.timeline.content;
   if (sameContent(ref, room)) {
