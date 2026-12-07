@@ -13,9 +13,11 @@
   import { t } from '$lib/i18n.svelte';
   import { playback } from '$lib/playback.svelte';
   import { THICKNESS_PX, barIsPanel, hoverRest, previewShown, remainingSeconds, seekbarLook, timeReadout, toggleRemaining } from '$lib/seekbar.svelte';
+  import { hoverEngaged } from '$lib/hover-rest';
   import { untrack } from 'svelte';
   import { chrome } from '$lib/chrome.svelte';
-  import { chapterTitle, player, positionNow, type Chapter } from '$lib/player.svelte';
+  import { chapterTitle, isNetworkSource, player, positionNow, type Chapter } from '$lib/player.svelte';
+  import { parseTorrentUrl } from '$lib/source';
   import { isIdeographic } from '$lib/ideographic';
   import { step } from '$lib/step-engine.svelte';
   import { onSeekCancel, onSeekDown, onSeekMove, onSeekUp, seek } from '$lib/seek.svelte';
@@ -66,7 +68,7 @@
   /// over on its way elsewhere opens nothing. A press opens it at once.
   const previewOpen = $derived(
     previewShown(
-      seek.hoverTime !== null && (seek.rested || seek.dragging) && hasFile && player.duration > 0,
+      hoverEngaged(seek.hoverTime !== null, seek.rested, seek.dragging) && hasFile && player.duration > 0,
       seek.held,
       seekbarLook.dragPreview,
     ),
@@ -160,7 +162,6 @@
   let shown = -1;
   $effect(() => {
     const w = trackW * (window.devicePixelRatio || 1);
-    // `scrubbing` and `settling` are not reactive; a gesture that holds them writes `seek.value`, which is.
     const owned = seek.dragging || seek.scrubbing || seek.settling || step.on;
     void [player.timePos, seek.value];
     if (chrome.idle || chrome.oscAway || !hasFile || player.paused || player.eofReached || playback.remote || owned || barDuration <= 0 || w < 1) {
@@ -198,8 +199,24 @@
     for (const cut of cuts) out[cut.piece].push(cut);
     return out;
   }
+  /// What the source has ahead of the playhead, as fractions of the bar: a
+  /// torrent's map of the pieces on disk, or for any other stream the one band
+  /// from the playhead to the end of mpv's cache (`demuxer-cache-time`). Both
+  /// answer the question the bar is read for — will a jump there land, or wait.
+  const streamBand = $derived.by((): [number, number][] => {
+    const end = player.cacheTime;
+    // Not while a gesture owns the knob: `played` is then the gesture's place,
+    // and the cache end is still the one from before the seek, so the band
+    // would mark what lies between them as cached.
+    if (seek.dragging || seek.scrubbing || seek.settling) return [];
+    if (end === null || !(barDuration > 0)) return [];
+    if (!isNetworkSource(player.filePath) || parseTorrentUrl(player.filePath ?? '')) return [];
+    const to = Math.min(1, end / barDuration);
+    return to > played ? [[played, to]] : [];
+  });
+  const bands = $derived(torrent.buffered.length > 0 ? torrent.buffered : streamBand);
   const bufferedCuts = $derived(
-    byPiece(pieced ? torrent.buffered.flatMap(([from, to]) => cutSpan(edges, from, to)) : []),
+    byPiece(pieced ? bands.flatMap(([from, to]) => cutSpan(edges, from, to)) : []),
   );
   const abCuts = $derived(
     byPiece(pieced && abRegion ? cutSpan(edges, abRegion.left / 100, (abRegion.left + abRegion.width) / 100) : []),
@@ -232,7 +249,8 @@
   /// transform and a native layer follows layout alone.
   let liveEl = $state<HTMLElement | null>(null);
   $effect(() => {
-    void [seek.hoverX, seek.thumbW, seek.frameW, thumbs.layered, textRow, place];
+    // `hoverChapter`: a title appearing under a resting pointer moves the stacked frame up.
+    void [seek.hoverX, seek.thumbW, seek.frameW, thumbs.layered, textRow, place, hoverChapter];
     if (!liveEl) {
       thumbs.liveBox = null;
       return;
@@ -293,7 +311,7 @@
     class:held={seek.dragging}
     role="presentation"
     bind:this={seek.wrapEl}
-    onpointerdown={onSeekDown}
+    onpointerdown={(e) => onSeekDown(e, mini ? 'mini' : 'window')}
     onpointermove={onSeekMove}
     onpointerup={onSeekUp}
     onpointercancel={onSeekCancel}
@@ -394,9 +412,10 @@
         {/if}
       </div>
     {/if}
-    <!-- `ranged`: the source has a map of what is there (a torrent), for a
-         stylesheet that draws the track differently under one. -->
-    <div class="seektrack" class:ranged={torrent.buffered.length > 0} class:pieced bind:this={trackEl}>
+    <!-- `ranged`: the source has a map of what is there (a torrent's pieces, a
+         stream's cache), for a stylesheet that draws the track differently
+         under one. -->
+    <div class="seektrack" class:ranged={bands.length > 0} class:pieced bind:this={trackEl}>
       {#if pieced}
         <!-- A panel's track: one element per piece between two chapter
              boundaries, each carrying its own share of every layer, in the
@@ -430,7 +449,7 @@
         <!-- What is on disk, drawn UNDER the played fill: the bar's job here
              is to answer "will a jump there land, or wait", which is the one
              question a torrent's seekbar is really read for. -->
-        {#each torrent.buffered as [from, to] (from)}
+        {#each bands as [from, to] (from)}
           <div
             class="seekbuffered"
             style="left: {from * 100}%; width: {(to - from) * 100}%"

@@ -25,14 +25,14 @@ import { getProperty } from '$host/mpv';
 
 import { output } from './audio-output.svelte';
 import { cast, lastCastSession } from './cast.svelte';
-import { consoleLines, setVerboseConsole } from './console-log';
+import { consoleLines, resizeLoopCount, setVerboseConsole } from './console-log';
 import { extensionOf, formatTime } from './format';
 import { locale, t } from './i18n.svelte';
 import { REPO_URL } from './links';
 import { isNetworkSource, player, userConfOptionNames } from './player.svelte';
 import { playlist } from './playlist.svelte';
 import { redact, type Literal, type LiteralKind } from './redact';
-import { assemble, redactedLine, settingsLines, utc, type ReportParts } from './report-text';
+import { assemble, redactedLine, settingsLines, splitCompat, utc, type ReportParts } from './report-text';
 import { isLocalFile, parseTorrentUrl } from './source';
 import { displayName as roomName } from './sync/wire.svelte';
 
@@ -239,11 +239,13 @@ export interface Report {
   os: string;
   /// The player's own log and mpv's are in it.
   logs: boolean;
+  /// The file "Open log folder" shows; null when there is none yet.
+  logFile: string | null;
 }
 
 export async function buildReport(): Promise<Report> {
   const [collected, version, mpvVersion, ffmpegVersion, vo, ao, hwdecSetting] = await Promise.all([
-    diagCollect({ confRefused: player.confError !== null }),
+    diagCollect(),
     getVersion().catch(() => '?'),
     prop('mpv-version'),
     prop('ffmpeg-version'),
@@ -277,24 +279,34 @@ export async function buildReport(): Promise<Report> {
     summary.splice(2, 0, ['Copy', `${installed ? 'installed' : 'not installed'}${portable ? ', portable' : ''}`]);
   }
   if (player.confError) summary.push(['mpv.conf refused', player.confError]);
+  if (resizeLoopCount()) summary.push(['ResizeObserver loop', String(resizeLoopCount())]);
 
   const mpvLog = collected.mpvLog;
+  const frontendLog = consoleLines();
+  const frontend = splitCompat(frontendLog.lines);
   const parts: ReportParts = {
     generatedAt: new Date(),
     summary,
     playback: await playbackRows(),
     casting: castingRows(),
     settings: storedSettings(),
-    frontend: consoleLines(),
+    frontend: { lines: frontend.lines, dropped: frontendLog.dropped },
     native: collected.native,
     mpv: mpvLog && {
       ...mpvLog,
       source: mpvLog.source === 'mpv.conf' ? 'the file mpv.conf names' : "the player's",
     },
     mpvNote: collected.native ? '(no log file found)' : '(this version does not collect it)',
+    compat: frontend.compat,
   };
   const { text, counts } = redact(assemble(parts), literals(collected));
-  return { text: text + redactedLine(counts), version, os: collected.os, logs: collected.native !== null };
+  return {
+    text: text + redactedLine(counts),
+    version,
+    os: collected.os,
+    logs: collected.native !== null,
+    logFile: collected.logFile,
+  };
 }
 
 /// A new issue on GitHub with a title and a short body. The report itself does

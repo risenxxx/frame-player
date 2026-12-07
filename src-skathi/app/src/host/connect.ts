@@ -3,7 +3,7 @@
 import { menuActions } from './app';
 import { signal } from './events';
 import { fileArrived, fileLaunched } from './files';
-import { mpvEvents, type MpvEvent } from './mpv';
+import { mpvEvents, renderBusy, type MpvEvent } from './mpv';
 import { appLaunch, mpv } from './native';
 import { remoteCommands, type RemoteCommand } from './now-playing';
 import { systemAccentChanged } from './system';
@@ -22,6 +22,8 @@ export const overlayBand = signal<number>();
 
 export function connectHostEvents(): void {
   mpv.on('event', (payload) => mpvEvents.emit(payload as unknown as MpvEvent));
+  // A render call that runs long, and its end (render_watch.rs).
+  mpv.on('render-busy', (p) => renderBusy.emit(p?.done ? 0 : Number(p?.since ?? 0)));
   // Now Playing's commands (media keys, Control Center, AirPods).
   mpv.on('remote', (command) => remoteCommands.emit(command as RemoteCommand));
   // macOS: the green button and AppKit's menu item (fullscreen.rs), handed to the page's own command so

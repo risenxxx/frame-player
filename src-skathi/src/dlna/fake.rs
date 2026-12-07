@@ -32,6 +32,10 @@ pub(crate) struct Habits {
     pub refuse_uri: bool,
     /// `GetVolume` is refused with 606.
     pub closed_volume: bool,
+    /// The paths of the Samsung Tizen set: the description at `/dmr/description.xml`, the
+    /// controls at `/upnp/control/AVTransport1` and its siblings. Nothing in the control URL
+    /// says where the description is.
+    pub samsung_paths: bool,
 }
 
 #[derive(Default, serde::Serialize)]
@@ -60,6 +64,7 @@ struct State {
 
 pub(crate) struct FakeRenderer {
     pub addr: SocketAddr,
+    habits: Habits,
     pub log: Arc<Mutex<Log>>,
     task: tokio::task::JoinHandle<()>,
 }
@@ -72,7 +77,13 @@ impl Drop for FakeRenderer {
 
 impl FakeRenderer {
     pub fn location(&self) -> String {
-        format!("http://{}/desc.xml", self.addr)
+        let path = if self.habits.samsung_paths { "/dmr/description.xml" } else { "/desc.xml" };
+        format!("http://{}{path}", self.addr)
+    }
+
+    /// A description of a MediaServer with no renderer in it: found, readable, nothing to push to.
+    pub fn server_location(&self) -> String {
+        format!("http://{}/server.xml", self.addr)
     }
 
     /// The device as the picker would hand it to `connect`.
@@ -82,8 +93,9 @@ impl FakeRenderer {
             name: "Test renderer".into(),
             model: "Fake".into(),
             ip: self.addr.ip().to_string(),
-            control_url: format!("http://{}/av", self.addr),
-            rendering_url: Some(format!("http://{}/rc", self.addr)),
+            location: self.location(),
+            control_url: format!("http://{}{}", self.addr, if self.habits.samsung_paths { "/upnp/control/AVTransport1" } else { "/av" }),
+            rendering_url: Some(format!("http://{}{}", self.addr, if self.habits.samsung_paths { "/upnp/control/RenderingControl1" } else { "/rc" })),
             mimes: vec!["video/mp4".into(), "video/x-mkv".into()],
         }
     }
@@ -102,6 +114,29 @@ const DESCRIPTION: &str = r#"<?xml version="1.0"?>
 <service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/av</controlURL><SCPDURL>/av.xml</SCPDURL></service>
 <service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType><controlURL>/cm</controlURL></service>
 <service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>/rc</controlURL></service>
+</serviceList></device></root>"#;
+
+/// The same renderer as a Samsung writes it: the description under `/dmr/`, the controls under
+/// `/upnp/control/`, relative to the root.
+const SAMSUNG_DESCRIPTION: &str = r#"<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0"><device>
+<deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+<friendlyName>Test renderer</friendlyName><manufacturer>Fake</manufacturer><modelName>Loopback</modelName>
+<UDN>uuid:fake-dlna</UDN>
+<serviceList>
+<service><serviceType>urn:schemas-upnp-org:service:RenderingControl:1</serviceType><controlURL>/upnp/control/RenderingControl1</controlURL></service>
+<service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType><controlURL>/upnp/control/ConnectionManager1</controlURL></service>
+<service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/upnp/control/AVTransport1</controlURL><SCPDURL>/dmr/AVTransport1.xml</SCPDURL></service>
+</serviceList></device></root>"#;
+
+/// A MediaServer alone: a description that reads, and no AVTransport in it.
+const SERVER_DESCRIPTION: &str = r#"<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0"><device>
+<deviceType>urn:schemas-upnp-org:device:MediaServer:1</deviceType>
+<friendlyName>Test server</friendlyName><UDN>uuid:fake-server</UDN>
+<serviceList>
+<service><serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType><controlURL>/cd</controlURL></service>
+<service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType><controlURL>/cm</controlURL></service>
 </serviceList></device></root>"#;
 
 const SCPD: &str = "<scpd><actionList><action><name>SetAVTransportURI</name></action><action><name>Play</name></action>\
@@ -160,16 +195,25 @@ pub(crate) async fn start(habits: Habits) -> FakeRenderer {
             });
         }
     });
-    FakeRenderer { addr, log, task }
+    FakeRenderer { addr, habits, log, task }
 }
 
 async fn handle(req: Request<hyper::body::Incoming>, state: Arc<Mutex<State>>, log: Arc<Mutex<Log>>) -> Response<Full<Bytes>> {
-    let path = req.uri().path().to_string();
+    let path = match req.uri().path() {
+        // Samsung's control paths are the same services under other names.
+        "/upnp/control/AVTransport1" => "/av".to_string(),
+        "/upnp/control/ConnectionManager1" => "/cm".to_string(),
+        "/upnp/control/RenderingControl1" => "/rc".to_string(),
+        other => other.to_string(),
+    };
     if req.method() == hyper::Method::GET {
         return match path.as_str() {
             "/desc.xml" => plain(StatusCode::OK, DESCRIPTION),
-            "/av.xml" => plain(StatusCode::OK, SCPD),
-            _ => plain(StatusCode::NOT_FOUND, ""),
+            "/dmr/description.xml" => plain(StatusCode::OK, SAMSUNG_DESCRIPTION),
+            "/server.xml" => plain(StatusCode::OK, SERVER_DESCRIPTION),
+            "/av.xml" | "/dmr/AVTransport1.xml" => plain(StatusCode::OK, SCPD),
+            // An error page, as a television's web server writes one: a body that is not a description.
+            _ => plain(StatusCode::NOT_FOUND, "<html><body><h1>404 Not Found</h1></body></html>"),
         };
     }
     let header = req.headers().get("SOAPAction").and_then(|v| v.to_str().ok()).unwrap_or("").trim_matches('"').to_string();

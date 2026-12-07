@@ -97,7 +97,7 @@
         <span class="lic-name">{shown.name}</span>
         <span class="lic-id"><Parts line={[shown.version, shown.license]} /></span>
       </div>
-      <pre class="lic-text">{shown.text}</pre>
+      <pre class="lic-text" data-selectable>{shown.text}</pre>
     {:else if all}
       <p class="lic-intro">{t('lic.intro')}</p>
       <input

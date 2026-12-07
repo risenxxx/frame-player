@@ -369,6 +369,14 @@ impl Host {
             match made {
                 Ok(preview) => {
                     s.failed = None;
+                    // A carried option playback changed while the core was opening reached no core
+                    // (`changed` had none to give it to): it is given now, so the preview never draws
+                    // with a setting playback no longer has.
+                    for (k, v) in &s.options {
+                        if !wanted.options.iter().any(|(wk, wv)| wk == k && wv == v) {
+                            preview.set(k, v);
+                        }
+                    }
                     s.open = Some(Open { path: path.to_string(), width, picture, display: shown_for, preview });
                 }
                 Err(e) => {

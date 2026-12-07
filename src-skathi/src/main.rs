@@ -41,6 +41,7 @@ mod color;
 mod crop;
 mod power;
 mod preview_verdict;
+mod render_watch;
 
 #[cfg(target_os = "macos")]
 #[path = "macos/airplay.rs"]

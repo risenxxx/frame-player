@@ -21,10 +21,14 @@ vi.mock('$host/paths', async (orig) => ({
   join: vi.fn(async (...p: string[]) => p.join('/')),
 }));
 
+import { flushSync } from 'svelte';
+import { renderBusy } from '$host/mpv';
+import { demo } from './demo.svelte';
 import { history, upscaleScopes } from './history.svelte';
 import { player } from './player.svelte';
 import {
   initUpscale,
+  initUpscaleWatch,
   restoreUpscale,
   setUpscale,
   setUpscaleScope,
@@ -136,11 +140,12 @@ describe('the upscaler', () => {
     expect(upscale.scope).toBe('file');
   });
 
-  it('stands in with the video shader above 720p, and re-decides when the size arrives', async () => {
+  it('waits for the size in strong mode, stands in with the video shader above 720p, and re-decides', async () => {
     await open(A);
     setUpscale('strong');
     await settle();
-    expect(shaders()).toEqual(['/res/shaders/Anime4K_Upscale_GAN_x2_M.glsl']);
+    // Held until the decoder says the size: nothing compiles against 0x0.
+    expect(shaders()).toEqual([]);
     player.decoded = { w: 1920, h: 1080, dw: 1920, dh: 1080, rotate: 0 };
     upscaleSourceChanged();
     await settle();
@@ -154,3 +159,62 @@ describe('the upscaler', () => {
     expect(upscaleNote()).toBeNull();
   });
 });
+
+describe('the plate while a shader compiles', () => {
+  let stop: () => void;
+  beforeEach(() => {
+    stop = initUpscaleWatch();
+  });
+  const done = () => {
+    renderBusy.emit(0);
+    stop();
+  };
+
+  it('follows the host: up for a long render with our shader in, down when it returns', async () => {
+    await open(A);
+    setUpscale('video');
+    await settle();
+    expect(upscale.preparingSince).toBe(0);
+    renderBusy.emit(12345);
+    flushSync();
+    expect(upscale.preparingSince).toBe(12345);
+    renderBusy.emit(0);
+    flushSync();
+    expect(upscale.preparingSince).toBe(0);
+    // A later compile (a resize, fullscreen) shows it again.
+    renderBusy.emit(23456);
+    expect(upscale.preparingSince).toBe(23456);
+    done();
+  });
+
+  it('stays down for a long render with no shader of ours in mpv’s list', async () => {
+    await open(A);
+    setUpscale('off');
+    await settle();
+    renderBusy.emit(12345);
+    expect(upscale.preparingSince).toBe(0);
+    done();
+  });
+
+  it('stays down for a demo’s shaders', async () => {
+    await open(A);
+    setUpscale('video');
+    await settle();
+    demo.on = true;
+    renderBusy.emit(12345);
+    expect(upscale.preparingSince).toBe(0);
+    demo.on = false;
+    expect(upscale.preparingSince).toBe(12345);
+    done();
+  });
+
+  it('stops listening when the watch ends', async () => {
+    await open(A);
+    setUpscale('video');
+    await settle();
+    stop();
+    renderBusy.emit(12345);
+    expect(upscale.preparingSince).toBe(0);
+  });
+});
+
