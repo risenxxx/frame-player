@@ -175,8 +175,8 @@ mid-wait sees the same state as everybody else. A pause a *person* asked for is
 never lifted this way, and a member who makes no progress for 45 seconds is
 counted as ready (and marked `late`), so one stuck client cannot hold an
 evening. The 45 seconds run from the member's last sign of progress — a new
-reason, or a `progress` counter that grew — not from the join, and the host can
-restart them by hand (`wait`).
+reason, or a `progress` counter that grew — not from the join, for at most five
+minutes of one wait, and the host can restart them by hand (`wait`).
 
 Two more things the relay decides, both the host's: `wait` (keep waiting for a
 member it had let go) and `host` (hand the role to another member). Both are
