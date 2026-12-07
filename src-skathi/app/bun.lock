@@ -77,9 +77,9 @@
 
     "@rolldown/pluginutils": ["@rolldown/pluginutils@1.1.1", "", {}, "sha512-glFIJDvLNDtJhT9qrMFWLPbvS+skxgt4L0K8Ei2YtnhPysAJnsI7nyxSJxKj4ADeKX0OLjC4ntRkwpLOoS3rwA=="],
 
-    "@skathi-native/cli": ["@skathi-native/cli@.skathi/skathi-native-cli.tgz", { "dependencies": { "@commander-js/extra-typings": "~15.1.0", "commander": "~15.1.0", "postcss": "^8.4.31", "typescript": "6", "vite": "^8.3.8" }, "peerDependencies": { "tailwindcss": "^3.4", "vite-plus": "^1.7.0" }, "optionalPeers": ["tailwindcss", "vite-plus"], "bin": { "sk": "./cli/sk.ts" } }, "sha512-GKKcgHtcaDP6yCZL5bDOjq+O74oJs1deP1LRbTHr0hnqQIUmi4YKavMnIwtjwdQYG78RBhUZUpdsX4qfXsgFoA=="],
+    "@skathi-native/cli": ["@skathi-native/cli@.skathi/skathi-native-cli.tgz", { "dependencies": { "@commander-js/extra-typings": "~15.1.0", "commander": "~15.1.0", "postcss": "^8.4.31", "typescript": "6", "vite": "^8.3.8" }, "peerDependencies": { "tailwindcss": "^3.4", "vite-plus": "^1.7.0" }, "optionalPeers": ["tailwindcss", "vite-plus"], "bin": { "sk": "./cli/sk.ts" } }, "sha512-vgD6kxD5oreEmAIu+XPbik2QyPvFS6rtIhnhWsdQNjlbWLgp/sjziAYQ054oxE7XyVa6H9mNX/im4J/wl9jQlg=="],
 
-    "@skathi-native/runtime": ["@skathi-native/runtime@.skathi/skathi-native-runtime.tgz", { "dependencies": { "@webgpu/types": "0.1.74" }, "peerDependencies": { "svelte": "^5.59.0", "vue": "^3.5" }, "optionalPeers": ["svelte", "vue"] }, "sha512-IYVe77kDcv2ZfOGmY+bBHPg3mLc3b2QEUUm2iG443nkneasyeGNJ6bQdTq47+qFcQ34Ennb92YIYY9zEqBqt/w=="],
+    "@skathi-native/runtime": ["@skathi-native/runtime@.skathi/skathi-native-runtime.tgz", { "dependencies": { "@webgpu/types": "0.1.74" }, "peerDependencies": { "svelte": "^5.59.0", "vue": "^3.5" }, "optionalPeers": ["svelte", "vue"] }, "sha512-fkMhlpuZTfVPcGTYKJjZbieRjEhx9IoEpYqPQfEBi/LosSiFiuJKI6vALddDMS6iclkryqUU/VXOdeBFuBG+Pg=="],
 
     "@standard-schema/spec": ["@standard-schema/spec@1.1.0", "", {}, "sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w=="],
 
