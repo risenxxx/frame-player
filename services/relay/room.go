@@ -643,8 +643,21 @@ func (r *room) setReady(id string, ready bool, reason, link string, progress flo
 		// And not past `readyHoldMax` of one wait: progress is a number the
 		// member reports, so it may keep a room waiting for a while but not
 		// for ever.
-		moved := reason != r.reason[id] || progress > r.progress[id]
-		r.progress[id] = progress
+		//
+		// **A counter is compared with the last one the member sent, and only
+		// one that was sent.** No counter (0 — an omitted field reads the
+		// same) says nothing and keeps the baseline, or `100`, nothing,
+		// `100` would count the second `100` as growth. A *smaller* counter
+		// is the client counting a new thing — another file, the resolve
+		// after a download — and is a sign of progress like a larger one:
+		// compared with the old, larger number it would renew nothing until
+		// it passed it, and a phase that began just before the grace ran out
+		// would be let go while it was moving.
+		moved := reason != r.reason[id]
+		if progress != 0 && progress != r.progress[id] {
+			moved = true
+			r.progress[id] = progress
+		}
 		if moved && !r.released[id] && !r.expiredLocked(id, now) {
 			r.notReadySince[id] = now
 		}
