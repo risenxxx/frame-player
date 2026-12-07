@@ -486,7 +486,7 @@ proposes the same and does not add them).
   `SK_ADAPTER` for the row's logic on a one-card machine.
 - macOS: Apple silicon has one GPU; nothing to show there.
 
-### One compact FFmpeg on Windows (planned, 2026-12-06)
+### One compact FFmpeg on Windows (in progress, 2026-12-07)
 
 The Windows package is 148 MB against macOS's 61 MB, and most of the difference is FFmpeg shipped twice. In
 2.0.0-beta.83's full package (328 MB unpacked):
@@ -514,6 +514,30 @@ shared by libmpv, the decoder and the tool.
   and casts.
 - **Not this:** the Rust side (`[profile.release]` is Skathi's size profile since 2026-12-06), which was the smaller
   lever.
+- **Where it stands (2026-12-07):** `src-skathi/scripts/build-windows-libs.ps1` builds the set in CI
+  (`.github/workflows/windows-libs-v2.yml`): mpv's Windows recipe with FFmpeg 8.1.2 as DLLs from the same meson
+  subproject, `ffmpeg.exe` beside them, the SDK the thumbnail decoder compiles against; the release takes all of it
+  from the set and BtbN's build is gone from it. Kept: `avdevice` with the `lavfi` input alone (the onboarding demo
+  plays `av://lavfi:`, casting's tests and "Convert for the TV" make their test pictures with `-f lavfi`); encoders
+  AAC, E-AC-3, AC-3, `mov_text`, WebVTT, text (SRT), PNG, MPEG-4 Part 2 and H.263, its base (mpv's screenshots
+  and the tests' clips), `wrapped_avframe` and `pcm_s16le` (what `-f null` takes), and H.264 through NVENC, QSV, AMF and Media
+  Foundation (to be measured with a real GPU); muxers MP4/MOV, HLS, MPEG-TS, WebVTT, SRT, Matroska, ADTS, LATM,
+  S/PDIF (mpv's passthrough) and `null`; every decoder, demuxer, filter and protocol (playback decides those, and
+  they were not measured on real files). Left out: liblzma (LZMA-compressed TIFF only), and AV1 through NVDEC — the
+  meson port never checks for the type configure requires for it, so AV1 on an NVIDIA card is decoded through
+  d3d11va, which `hwdec=auto-safe` tries first; H.264 and HEVC keep NVDEC. Two of the port's defaults are turned
+  back on: `shell32` (without `CommandLineToArgvW` `ffmpeg.exe` read its arguments in the ANSI code page and a film
+  named outside it did not open — the Rust casting test with a Cyrillic path caught it) and `nvdec`.
+- **Sizes (CI, 2026-12-07):** the library folder (`lib-win` with what BtbN's build added to the package before) from
+  209.1 MB to 47.5 MB unpacked and from 89.4 MB to 20.0 MB zipped: `avcodec` 89.5 → 15.5 MB, `libmpv-2.dll`
+  47.9 → 20.3 MB (one FFmpeg, linked rather than inside it), `avfilter` 30.6 → 4.6 MB, `avformat` 19.0 → 3.1 MB,
+  `swscale` 12.4 → 1.1 MB, `avdevice` 4.7 → 0.03 MB. The package, the same build packed
+  twice with `vpk` (the workflow's last step): the install folder 317.3 → 155.8 MB, the full `.nupkg` 139.6 →
+  70.2 MB, `Setup.exe` 146.8 → 77.4 MB.
+- **Left for the Windows PC:** real files playing as before (and `hwdec-current` on a real GPU), thumbnails and
+  posters from real files, casts through each hardware H.264 encoder (NVENC, QSV, AMF; the runner has no GPU, only
+  Media Foundation's software H.264 encoded there); then the set is published (`docs/v2-beta-release.md`) and the
+  item is done.
 
 ### V2-12. Previews and posters through a preview core of mpv (planned, required for version 2, 2026-12-04)
 
@@ -740,6 +764,15 @@ the routes other than `child` (`FPUI_ROUTE`, a developer's switch: no viewer is 
    by the display's current headroom on Metal (Skathi's author asked to look on an EDR display in #286), the fall to
    brighter-than-white under `dynamic-range-limit: standard`, and the fallback to the content's headroom when a
    display reports no current one.
+   **State, 2026-12-07 (`v2-hdr-text`, stacked on `v2-12-preview-core`):** steps 1 to 4 done. The pin is Skathi
+   `f708c543`, with no change to the player's code for the move. The page asks for HDR output while an HDR file is
+   open (`appWindow.hdrOutput`, `shell/hdr-text.svelte.ts`); the 1x1 surface of the prototypes is gone. The tones,
+   the rules and the title bar's mark in two `currentColor` masks are the prototypes' (`Overrides.svelte`,
+   `AppMark.svelte`). On Windows the host reports when the window is in half float (`windowHdr`) and the shades
+   and plates take the denser alphas the prototype used there (`hdr-tones.ts` `halfFloatAlpha`). `sk check` gives
+   no SK4009. Measured on macOS (built-in XDR display, classic bar over the flat 1000-nit part): the times and icons
+   read 1.45 times SDR white (#e8e8ec at 1.8), as in the prototype; an SDR file never switches the window; an SDR
+   file opened after an HDR one switches it back to 8 bits. Not yet seen on Windows.
 
 **Windows on an HDR desktop (2026-12-06, SDR white 240 nits, peak 1038, headroom 4.3):** the popup matches playback
 within one PQ code on flat patches (about 1000 nits and a 90-nit grey) for the HDR clips, and for the SDR clip after
@@ -1231,7 +1264,8 @@ setup again.
 Three items asked for by the owner on 2026-12-07, one design: what goes wrong (V2-24), how the player is used
 (V2-25), and what viewers say (V2-26). Each is a new path by which something leaves this machine, so each is another
 privacy enforcement point (`docs/rules/sources-and-privacy.md` counts nine), each is stated in the welcome screen's
-step 5 (V2-9) before anything is sent, and each is switched in Settings → Privacy. Nothing here is built.
+step 5 (V2-9) before anything is sent, and each is switched in Settings → Privacy. Built: V2-26's sending and its
+intake; nothing else here.
 
 What they share:
 
@@ -1302,7 +1336,7 @@ how many viewers use the mini player, glass, presets.
 - **What the viewer sees:** Settings → Privacy shows the last payload as sent, readable, and the switch.
 - **The switch:** off until the viewer says yes in the welcome screen or Settings (to decide, below).
 
-### V2-26. Bug reports and feature requests from the player (planned, 2026-12-07)
+### V2-26. Bug reports and feature requests from the player (sending and the intake done, 2026-12-07; reading with agents planned)
 
 Today a report becomes a GitHub issue: the link carries a title, and the viewer attaches the saved file by hand. That
 needs a GitHub account and a public post, which is why most problems arrive as a sentence in a chat or not at all.
@@ -1312,6 +1346,13 @@ redacted report already built (`ReportDialog`) as an attachment the viewer can r
 the last crash if there is one (V2-24). An optional email for an answer, stored apart from the report. A frame of the
 film is never attached unless the viewer adds it, since it shows what was being watched. After sending: a short
 reference the viewer can quote, and nothing else to do.
+
+**Done (2026-12-07).** The report dialog has "Problem" and "Idea", a text field, an optional email and Send
+(`ReportDialog.svelte`, `feedbackBody` in `report-text.ts`, `src-skathi/src/feedback.rs`); the GitHub issue stays as a
+row below. The intake is `site/feedback/` behind the site's worker: gzip-compressed JSON, 2 MiB packed and 16 MiB
+unpacked, ten a day per address by the day's salted hash, the body in R2, the index and the email in D1, read by the
+owner with `bun run feedback` in `site/`. Not built yet: the crash id (V2-24 is not), the menu items in Help, the
+digest and everything under "Reading it with agents".
 
 **The intake.** `frameplayer.app/api/feedback` (the Worker): sizes capped (the text a few KB, the report 2 MB),
 rate-limited by the day's salted address, the body stored as one JSON object in R2 with attachments beside it, an

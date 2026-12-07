@@ -1,0 +1,15 @@
+diff --git a/meson.build b/meson.build
+index cbf06cc..7e1ad84 100644
+--- a/meson.build
++++ b/meson.build
+@@ -2805,6 +2805,10 @@ elif conf.get('libmfx') == 1
+   warning('libmfx is deprecated. Please run meson setup with -Dlibmfx=disabled to use libvpl instead.')
+ elif conf.get('libvpl') == 1
+   conf.set10('struct_mfxConfigInterface'.to_lower(), cc.has_header_symbol('vpl/mfxvideo.h', 'struct mfxConfigInterface', prefix: '#include <vpl/mfxdefs.h>'))
++  # As configure does (check_pkg_config libmfx "vpl >= 2.6"): libvpl stands in for libmfx, which
++  # every QSV component depends on.
++  conf.set('libmfx', 1)
++  libmfx_extra_deps = libvpl_extra_deps
+ endif
+ 
+ # Manual check for libx264

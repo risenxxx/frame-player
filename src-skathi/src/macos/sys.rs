@@ -227,6 +227,26 @@ pub fn primary_button_down() -> bool {
     buttons & 1 != 0
 }
 
+/// Whether the screen the player's window is on has EDR headroom at all, and whether it has some now:
+/// `(supported, enabled)`, `None` when there is no screen to ask. Version 1's `edr_headroom`: the window's
+/// screen, or the main one while the window is not on screen yet (the same display nearly always), and 1 %
+/// above 1.0 counts as headroom (a strict `> 1.0` would catch float noise). Main thread.
+pub fn edr_headroom() -> Option<(bool, bool)> {
+    unsafe {
+        let win = crate::child::window();
+        let mut screen: Id = if win.is_null() { std::ptr::null_mut() } else { msg_send![win, screen] };
+        if screen.is_null() {
+            screen = msg_send![class!(NSScreen), mainScreen];
+        }
+        if screen.is_null() {
+            return None;
+        }
+        let potential: f64 = msg_send![screen, maximumPotentialExtendedDynamicRangeColorComponentValue];
+        let current: f64 = msg_send![screen, maximumExtendedDynamicRangeColorComponentValue];
+        Some((potential > 1.01, current > 1.01))
+    }
+}
+
 /// The system double-click interval in ms (`+[NSEvent doubleClickInterval]`), 500 if unreadable.
 pub fn double_click_ms() -> u32 {
     let secs: f64 = unsafe { msg_send![class!(NSEvent), doubleClickInterval] };

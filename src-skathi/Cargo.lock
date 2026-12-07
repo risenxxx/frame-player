@@ -1509,7 +1509,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -1714,7 +1714,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -2002,6 +2002,7 @@ dependencies = [
  "embed-resource",
  "encoding_rs",
  "ffmpeg-the-third",
+ "flate2",
  "futures-util",
  "http-body-util",
  "hyper",
@@ -3302,7 +3303,7 @@ dependencies = [
  "librqbit-utp",
  "memmap2",
  "mime_guess",
- "nix 0.30.1",
+ "nix",
  "parking_lot 0.12.5",
  "rand 0.10.4",
  "rc4",
@@ -3988,18 +3989,6 @@ name = "nix"
 version = "0.30.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "74523f3a35e05aba87a1d978330aef40f67b0304ac79c1c00b294c9830543db6"
-dependencies = [
- "bitflags 2.13.2",
- "cfg-if",
- "cfg_aliases",
- "libc",
-]
-
-[[package]]
-name = "nix"
-version = "0.32.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77730ed34f01f4990cb2ea67fec715ecebc6fab9a6396cf83c5529b13f581bdc"
 dependencies = [
  "bitflags 2.13.2",
  "cfg-if",
@@ -5149,7 +5138,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5401,7 +5390,7 @@ dependencies = [
 [[package]]
 name = "redjs"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "bytes",
  "cc",
@@ -5440,7 +5429,7 @@ dependencies = [
 [[package]]
 name = "redjs-macros"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 
 [[package]]
 name = "redox_syscall"
@@ -5679,7 +5668,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -5738,7 +5727,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -6163,7 +6152,7 @@ dependencies = [
 [[package]]
 name = "sk-app"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -6224,7 +6213,7 @@ dependencies = [
 [[package]]
 name = "sk-clipboard"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "image",
  "objc2-app-kit 0.3.2",
@@ -6238,7 +6227,7 @@ dependencies = [
 [[package]]
 name = "sk-css"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "cssparser 0.37.0",
  "cssparser 0.38.0",
@@ -6253,7 +6242,7 @@ dependencies = [
 [[package]]
 name = "sk-desktop"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "ashpd 0.14.3",
  "async-io",
@@ -6282,12 +6271,12 @@ dependencies = [
 [[package]]
 name = "sk-editor"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 
 [[package]]
 name = "sk-effects"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "serde",
  "serde_json",
@@ -6297,7 +6286,7 @@ dependencies = [
 [[package]]
 name = "sk-elements"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "sk-editor",
  "skathi-gpui",
@@ -6306,7 +6295,7 @@ dependencies = [
 [[package]]
 name = "sk-ffi"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "libc",
  "sk-windows",
@@ -6315,7 +6304,7 @@ dependencies = [
 [[package]]
 name = "sk-locale"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "serde_json",
  "sk-runtime",
@@ -6324,7 +6313,7 @@ dependencies = [
 [[package]]
 name = "sk-payload"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "brotli-decompressor",
  "hex",
@@ -6335,7 +6324,7 @@ dependencies = [
 [[package]]
 name = "sk-permissions"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "block2 0.6.2",
  "objc2 0.6.5",
@@ -6350,7 +6339,7 @@ dependencies = [
 [[package]]
 name = "sk-resample"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "image",
 ]
@@ -6358,7 +6347,7 @@ dependencies = [
 [[package]]
 name = "sk-runtime"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "redjs",
  "serde_json",
@@ -6368,7 +6357,7 @@ dependencies = [
 [[package]]
 name = "sk-storage"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "core-foundation",
  "libc",
@@ -6382,7 +6371,7 @@ dependencies = [
 [[package]]
 name = "sk-tree"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "block2 0.6.2",
  "futures",
@@ -6414,7 +6403,7 @@ dependencies = [
 [[package]]
 name = "sk-windows"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "windows-collections 0.100.0",
  "windows-core 0.100.0",
@@ -6425,7 +6414,7 @@ dependencies = [
 [[package]]
 name = "skathi"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "sk-app",
  "skathi-gpui",
@@ -6435,7 +6424,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -6497,7 +6486,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-apple"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "anyhow",
  "async-task",
@@ -6536,7 +6525,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-collections"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "indexmap 2.14.2",
  "rustc-hash 2.1.3",
@@ -6546,7 +6535,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-derive-refineable"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6556,7 +6545,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-http-client"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "anyhow",
  "bytes",
@@ -6573,7 +6562,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-ios"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -6594,7 +6583,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-linux"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -6633,7 +6622,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-macos"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -6674,7 +6663,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-macros"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -6685,7 +6674,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-platform"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -6700,7 +6689,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-refineable"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "skathi-gpui-derive-refineable",
 ]
@@ -6708,7 +6697,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-scheduler"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "async-task",
  "backtrace",
@@ -6723,7 +6712,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-shared-string"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "serde",
  "smol_str",
@@ -6732,7 +6721,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-sum-tree"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "heapless",
  "skathi-gpui-ztracing",
@@ -6742,7 +6731,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-util"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "anyhow",
  "log",
@@ -6752,7 +6741,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-web"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -6780,7 +6769,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-wgpu"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -6808,7 +6797,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-windows"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -6840,7 +6829,7 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-ztracing"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "skathi-gpui-ztracing-macro",
  "tracing",
@@ -6849,12 +6838,12 @@ dependencies = [
 [[package]]
 name = "skathi-gpui-ztracing-macro"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 
 [[package]]
 name = "skathi-macros"
 version = "0.11.0"
-source = "git+https://github.com/argon-chat/skathi?rev=5ae34bc52a3f9187d57d6f029b36fb5778b8afbd#5ae34bc52a3f9187d57d6f029b36fb5778b8afbd"
+source = "git+https://github.com/argon-chat/skathi?rev=f708c54332d1b5a0dbf268c4cbd1be6adbefd149#f708c54332d1b5a0dbf268c4cbd1be6adbefd149"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -7258,7 +7247,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -8511,7 +8500,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -8854,7 +8843,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.61.2",
+ "windows-sys 0.59.0",
 ]
 
 [[package]]
@@ -9260,7 +9249,7 @@ dependencies = [
  "indexmap 2.14.2",
  "libc",
  "memchr",
- "nix 0.32.0",
+ "nix",
  "typed-path 0.13.0",
  "windows-sys 0.61.2",
  "zeroize",

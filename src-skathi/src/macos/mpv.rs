@@ -66,7 +66,8 @@ impl Route {
     }
 }
 
-/// The `target-trc` the page last asked for (SDR files), and whether the file playing is HDR.
+/// The `target-trc` the page last asked for (SDR files), and whether the file playing is drawn as HDR (an HDR
+/// file, and the viewer's choice is not SDR output: hdr_choice.rs).
 static PAGE_TRC: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 static HDR_NOW: AtomicBool = AtomicBool::new(false);
 
@@ -733,6 +734,7 @@ mod exp {
     /// layer, `target-trc` the page's own (version 1's "As in mpv" / "As in macOS"), `target-peak`
     /// 203. HDR (PQ/HLG): mpv writes PQ into a 10-bit BT.2100 PQ layer and macOS maps it (`hdr_pq`;
     /// `FPUI_HDR=linear`: half float, linear, EDR, `target-peak` on the headroom, as section 16).
+    /// An HDR file with SDR output chosen (hdr_choice.rs) is drawn as an SDR one, mpv tone-mapping it.
     /// The default since REPORT s39: it was only on with `FPUI_SDR8=auto` (the `lean` set, never
     /// packaged), and without it every file, HDR too, went linear into 8-bit sRGB drawables —
     /// mid-grey at 0.29 where QuickTime shows 0.55, shadows crushed, HDR without EDR at all.
@@ -1709,6 +1711,9 @@ impl Core {
             }
         }
         self.preview.options(&all);
+        // The viewer's HDR output choice from the options as mpv takes them (the last line wins), before
+        // any thread draws (hdr_choice.rs).
+        crate::hdr_choice::start(all.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         for (k, v) in &all {
             let (kc, vc) = (cstr(k)?, cstr(v)?);
             let e = unsafe { (api.set_option_string)(handle.0, kc.as_ptr(), vc.as_ptr()) };
@@ -1841,12 +1846,16 @@ impl Core {
                             geo.w.store(w, Ordering::Relaxed);
                             geo.h.store(h, Ordering::Relaxed);
                         }
-                        // Section 21: the file decides (PQ/HLG = HDR). mpv's target moves first,
-                        // then the render thread changes the surfaces' format.
+                        // Section 21: the file decides (PQ/HLG = HDR), unless the viewer chose SDR output
+                        // (hdr_choice.rs): then an HDR file is tone-mapped by mpv to SDR white (target-peak
+                        // 203 below) into the 8-bit sRGB layer, as an SDR file is drawn. mpv's target moves
+                        // first, then the render thread changes the surfaces' format, live.
                         if sdr_auto {
+                            let sdr = crate::hdr_choice::parse(Some(string("target-colorspace-hint").as_str())).unwrap_or_else(crate::hdr_choice::sdr);
+                            crate::hdr_choice::store(sdr);
                             let g = string("video-params/gamma");
                             if !g.is_empty() {
-                                let now = g == "pq" || g == "hlg";
+                                let now = (g == "pq" || g == "hlg") && !sdr;
                                 if now != hdr {
                                     hdr = now;
                                     HDR_NOW.store(hdr, Ordering::Relaxed);
@@ -1854,12 +1863,23 @@ impl Core {
                                     let pq = hdr_pq();
                                     let trc = if !hdr { back.as_str() } else if pq { "pq" } else { "linear" };
                                     let prim = if hdr && pq { "bt.2020" } else { "bt.709" };
-                                    for (n, v) in [("target-prim", prim), ("target-trc", trc)] {
+                                    // The peak with the rest of the target, before the layer's format: set after it, a
+                                    // frame on the new layer was tone-mapped for the old peak (10000 on an 8-bit layer,
+                                    // 203 on a PQ one).
+                                    let room = if route == Route::Child { crate::child::headroom() } else { surface.info().content_headroom() as f64 };
+                                    let peak = if !hdr { 203.0 } else if hdr_pq() { 10000.0 } else { (203.0 * room).max(203.0) };
+                                    let peak_text = format!("{peak:.0}");
+                                    for (n, v) in [("target-prim", prim), ("target-trc", trc), ("target-peak", peak_text.as_str())] {
                                         let (n, v) = (cstr(n).unwrap(), cstr(v).unwrap());
                                         unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) };
                                     }
+                                    set = peak;
                                     geo.hdr.store(hdr, Ordering::Relaxed);
-                                    eprintln!("[fpui mpv] section 21: gamma {g}: {}", if hdr { "HDR" } else { "SDR" });
+                                    // The render thread reads `geo.hdr` only on a turn: mpv's redraw for the target can
+                                    // come (and be taken, on the old format) before the store, and paused nothing else
+                                    // follows. A forced turn changes the layer and draws on it.
+                                    crate::child::kick();
+                                    eprintln!("[fpui mpv] section 21: gamma {g}: {}", if hdr { "HDR" } else if g == "pq" || g == "hlg" { "SDR (chosen: tone-mapped)" } else { "SDR" });
                                 }
                             }
                         }

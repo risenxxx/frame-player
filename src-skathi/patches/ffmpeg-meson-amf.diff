@@ -1,0 +1,15 @@
+diff --git a/meson.build b/meson.build
+index cbf06cc..a263167 100644
+--- a/meson.build
++++ b/meson.build
+@@ -2778,7 +2778,9 @@ endif
+ 
+ # Manual check for amf
+ if conf.get('amf') == 1
+-  conf.set('amf', cc.links(cpp_cond.format('AMF/core/Version.h', 
++  # set10, as every other check: a boolean here is neither 1 nor 0 to the checks after it, so a
++  # requested AMF failed as "not found" and components depending on it were left out.
++  conf.set10('amf', cc.links(cpp_cond.format('AMF/core/Version.h', 
+   '(AMF_VERSION_MAJOR << 48 | AMF_VERSION_MINOR << 32 | AMF_VERSION_RELEASE << 16 | AMF_VERSION_BUILD_NUM) >= 0x0001000400240000'), name: 'AMF version'))
+ endif
+ 

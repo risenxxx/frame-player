@@ -140,6 +140,16 @@ impl MpvModule {
         })
     }
 
+    /// Whether the window's display can show HDR and whether Windows has it on now (sys.rs `hdr_status`):
+    /// `{ supported, enabled }`, null when the system does not say. A task: the DisplayConfig query
+    /// is not free, and the settings ask every few seconds while they are open.
+    #[task]
+    pub fn hdr_status(&self) -> Value {
+        let hwnd = self.core.window.load(std::sync::atomic::Ordering::Relaxed);
+        // Null when the system does not say: not knowing is not a display that switched to SDR.
+        sys::hdr_status(hwnd).map_or(Value::Null, |(supported, enabled)| serde_json::json!({ "supported": supported, "enabled": enabled }))
+    }
+
     pub fn double_click_time(&self) -> u32 {
         sys::double_click_ms()
     }
@@ -328,6 +338,13 @@ impl MpvModule {
     /// (`take_pending_files`), by what decides how a start looks (tauri-stub.ts, the start's cover).
     pub fn started_with_file(&self) -> bool {
         self.with_file
+    }
+
+    /// Whether the main window draws in half float now (`windowHdr`, Skathi's report of its display): the
+    /// page asks for HDR output while an HDR file is open (`appWindow.hdrOutput`, hdr-text.svelte.ts), and
+    /// in half float DWM lets more of the picture through its translucent shades, which it compensates.
+    pub fn window_hdr(&self) -> bool {
+        self.core.ui.get().and_then(|ui| ui.display()).is_some_and(|d| d.output_hdr)
     }
 
     /// The picture's presents since its file's playback began (mpv.rs `picture_presents`): 0 until the first

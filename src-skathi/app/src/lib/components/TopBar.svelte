@@ -178,7 +178,7 @@
 {/snippet}
 
 {#snippet brandGlyphs()}
-  <AppMark class="logo" />
+  <AppMark class="logo" bright />
   <span class="appname">{APP_NAME}</span>
 {/snippet}
 
@@ -508,6 +508,31 @@
         rgba(0, 0, 0, 0.055) 81.25%,
         rgba(0, 0, 0, 0.018) 87.50%,
         rgba(0, 0, 0, 0.003) 93.75%,
+        rgba(0, 0, 0, 0.000) 100%
+      );
+    }
+
+    /* Windows, the window in half float for the brighter text (shell/hdr-text.svelte.ts): the alpha that
+       lets through what the stops above do in the 8-bit window, each through `halfFloatAlpha`. */
+    :global(html[data-hdr-window]) .topscrim.hdr {
+      background: linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0.967) 0%,
+        rgba(0, 0, 0, 0.967) 6.25%,
+        rgba(0, 0, 0, 0.967) 12.50%,
+        rgba(0, 0, 0, 0.961) 18.75%,
+        rgba(0, 0, 0, 0.947) 25%,
+        rgba(0, 0, 0, 0.922) 31.25%,
+        rgba(0, 0, 0, 0.879) 37.50%,
+        rgba(0, 0, 0, 0.810) 43.75%,
+        rgba(0, 0, 0, 0.717) 50%,
+        rgba(0, 0, 0, 0.596) 56.25%,
+        rgba(0, 0, 0, 0.461) 62.50%,
+        rgba(0, 0, 0, 0.325) 68.75%,
+        rgba(0, 0, 0, 0.190) 75%,
+        rgba(0, 0, 0, 0.091) 81.25%,
+        rgba(0, 0, 0, 0.030) 87.50%,
+        rgba(0, 0, 0, 0.005) 93.75%,
         rgba(0, 0, 0, 0.000) 100%
       );
     }

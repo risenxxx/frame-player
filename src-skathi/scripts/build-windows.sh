@@ -6,10 +6,10 @@
 # The payload is held to the Skathi crate's version (check-payload.mjs) before anything uses it.
 # FP_VERSION=2.0.0-beta.N is the version written into the payload, the one the settings show
 # (payload-version.mjs); unset, it is sk.config.json's. The same number then goes to `vpk pack -v`.
-# Needs the FFmpeg SDK in `src-skathi/ffmpeg` and libclang.dll in `src-skathi/tools` (.cargo/config.toml
-# points cargo at them), or FFMPEG_DIR and LIBCLANG_PATH naming where they are: an SDK fetched for
-# version 1 (`bun run fetch-libs` at the repository root) is in `src-tauri/ffmpeg` and `src-tauri/tools`,
-# and is used only when those two variables say so. CARGO_TARGET_DIR is honoured.
+# Needs the FFmpeg SDK in `src-skathi/ffmpeg`, which the Windows library set brings
+# (`node src-skathi/scripts/libs-v2.mjs fetch windows`, with lib-win beside it), and libclang.dll in
+# `src-skathi/tools` (.cargo/config.toml points cargo at both), or FFMPEG_DIR and LIBCLANG_PATH naming
+# where they are: an LLVM install's bin folder has libclang.dll. CARGO_TARGET_DIR is honoured.
 set -e
 here=$(cd "$(dirname "$0")/.." && pwd)
 what=${1:-all}
@@ -26,8 +26,8 @@ if [ "$what" != payload ]; then
   if [ ! -d "$ff/include" ] || [ ! -f "$clang/libclang.dll" ]; then
     echo "build-windows.sh: no FFmpeg SDK at $ff, or no libclang.dll in $clang." >&2
     echo "  Version 2 looks in src-skathi/ffmpeg and src-skathi/tools unless FFMPEG_DIR and LIBCLANG_PATH are set." >&2
-    echo "  With the SDK version 1 fetched (bun run fetch-libs), either copy src-tauri/ffmpeg and src-tauri/tools" >&2
-    echo "  to src-skathi/, or set FFMPEG_DIR=<repository>/src-tauri/ffmpeg and LIBCLANG_PATH=<repository>/src-tauri/tools." >&2
+    echo "  The SDK comes with the library set: node src-skathi/scripts/libs-v2.mjs fetch windows. libclang.dll" >&2
+    echo "  is in an LLVM install's bin folder: LIBCLANG_PATH='C:\\Program Files\\LLVM\\bin'." >&2
     exit 1
   fi
   (cd "$here" && cargo build --release --locked)

@@ -3,23 +3,11 @@
   "projects": [
     {
       "from": "mpv",
-      "note": "Built with -Dgpl=false, which is what makes it LGPL rather than GPL-2.0-or-later, from the head of mpv pull request #18845 with one patch of ours per platform (listed above). macOS: scripts/build-macos-libs.sh --v2, a dynamic library beside its dependencies. Windows: see \"Windows\" above."
+      "note": "Built with -Dgpl=false, which is what makes it LGPL rather than GPL-2.0-or-later, from the head of mpv pull request #18845 with one patch of ours per platform (listed above). macOS: scripts/build-macos-libs.sh --v2, a dynamic library beside its dependencies. Windows: see \"Windows\" below."
     },
     {
       "from": "ffmpeg",
-      "note": "Two builds, under two versions of the license. macOS: built by scripts/build-macos-libs.sh --v2 without --enable-gpl, --enable-nonfree or --enable-version3, the same version and configuration as version 1's, LGPL-2.1-or-later; its command-line tool, ffmpeg, ships too (Contents/Helpers), a small program over the same libraries that casting prepares a file with. Windows, inside libmpv-2.dll: a copy linked statically, built by the recipe under \"Windows\" above with the FFmpeg port's version 3 option left off and its GPL parts disabled, LGPL-2.1-or-later as well. Windows, beside the executable: the separate entry below, which is LGPL-3.0-or-later."
-    },
-    {
-      "id": "ffmpeg-windows",
-      "name": "FFmpeg, the DLLs and ffmpeg.exe beside the executable",
-      "license": "LGPL-3.0-or-later",
-      "text": "ffmpeg-lgpl3",
-      "url": "https://ffmpeg.org/",
-      "source": "https://github.com/BtbN/FFmpeg-Builds",
-      "platforms": [
-        "windows"
-      ],
-      "note": "avcodec, avformat, avutil, swscale, swresample, avfilter and avdevice, which the thumbnail decoder loads, and ffmpeg.exe, the command-line tool over them that casting prepares a file with: FFmpeg n8.1 as BtbN/FFmpeg-Builds publishes it (the win64 lgpl-shared variant), unmodified. That variant is configured with --enable-version3 --enable-shared --disable-static, with libx264, libx265, libxvid and libfdk-aac disabled and neither --enable-gpl nor --enable-nonfree (read off the shipped ffmpeg.exe), so FFmpeg's own license line for it is \"LGPL version 3 or later\", and the license file the builder ships with it is the LGPL version 3. The builder turns version 3 on to link libraries FFmpeg admits only under it: by its build scripts, GMP (LGPL-3.0-or-later or GPL-2.0-or-later), aribb24 (LGPL-3.0) and OpenCORE AMR (Apache-2.0), statically, with the other libraries of that variant. The source of FFmpeg is at the link in the table; the builder's link is the recipe: the scripts that fetch each library's source and configure it."
+      "note": "One version, FFmpeg 8.1, built twice, both times without its GPL parts, without version 3 and without nonfree: LGPL-2.1-or-later. macOS: built by scripts/build-macos-libs.sh --v2 with --disable-gpl --disable-version3 --disable-nonfree, the same version and configuration as version 1's. Windows: built by src-skathi/scripts/build-windows-libs.ps1 from GStreamer's meson port of FFmpeg (https://gitlab.freedesktop.org/gstreamer/meson-ports/ffmpeg, branch meson-8.1 at ff04763ef7cd858605cb118c5626070498f2c49c: FFmpeg 8.1.2 with meson build files added, the source itself FFmpeg's), with the three changes to its build file listed above, its gpl, version3 and nonfree options disabled, as DLLs: avcodec, avformat, avutil, swscale, swresample, avfilter and avdevice, which libmpv-2.dll and the thumbnail decoder both load. On both systems its command-line tool, ffmpeg, ships too (macOS: Contents/Helpers; Windows: ffmpeg.exe beside the executable), a small program over the same libraries that casting prepares a file with."
     },
     {
       "from": "libass"
@@ -97,7 +85,7 @@
       "platforms": [
         "windows"
       ],
-      "note": "Linked statically into libmpv-2.dll on Windows (FFmpeg's DASH demuxer)."
+      "note": "Linked statically into FFmpeg's avformat DLL on Windows (its DASH demuxer)."
     },
     {
       "from": "shaderc",
@@ -247,7 +235,7 @@
       "platforms": [
         "windows"
       ],
-      "note": "Linked statically into libmpv-2.dll on Windows."
+      "note": "Linked statically into FFmpeg's DLLs and libmpv-2.dll on Windows."
     },
     {
       "id": "bzip2",
@@ -259,19 +247,7 @@
       "platforms": [
         "windows"
       ],
-      "note": "Linked statically into libmpv-2.dll on Windows, as part of FFmpeg and FreeType."
-    },
-    {
-      "id": "liblzma",
-      "name": "liblzma (XZ Utils)",
-      "license": "LicenseRef-Public-Domain",
-      "text": "liblzma",
-      "url": "https://tukaani.org/xz/",
-      "source": "https://github.com/tukaani-project/xz",
-      "platforms": [
-        "windows"
-      ],
-      "note": "Linked statically into libmpv-2.dll on Windows, as part of FFmpeg. Version 5.2.12, whose liblzma is in the public domain."
+      "note": "Linked statically on Windows into FFmpeg's DLLs and libmpv-2.dll (FreeType)."
     },
     {
       "from": "libpng",
@@ -333,7 +309,31 @@
       "platforms": [
         "windows"
       ],
-      "note": "Linked statically into libmpv-2.dll on Windows: the loader FFmpeg and mpv use to reach NVIDIA's driver at run time (no NVIDIA code ships)."
+      "note": "Compiled into FFmpeg's DLLs and libmpv-2.dll on Windows: the loader FFmpeg (NVDEC, and the NVENC H.264 encoder) and mpv use to reach NVIDIA's driver at run time (no NVIDIA code ships). Release n12.0.16.1, with a meson build file of ours (listed above)."
+    },
+    {
+      "id": "libvpl",
+      "name": "Intel Video Processing Library (libvpl)",
+      "license": "MIT",
+      "text": "libvpl",
+      "url": "https://github.com/intel/libvpl",
+      "source": "https://github.com/intel/libvpl",
+      "platforms": [
+        "windows"
+      ],
+      "note": "Linked statically into FFmpeg's avcodec DLL on Windows: Intel's dispatcher, through which FFmpeg's QSV H.264 encoder finds the media runtime Intel's graphics driver installs (no Intel runtime ships). v2.16.0 (commit 778a66d6c6537f08eabb91955dbbf1bce3812894), the dispatcher only, with a meson build file of ours (listed above)."
+    },
+    {
+      "id": "amf-headers",
+      "name": "AMD Advanced Media Framework headers",
+      "license": "MIT",
+      "text": "amf-headers",
+      "url": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF",
+      "source": "https://github.com/GPUOpen-LibrariesAndSDKs/AMF",
+      "platforms": [
+        "windows"
+      ],
+      "note": "Compiled into FFmpeg's DLLs and libmpv-2.dll on Windows: the headers through which FFmpeg's AMF H.264 encoder and mpv reach AMD's driver at run time (no AMD code ships). v1.5.0, the release's headers archive, unmodified."
     },
     {
       "id": "onest",
@@ -395,8 +395,32 @@
       "project": "mpv",
       "platform": "Windows",
       "base": "mpv pull request #18845 at a98335f5 (v0.42.0-111-ga98335f57)",
-      "build": "applied by hand before the build described under \"Windows\"; no script in this repository applies it yet",
+      "build": "src-skathi/scripts/build-windows-libs.ps1 applies it",
       "summary": "Adds MPV_RENDER_PARAM_D3D11_OVERLAY_FBO to the D3D11 render API (include/mpv/render_d3d11.h): subtitles and the OSD are drawn, for a size the host application names, into a second texture and left out of the picture."
+    },
+    {
+      "file": "ffmpeg-meson-amf.diff",
+      "project": "FFmpeg",
+      "platform": "Windows",
+      "base": "the meson port's meson-8.1 branch at ff04763ef7cd858605cb118c5626070498f2c49c",
+      "build": "src-skathi/scripts/build-windows-libs.ps1 applies it, first",
+      "summary": "A change to the port's build file only: its check for the AMF headers stores 1 or 0, as its other checks do, instead of a boolean that the checks after it read as not found. No FFmpeg source is changed."
+    },
+    {
+      "file": "ffmpeg-meson-libvpl.diff",
+      "project": "FFmpeg",
+      "platform": "Windows",
+      "base": "the meson port's meson-8.1 branch at ff04763ef7cd858605cb118c5626070498f2c49c",
+      "build": "src-skathi/scripts/build-windows-libs.ps1 applies it, second",
+      "summary": "A change to the port's build file only: when libvpl is found it also enables FFmpeg's libmfx switch and its libraries, as FFmpeg's own configure script does, without which the port builds no QSV encoder. No FFmpeg source is changed."
+    },
+    {
+      "file": "ffmpeg-meson-static-deps.diff",
+      "project": "FFmpeg",
+      "platform": "Windows",
+      "base": "the meson port's meson-8.1 branch at ff04763ef7cd858605cb118c5626070498f2c49c",
+      "build": "src-skathi/scripts/build-windows-libs.ps1 applies it, third",
+      "summary": "A change to the port's build file only: a library it takes from a meson subproject is built static, so that it is linked into FFmpeg's DLLs instead of becoming a DLL of its own beside them. No FFmpeg source is changed."
     }
   ],
   "buildEdits": [
@@ -405,11 +429,28 @@
       "file": "src/glsl/meson.build",
       "build": "scripts/build-macos-libs-v2.sh",
       "summary": "One line of the build file: the lookup of the glslang library is given the same search directories (`dirs: vulkan_lib_dirs`) as its other glslang libraries, so that it finds the glslang built beside it. No source code is changed."
+    },
+    {
+      "project": "nv-codec-headers",
+      "file": "meson.build",
+      "build": "src-skathi/scripts/build-windows-libs.ps1",
+      "summary": "A build file of ours, src-skathi/patches/windows/ffnvcodec/meson.build, added beside the headers, which have no meson build of their own, so that the Windows build can use them as a subproject. No source is changed."
+    },
+    {
+      "project": "libvpl",
+      "file": "meson.build",
+      "build": "src-skathi/scripts/build-windows-libs.ps1",
+      "summary": "A build file of ours, src-skathi/patches/windows/vpl/meson.build, added beside the dispatcher's sources, which have no meson build of their own, so that the Windows build can use them as a subproject. No source is changed."
+    },
+    {
+      "project": "shaderc",
+      "file": "third_party/CMakeLists.txt",
+      "build": "src-skathi/scripts/build-windows-libs.ps1",
+      "summary": "One setting of the build file: `GLSLANG_ENABLE_INSTALL` is set with an `if`/`else` on `SKIP_GLSLANG_INSTALL` instead of from a generator expression, the same change mpv's own Windows build script makes when it builds shaderc through meson's CMake module. No source code is changed."
     }
   ],
   "windows": [
-    "On Windows, mpv and the libraries it uses are one file, `libmpv-2.dll`, beside the executable. It is built from mpv pull request #18845 at commit a98335f5 (`v0.42.0-111-ga98335f57`) with `src-skathi/patches/mpv-d3d11-overlay.diff` applied, by mpv's own Windows CI recipe at that commit (clang and meson, every dependency as a static meson subproject, every one of them in the table above under \"Native components\" that is not marked macOS only), configured with `-Dgpl=false -Dffmpeg:gpl=disabled`. **There is no script in this repository that builds this DLL yet**; the commit, the patch and the options above are the complete recipe.",
-    "The libraries inside `libmpv-2.dll` are linked statically into it, and the DLL as a whole is an LGPL-2.1-or-later library (mpv built with `-Dgpl=false`). To use a modified version of any of them, rebuild `libmpv-2.dll` from the sources above with your change and put it in place of the shipped one, beside the executable; the application loads whatever `libmpv-2.dll` is there, or the file the `MPV_DLL` environment variable names. The application talks to it only through mpv's public C API (`client.h`, `render.h`, `render_d3d11.h` with the patch above), so a rebuilt DLL needs no change to the application.",
-    "The FFmpeg DLLs beside it (`avcodec`, `avformat`, `avutil`, `swscale`, `swresample`, `avfilter`, `avdevice`) and `ffmpeg.exe` are a separate build of FFmpeg, published by BtbN/FFmpeg-Builds and shipped unmodified: the thumbnail decoder loads the DLLs, and casting runs the tool, which is a small program over the same DLLs. This build is covered by the GNU Lesser General Public License **version 3 or later** (see its entry under \"Native components\"), not version 2.1 as the FFmpeg inside `libmpv-2.dll` is. The application links none of it statically: it loads the DLLs at run time through FFmpeg's public API and starts the tool as a separate process, so you may replace any of these files with your own build of the same FFmpeg version, in the same folder, and the application will use it."
+    "On Windows, mpv and the libraries it uses are one file, `libmpv-2.dll`, beside the executable, and FFmpeg is seven DLLs beside it (`avcodec`, `avformat`, `avutil`, `swscale`, `swresample`, `avfilter`, `avdevice`) with `ffmpeg.exe`. All of it is built by `src-skathi/scripts/build-windows-libs.ps1` in Frame Player's repository: mpv pull request #18845 at commit a98335f5 (`v0.42.0-111-ga98335f57`) with `src-skathi/patches/mpv-d3d11-overlay.diff` applied, by mpv's own Windows CI recipe at that commit (clang and meson, every dependency a meson subproject, every one of them in the table above under \"Native components\" that is not marked macOS only), configured with `-Dgpl=false -Dffmpeg:gpl=disabled`. Every dependency is linked statically except FFmpeg, which is built from the same meson subproject as DLLs. `src-skathi/patches/windows-libmpv.txt` and `src-skathi/patches/windows/libs.lock` pin every source by commit or version.",
+    "`libmpv-2.dll` with the libraries linked statically into it is an LGPL-2.1-or-later library (mpv built with `-Dgpl=false`), and so is each FFmpeg DLL (FFmpeg built without its GPL, version 3 and nonfree parts; `ffmpeg.exe -L` prints the license). To use a modified version of any of them, rebuild the file from the sources above with your change and put it in place of the shipped one, beside the executable; the application loads whatever `libmpv-2.dll` is there, or the file the `MPV_DLL` environment variable names, and loads the FFmpeg DLLs from the same folder. The application talks to mpv only through its public C API (`client.h`, `render.h`, `render_d3d11.h` with the patch above) and to FFmpeg only through FFmpeg's public API, and starts `ffmpeg.exe` as a separate process, so a rebuilt file of the same versions needs no change to the application."
   ]
 }

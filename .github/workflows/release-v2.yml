@@ -85,6 +85,10 @@ jobs:
   build:
     needs: check
     if: needs.check.outputs.release == 'true'
+    permissions:
+      contents: read
+      # The Windows step names the windows-libs-v2.yml run that publishes a missing set.
+      actions: read
     strategy:
       # Both are needed for a release; each reports its own failure.
       fail-fast: false
@@ -145,8 +149,9 @@ jobs:
       # --- the native libraries ---------------------------------------------------------------
       # Published once under the hash of what decides them, fetched here (scripts/libs-v2.mjs).
       # macOS: a set nobody published yet for these sources is built here and published, as
-      # version 1's release does; it is a long build, once. Windows: no script builds the set yet,
-      # so a missing one stops the release with the name to publish.
+      # version 1's release does; it is a long build, once. Windows: the set is built, tested and
+      # published by windows-libs-v2.yml (hours), never here, so a missing one stops the release
+      # with the run that will publish it (docs/v2-beta-release.md, "The libraries").
       - name: Native libraries (macOS)
         if: runner.os == 'macOS'
         env:
@@ -180,30 +185,23 @@ jobs:
         if: runner.os == 'Windows'
         env:
           FP_LIBS_URL: ${{ vars.R2_PUBLIC_URL_LIBS }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if ! node src-skathi/scripts/libs-v2.mjs exists windows; then
+            # Never built here: say which run of windows-libs-v2.yml publishes it, and stop.
+            name="$(node src-skathi/scripts/libs-v2.mjs key windows)"
+            run="$(gh run list -R "$GITHUB_REPOSITORY" -w windows-libs-v2.yml --commit "$GITHUB_SHA" -L 1 \
+              --json url,status,conclusion -q '.[0] | select(. != null) | "\(.url) (\(.status) \(.conclusion))"' || true)"
+            if [ -n "$run" ]; then
+              echo "::error::the Windows set $name is not published; windows-libs-v2.yml publishes it when its run for this commit is green: $run. Re-run this release after it."
+            else
+              echo "::error::the Windows set $name is not published and windows-libs-v2.yml has no run for this commit. Start one: gh workflow run windows-libs-v2.yml --ref v2 (docs/v2-beta-release.md, \"The libraries\")."
+            fi
+            exit 1
+          fi
           node src-skathi/scripts/libs-v2.mjs fetch windows
           echo "libraries: \`$(node src-skathi/scripts/libs-v2.mjs key windows)\`" >> "$GITHUB_STEP_SUMMARY"
-
-      # The FFmpeg SDK (the thumbnail decoder links it; ffmpeg.exe and its DLLs ship) and libclang
-      # for bindgen: version 1's fetch, whose libmpv is not used here. Its cache key is version 1's.
-      - name: Cache the FFmpeg SDK (Windows)
-        if: runner.os == 'Windows'
-        id: sdk-cache
-        uses: actions/cache@v6
-        with:
-          path: |
-            src-tauri/lib
-            src-tauri/ffmpeg
-            src-tauri/tools
-          key: native-sdks-${{ runner.os }}-x64-${{ hashFiles('scripts/fetch-libs.ps1') }}
-
-      - name: Fetch the FFmpeg SDK (Windows)
-        if: runner.os == 'Windows' && steps.sdk-cache.outputs.cache-hit != 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        shell: pwsh
-        run: powershell -ExecutionPolicy Bypass -File scripts/fetch-libs.ps1 -Arch x64
 
       - name: Build environment
         run: |
@@ -211,8 +209,10 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             # Windows paths for cargo and the loader; $GITHUB_WORKSPACE is one already.
             {
-              printf 'FFMPEG_DIR=%s\\src-tauri\\ffmpeg\n' "$GITHUB_WORKSPACE"
-              printf 'LIBCLANG_PATH=%s\\src-tauri\\tools\n' "$GITHUB_WORKSPACE"
+              # The FFmpeg SDK comes with the library set (its DLLs and ffmpeg.exe ship from
+              # lib-win); libclang for bindgen is the image's LLVM.
+              printf 'FFMPEG_DIR=%s\\src-skathi\\ffmpeg\n' "$GITHUB_WORKSPACE"
+              printf '%s\n' 'LIBCLANG_PATH=C:\Program Files\LLVM\bin'
               # The image's MSVC STL can want a newer Clang than the image's LLVM (Visual Studio 18's
               # wants 22, the image has 20); Skathi's own CI builds the same C++ parts with this.
               printf '%s\n' 'CXXFLAGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
@@ -220,7 +220,7 @@ jobs:
             # clang-cl for Skathi's C++ parts; the test binary loads the FFmpeg DLLs.
             {
               printf '%s\n' 'C:\Program Files\LLVM\bin'
-              printf '%s\\src-tauri\\ffmpeg\\bin\n' "$GITHUB_WORKSPACE"
+              printf '%s\\src-skathi\\lib-win\n' "$GITHUB_WORKSPACE"
             } >> "$GITHUB_PATH"
           else
             # Skathi compiles its Metal shaders at build time; Xcode 26 ships the Metal toolchain
