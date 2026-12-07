@@ -32,6 +32,7 @@ import (
 	"math"
 	"os"
 	"os/signal"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -62,10 +63,14 @@ func main() {
 		log.Fatalf("dial %s: %v", *relay, err)
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(wire.MaxFrameBytes)
+	// The relay's own limit is on what a client sends. What it sends back can
+	// be larger — a full room's member list, each with its player and caps —
+	// so the probe reads up to a generous bound instead.
+	conn.SetReadLimit(64 << 10)
 
 	p := &probe{conn: conn, ctx: ctx, skew: *skew}
-	p.send(map[string]any{"t": "hello", "ver": wire.ProtocolVersion, "room": *room, "name": *name})
+	p.send(map[string]any{"t": "hello", "ver": wire.ProtocolVersion, "room": *room, "name": *name,
+		"app": "probe/1", "caps": []string{"url"}})
 
 	if *hold > 0 {
 		// A member who has not reported is a member the room waits for. Holding
@@ -115,6 +120,9 @@ type probe struct {
 	waiting  []string
 	hostOnly bool
 	host     string
+	// What the relay said it understands (`welcome.caps`). `wait` and `host`
+	// are sent only when listed: an older relay answers them `bad_message`.
+	caps []string
 }
 
 type sample struct {
@@ -168,12 +176,13 @@ func (p *probe) readLoop() {
 			}
 			p.mu.Lock()
 			p.me, p.host, p.hostOnly = w.Me, w.Host, w.HostOnly
+			p.caps = w.Caps
 			p.members, p.waiting = w.Members, w.Waiting
 			p.tl, p.haveTL = w.Timeline, w.Timeline.Rev > 0
 			// A usable offset before the first ping completes.
 			p.offset = float64(w.Now - time.Now().Add(p.skew).UnixMilli())
 			p.mu.Unlock()
-			fmt.Printf("\n  room %s   you are %s   host %s\n\n", w.Room, w.Me, w.Host)
+			fmt.Printf("\n  room %s   you are %s   host %s   relay caps %v\n\n", w.Room, w.Me, w.Host, w.Caps)
 
 		case "timeline":
 			var m wire.TimelineMsg
@@ -205,10 +214,19 @@ func (p *probe) readLoop() {
 				if !mem.Ready {
 					mark = " (loading)"
 				}
+				if mem.Late {
+					mark = " (late)"
+				}
+				if mem.Reason != "" {
+					mark += " [" + mem.Reason + "]"
+				}
+				if mem.App != "" {
+					mark += " " + mem.App
+				}
 				if mem.ID == m.Host {
 					mark += " (host)"
 				}
-				names = append(names, mem.Name+mark)
+				names = append(names, mem.Name+"/"+mem.ID+mark)
 			}
 			mode := ""
 			if m.HostOnly {
@@ -329,7 +347,8 @@ func (p *probe) openFakeFilm() {
 }
 
 func (p *probe) driveLoop() {
-	fmt.Println("  commands: p = pause/play, <seconds> = seek, o = open a test film, r/n = ready, q = quit")
+	fmt.Println("  commands: p = pause/play, <seconds> = seek, o = open a test film, r = ready,")
+	fmt.Println("            n [reason] [progress] = not ready, w <name|id> = keep waiting, h <name|id> = make host, q = quit")
 	sc := bufio.NewScanner(os.Stdin)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
@@ -344,8 +363,39 @@ func (p *probe) driveLoop() {
 			p.openFakeFilm()
 		case line == "r":
 			p.send(map[string]any{"t": "ready", "ready": true})
-		case line == "n":
-			p.send(map[string]any{"t": "ready", "ready": false})
+		case line == "n" || strings.HasPrefix(line, "n "):
+			// `n slow 1200`: not ready, with a reason and a progress counter,
+			// so the grace-by-progress rule can be driven by hand.
+			msg := map[string]any{"t": "ready", "ready": false}
+			f := strings.Fields(line)
+			if len(f) > 1 {
+				msg["reason"] = f[1]
+			}
+			if len(f) > 2 {
+				if v, err := strconv.ParseFloat(f[2], 64); err == nil {
+					msg["progress"] = v
+				}
+			}
+			p.send(msg)
+		case strings.HasPrefix(line, "w ") || strings.HasPrefix(line, "h "):
+			id := p.memberID(strings.TrimSpace(line[2:]))
+			if id == "" {
+				fmt.Println("  no such member")
+				continue
+			}
+			want := "host"
+			if line[0] == 'w' {
+				want = "wait"
+			}
+			if !p.relayHas(want) {
+				fmt.Printf("  this relay does not understand %q\n", want)
+				continue
+			}
+			if line[0] == 'w' {
+				p.send(map[string]any{"t": "wait", "id": id})
+			} else {
+				p.send(map[string]any{"t": "host", "to": id})
+			}
 		case line == "p":
 			if !have {
 				fmt.Println("  nothing is playing yet")
@@ -365,6 +415,37 @@ func (p *probe) driveLoop() {
 			p.send(map[string]any{"t": "timeline", "timeline": next})
 		}
 	}
+}
+
+// A member by id or, failing that, by name, as typed at the prompt. Ids
+// first: a name may be anything, another member's id included.
+func (p *probe) memberID(who string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, m := range p.members {
+		if m.ID == who {
+			return m.ID
+		}
+	}
+	// A name has to be unambiguous: names are the clients' own and need not
+	// be unique, and picking the first would hand the role to the wrong person.
+	found := ""
+	for _, m := range p.members {
+		if m.Name == who {
+			if found != "" {
+				fmt.Println("  more than one member has that name; use the id")
+				return ""
+			}
+			found = m.ID
+		}
+	}
+	return found
+}
+
+func (p *probe) relayHas(cap string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Contains(p.caps, cap)
 }
 
 func pausedWord(p bool) string {

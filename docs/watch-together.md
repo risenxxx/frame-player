@@ -167,12 +167,80 @@ Three rules make it usable rather than annoying:
 - **Resuming while somebody is still loading means "resume when they are
   done"** — the relay accepts the change, notes that the pause is now its own
   again, and lifts it at the right moment.
-- **A member who never reports is counted as ready after 45 seconds.** Without
-  it, one player that died mid-buffer holds an evening with nothing on screen
-  able to explain it.
+- **A member who stops getting anywhere is counted as ready after 45 seconds.**
+  Without it, one player that died mid-buffer holds an evening with nothing on
+  screen able to explain it.
 
 Joining a room also counts as not-ready, which is correct: the newcomer has a
 file to open, and the others should wait for the person who just arrived.
+
+### The grace runs from progress, not from the join
+
+The 45 seconds were first counted from the moment a member joined (or stopped
+being ready), and that was shorter than the player's own magnet resolve
+timeout of 90 seconds. A guest whose torrent was still finding peers — doing
+nothing wrong, and about to start — was dropped from the wait in silence: the
+room started playing, their row stopped saying anything, and they arrived a
+minute behind with no idea why nobody had waited.
+
+Now a not-ready report carries an optional **`progress`** counter — whatever
+the client can count that grows while it gets somewhere: bytes arrived, peers
+found, seconds buffered. The relay compares it only with the previous one, never
+interprets it, and **restarts the grace when it grows or when the reason
+changes** (looking for peers → downloading). So a member who is moving is
+waited for however long that takes, and one who is stuck is let go 45 seconds
+after they *stopped moving*.
+
+Two decisions sit next to that:
+
+- **Once the room has gone on without somebody, their progress does not stop it
+  again.** A download slower than playback grows its counter for ever; if every
+  growth re-froze the room, it would play and stop over and over for the rest
+  of the evening. Bringing them back into the wait is a person's decision —
+  **the host's `wait` message**, "keep waiting for X", which restarts that
+  member's grace and freezes the room as their arrival did.
+- **Progress extends one wait for five minutes at most.** The counter is the
+  member's own report, and a counter is cheap to grow; without a ceiling one
+  guest could keep a room paused for as long as they liked. A wait that long is
+  better decided by a person, so past it the room goes on and the host's `wait`
+  is how it waits on.
+- **Letting someone go is said out loud.** The member entry carries **`late`**:
+  not ready by their own report, and no longer waited for. `ready` stays true —
+  it is the relay's answer to "does the room wait" — and `late` is what lets the
+  others read *playing without X: no peers* instead of a row that silently
+  stopped mattering.
+
+## Talking to an older relay, or an older player
+
+Players update on their own schedule and the relay is redeployed on another, so
+a room of mixed versions is the ordinary case, and the protocol grows without a
+version bump. **A new field costs nothing**: an older relay or an older player
+ignores a field it does not know. **A new message type does cost something**:
+the relay answers an unknown `t` with `bad_message`, which a player shows for the
+rest of the session. So the relay **announces** what it understands beyond the
+first version in `welcome.caps` (`ready-progress`, `wait`, `host`,
+`member-app`), and a player sends `wait` or `host` only to a relay that listed
+them — against an older relay the button is simply not there. Bumping `ver`
+instead would have locked every installed player out of a new relay, which is
+the opposite of what an additive change should do.
+
+The same goes the other way between players. A `hello` may carry **`app`** (the
+player and its version, `fp1/1.53.0`) and **`caps`** (what it can open:
+`torrent`, `url`, …); the relay bounds them, stores them unread and hands them
+back in every `members` entry. That is what lets a room show which build each
+member runs, and lets a player warn before publishing something another
+member's player says it cannot open.
+
+## The host can hand the role over
+
+The host was whoever created the room, and passed to the next member by join
+order only when they left. A host who wanted somebody else to drive had no way
+to say so short of leaving. **`{t:"host", to}`** from the current host moves the
+role, and the relay broadcasts `members` with the new `host`; nothing else
+changes, because everything the role means — the room's rules, and with
+`hostOnly` the controls — is already read from that field. Clients notice the
+change by comparing `host` between broadcasts, which covers the automatic
+handover on leaving with the same code.
 
 ## Identifying what is playing
 

@@ -33,6 +33,10 @@ type client struct {
 
 	mu      sync.Mutex
 	nameStr string
+	// What their `hello` said about their player. Written once, before the
+	// member joins a room, and only read under that room's lock afterwards.
+	app  string
+	caps []string
 
 	out chan []byte
 	// Cancelling this is how anything — a full outbox, a protocol error, the
@@ -159,6 +163,7 @@ func (s *server) handshake(ctx context.Context, conn *websocket.Conn, c *client,
 		return nil, errRateLimited
 	}
 	c.setName(msg.Name)
+	c.app, c.caps = msg.App, msg.Caps
 
 	now := time.Now()
 	var room *room
@@ -214,7 +219,15 @@ func (c *client) readLoop(ctx context.Context, conn *websocket.Conn, room *room)
 				c.sendError(err.Error(), nil)
 			}
 		case "ready":
-			room.setReady(c.id, *msg.Ready, msg.Reason, msg.Link, now)
+			room.setReady(c.id, *msg.Ready, msg.Reason, msg.Link, msg.Progress, now)
+		case "wait":
+			if err := room.keepWaiting(c.id, msg.ID, now); err != nil {
+				c.sendError(err.Error(), nil)
+			}
+		case "host":
+			if err := room.transferHost(c.id, msg.To, now); err != nil {
+				c.sendError(err.Error(), nil)
+			}
 		case "mode":
 			if err := room.setMode(c.id, &msg, now); err != nil {
 				c.sendError(err.Error(), nil)
