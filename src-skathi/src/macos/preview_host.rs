@@ -447,11 +447,23 @@ impl Host {
         while held() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(1));
         }
-        if held() {
+        let stalled = held();
+        if stalled {
             eprintln!("[fpui preview] a preview core was not let go within {:.0} s: playback goes on", RELEASE_WITHIN.as_secs_f64());
         }
-        drop(open);
-        drop(self.releasing.lock().unwrap());
+        // The last reference may be this one, and `Preview`'s drop joins its render thread; a core the reaper
+        // or a superseded opener lets go holds `releasing` through the same join. Both on a thread of their
+        // own and waited for within the same bound, so a render thread stalled there cannot hold the switch.
+        let releasing = self.releasing.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let spawned = std::thread::Builder::new().name("mpv-preview-close".into()).spawn(move || {
+            drop(open);
+            drop(releasing.lock().unwrap());
+            let _ = tx.send(());
+        });
+        if spawned.is_ok() && rx.recv_timeout(until.saturating_duration_since(Instant::now())).is_err() && !stalled {
+            eprintln!("[fpui preview] a preview core did not close within {:.0} s: playback goes on", RELEASE_WITHIN.as_secs_f64());
+        }
     }
 
     /// One thread for the life of the process, started with playback or the first core: closes an idle
