@@ -131,7 +131,9 @@ const STEP_PUBLISH_MS = 350;
  * unread (`member-app`).
  */
 export const APP_PREFIX = 'fp1';
-export const CLIENT_CAPS = ['torrent', 'url', 'file', 'ready-progress', 'host-transfer'] as const;
+/// `resume`: this player comes back with its `welcome.resume` token, so the
+/// relay holds its seat after a lost connection rather than removing it.
+export const CLIENT_CAPS = ['torrent', 'url', 'file', 'ready-progress', 'host-transfer', 'resume'] as const;
 
 /// How often a not-ready report whose only news is a larger `progress` goes
 /// out. The relay's grace is 45 s, so this is a sixth of it; a change of reason
