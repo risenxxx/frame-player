@@ -978,8 +978,10 @@ report's logs carry names chosen by whoever named a file, a torrent or a televis
 2. **A quarantined reader.** A model with no tools and no memory between reports reads the free text and fills a
    fixed schema. Every field is an enum, a number, an id from a list it was given, or a short string from a narrow
    alphabet: `kind` (problem, request), `component` (from the roadmap's list: playback, previews, casting, torrents,
-   subtitles, window, interface, other), `severity` (four values), `platform` and `version` (checked against the
-   parsed ones), `duplicates` (ids from the list), and `summary`: one line, at most 120 characters, letters, digits,
+   subtitles, window, interface, other), `severity` (four values), `platform` and `version` (each must be a value
+   of the same controlled lists the device fields are mapped to below — a published build, a platform from the
+   fixed list — and equal the parsed one after that mapping; the parsed value comes from the submission, so
+   matching it alone would let a submitted string through), `duplicates` (ids from the list), and `summary`: one line, at most 120 characters, letters, digits,
    spaces and basic punctuation only. Steps, expected and actual are **not** carried as text: the reader answers
    `has_steps`, `reproducible` (yes, no, unknown) and the parser's own error-line ids. Its output is validated against
    the schema; a field that does not validate is dropped, not repaired.
