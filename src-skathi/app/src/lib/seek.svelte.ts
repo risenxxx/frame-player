@@ -115,11 +115,12 @@ class Seek {
   wrapEl = $state<HTMLElement | null>(null);
 
   /// Holds the knob at the released position until the final seek lands.
-  /// Deliberately not reactive: it gates a write inside the `time-pos` handler
-  /// and nothing renders from it.
-  settling = false;
+  /// Reactive because the seekbar draws from it: a stream's cache band is
+  /// hidden while a gesture owns the knob and must come back when it ends,
+  /// even over a paused picture where nothing else changes.
+  settling = $state(false);
   /// A wheel scrub is running.
-  scrubbing = false;
+  scrubbing = $state(false);
   /// The scrub muted mpv for itself. The sound is silent, but the viewer did
   /// not ask for silence, so the volume bar and the mute icon must not show
   /// it: they read `playback.muted`, which looks past this.

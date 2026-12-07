@@ -418,6 +418,7 @@
     updateReady={updater.ready}
     torrentChip={opening.chip}
     torrentLabel={opening.torrentLabel}
+    streamStall={opening.streamStall}
     {onTitlebarMouseDown}
     onInstallUpdate={() => void installUpdate()}
     onMinimize={minimizeWindow}

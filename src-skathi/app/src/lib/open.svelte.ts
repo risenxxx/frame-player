@@ -39,6 +39,7 @@ import {
   titleFor,
   type RecentItem,
 } from './history.svelte';
+import { stallReadout } from './buffering-readout';
 import { baseName } from './format';
 import { t } from './i18n.svelte';
 import { latest, type Attempt } from './latest';
@@ -272,6 +273,24 @@ class Opening {
     if (s.file_size > 0 && s.file_done >= s.file_size) return null;
     return s;
   });
+
+  /**
+   * A stream — a link that is not a torrent — stopped mid-film to refill its
+   * cache: the top-right chip's figures (TopBar), or null. A torrent's stall
+   * is `chip`'s, which also knows about peers; before the first frame the
+   * loading overlay says it. Before this a stream's stall was a frozen picture
+   * and nothing else. See buffering-readout.ts.
+   */
+  streamStall = $derived(
+    stallReadout({
+      stalled: player.stalled,
+      hasFile: player.hasFile,
+      opening: this.busy,
+      stream: isNetworkSource(player.filePath) && !parseTorrentUrl(player.filePath ?? ''),
+      percent: player.cacheBuffering,
+      speed: player.cacheSpeed,
+    }),
+  );
 
   /**
    * The sentence that names a likely cause, once "connecting…" has stopped
