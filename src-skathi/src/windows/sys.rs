@@ -145,6 +145,97 @@ pub fn primary_button_down() -> bool {
     }
 }
 
+/// Whether the display the window `hwnd` is on can show HDR, and whether Windows has HDR on for it now:
+/// `(supported, enabled)`, `None` when the system does not say (no window yet, a display it cannot match).
+/// Version 1's `hdr_status_impl` as it is: the window's monitor matched to its DisplayConfig path by GDI
+/// device name, then the 24H2 colour mode, or before 24H2 the advanced colour state (which *is* HDR there).
+pub fn hdr_status(hwnd: isize) -> Option<(bool, bool)> {
+    use windows_sys::Win32::Devices::Display::{
+        DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME,
+        DISPLAYCONFIG_DEVICE_INFO_HEADER, DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO, DISPLAYCONFIG_MODE_INFO, DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+    };
+    use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFOEXW, MONITOR_DEFAULTTONEAREST};
+
+    // Win11 24H2+: the exact display mode (SDR/WCG/HDR). On 24H2 the older GET_ADVANCED_COLOR_INFO also
+    // reports auto colour management (ACM) on SDR panels, which is not HDR. windows-sys 0.61 has no struct for
+    // it yet, so it is declared here after SDK 10.0.26100 (wingdi.h).
+    const GET_ADVANCED_COLOR_INFO_2: i32 = 15;
+    const COLOR_MODE_HDR: i32 = 2;
+    #[repr(C)]
+    struct GetAdvancedColorInfo2 {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER,
+        value: u32, // bit 4 = highDynamicRangeSupported
+        color_encoding: i32,
+        bits_per_color_channel: u32,
+        active_color_mode: i32,
+    }
+
+    if hwnd == 0 {
+        return None;
+    }
+    // SAFETY: every struct here is integers, integer arrays and unions of integers, for which all zeroes is a
+    // valid value, and the declared one is `repr(C)` after the SDK's layout. Every out-parameter is a local, or a
+    // Vec sized to the count the system just returned and truncated to the count it then wrote. Each
+    // DISPLAYCONFIG request carries its own struct's size in its header, which is as far as the system writes;
+    // the monitor handle only goes back to GetMonitorInfoW.
+    unsafe {
+        let hmon = MonitorFromWindow(hwnd as _, MONITOR_DEFAULTTONEAREST);
+        if hmon.is_null() {
+            return None;
+        }
+        let mut mi: MONITORINFOEXW = std::mem::zeroed();
+        mi.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(hmon, &mut mi as *mut _ as *mut _) == 0 {
+            return None;
+        }
+
+        let (mut n_paths, mut n_modes) = (0u32, 0u32);
+        if GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut n_paths, &mut n_modes) != 0 {
+            return None;
+        }
+        let mut paths: Vec<DISPLAYCONFIG_PATH_INFO> = vec![std::mem::zeroed(); n_paths as usize];
+        let mut modes: Vec<DISPLAYCONFIG_MODE_INFO> = vec![std::mem::zeroed(); n_modes as usize];
+        if QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut n_paths, paths.as_mut_ptr(), &mut n_modes, modes.as_mut_ptr(), std::ptr::null_mut()) != 0 {
+            return None;
+        }
+        paths.truncate(n_paths as usize);
+
+        for p in &paths {
+            // The path of the window's display, by GDI source name.
+            let mut src: DISPLAYCONFIG_SOURCE_DEVICE_NAME = std::mem::zeroed();
+            src.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+            src.header.size = std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+            src.header.adapterId = p.sourceInfo.adapterId;
+            src.header.id = p.sourceInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut src.header) != 0 || src.viewGdiDeviceName != mi.szDevice {
+                continue;
+            }
+
+            let mut info2: GetAdvancedColorInfo2 = std::mem::zeroed();
+            info2.header.r#type = GET_ADVANCED_COLOR_INFO_2;
+            info2.header.size = std::mem::size_of::<GetAdvancedColorInfo2>() as u32;
+            info2.header.adapterId = p.targetInfo.adapterId;
+            info2.header.id = p.targetInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut info2.header) == 0 {
+                return Some((info2.value & (1 << 4) != 0, info2.active_color_mode == COLOR_MODE_HDR));
+            }
+
+            // Before 24H2, "advanced color" *is* HDR.
+            let mut info: DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO = std::mem::zeroed();
+            info.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO;
+            info.header.size = std::mem::size_of::<DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO>() as u32;
+            info.header.adapterId = p.targetInfo.adapterId;
+            info.header.id = p.targetInfo.id;
+            if DisplayConfigGetDeviceInfo(&mut info.header) != 0 {
+                return None;
+            }
+            let v = info.Anonymous.value; // bit 0 = supported, bit 1 = enabled
+            return Some((v & 1 != 0, v & 2 != 0));
+        }
+    }
+    None
+}
+
 /// A mouse move at the pointer's own place, posted to the window when the pointer is over its client area and
 /// nothing else is on top there: no pointer moves and no other window hears of it. The engine then chooses the
 /// cursor again (`pointer_refresh`, app.rs). With the button held the move says so, as the system's would.

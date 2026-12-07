@@ -425,9 +425,7 @@ export class MpvSettings {
   }
 
   async refreshHdrStatus() {
-    const st = await hdrStatus<{ supported: boolean; enabled: boolean }>().catch(
-      () => null,
-    );
+    const st = await hdrStatus().catch(() => null);
     if (!st) return;
     const prev = this.displayHdr;
     this.displayHdr = st;

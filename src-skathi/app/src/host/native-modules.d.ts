@@ -26,6 +26,12 @@ declare module 'native:mpv' {
   export function doubleClickTime(): number;
   /** The system's accent colour, `#rrggbb`; null when the system does not say. From the first call on, `accent` reports its changes. */
   export function systemAccent(): string | null;
+  /**
+   * Whether the display the window is on can show HDR (Windows: HDR the display supports; macOS: EDR headroom the
+   * screen can have) and whether it is on now (Windows HDR switched on; headroom above SDR now). Windows answers
+   * from a task, macOS at once.
+   */
+  export function hdrStatus(): { supported: boolean; enabled: boolean } | Promise<{ supported: boolean; enabled: boolean }>;
   export function debugLogState(): { verbose: boolean; since: number | null; from_env: boolean };
   export function debugLogSet(on: boolean): { verbose: boolean; since: number | null; from_env: boolean };
   export function zoomPan(z: number, x: number, y: number): void;
