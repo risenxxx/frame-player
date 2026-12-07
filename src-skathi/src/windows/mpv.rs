@@ -2130,6 +2130,8 @@ struct Layer {
     kind_since: Option<Instant>,
     /// `sklayer`: the kind of the chain the visual shows (`hdr` is the kind rendered into).
     shown_hdr: Option<bool>,
+    /// `sklayer`: since when the visual has refused the pending chain (`SetContent`), for `KIND_RETRY_FOR`.
+    refused_since: Option<Instant>,
     above: HWND,
     win: HWND,
     factory: IDXGIFactory2,
@@ -2170,14 +2172,16 @@ impl Layer {
     /// for `TARGET_SETTLE`; until then frames keep going to it unseen, a redraw asked for each (paused).
     /// `began`: when the turn that rendered the presented frame began. A confirmed hand-over needs a frame
     /// whose render began once mpv's target had settled for the chain's kind, not only a settled target.
-    unsafe fn presented_size(&mut self, wait: Duration, began: Instant) {
+    /// `rendered`: mpv rendered the frame without an error; a chain of the other kind is not shown on one
+    /// that failed, since the old chain's frame is known to be right.
+    unsafe fn presented_size(&mut self, wait: Duration, began: Instant, rendered: bool) {
         let (Some(sk), Some(chain)) = (self.sk.clone(), self.chain.clone()) else { return };
         if sk.lock().unwrap().chain.as_ref() == Some(&chain) {
             return;
         }
         if let Some(since) = self.kind_since {
             let (kind, at) = *TARGET_KIND.lock().unwrap();
-            let ready = kind == self.hdr && at.is_some_and(|t| began >= t + TARGET_SETTLE);
+            let ready = rendered && kind == self.hdr && at.is_some_and(|t| began >= t + TARGET_SETTLE);
             if !ready && since.elapsed() < KIND_GIVE_UP {
                 kick_sk_forced();
                 return;
@@ -2193,7 +2197,8 @@ impl Layer {
         if let Some(e) = refused {
             eprintln!("[frameplayer mpv] sk-layer: the visual refused the new chain: {e}");
             drop(s);
-            if self.kind_since.is_some_and(|t| t.elapsed() < KIND_RETRY_FOR) {
+            // Any pending chain, of the other kind or of a new size: paused, nothing else would ask again.
+            if self.refused_since.get_or_insert_with(Instant::now).elapsed() < KIND_RETRY_FOR {
                 std::thread::sleep(wait.max(Duration::from_millis(8)));
                 kick_sk_forced();
             }
@@ -2204,6 +2209,7 @@ impl Layer {
         if self.kind_since.take().is_some() {
             kick_sk_forced();
         }
+        self.refused_since = None;
         self.shown_hdr = self.hdr;
         s.chain = Some(chain.clone());
         s.chain_size = self.size;
@@ -2230,12 +2236,12 @@ impl Layer {
         // An owned window is always above its owner: Skathi's window becomes ours.
         SetWindowLongPtrW(above, GWLP_HWNDPARENT, win.0 as isize);
         let factory: IDXGIFactory2 = dev.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetParent()).map_err(|e| format!("IDXGIFactory2: {e}"))?;
-        Ok(Self { sk: None, hdr: None, kind_since: None, shown_hdr: None, above, win, factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
+        Ok(Self { sk: None, hdr: None, kind_since: None, shown_hdr: None, refused_since: None, above, win, factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
     }
 
     unsafe fn new_visual(dev: &ID3D11Device, sk: Arc<Mutex<SkVisual>>) -> Result<Self, String> {
         let factory: IDXGIFactory2 = dev.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetParent()).map_err(|e| format!("IDXGIFactory2: {e}"))?;
-        Ok(Self { sk: Some(sk), hdr: None, kind_since: None, shown_hdr: None, above: HWND::default(), win: HWND::default(), factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
+        Ok(Self { sk: Some(sk), hdr: None, kind_since: None, shown_hdr: None, refused_since: None, above: HWND::default(), win: HWND::default(), factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
     }
 
     /// `sklayer`: the swap chain at the element's size (as `place` last gave it), made or resized here and
@@ -2933,7 +2939,7 @@ fn render_thread(
                             ));
                         }
                         last_present = Instant::now();
-                        layer.presented_size(info.display.refresh_period.unwrap_or(last_period), began);
+                        layer.presented_size(info.display.refresh_period.unwrap_or(last_period), began, e >= 0);
                         stats.presented.fetch_add(1, Ordering::Relaxed);
                         stats.ring_w.store(layer.size.0, Ordering::Relaxed);
                         stats.ring_h.store(layer.size.1, Ordering::Relaxed);
@@ -3610,9 +3616,10 @@ impl Core {
                         unsafe { (api.free)(p.cast()) };
                         Some(s)
                     };
-                    let set = |name: &str, value: &str| {
+                    // Whether mpv took the value.
+                    let set = |name: &str, value: &str| -> bool {
                         let (n, v) = (cstr(name).unwrap(), cstr(value).unwrap());
-                        unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) };
+                        unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) >= 0 }
                     };
                     while !stop.load(Ordering::Relaxed) {
                         std::thread::sleep(Duration::from_millis(50));
@@ -3692,16 +3699,18 @@ impl Core {
                                         }
                                         eprintln!("[frameplayer mpv] layer target: the render thread on the new chain after {} ms{}", t0.elapsed().as_millis(), if RENDER_KIND.load(Ordering::Acquire) == want { "" } else { " (not confirmed)" });
                                     }
-                                    if hdr {
-                                        set("target-trc", "pq");
-                                        set("target-prim", "bt.2020");
-                                        set("target-peak", &format!("{peak_nits:.0}"));
-                                        set("hdr-reference-white", &format!("{white:.0}"));
+                                    let (peak_text, white_text) = (format!("{peak_nits:.0}"), format!("{white:.0}"));
+                                    let target: [(&str, &str); 4] = if hdr {
+                                        [("target-trc", "pq"), ("target-prim", "bt.2020"), ("target-peak", peak_text.as_str()), ("hdr-reference-white", white_text.as_str())]
                                     } else {
-                                        set("target-trc", &sdr_trc);
-                                        set("target-prim", "bt.709");
-                                        set("target-peak", "auto");
-                                        set("hdr-reference-white", "auto");
+                                        [("target-trc", sdr_trc.as_str()), ("target-prim", "bt.709"), ("target-peak", "auto"), ("hdr-reference-white", "auto")]
+                                    };
+                                    // Every value written, or the target is not counted as set: the next tick tries again,
+                                    // and a chain of the other kind waits (`TARGET_KIND`) rather than taking a half target.
+                                    let refused: Vec<&str> = target.iter().filter(|(k, v)| !set(k, v)).map(|(k, _)| *k).collect();
+                                    if !refused.is_empty() {
+                                        eprintln!("[frameplayer mpv] layer target: mpv refused {refused:?}; tried again");
+                                        continue;
                                     }
                                     eprintln!(
                                         "[frameplayer mpv] layer target: {} (display hdr {}, SDR white {:?} nits, peak {:?} nits, output choice {}{})",
