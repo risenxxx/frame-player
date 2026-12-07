@@ -355,12 +355,18 @@ export function socketUrl(setting: string): string | null {
 type TimelineHandler = (timeline: Timeline, fromSelf: boolean) => void;
 type RoomHandler = () => void;
 
+type FilmComparator = (a: ContentRef | null, b: ContentRef | null) => boolean;
+
 let onTimelineCb: TimelineHandler = () => {};
 let onRoomCb: RoomHandler = () => {};
+/// Film identity (`content.ts`'s `sameContent`), handed in for the same reason
+/// the callbacks are: that module reaches the player, and this one is a leaf.
+let sameFilmCb: FilmComparator = (a, b) => a === b;
 
-export function initWire(handlers: { timeline?: TimelineHandler; room?: RoomHandler }) {
+export function initWire(handlers: { timeline?: TimelineHandler; room?: RoomHandler; sameFilm?: FilmComparator }) {
   if (handlers.timeline) onTimelineCb = handlers.timeline;
   if (handlers.room) onRoomCb = handlers.room;
+  if (handlers.sameFilm) sameFilmCb = handlers.sameFilm;
 }
 
 // ---- the connection ---------------------------------------------------------
@@ -894,6 +900,8 @@ function applyTimeline(next: Timeline, authoritative = false) {
   // Our own change coming back is what ends the settling window: from here the
   // authoritative timeline and this viewer's player agree.
   if (fromSelf) publishedUntil = 0;
+  // Somebody else moved the room to another film while a step of ours waited.
+  if (!fromSelf && stepTimer !== undefined && !stepFilmStays(stepFilm, next.content)) cancelStepPublish();
   wire.timeline = next;
   onTimelineCb(next, fromSelf);
 }
@@ -964,10 +972,11 @@ export function publishStep(position: () => number) {
   if (!wire.on || wire.elsewhere || !wire.mayDrive) return;
   publishedUntil = performance.now() + PUBLISH_SETTLE_MS + STEP_PUBLISH_MS;
   clearTimeout(stepTimer);
-  // The room changing film within the delay cancels it (`cancelStepPublish`,
-  // from the reconciler, which knows a film by its identity): this pause must
-  // not land on the new film at the old one's position — nor on the old film
-  // again after A → B → A, over what the room did on it meanwhile.
+  // The room changing film within the delay cancels it (`applyTimeline`, by
+  // film identity): this pause must not land on the new film at the old one's
+  // position — nor on the old film again after A → B → A, over what the room
+  // did on it meanwhile. The same film re-stated with a late title does not.
+  stepFilm = wire.timeline.content;
   stepTimer = setTimeout(() => {
     if (!wire.on || wire.elsewhere) return;
     publishState(true, position(), wire.timeline.speed || 1);
@@ -978,6 +987,22 @@ export function publishStep(position: () => number) {
 export function cancelStepPublish() {
   clearTimeout(stepTimer);
   stepTimer = undefined;
+}
+
+/// The film a pending step was made on.
+let stepFilm: ContentRef | null = null;
+
+/**
+ * Whether a timeline arriving while a step waits is still the step's film.
+ * Identity where there is one (`sameFilmCb`). A file without a hash has none,
+ * so its size stands in — the one thing a re-statement does not change. A
+ * hidden film cannot be told from another hidden film by design, so any other
+ * member's timeline over one counts as a change: their state is newer anyway.
+ */
+function stepFilmStays(a: ContentRef | null, b: ContentRef | null): boolean {
+  if (a?.kind === 'hidden' || b?.kind === 'hidden') return false;
+  if (a?.kind === 'file' && b?.kind === 'file' && !a.hash && !b.hash) return a.size > 0 && a.size === b.size;
+  return sameFilmCb(a, b);
 }
 
 /**

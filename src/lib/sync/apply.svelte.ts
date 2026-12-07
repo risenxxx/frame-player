@@ -52,7 +52,6 @@ import type { ContentRef, Member, Timeline, TrackKind } from './protocol';
 /// Both kinds, in one place, so a loop over them cannot forget one.
 const TRACK_KINDS: readonly TrackKind[] = ['audio', 'sub'];
 import {
-  cancelStepPublish,
   checkConnection,
   initWire,
   netStats,
@@ -253,7 +252,7 @@ const AFTER_LOAD_MS = 10_000;
  * check-runes` is the gate that says so.
  */
 export function initSync() {
-  initWire({ timeline: onTimeline, room: onRoom });
+  initWire({ timeline: onTimeline, room: onRoom, sameFilm: sameContent });
 
   // Readiness — see `reportReadiness`.
   $effect(reportReadiness);
@@ -472,8 +471,6 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   // one. Handled before the self-check, because our own publish is exactly what
   // tells us the open we started is the one the room settled on.
   if (!sameContent(next.content, openedFor)) {
-    // A frame step made on the film this replaces is not said over the new one.
-    cancelStepPublish();
     if (compareLocal(next.content, currentLocal()) === 'exact') {
       // The room moved to the very film open here — nothing to open, and a
       // "Just me" said about this film no longer holds: it is the room's now.

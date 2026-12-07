@@ -258,11 +258,51 @@ describe('a frame step', () => {
     expect(sock.last('timeline')).toMatchObject({ timeline: { paused: false } });
   });
 
-  it('is not said once the room changed film, even back to the same one', async () => {
+  // Through timelines arriving from another member, as the relay delivers them.
+  const url = (u: string, title = u): ContentRef => ({ kind: 'url', url: u, title, duration: 100 });
+  const file = (title: string): ContentRef => ({ kind: 'file', title, duration: 100, size: 7, hash: '' });
+  const byUrl = (a: ContentRef | null, b: ContentRef | null) =>
+    a?.kind === 'url' && b?.kind === 'url' ? a.url === b.url : a === b;
+  let rev = 0;
+  const from = (sock: FakeSocket, content: ContentRef) =>
+    sock.receive({ t: 'timeline', content, tracks: null, paused: true, position: 30, speed: 1, at: Date.now(), rev: ++rev, by: 'm2' });
+  const stepSaid = (sock: FakeSocket) =>
+    timelines(sock).some((m) => (m.timeline as { position: number }).position === 12);
+
+  async function steppedOn(content: ContentRef) {
     const sock = await joined();
+    w.initWire({ sameFilm: byUrl });
+    from(sock, content);
     w.publishStep(() => 12);
-    w.cancelStepPublish();
+    return sock;
+  }
+
+  it('is not said after the room went to another film and back', async () => {
+    const sock = await steppedOn(url('a'));
+    from(sock, url('b'));
+    from(sock, url('a'));
     await vi.advanceTimersByTimeAsync(1000);
-    expect(timelines(sock)).toHaveLength(0);
+    expect(stepSaid(sock)).toBe(false);
+  });
+
+  it('is still said when the same film is re-stated with a late title', async () => {
+    const sock = await steppedOn(url('a'));
+    from(sock, url('a', 'A, with its title'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stepSaid(sock)).toBe(true);
+  });
+
+  it('is still said over the same file without a hash, which is known by its size', async () => {
+    const sock = await steppedOn(file('a'));
+    from(sock, file('a, renamed'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stepSaid(sock)).toBe(true);
+  });
+
+  it('is not said once somebody else publishes over a hidden film', async () => {
+    const sock = await steppedOn({ kind: 'hidden' });
+    from(sock, { kind: 'hidden' });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stepSaid(sock)).toBe(false);
   });
 });
