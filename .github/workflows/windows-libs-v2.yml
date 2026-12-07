@@ -151,6 +151,13 @@ jobs:
             have muxers "$m" || { echo "::error::muxer $m is missing"; missing=1; }
           done
           have devices lavfi || { echo "::error::the lavfi device is missing"; missing=1; }
+          # The decoders' hardware, as mpv's hwdec=auto-safe meets it: d3d11va, dxva2, then NVDEC (cuda).
+          for c in h264 hevc av1; do
+            hw="$("$ff" -hide_banner -h decoder=$c | grep 'hardware devices' || true)"; echo "$c: $hw"
+            for d in d3d11va dxva2 cuda; do
+              grep -qw "$d" <<< "$hw" || { echo "::error::the $c decoder has no $d"; missing=1; }
+            done
+          done
           for f in bwdif scale format pan volume aecho lowpass amix color testsrc2 sine; do
             have filters "$f" || { echo "::error::filter $f is missing"; missing=1; }
           done
@@ -195,6 +202,10 @@ jobs:
             -map 1:s:0 -c:s webvtt -f webvtt s0.vtt)
           # DLNA's subtitle beside the stream (dlna/caption.rs).
           run -i eac3.mp4 -map 0:s:0 -c:s text -f srt dlna.srt
+          # A film's own name, as a viewer gives it: the arguments must reach FFmpeg as Unicode,
+          # not through the ANSI code page (CommandLineToArgvW, the port's `shell32`).
+          cp clip.mkv 'фильм 映画.mkv'
+          run -i 'фильм 映画.mkv' -map 0 -c copy -f mp4 'фильм 映画.mp4'
           # Passthrough's muxer, as mpv uses it for S/PDIF.
           run -i clip.mkv -map 0:a:0 -c copy -f spdif passthrough.spdif
           # "Convert for the TV": its picture chain, to nowhere.
@@ -365,13 +376,14 @@ jobs:
         working-directory: src-skathi
         run: cargo clippy --locked --all-targets -- -D warnings
 
-      # The thumbnail decoder's tests read FP_TEST_VIDEO: a clip the set's own ffmpeg.exe makes.
+      # The thumbnail decoder's tests read FP_TEST_VIDEO: a clip the set's own ffmpeg.exe makes, long
+      # enough for the positions they ask for (up to 59 s).
       - name: Test
         working-directory: src-skathi
         run: |
           set -euo pipefail
           clip="$RUNNER_TEMP/thumbs.mkv"
-          lib-win/ffmpeg.exe -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25:duration=20 \
+          lib-win/ffmpeg.exe -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25:duration=70 \
             -c:v mpeg4 -g 50 "$clip"
           FP_TEST_VIDEO="$(cygpath -w "$clip")"; export FP_TEST_VIDEO
           cargo test --locked
