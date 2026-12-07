@@ -51,7 +51,7 @@ export {
   type ObservedName,
 } from './player/mirrors';
 export { applyYtdlpPath, hasYtdlp, refreshYtdlp, ytdlp } from './player/ytdlp.svelte';
-export { initPlayer, loadFiles, pickAndLoadFiles, type PlayerHooks } from './player/session';
+export { initPlayer, loadFiles, loadsBegun, pickAndLoadFiles, type PlayerHooks } from './player/session';
 export {
   applyLoopMode,
   ASPECT_AUTO,

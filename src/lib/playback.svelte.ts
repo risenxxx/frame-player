@@ -675,9 +675,13 @@ export function refusedBySession(id: ActionId): boolean {
  * Checked at the *gesture*, not inside `share`: acting locally and then not
  * telling anybody is the one outcome worse than refusing, because the viewer
  * ends up somewhere else in the film with nothing on screen to say why.
+ *
+ * **Not for a film of the viewer's own** (`wire.elsewhere`): a member who
+ * opened something else in a host-only room was refused pause and seek on a
+ * film the room is not watching, by a rule that is about the room's.
  */
 export function refusedByRoom(): boolean {
-  if (!wire.on || wire.mayDrive) return false;
+  if (!wire.on || wire.mayDrive || wire.elsewhere) return false;
   showOsd(t('sync.host_only'));
   return true;
 }

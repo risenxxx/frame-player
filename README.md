@@ -334,8 +334,9 @@ still resolves correctly when two people have different rips.
 
 **Anybody can control playback** by default, and the host can turn that off. A
 room pauses itself while any member is still opening a file or buffering, and
-says who it is waiting for; a member who never reports stops holding it up after
-45 seconds.
+says who it is waiting for and why; a member whose download makes no progress for
+45 seconds stops holding it up, and the host can choose to keep waiting. The host
+can also hand the role to another member.
 
 **The relay** is a small Go server in [`services/relay/`](services/relay/) — no database,
 nothing written to disk, and a room ceases to exist a few minutes after the last

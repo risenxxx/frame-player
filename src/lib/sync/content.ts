@@ -197,7 +197,13 @@ export async function contentOf(
       // magnet, and a guest whose network filters UDP then sat through ninety
       // seconds of nothing. The torrent itself names the tracker the host found
       // it through, so it travels with the hash.
-      magnet: known?.magnet ?? magnetFor(torrent.infoHash, name, live?.trackers),
+      //
+      // **Except a tracker that knows who the host is.** A private tracker's
+      // announce address carries the member's passkey, and handing it to a
+      // room hands the account to everybody in it — so those are stripped
+      // here, from the remembered magnet as much as from the built one, and a
+      // magnet left with no tracker falls back on the DHT (`shareableMagnet`).
+      magnet: shareableMagnet(known?.magnet ?? magnetFor(torrent.infoHash, name, live?.trackers)),
       infoHash: torrent.infoHash.toLowerCase(),
       index: torrent.index,
       file: file?.path ?? '',
@@ -222,6 +228,128 @@ export async function contentOf(
     size: id?.size ?? 0,
     hash: id?.hash ?? '',
   };
+}
+
+/// Query keys private trackers put a member's credential under.
+const CREDENTIAL_KEYS = /^(passkey|authkey|auth|pk|uk|key|token|secret|torrent_pass|sid|uid)$/i;
+/// A run of letters and digits long enough to be a token rather than a word.
+const TOKENISH = /[A-Za-z0-9_-]{16,}/;
+
+/**
+ * Whether a tracker's address identifies the member who announces to it.
+ *
+ * A private tracker names its member in the address itself — `?passkey=…`,
+ * `?uk=…`, or a long token as a path segment (`/a1b2…/announce`) — and that
+ * token *is* the account: anybody holding it announces, downloads and is
+ * counted as them. A public tracker's address is the same for everybody. The
+ * test leans towards stripping: a public tracker lost costs a room a few
+ * seconds of DHT, a passkey kept costs somebody their account.
+ *
+ * **A heuristic, with one known gap**: a token of fewer than 16 characters
+ * written as a path segment (`/abc123/announce`) passes. Query parameters with
+ * any value and credentials in the authority are always stripped.
+ */
+export function trackerIsPersonal(url: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return true;
+  }
+  if (u.username || u.password) return true;
+  // **Any query value at all.** A credential can sit under any key
+  // (`?apikey=…`, `?k=…`) and be any length, while a public tracker's address
+  // carries no per-user query: the few that have a query use a bare flag
+  // (`/ann?magnet`). A key list alone let `?apikey=short` through.
+  for (const [key, value] of u.searchParams) {
+    if (CREDENTIAL_KEYS.test(key) || value !== '') return true;
+  }
+  // Path segments are tested decoded as well as raw: `URL.pathname` keeps
+  // percent escapes, which would break a token's run of letters and digits.
+  return u.pathname.split('/').some((seg) => {
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(seg);
+    } catch {
+      return true;
+    }
+    return TOKENISH.test(seg) || TOKENISH.test(decoded);
+  });
+}
+
+/**
+ * A magnet with every personal tracker taken out (`trackerIsPersonal`).
+ *
+ * What is left is what anybody could have found: the info hash, the name and
+ * the public trackers. With no tracker left the magnet is DHT-only, which is
+ * slower to resolve but is somebody else's own swarm and nobody's account.
+ */
+export function shareableMagnet(magnet: string): string {
+  const q = magnet.indexOf('?');
+  if (q < 0) return magnet;
+  const kept = magnet
+    .slice(q + 1)
+    .split('&')
+    .filter((part) => {
+      const eq = part.indexOf('=');
+      if (eq < 0) return true;
+      // The name decoded too: `%74r=` is a tracker to whatever reads the magnet,
+      // and compared raw it went out with its passkey.
+      let name: string;
+      try {
+        name = decodeURIComponent(part.slice(0, eq));
+      } catch {
+        return false;
+      }
+      if (name.toLowerCase() !== 'tr') return true;
+      let tracker: string;
+      try {
+        tracker = decodeURIComponent(part.slice(eq + 1).replace(/\+/g, ' '));
+      } catch {
+        return false;
+      }
+      return !trackerIsPersonal(tracker);
+    });
+  return `${magnet.slice(0, q)}?${kept.join('&')}`;
+}
+
+/** What opening a local file says to a room. */
+export type LocalOpen =
+  /// The viewer's own copy of what the room is watching. Says nothing to the room.
+  | 'copy'
+  /// Another film. Offered to the room, if this viewer may drive.
+  | 'change';
+
+/**
+ * Whether a local file just opened is this viewer's copy of the room's film, or
+ * a new film for it.
+ *
+ * A local file cannot be sent, so every guest of one is asked to open a copy of
+ * their own — and for a guest who may drive, that is the same gesture as
+ * changing the film. Published as a change, it put their file in place of the
+ * room's, at their position, for everybody.
+ *
+ * `waiting`: the room's film is a local or hidden file that somebody else
+ * opened. `had`: the closest this viewer's files have come to it so far. The
+ * first file opened is always an answer, a mistaken one included — the panel
+ * says so and offers another. After a copy, a file that cannot be one is a
+ * change: another length, or, once the very release was open here, any other
+ * file. Ported from the second version of the player, which drew the line first.
+ */
+export function localOpen(
+  room: ContentRef | null,
+  opened: ContentRef | null,
+  duration: number,
+  s: { waiting: boolean; had: MatchVerdict },
+): LocalOpen {
+  if (!s.waiting || !room || !opened) return 'change';
+  if (room.kind !== 'file' && room.kind !== 'hidden') return 'change';
+  if (opened.kind !== 'file' && opened.kind !== 'hidden') return 'change';
+  if (s.had === 'exact') return 'change';
+  if (s.had === 'rip') {
+    return room.kind === 'file' && durationVerdict(room, { src: '', duration }) === 'mismatch' ? 'change' : 'copy';
+  }
+  return 'copy';
 }
 
 /**

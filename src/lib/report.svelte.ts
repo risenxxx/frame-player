@@ -34,7 +34,11 @@ import { playlist } from './playlist.svelte';
 import { redact, type Literal, type LiteralKind } from './redact';
 import { assemble, redactedLine, settingsLines, utc, type ReportParts } from './report-text';
 import { isLocalFile, parseTorrentUrl } from './source';
-import { displayName as roomName } from './sync/wire.svelte';
+import { sync } from './sync/apply.svelte';
+import type { ReadyReason } from './sync/protocol';
+import { displayName as roomName, wire } from './sync/wire.svelte';
+import { torrent } from './torrent.svelte';
+import { fmtSize, fmtSpeed } from './units';
 
 interface LogState {
   verbose: boolean;
@@ -184,6 +188,87 @@ async function playbackRows(): Promise<Array<[string, string]>> {
   return rows;
 }
 
+/// The swarm, in numbers: what "the torrent does not play" needs first, and
+/// nothing a peer could be found by — no addresses, no tracker, no name.
+function torrentRows(): Array<[string, string]> | null {
+  const s = torrent.status;
+  if (!s && !torrent.resolving) return null;
+  const rows: Array<[string, string]> = [];
+  if (torrent.resolving) {
+    rows.push(['Resolving', `for ${Math.round((Date.now() - torrent.resolvingSince) / 1000)} s`]);
+  }
+  if (s) {
+    rows.push(['State', `${s.state}${s.error ? ` (${s.error})` : ''}`]);
+    rows.push(['Peers', `${s.peers} connected, ${s.peers_seen} seen`]);
+    rows.push(['Rate', `${fmtSpeed(s.down_bps)} down, ${fmtSpeed(s.up_bps)} up`]);
+    rows.push(['File', `${fmtSize(s.file_done)} of ${fmtSize(s.file_size)}`]);
+    if (torrent.peerlessSince) {
+      rows.push(['No peers for', `${Math.round((Date.now() - torrent.peerlessSince) / 1000)} s`]);
+    }
+  }
+  return rows;
+}
+
+const KNOWN_REASONS: ReadonlySet<string> = new Set<ReadyReason>([
+  'opening',
+  'resolving',
+  'buffering',
+  'no-peers',
+  'no-connect',
+  'slow',
+  'failed',
+  'unopenable',
+  'elsewhere',
+]);
+
+/// The room, by state and by reason — never by name or code: the code is the
+/// room's only secret and the names are other people's.
+function roomRows(): Array<[string, string]> | null {
+  if (wire.phase === 'off') return null;
+  const role = wire.isHost ? 'host' : 'guest';
+  const rules = [
+    wire.hostOnly ? 'host only' : 'anyone controls',
+    `audio ${wire.shareAudio ? 'shared' : 'personal'}`,
+    `subtitles ${wire.shareSubs ? 'shared' : 'personal'}`,
+  ].join(', ');
+  // What other members sent is printed only when it is one of the words this
+  // build knows, or a plain version string — never free text from somebody
+  // else's player.
+  const reasonOf = (id: string) => {
+    const m = wire.members.find((x) => x.id === id);
+    const who = id === wire.me ? 'you' : 'member';
+    const reason = m?.reason ?? '';
+    return `${who}: ${!reason ? 'no reason' : KNOWN_REASONS.has(reason) ? reason : 'other'}`;
+  };
+  const appOf = (app?: string) => (!app ? 'unknown' : /^[a-z0-9]{1,8}(\/[0-9][0-9A-Za-z.+-]{0,23})?$/.test(app) ? app : 'other');
+  const content = wire.timeline.content;
+  const rows: Array<[string, string]> = [
+    ['Connection', wire.phase],
+    ['Role', `${role} of ${wire.members.length}; ${rules}`],
+    ['Room film', content ? content.kind : 'nothing'],
+    [
+      'This player',
+      [
+        `match ${sync.match}`,
+        sync.opening ? 'opening' : '',
+        sync.awaitingStart ? 'loaded, not started' : '',
+        sync.failed ? `failed${sync.failedReason ? ` (${sync.failedReason})` : ''}` : '',
+        wire.elsewhere ? 'on another film' : '',
+        sync.unopenable ? 'cannot open the room film' : '',
+      ]
+        .filter(Boolean)
+        .join(', ') || 'on the room film',
+    ],
+    ['Waiting for', wire.waiting.length ? wire.waiting.map(reasonOf).join('; ') : 'nobody'],
+    ['Playing without', wire.late.length ? wire.late.map((m) => reasonOf(m.id)).join('; ') : 'nobody'],
+    ['Players', wire.members.map((m) => appOf(m.app)).join(', ')],
+    ['Relay offers', wire.relayCaps.length ? wire.relayCaps.join(', ') : 'nothing beyond version 1'],
+  ];
+  if (Number.isFinite(wire.uncertainty)) rows.push(['Clock', `±${Math.round(wire.uncertainty)} ms`]);
+  if (wire.link) rows.push(['Link', wire.link]);
+  return rows;
+}
+
 function castingRows(): Array<[string, string]> | null {
   const r = lastCastSession();
   if (!r) return null;
@@ -300,6 +385,8 @@ export async function buildReport(): Promise<Report> {
     summary,
     playback: await playbackRows(),
     casting: castingRows(),
+    torrent: torrentRows(),
+    room: roomRows(),
     settings: storedSettings(),
     frontend: consoleLines(),
     native: { lines: collected.native, dropped: collected.native_dropped, capture: collected.capture },

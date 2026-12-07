@@ -163,7 +163,22 @@ export interface TrackDescriptor {
  * follows. An unknown value therefore has to degrade to "something", not to a
  * blank: a room whose members run different builds is the ordinary case.
  */
-export type ReadyReason = 'opening' | 'buffering' | 'failed' | 'unopenable' | '';
+export type ReadyReason =
+  | 'opening'
+  /// Opening, and the open is a magnet still looking for its metadata.
+  | 'resolving'
+  | 'buffering'
+  /// Buffering a torrent nobody in the swarm has been found for.
+  | 'no-peers'
+  /// Buffering a torrent whose peers are known and none of them connect.
+  | 'no-connect'
+  /// Buffering a torrent that arrives slower than it plays.
+  | 'slow'
+  | 'failed'
+  | 'unopenable'
+  /// Ready: watching a film of their own, not the room's.
+  | 'elsewhere'
+  | '';
 
 export interface Member {
   id: string;

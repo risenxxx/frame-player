@@ -290,6 +290,21 @@ class Opening {
   });
 
   /**
+   * Whether to offer port forwarding beside that advice.
+   *
+   * Only where the advice is "peers are known and none connect" — the one
+   * reading port forwarding can change: most of a swarm sits behind NAT and can
+   * only ever dial in, so a machine nobody can dial is talking to the minority
+   * that accept connections. Never where it is already on. The setting stays
+   * off by default (it opens a router port for as long as a torrent is open —
+   * see `TorrentPrefs.portForward`); this is a way to choose it at the moment it
+   * matters, with the setting's own explanation beside the button.
+   */
+  portOffer = $derived(
+    this.swarmAdvice !== null && (torrent.status?.peers_seen ?? 0) > 0 && !torrentPrefs.portForward,
+  );
+
+  /**
    * The second line, when a torrent is what is slow.
    *
    * mpv's own answer to "why is nothing happening" over a torrent is
@@ -559,7 +574,17 @@ function settleOpening() {
 
 /// The torrent opens in flight. Begun by each one and by `abandonOpening`, so
 /// an open is stale once the viewer has left or has asked for something else.
-const opens = latest();
+const openAttempts = latest();
+/// How many opens have begun, readable without beginning one: a wait that must
+/// not overtake an open it did not start (`turnOnPortForward`) can still ask
+/// whether one began meanwhile.
+let openStarts = 0;
+const opens = {
+  begin(): Attempt {
+    openStarts += 1;
+    return openAttempts.begin();
+  },
+};
 
 /// How many times the viewer has left. Apart from `opens` because a step
 /// shared by several opens (`playTorrentFile`) must be able to ask "did they
@@ -749,6 +774,54 @@ export async function togglePortForward() {
     showOsd(t('torrent.port_restarted'));
   }
   await refreshPortStatus();
+}
+
+/**
+ * Turn port forwarding on from the loading plate.
+ *
+ * The setting is baked into the session, so turning it on closes whatever was
+ * streaming (`togglePortForward`), and the torrent has to be opened again — from
+ * its info hash, since the metadata is cached beside the data, after which the
+ * watch history puts the position back.
+ *
+ * The reopening is the caller's (`reopenTorrentFile`), because a room reopens
+ * its own film its own way; this returns which file was playing, if a torrent's,
+ * or `'overtaken'` when the viewer moved on during the rebuild and nothing may be
+ * reopened at all.
+ */
+export async function turnOnPortForward(): Promise<{ infoHash: string; index: number } | 'overtaken' | null> {
+  const before = player.filePath;
+  const ref = before ? parseTorrentUrl(before) : null;
+  const left = departures;
+  const started = openStarts;
+  if (!torrentPrefs.portForward) await togglePortForward();
+  // The viewer left, began another open, or has another file on screen while
+  // the session was rebuilt: that is newer than the film this was about, and
+  // nothing — this torrent's reopen nor the room's — may be put over it. The
+  // stopped stream itself may leave no file (`null`), which is not a choice.
+  const now = player.filePath;
+  if (left !== departures || started !== openStarts || (now !== null && now !== before)) return 'overtaken';
+  return ref ? { infoHash: ref.infoHash, index: ref.index } : null;
+}
+
+/// Reopen a torrent's file after the session was rebuilt under it.
+export async function reopenTorrentFile(infoHash: string, index: number) {
+  // The viewer may stop, or open something else, while the torrent comes back;
+  // that choice is newer than this one, and wins. An open of its own, so that
+  // another torrent opened during the wait (which begins a newer one) and
+  // leaving (`abandonOpening`) both overtake it; the file path catches a local
+  // file, which does not go through `opens`.
+  const run = opens.begin();
+  const before = player.filePath;
+  try {
+    const info = await addTorrent(`magnet:?xt=urn:btih:${infoHash}`);
+    if (overtaken(run) || player.filePath !== before) return;
+    const file = info.files.find((f) => f.index === index);
+    if (file) await playTorrentFile(info, file);
+  } catch (e) {
+    if (run.stale) return;
+    showOsd(t('torrent.error'), { sub: torrentFailureText(e) });
+  }
 }
 
 /**

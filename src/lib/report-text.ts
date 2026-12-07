@@ -13,6 +13,11 @@ export interface ReportParts {
   summary: Array<[string, string]>;
   playback: Array<[string, string]>;
   casting: Array<[string, string]> | null;
+  /// The torrent feeding playback, as counters only.
+  torrent?: Array<[string, string]> | null;
+  /// The room this player is in — its state and who it is waiting for, by
+  /// reason and never by name.
+  room?: Array<[string, string]> | null;
   settings: string[];
   frontend: { lines: string[]; dropped: number };
   native: { lines: string[]; dropped: number; capture: string };
@@ -97,7 +102,9 @@ export function assemble(p: ReportParts): string {
     '## Playback',
     ...table(p.playback),
   ];
+  if (p.torrent) out.push('', '## Torrent', ...table(p.torrent));
   if (p.casting) out.push('', '## Casting', ...table(p.casting));
+  if (p.room) out.push('', '## Watching together', ...table(p.room));
   out.push('', '## Settings', ...(p.settings.length ? p.settings : ['(defaults)']));
 
   const dropped = (n: number) => (n ? `, ${n} older dropped` : '');

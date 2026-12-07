@@ -192,7 +192,7 @@ export function wantExact(isPreview: boolean): boolean {
 /// the *start* of the gesture: letting the drag run and then not telling anybody
 /// would leave this player somewhere else in the film with nothing to say why.
 function roomRefuses(): boolean {
-  if (!wire.on || wire.mayDrive) return false;
+  if (!wire.on || wire.mayDrive || wire.elsewhere) return false;
   showOsd(t('sync.host_only'));
   return true;
 }
