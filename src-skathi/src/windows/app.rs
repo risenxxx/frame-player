@@ -506,6 +506,53 @@ impl MpvModule {
         thumbs::thumb_get(path, pos, exact)
     }
 
+    /// V2-12: the exact frame at `pos`, from the preview core, onto `<sk-layer name="preview">`; the
+    /// frame's time when it is there. A rejection sends the page to `thumb_get`, except Auto's "off"
+    /// for the file's kind (preview_verdict.rs `AUTO_OFF`), which `always` ignores. `source`: what
+    /// playback opened (a torrent's loopback address where `path` is its file on disk), whose kind Auto
+    /// reads from playback.
+    #[task]
+    pub fn preview_frame(&self, path: String, source: String, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
+        self.core.preview_frame(&path, &source, pos, width, always, limit_ms)
+    }
+
+    /// V2-12 step 5: whether a hover over `path` shows its storyboard cell as a PQ picture on
+    /// `<sk-layer name="preview">` (`thumb_show`) rather than as the page's JPEG: an HDR file on an HDR
+    /// display. Flags only, no decoding: asked at every hover.
+    pub fn thumb_layered(&self, path: String) -> bool {
+        self.core.storyboard_hdr() && thumbs::has_pq_cells(&path)
+    }
+
+    /// V2-12: the page asks for a picture on `<sk-layer name="preview">`, its request `seq` (a cell, or
+    /// `exact` the frame under a resting cursor), before the request itself, so the layer keeps the
+    /// page's order whatever order the answers come in.
+    pub fn preview_asked(&self, seq: f64, exact: bool) {
+        mpv::preview_layer::asked(seq.max(0.0) as u64, exact)
+    }
+
+    /// V2-12 step 5: `thumb_get`'s frame as its PQ picture, onto `<sk-layer name="preview">`: the cell
+    /// at `pos`, or (`exact`) the frame there. `seq` orders the page's requests; `crop` is the part of
+    /// the frame the popup's box shows, `[x, y, w, h]` as fractions. The key `thumb_get` would answer.
+    #[task]
+    pub fn thumb_show(&self, path: String, pos: f64, exact: bool, seq: f64, crop: Vec<f64>) -> Result<f64, String> {
+        if !self.core.storyboard_hdr() {
+            return Err("the picture is not shown as HDR".into());
+        }
+        let (key, jpeg) = thumbs::thumb_get_pq(&path, pos, exact)?;
+        let crop = [0, 1, 2, 3].map(|i| crop.get(i).copied().unwrap_or(if i < 2 { 0.0 } else { 1.0 }));
+        // R10G10B10A2: red in the low ten bits.
+        let (mut words, w, h) = thumbs::pq_cell_words(&jpeg, crop, false)?;
+        let name = format!("{}-{pos:.3}", if exact { "thumbs-exact" } else { "cell" });
+        thumbs::dump_pq_cell(&jpeg, &format!("{name}.jpg"));
+        // Tone-mapped as mpv maps this file's picture, when it does (tonemap.rs).
+        let tone = mpv::tonemap::for_path(&path);
+        mpv::preview_layer::show_cell(&mut words, (w, h), seq.max(0.0) as u64, exact, tone.as_deref())?;
+        if tone.is_some() {
+            mpv::tonemap::dump_words(&words, (w, h), &format!("{name}-mapped.png"));
+        }
+        Ok(key)
+    }
+
     pub fn set_private_paths(&self, paths: Vec<String>, all: bool) {
         thumbs::set_private_paths(paths, all)
     }
@@ -646,6 +693,10 @@ pub fn main() {
         let exe = std::env::current_exe().unwrap_or_default();
         exe.parent().map(|d| d.join("libmpv-2.dll")).unwrap_or_default().to_string_lossy().into_owned()
     });
+    // `frameplayer --preview-selftest OUT_DIR [switches] FILE…`: the preview core on real files, no window.
+    if args.get(1).map(String::as_str) == Some("--preview-selftest") {
+        std::process::exit(mpv::preview::selftest(&dll, &args[2..]));
+    }
     // Sound on, as on macOS; FPUI_MUTE=1 silences mpv for test runs (ao=null, and the interface
     // cannot turn it back up).
     let mute = std::env::var("FPUI_MUTE").is_ok_and(|v| v == "1");
@@ -711,6 +762,8 @@ pub fn main() {
                 if core.route == mpv::Route::SkLayer {
                     let shared = core.sk_visual.clone();
                     host.layer("video", move || Box::new(mpv::SkVideoLayer(shared.clone())));
+                    // V2-12: the preview core's frame in the seekbar's hover tip, over the video's visual.
+                    host.layer("preview", || Box::new(mpv::preview_layer::PreviewLayer));
                     // glass-proto: <sk-layer name="glass"> in the control bar (FPUI_GLASS=native).
                     if crate::glass::native_on() {
                         host.layer("glass", || Box::new(crate::glass::GlassLayer::new(mpv::kick_sk)));

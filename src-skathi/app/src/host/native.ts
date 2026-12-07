@@ -41,6 +41,33 @@ export interface OptionalCalls {
   pictureFollows(on: boolean): void;
   /** macOS: the system material behind every menu window of the engine's, shown or hidden. */
   popupMaterial(shown: boolean): void;
+  /**
+   * The exact frame at `pos` of a local file, drawn by the host's second mpv core onto
+   * `<sk-layer name="preview">`, `width` device px wide: the frame's time once it is there. Rejects
+   * when the host cannot (a link, no hardware left, another render route), or, unless `always`, when
+   * the host's measurements turned the exact frame off for the file's kind (Auto): its median time to
+   * the frame is over `limitMs`, or playback dropped frames for it. `source`: what playback opened
+   * (a torrent's loopback address where `path` is its file on disk), whose kind Auto reads.
+   */
+  previewFrame(path: string, source: string, pos: number, width: number, always: boolean, limitMs: number): Promise<number>;
+  /**
+   * Whether a hover over `path` shows its storyboard frame as an HDR picture on
+   * `<sk-layer name="preview">` (`thumbShow`) rather than as the page's JPEG: the file is HDR and plays
+   * as HDR. Answered from two flags, at every hover.
+   */
+  thumbLayered(path: string): boolean;
+  /**
+   * The page is about to ask for a picture on `<sk-layer name="preview">`, its request `seq`: a cell
+   * (`thumbShow`) or, `exact`, the frame under a resting cursor. Told first, on the page's thread, so the
+   * layer keeps the page's order of requests whatever order their answers come in.
+   */
+  previewAsked(seq: number, exact: boolean): void;
+  /**
+   * `thumbGet`'s frame as its HDR picture, drawn onto `<sk-layer name="preview">`: the key `thumbGet`
+   * would answer. `seq` orders the requests (an older answer is not drawn over a newer one); `crop` is
+   * the part of the frame the popup's box shows, `[x, y, w, h]` as fractions of it.
+   */
+  thumbShow(path: string, pos: number, exact: boolean, seq: number, crop: number[]): Promise<number>;
   /** macOS: "Settings…" with Cmd+comma in the app's menu, titled in this language; false while there is no menu bar. */
   appMenu(lang: string): boolean;
   /**

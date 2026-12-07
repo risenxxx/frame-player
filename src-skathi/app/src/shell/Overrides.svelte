@@ -753,7 +753,8 @@
   :global(html .player.mini .osc.pip .oscscrim),
   :global(html[data-glass] .player.mini .osc.pip .oscscrim) {
     display: block;
-    top: -40px;
+    /* 20px over the bar: 40 shaded more of a small picture than the line of times needs. */
+    top: -20px;
   }
   :global(html .player.mini .osc.pip .seekrow .seekwrap),
   :global(html[data-glass][data-bar^='v1'] .player.mini .osc.pip .seekrow .seekwrap) {

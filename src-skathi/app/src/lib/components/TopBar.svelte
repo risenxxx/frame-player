@@ -13,6 +13,7 @@
   import { APP_NAME } from '$lib/app-name';
   import { chrome } from '$lib/chrome.svelte';
   import { borderHeight } from '$lib/dom';
+  import { hdrPicture } from '$lib/hdr-picture.svelte';
   import { t } from '$lib/i18n.svelte';
   import { withKey } from '$lib/keys.svelte';
   import { faded } from '$lib/faded.svelte';
@@ -157,6 +158,7 @@
     if (e.kind === 'late') return t('sync.ev_late', { name });
     return e.me ? t('sync.ev_host_you') : t('sync.ev_host', { name });
   }
+
 </script>
 
 {#snippet brandMark()}
@@ -196,7 +198,7 @@
   ondblclick={(e) => e.stopPropagation()}
 >
   {#if !noVideo}
-    <div class="topscrim" aria-hidden="true"></div>
+    <div class="topscrim" class:hdr={hdrPicture.on} aria-hidden="true"></div>
   {/if}
   {#if !IS_MAC}
     <div class="brand" bind:this={brandEl}>{@render brandMark()}</div>
@@ -457,16 +459,58 @@
     right: 0;
     top: 0;
     height: 84px;
-    /* Held down to the title's line (4.5:1 over a white picture, with its shadow), then away. */
+    /* Held for its first 8 %, then one S-curve down to nothing, in 16 steps: 0.57 at the title's line
+       (4.5:1 over a white picture, with its shadow). The five stops this replaces changed slope at each
+       one, and every change read as an edge: a dark band ending and a fading shadow beginning. */
     background: linear-gradient(
       to bottom,
-      rgba(0, 0, 0, 0.66),
-      rgba(0, 0, 0, 0.56) 34%,
-      rgba(0, 0, 0, 0.4) 50%,
-      rgba(0, 0, 0, 0.14) 78%,
-      transparent
+      rgba(0, 0, 0, 0.660) 0%,
+      rgba(0, 0, 0, 0.660) 6.25%,
+      rgba(0, 0, 0, 0.659) 12.50%,
+      rgba(0, 0, 0, 0.651) 18.75%,
+      rgba(0, 0, 0, 0.629) 25%,
+      rgba(0, 0, 0, 0.590) 31.25%,
+      rgba(0, 0, 0, 0.534) 37.50%,
+      rgba(0, 0, 0, 0.463) 43.75%,
+      rgba(0, 0, 0, 0.384) 50%,
+      rgba(0, 0, 0, 0.300) 56.25%,
+      rgba(0, 0, 0, 0.218) 62.50%,
+      rgba(0, 0, 0, 0.145) 68.75%,
+      rgba(0, 0, 0, 0.084) 75%,
+      rgba(0, 0, 0, 0.040) 81.25%,
+      rgba(0, 0, 0, 0.013) 87.50%,
+      rgba(0, 0, 0, 0.002) 93.75%,
+      rgba(0, 0, 0, 0.000) 100%
     );
     pointer-events: none;
+  }
+
+  /* An HDR picture on a display showing it as HDR: its highlights are several times the interface's
+     white (2.6 times on a MacBook's own display, 4.3 on the Windows test monitor, measured), and a
+     third of that through the scrim is as bright as the title or brighter. The same curve from 0.9. */
+  @media (dynamic-range: high) {
+    .topscrim.hdr {
+      background: linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0.900) 0%,
+        rgba(0, 0, 0, 0.900) 6.25%,
+        rgba(0, 0, 0, 0.899) 12.50%,
+        rgba(0, 0, 0, 0.888) 18.75%,
+        rgba(0, 0, 0, 0.858) 25%,
+        rgba(0, 0, 0, 0.804) 31.25%,
+        rgba(0, 0, 0, 0.728) 37.50%,
+        rgba(0, 0, 0, 0.632) 43.75%,
+        rgba(0, 0, 0, 0.523) 50%,
+        rgba(0, 0, 0, 0.409) 56.25%,
+        rgba(0, 0, 0, 0.298) 62.50%,
+        rgba(0, 0, 0, 0.197) 68.75%,
+        rgba(0, 0, 0, 0.115) 75%,
+        rgba(0, 0, 0, 0.055) 81.25%,
+        rgba(0, 0, 0, 0.018) 87.50%,
+        rgba(0, 0, 0, 0.003) 93.75%,
+        rgba(0, 0, 0, 0.000) 100%
+      );
+    }
   }
 
   .brand {

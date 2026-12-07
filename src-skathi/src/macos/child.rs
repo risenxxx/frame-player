@@ -583,6 +583,12 @@ pub fn window() -> *mut AnyObject {
     unsafe { msg_send![c.view as *mut AnyObject, window] }
 }
 
+/// The video's view, for a layer that goes right over it (preview_layer.rs). Null before the first
+/// attach. Main thread.
+pub fn view() -> *mut AnyObject {
+    CHILD.get().map_or(std::ptr::null_mut(), |c| c.view as *mut AnyObject)
+}
+
 /// The layer's scale (device px per CSS px), from its placement or its window (f64 bits).
 static SCALE: AtomicU64 = AtomicU64::new(0x4000_0000_0000_0000); // 2.0
 
