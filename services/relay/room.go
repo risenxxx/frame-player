@@ -100,6 +100,11 @@ type room struct {
 	// When each member's current wait began — `readyHoldMax` is counted from
 	// here, `readyGrace` from the last progress.
 	waitBegan map[string]time.Time
+	// Who handed the host's role to the current host, if it was handed rather
+	// than inherited. Should the new host leave — including a member whose
+	// `welcome` never reached them, removed again by the handshake — the role
+	// goes back to whoever gave it, not down the join order to a third person.
+	handedBy string
 	// The latest moment any call has brought into the room. Callers read the
 	// clock before they take `mu`, so a report stamped a moment *before* the
 	// sweeper let its member go can arrive after it did; measured against its
@@ -221,9 +226,12 @@ func (r *room) leave(id string, now time.Time) bool {
 		// which is how the handover reaches everybody as a notice: the same
 		// field changes whether the host left or gave the role away.
 		r.host = ""
-		if len(r.order) > 0 {
+		if _, ok := r.members[r.handedBy]; ok {
+			r.host = r.handedBy
+		} else if len(r.order) > 0 {
 			r.host = r.order[0]
 		}
+		r.handedBy = ""
 	}
 	if len(r.members) == 0 {
 		r.emptySince = now
@@ -259,15 +267,24 @@ func (r *room) membersLocked(now time.Time) []wire.Member {
 // A member counts as ready when they said so, or when they have held the room
 // up for longer than anyone should have to wait.
 func (r *room) readyLocked(id string, now time.Time) bool {
-	since, notReady := r.notReadySince[id]
-	return !notReady || now.Sub(since) > readyGrace
+	_, notReady := r.notReadySince[id]
+	return !notReady || r.expiredLocked(id, now)
+}
+
+// expiredLocked: a not-ready member's wait is over — no progress for
+// `readyGrace`, or the whole wait past `readyHoldMax`. The second bounds the
+// *end* of the wait, not only which reports may extend it: a renewal accepted
+// just inside the ceiling would otherwise hold the room for one more grace.
+func (r *room) expiredLocked(id string, now time.Time) bool {
+	since := r.notReadySince[id]
+	return now.Sub(since) > readyGrace || now.Sub(r.waitBegan[id]) > readyHoldMax
 }
 
 // Not ready by their own report, and past the grace: the room plays on without
 // them, and says so.
 func (r *room) lateLocked(id string, now time.Time) bool {
-	since, notReady := r.notReadySince[id]
-	return notReady && now.Sub(since) > readyGrace
+	_, notReady := r.notReadySince[id]
+	return notReady && r.expiredLocked(id, now)
 }
 
 func (r *room) waitingLocked(now time.Time) []string {
@@ -330,7 +347,7 @@ func (r *room) setReady(id string, ready bool, reason, link string, progress flo
 		delete(r.notReadySince, id)
 		delete(r.progress, id)
 		delete(r.waitBegan, id)
-	} else if since, already := r.notReadySince[id]; !already {
+	} else if _, already := r.notReadySince[id]; !already {
 		r.notReadySince[id] = now
 		r.waitBegan[id] = now
 		r.progress[id] = progress
@@ -352,7 +369,7 @@ func (r *room) setReady(id string, ready bool, reason, link string, progress flo
 		// for ever.
 		moved := reason != r.reason[id] || progress > r.progress[id]
 		r.progress[id] = progress
-		if moved && now.Sub(since) <= readyGrace && now.Sub(r.waitBegan[id]) <= readyHoldMax {
+		if moved && !r.expiredLocked(id, now) {
 			r.notReadySince[id] = now
 		}
 	}
@@ -423,7 +440,7 @@ func (r *room) transferHost(from, to string, now time.Time) error {
 	if _, ok := r.members[to]; !ok || to == r.host {
 		return nil
 	}
-	r.host = to
+	r.handedBy, r.host = from, to
 	r.broadcastMembersLocked(now)
 	return nil
 }
