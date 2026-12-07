@@ -24,6 +24,7 @@ mod catalog_module;
 mod commands;
 mod dlna;
 mod feed;
+mod feedback;
 mod file_types;
 mod lan_sweep;
 mod logs;
