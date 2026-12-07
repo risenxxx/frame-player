@@ -881,6 +881,11 @@
     :global(html[data-hdr-text] .seekknob) {
       background: var(--hdr-white) !important;
     }
+    /* A torrent's buffered stretch inside a chapter already played is SDR white over the brighter fill:
+       it would read as a dimmer patch of the played part. Played is all there, so it is not drawn. */
+    :global(html[data-hdr-text] .seekpiece.played .seekbuffered) {
+      display: none !important;
+    }
     /* The caption buttons' glyphs: their dark halo path, and a stroke-only path's default fill, give the
        icon a colour of its own, which Skathi clips at white; without them it is a `currentColor` mask and
        takes the tone. The dense shade under the title bar stands in for the halo. */
