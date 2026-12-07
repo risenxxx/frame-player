@@ -216,6 +216,11 @@ let roomCopy: { content: ContentRef; src: string } | null = null;
 /// The speed last written for drift correction, so the reconciler does not
 /// rewrite mpv's `speed` every second with a value a hair from the last.
 let correctedSpeed = 0;
+/// The last speed drift correction wrote. `restoreSpeed` clears
+/// `correctedSpeed` at once, while mpv's `speed` mirror keeps the corrected
+/// value until mpv reports the reset: what `restateAlone` reads there is the
+/// correction's, not the viewer's, while it equals this.
+let lastCorrection = 0;
 /**
  * The paused revision this player has already been brought to frame by frame.
  *
@@ -509,7 +514,7 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   if (next.content) restoreHeld = false;
   if (restoreLanded && heldSrc !== null && heldSrc === player.filePath) {
     heldSrc = null;
-    void shareWhatIsPlaying();
+    void shareWhatIsPlaying(roomOpens, true);
   } else if (heldSrc !== null && heldSrc === player.filePath && next.content && compareLocal(next.content, currentLocal()) === 'exact') {
     // The film held out of the room while the room's own was opening
     // (`identify` yielded) is the one the room moved to: it is the room's now.
@@ -570,6 +575,7 @@ function onRoom(welcome: boolean) {
     framedRev = -1;
     tickLate = 0;
     restoreHeld = false;
+    lastCorrection = 0;
     clearTimeout(loadFailTimer);
   }
 }
@@ -598,7 +604,8 @@ function restateAlone() {
   // (`correctedSpeed`), which goes back to the room's by itself. A speed the
   // viewer chose while the connection was down never reached the room: said
   // now, or the room's record would not describe what plays.
-  const speed = correctedSpeed ? tl.speed || 1 : player.speed || 1;
+  const corrected = correctedSpeed !== 0 || (lastCorrection !== 0 && !speedChanged(player.speed, lastCorrection));
+  const speed = corrected ? tl.speed || 1 : player.speed || 1;
   if (player.paused === tl.paused && Math.abs(here - targetPosition()) < 1 && !speedChanged(speed, tl.speed || 1)) return;
   publishState(player.paused, here, speed);
 }
@@ -839,6 +846,7 @@ function reconcile() {
 function writeSpeed(next: number) {
   if (!speedChanged(player.speed, next)) return;
   correctedSpeed = next;
+  lastCorrection = next;
   void setProperty('speed', next);
 }
 
@@ -992,7 +1000,7 @@ async function durationKnown(src: string | null) {
  * reconciler for a second and a half, and a `members` message is not a reason
  * to stop keeping in step.
  */
-async function shareWhatIsPlaying(openAt = roomOpens) {
+async function shareWhatIsPlaying(openAt = roomOpens, restore = false) {
   if (!wire.on) return;
   // Only the newest identification may act: A, then B, then A again before the
   // first read ended passes the path check below with the first A's answer.
@@ -1004,7 +1012,7 @@ async function shareWhatIsPlaying(openAt = roomOpens) {
   const src = player.filePath;
   let held = false;
   try {
-    held = (await identify(openAt, mark)) === 'yield';
+    held = (await identify(openAt, mark, restore)) === 'yield';
   } finally {
     if (mark === shareRun) {
       heldSrc = held ? src : null;
@@ -1021,7 +1029,7 @@ let heldSrc: string | null = null;
 /// with a new identification when it lands (`onTimeline`).
 let restoreHeld = false;
 
-async function identify(openAt: number, mark: number): Promise<'yield' | void> {
+async function identify(openAt: number, mark: number, restore = false): Promise<'yield' | void> {
   const src = player.filePath;
   // Where the room's film was open here before this file replaced it — read
   // now, before this file's verdict overwrites it. Not while watching
@@ -1093,7 +1101,11 @@ async function identify(openAt: number, mark: number): Promise<'yield' | void> {
   const sameQueue = !!prevSrc && at(prevSrc) >= 0 && at(src) >= 0 && Math.abs(at(src) - at(prevSrc)) === 1;
   const alone = wire.members.length < 2;
   const blocked = cannotOpen(ref, wire.members, wire.me);
-  if (wire.mayDrive && (!room || alone || sameTorrent || sameQueue) && blocked.length === 0) {
+  // Not after a recreated room's restore (`restore`): the room's film was just
+  // put back, and the guest's next episode of it is not the room moving on —
+  // published, it would replace the restored film for everybody.
+  const continues = !restore && (sameTorrent || sameQueue);
+  if (wire.mayDrive && (!room || alone || continues) && blocked.length === 0) {
     shareOwn(ref, src);
     return;
   }
