@@ -37,7 +37,12 @@ interface Env {
     batch(statements: D1Statement[]): Promise<unknown>
   }
   BODIES: {
-    put(key: string, value: string, options?: { httpMetadata?: { contentType?: string } }): Promise<unknown>
+    /** Null when `onlyIf` did not hold: here, when the key already exists. */
+    put(
+      key: string,
+      value: string,
+      options?: { httpMetadata?: { contentType?: string }; onlyIf?: { etagDoesNotMatch: string } },
+    ): Promise<unknown | null>
   }
 }
 
@@ -140,8 +145,8 @@ async function readBody(request: Request): Promise<string | null> {
   return new TextDecoder().decode(all)
 }
 
-/** Count this address for today; false once it is over the day's limit. */
-async function admit(env: Env, address: string): Promise<boolean> {
+/** Today's salted hash of an address, making the day's salt if it is the first request of the day. */
+async function dayKey(env: Env, address: string): Promise<{ day: string; hash: string } | null> {
   const today = new Date().toISOString().slice(0, 10)
   let row = await env.DB.prepare('SELECT salt FROM salts WHERE day = ?').bind(today).first<{ salt: string }>()
   if (!row) {
@@ -152,12 +157,25 @@ async function admit(env: Env, address: string): Promise<boolean> {
     ])
     // Two first requests of a day race to make the salt; both read the winner's.
     row = await env.DB.prepare('SELECT salt FROM salts WHERE day = ?').bind(today).first<{ salt: string }>()
-    if (!row) return false
+    if (!row) return null
   }
+  return { day: today, hash: await hash(row.salt, address) }
+}
+
+/** Whether this address is still under the day's limit — asked before the body is read. */
+async function underLimit(env: Env, key: { day: string; hash: string }): Promise<boolean> {
+  const seen = await env.DB.prepare('SELECT n FROM seen WHERE day = ? AND hash = ?')
+    .bind(key.day, key.hash)
+    .first<{ n: number }>()
+  return (seen?.n ?? 0) < DAILY_LIMIT
+}
+
+/** Count one more for this address; false once it is over the day's limit. */
+async function count(env: Env, key: { day: string; hash: string }): Promise<boolean> {
   const counted = await env.DB.prepare(
     'INSERT INTO seen (day, hash, n) VALUES (?, ?, 1) ON CONFLICT (day, hash) DO UPDATE SET n = n + 1 RETURNING n',
   )
-    .bind(today, await hash(row.salt, address))
+    .bind(key.day, key.hash)
     .first<{ n: number }>()
   return (counted?.n ?? DAILY_LIMIT + 1) <= DAILY_LIMIT
 }
@@ -165,6 +183,9 @@ async function admit(env: Env, address: string): Promise<boolean> {
 async function submit(request: Request, env: Env): Promise<Response> {
   const address = request.headers.get('x-client-ip')
   if (!address) return new Response('no address', { status: 400 })
+  // The limit is asked first, so a sender over it costs a lookup, not a decompression.
+  const key = await dayKey(env, address)
+  if (!key || !(await underLimit(env, key))) return new Response('too many today', { status: 429 })
   const text = await readBody(request)
   if (text === null) return new Response('too large', { status: 413 })
   let parsed: unknown
@@ -175,23 +196,44 @@ async function submit(request: Request, env: Env): Promise<Response> {
   }
   const s = check(parsed)
   if (typeof s === 'string') return new Response(s, { status: 400 })
-  if (!(await admit(env, address))) return new Response('too many today', { status: 429 })
+  if (!(await count(env, key))) return new Response('too many today', { status: 429 })
 
-  const id = newId()
+  // The index row first, then the body, so a body is never stored that the index does not name:
+  // `bun run feedback` finds reports through the index. A taken id fails the row's primary key
+  // and another is drawn; the body's write is conditional as well, and a failed one takes the row
+  // back out, so an id the sender is given always names both.
   const received = new Date().toISOString()
-  const body = { id, kind: s.kind, version: s.version, os: s.os, received, message: s.message, report: s.report }
-  await env.BODIES.put(`reports/${id}.json`, JSON.stringify(body), {
-    httpMetadata: { contentType: 'application/json' },
-  })
   const bytes = (v: string | null) => (v ? new TextEncoder().encode(v).byteLength : 0)
-  const rows = [
-    env.DB.prepare(
-      'INSERT INTO reports (id, kind, version, os, received, message_bytes, report_bytes, has_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    ).bind(id, s.kind, s.version, s.os, received, bytes(s.message), bytes(s.report), s.email ? 1 : 0),
-  ]
-  if (s.email) rows.push(env.DB.prepare('INSERT INTO emails (id, email) VALUES (?, ?)').bind(id, s.email))
-  await env.DB.batch(rows)
-  return Response.json({ id }, { status: 201 })
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const id = newId()
+    const rows = [
+      env.DB.prepare(
+        'INSERT INTO reports (id, kind, version, os, received, message_bytes, report_bytes, has_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      ).bind(id, s.kind, s.version, s.os, received, bytes(s.message), bytes(s.report), s.email ? 1 : 0),
+    ]
+    if (s.email) rows.push(env.DB.prepare('INSERT INTO emails (id, email) VALUES (?, ?)').bind(id, s.email))
+    try {
+      await env.DB.batch(rows)
+    } catch {
+      continue
+    }
+    const body = { id, kind: s.kind, version: s.version, os: s.os, received, message: s.message, report: s.report }
+    let stored: unknown = null
+    try {
+      stored = await env.BODIES.put(`reports/${id}.json`, JSON.stringify(body), {
+        httpMetadata: { contentType: 'application/json' },
+        onlyIf: { etagDoesNotMatch: '*' },
+      })
+    } catch {
+      stored = null
+    }
+    if (stored !== null) return Response.json({ id }, { status: 201 })
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM emails WHERE id = ?').bind(id),
+      env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(id),
+    ])
+  }
+  return new Response('not stored', { status: 503 })
 }
 
 export default {

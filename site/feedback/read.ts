@@ -16,7 +16,12 @@ const BUCKET = 'frame-player-feedback'
 const STATES = ['new', 'read', 'filed', 'closed']
 
 function wrangler(args: string[]): string {
-  return execFileSync('bunx', ['wrangler', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] })
+  // A body can be several MB of log (the intake takes 16 MiB unpacked); the default buffer is 1 MiB.
+  return execFileSync('bunx', ['wrangler', ...args], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'inherit'],
+    maxBuffer: 64 * 1024 * 1024,
+  })
 }
 
 function sql(command: string): unknown[] {
@@ -46,15 +51,20 @@ switch (command) {
   case 'state': {
     if (!STATES.includes(b ?? '')) throw new Error(`state is one of ${STATES.join(', ')}`)
     const target = id(a)
-    sql(`UPDATE reports SET state = '${b}' WHERE id = '${target}'`)
-    // A closed report has been answered or will not be: its address goes.
-    if (b === 'closed') sql(`DELETE FROM emails WHERE id = '${target}'`)
+    // A closed report has been answered or will not be: its address goes, in the same command,
+    // so "closed" is never stored while the address still is.
+    const erase = b === 'closed' ? `DELETE FROM emails WHERE id = '${target}'; ` : ''
+    sql(`${erase}UPDATE reports SET state = '${b}' WHERE id = '${target}'`)
     break
   }
   case 'delete': {
+    // The email first, then the body, then the row: the row is how a report is found, so it goes
+    // last, and a delete stopped halfway is finished by running it again (deleting a missing
+    // object is not an error in R2).
     const target = id(a)
+    sql(`DELETE FROM emails WHERE id = '${target}'`)
     wrangler(['r2', 'object', 'delete', `${BUCKET}/reports/${target}.json`, '--remote'])
-    sql(`DELETE FROM emails WHERE id = '${target}'; DELETE FROM reports WHERE id = '${target}'`)
+    sql(`DELETE FROM reports WHERE id = '${target}'`)
     break
   }
   default:
