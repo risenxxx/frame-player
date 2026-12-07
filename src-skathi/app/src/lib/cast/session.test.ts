@@ -109,6 +109,7 @@ beforeEach(async () => {
   setLocale('en');
   props = { 'video-format': 'mpeg4', 'video-params/w': '704', 'video-params/h': '400', 'video-params/gamma': 'bt.1886', 'video-params/pixelformat': 'yuv420p' };
   host.convertStart.length = 0;
+  player.audioTracks = [];
   vi.clearAllMocks();
   player.filePath = '/f/film.avi';
   player.timePos = 30;
@@ -373,6 +374,16 @@ describe('tracks while the picture is converted', () => {
     await settle();
     expect(hostCast.transportControl).toHaveBeenCalledWith('dlna', { action: 'pause', value: null });
     expect(cast.state).toBe('paused');
+  });
+
+  it('a dub from a separate file is refused at the start, and the offer stays', async () => {
+    player.audioTracks = [track(1, 'English'), { ...track(2, 'Dub'), external: true, selected: true } as unknown as Track];
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    expect(await acceptConversion()).toBe(false);
+    await settle();
+    expect(host.convertStart).toHaveLength(0);
+    expect(cast.offer).not.toBeNull();
+    expect(cast.active).toBe(false);
   });
 
   it('a dub the conversion refused is not what a seek begins it again with', async () => {

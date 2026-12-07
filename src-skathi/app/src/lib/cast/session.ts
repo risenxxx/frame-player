@@ -899,8 +899,14 @@ async function offerConversion(device: TvDevice, reason: string, speak: boolean,
 /// nothing if the player has moved to another since, which the viewer is told.
 export async function acceptConversion(): Promise<boolean> {
   const offer = cast.offer;
-  cast.offer = null;
   if (!offer) return false;
+  // A dub beside the film cannot go with the converted picture: said, and the offer stays for the
+  // viewer to pick one of the film's own tracks and accept again.
+  if (selectedConvertAudio() === null) {
+    showOsd(t('cast.convert_external_audio'));
+    return false;
+  }
+  cast.offer = null;
   const stale = () => {
     if (offer.path === player.filePath) return false;
     showOsd(t('cast.convert_stale'));
@@ -919,6 +925,13 @@ export async function acceptConversion(): Promise<boolean> {
     if (stale()) return false;
   }
   return castConverted(offer.device, offer.target, same, { resumeUnpaused });
+}
+
+/// The selected sound track as a conversion asks for it (`convertAudioIndex`): the film's first when
+/// none is selected, `null` for a dub from a separate file, which a conversion cannot carry.
+function selectedConvertAudio(): number | null {
+  const selected = player.audioTracks.find((track) => track.selected);
+  return selected ? convertAudioIndex(player.audioTracks, selected) : 0;
 }
 
 /// The viewer said no; the player stays as it was.
@@ -975,6 +988,15 @@ async function castConverted(
   if (!live(mine)) return false;
   const path = player.filePath;
   if (!path) return false;
+  // Counted among the film's own tracks, as the host counts them; a restart keeps the one the
+  // conversion carries. A dub beside the film cannot be carried: refused, never swapped for another
+  // track — and a live session the queue was following ends with the reason.
+  const audioIndex = opts.audioIndex ?? selectedConvertAudio();
+  if (audioIndex === null) {
+    if (keep && cast.active) await endCast({ osd: t('cast.convert_external_audio'), resumeLocal: true });
+    else showOsd(t('cast.convert_external_audio'));
+    return false;
+  }
   const resolved = await resolveCastSource(path);
   if (!live(mine)) return false;
   if (!('src' in resolved)) {
@@ -1027,10 +1049,6 @@ async function castConverted(
 
   // The local film goes on while the first seconds are encoded, as it does through a prepare.
   showOsd(t('cast.converting'), { sticky: true });
-  // Counted among the film's own tracks, as the host counts them. A dub beside the film cannot be
-  // carried: the conversion starts with the film's first track instead.
-  const selected = player.audioTracks.find((track) => track.selected);
-  const audioIndex = opts.audioIndex ?? (selected ? convertAudioIndex(player.audioTracks, selected) : null) ?? 0;
   let info;
   try {
     info = await castConvertStart({ path: src, target, position, audioIndex });
