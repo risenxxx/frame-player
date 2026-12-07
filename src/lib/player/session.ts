@@ -373,7 +373,6 @@ export function loadsBegun(): number {
  */
 export async function loadFiles(paths: string[], opts: { yieldToNewer?: boolean } = {}) {
   if (paths.length === 0) return;
-  const mine = ++loads;
   const videos: string[] = [];
   const subs: string[] = [];
   const audios: string[] = [];
@@ -393,6 +392,7 @@ export async function loadFiles(paths: string[], opts: { yieldToNewer?: boolean 
   // the torrent it came from should play the film, which is the more certain
   // intent, and only one torrent can be opened at a time anyway.
   if (torrents.length && !videos.length) {
+    ++loads;
     hooks.openTorrentFile?.(torrents[0]);
     return;
   }
@@ -429,6 +429,9 @@ export async function loadFiles(paths: string[], opts: { yieldToNewer?: boolean 
     return;
   }
 
+  // Counted here, past the attachment-only return: a subtitle attached to the film open now
+  // replaces nothing, and counting it would cancel the room's put-back (`putBackReturned`).
+  const mine = ++loads;
   await hooks.beforeLoad?.(videos[0]);
   if (opts.yieldToNewer && mine !== loads) return;
   pendingAttach = [

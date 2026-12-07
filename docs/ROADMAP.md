@@ -197,6 +197,41 @@ image tracks, where there are times but no words, the list can only show times.
 Remembered for the file, undone in one press, and never written into the
 subtitle file itself.
 
+### 46. Skipping the intro and the ending without chapters
+
+The skip button (item 7) appears only when a chapter is named as an intro or as
+credits, and most series carry no chapters at all. What every episode of a
+season shares is the same theme music, so compare the sound: an audio
+fingerprint (Chromaprint, the method Jellyfin's Intro Skipper and the
+fingerprint scripts for mpv use) of the first ~10 minutes and the last ~5–8
+minutes of this episode against a neighbour from the playlist or the folder.
+The longest common stretch over ~20 s at the start is the intro, at the end the
+ending; both feed the existing button and its kinds, which do not change. No
+model and no network. Estimated cost, not measured: a second or three of one
+core for two episodes, done in the background while the opening plays, through
+the same FFmpeg sidecar as the previews, and fingerprints of tens of kilobytes
+cached per file. Measure that first, on real seasons.
+
+What it cannot do: a film, a first episode with no neighbour, a cold open that
+moves the theme, an opening that changes mid-season. **Torrents** are the hard
+case: sound is interleaved with picture, so fingerprinting the next episode means
+downloading its first ten minutes whole, hundreds of megabytes competing with
+the episode playing. Only an episode already complete on the disk is compared.
+Open: Chromaprint inside the bundled FFmpeg or a library of our own, and its
+licence against what the notices already carry.
+
+### 47. Skip times from TheIntroDB and AniSkip
+
+Community databases of intro, recap, credits and preview times: TheIntroDB for
+series and films by TMDB id (what Infuse reads), AniSkip for anime openings and
+endings. Nearly free to run, and the only way to cover a film's credits without
+analysis. The cost is privacy: the request tells an outside service what is being
+watched, at the moment it is watched. So it is a setting, off by default, asked
+only for a file the catalog (item 33) already identified, never for one under a
+private root, and through the same proxy discipline as the catalog. A new kind of
+request leaving the machine, so it is a new enforcement point in
+[rules/sources-and-privacy](rules/sources-and-privacy.md) before it is code.
+Behind item 46: local detection first, the database where it has nothing.
 ### 48. A slow torrent member is not sent where they have nothing
 
 In a room, a member whose torrent downloads slower than the room plays is
@@ -206,7 +241,11 @@ usually a stretch they have not downloaded, so the seek lands on a hole, the
 player stalls on it, the room waits for them (or plays on without them, once
 45 s pass with nothing arriving), and the next correction sends them further
 ahead into another hole. The buffer map (`torrent.buffered`) already says what
-has arrived; the reconciler does not read it.
+has arrived; the reconciler does not read it. It says it in bytes, not in time:
+on a variable-bitrate file a position read proportionally can look covered
+while its bytes are missing, so the guard needs a time-to-byte mapping (the
+demuxer's index, or mpv's `demuxer-cache-state` ranges) or has to be a
+best-effort margin.
 
 The plan: never seek a torrent member into a region their map does not cover.
 What to do instead is the open question, with three candidates — **catch up by
@@ -293,3 +332,16 @@ Frame-exact control, sub-5 ms stepping, perfect color agreement between the
 video and what is drawn over it — at the cost of the hardest native work on both
 platforms. The current architecture does not preclude it, which is the reason it
 can stay on this list rather than being decided now.
+
+### Finding the credits of a film
+
+Low priority. Item 46 needs a second episode to compare with; a film has none.
+What Plex does instead is a trained model over text in the frame, black frames
+and undisclosed other signals. A cheaper version: the last ~15 minutes at one
+frame a second, black frames (as `blackdetect` finds them) plus how much of the
+frame is text, optionally a small text-detection or "credits or not" model of a
+few to tens of megabytes through ONNX. Estimated: 5–15 s of decoding, done ahead
+of time, and the model's weight in the installer. No open model trained for this
+was found, so it would be ours to train; scenes during the credits and credits
+over the film are where it goes wrong. Only ever a button, never an automatic
+skip.
