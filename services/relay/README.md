@@ -56,9 +56,13 @@ Use `compose.yml`, which is the relay alone:
 4. Attach the domain to the `relay` service, port **8080**, with HTTPS on.
    Websockets need no extra setting in either of them.
 
-Behind nginx or anything else of your own: keep `ports:` (or bind it to
-`127.0.0.1:8080:8080`), proxy the domain to that port with the websocket
-`Upgrade`/`Connection` headers passed through, and keep `RELAY_TRUST_PROXY`.
+Behind nginx or anything else of your own: bind the port to loopback
+(`127.0.0.1:8080:8080`) — or to a private network only the proxy is on — proxy
+the domain to that port with the websocket `Upgrade`/`Connection` headers
+passed through, and keep `RELAY_TRUST_PROXY`. Never publish 8080 where anybody
+else can reach it: it is plaintext, and with `RELAY_TRUST_PROXY` set the relay
+believes whatever `X-Forwarded-For` a direct caller sends, which defeats the
+join rate limit.
 
 ### Check it and use it
 
@@ -72,8 +76,10 @@ server — a room exists on one relay only, so send the address along with the
 code. Clearing the field goes back to the default server.
 
 To update: `docker compose pull && docker compose up -d`. Rooms live in memory,
-so a restart ends the ones in progress and they have to be made again — update
-when nobody is watching. Any other variable from the table below goes into
+so a restart forgets the ones in progress; players that were in one make it
+again under the same code when they reconnect (`recreate`), with the film where
+it was, but whoever is back first is its host — update when nobody is watching
+if you can. Any other variable from the table below goes into
 `environment:`.
 
 ## Running it
@@ -85,7 +91,8 @@ CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o frameplayer-relay ./service
 A static binary of a few megabytes with no runtime dependencies. Put a TLS
 terminator in front of it — the player will refuse a plaintext `ws://` address
 that is not on loopback — and set `RELAY_TRUST_PROXY` so the join rate limit
-keys on the viewer's address rather than on the proxy's.
+keys on the viewer's address rather than on the proxy's. The relay's own
+listener stays on loopback or a private network only that terminator reaches.
 
 Shipped builds point at **`relay.frameplayer.app`** by default
 (`DEFAULT_RELAY` in `src/lib/sync/wire.svelte.ts`). Anything below is what it
@@ -110,8 +117,8 @@ that a process keeping no state can afford to lose.
 | `RELAY_MAX_MEMBERS` | 16 | per room |
 | `RELAY_ROOM_TTL` | 5m | how long an empty room waits for somebody to come back |
 | probe limit | 30 burst, 1/s | how often one address may be told whether a room exists |
-| `RELAY_PING` | 20s | liveness |
-| `RELAY_SWEEP` | 15s | |
+| `RELAY_PING` | 10s | liveness: a dead connection is noticed within this plus the 10 s write timeout |
+| `RELAY_SWEEP` | 1s | how precisely the readiness grace and the resume window end |
 
 `GET /healthz` and `GET /metrics` (plain text) are there for a monitor.
 
@@ -176,11 +183,24 @@ never lifted this way, and a member who makes no progress for 45 seconds is
 counted as ready (and marked `late`), so one stuck client cannot hold an
 evening. The 45 seconds run from the member's last sign of progress — a new
 reason, or a `progress` counter that grew — not from the join, for at most five
-minutes of one wait, and the host can restart them by hand (`wait`).
+minutes of one wait, and the host can restart them by hand (`wait`). A member
+let go **stays** let go until the film changes or the host says `wait`: one who
+is behind stalls again every time they catch up, and each of those used to be a
+new 45-second freeze for the whole room.
+
+**A lost connection is not leaving.** `welcome.resume` is a token; a socket that
+dies without a `bye` leaves its member in the room, marked `away`, for two
+minutes, and a `hello` carrying the token back within that window is the same
+member — id, place, host role — while a connection of theirs that is somehow
+still open is closed. A member who is away holds nobody up. When the last
+connected member goes, a playing film is paused where it had reached, as a
+person's pause, so whoever comes back presses play. And because a restart
+forgets every room, a `hello` with `recreate` makes a room under a code that no
+longer exists — the members come back to the code they all still have.
 
 Two more things the relay decides, both the host's: `wait` (keep waiting for a
 member it had let go) and `host` (hand the role to another member). Both are
-announced in `welcome.caps`, which is how a player knows it may send them — an
+announced in `welcome.caps` (beside `resume` and `recreate`, which are fields), which is how a player knows it may send them — an
 older relay answers an unknown message type with `bad_message`.
 
 ## Protocol

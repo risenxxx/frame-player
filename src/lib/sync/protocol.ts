@@ -213,6 +213,12 @@ export interface Member {
    * Sent only by a relay that announced `ready-progress`.
    */
   late?: boolean;
+  /**
+   * Their connection was lost without a goodbye and they may still come back
+   * as themselves — "reconnecting", not "left". An away member does not hold
+   * the room up. Sent only by a relay that announced `resume`.
+   */
+  away?: boolean;
   /** Their player and version (`fp1/1.53.0`), as their `hello` said. */
   app?: string;
   /** What their player can open (`CLIENT_CAPS`), as their `hello` said. */
@@ -226,7 +232,7 @@ export interface Member {
  * `wait` and `host` are sent only to a relay that listed them. An older relay
  * sends no `caps` at all, which reads as none of them.
  */
-export type RelayCap = 'ready-progress' | 'wait' | 'host' | 'member-app';
+export type RelayCap = 'ready-progress' | 'wait' | 'host' | 'member-app' | 'resume' | 'recreate';
 
 /**
  * Where the timeline says playback is at `nowMs` on the *relay's* clock.
@@ -283,7 +289,22 @@ export function emptyTimeline(): Timeline {
 // ---- messages ---------------------------------------------------------------
 
 export type ClientMsg =
-  | { t: 'hello'; ver: number; room: string; name: string; app?: string; caps?: string[] }
+  /**
+   * `resume` is the token a previous `welcome.resume` handed out — the way
+   * back to the same member after a lost connection. `recreate` asks a relay
+   * that no longer has this room (it restarted) to make it again under the
+   * same code. Both are fields, which an older relay ignores.
+   */
+  | {
+      t: 'hello';
+      ver: number;
+      room: string;
+      name: string;
+      app?: string;
+      caps?: string[];
+      resume?: string;
+      recreate?: boolean;
+    }
   | { t: 'timeline'; timeline: Timeline }
   /**
    * `progress` is a counter that grows while a not-ready member gets somewhere
@@ -331,6 +352,9 @@ export interface Welcome {
   /** What this relay understands beyond the first version — see `RelayCap`.
    * Absent from an older relay. */
   caps?: string[];
+  /** This member's way back after a lost connection (`hello.resume`). Empty
+   * or absent from a relay without the `resume` cap. */
+  resume?: string;
   /** The relay's clock, so there is a usable offset before the first ping. */
   now: number;
 }
@@ -406,8 +430,8 @@ type Complete<T, F extends readonly string[]> =
   Missing<T, F> extends never ? true : ['missing from the field list:', Missing<T, F>];
 
 const TIMELINE_FIELDS = ['content', 'tracks', 'paused', 'position', 'speed', 'at', 'rev', 'by'] as const;
-const MEMBER_FIELDS = ['id', 'name', 'ready', 'reason', 'link', 'late', 'app', 'caps'] as const;
-const HELLO_FIELDS = ['t', 'ver', 'room', 'name', 'app', 'caps'] as const;
+const MEMBER_FIELDS = ['id', 'name', 'ready', 'reason', 'link', 'late', 'away', 'app', 'caps'] as const;
+const HELLO_FIELDS = ['t', 'ver', 'room', 'name', 'app', 'caps', 'resume', 'recreate'] as const;
 const CLIENT_TIMELINE_FIELDS = ['t', 'timeline'] as const;
 const READY_FIELDS = ['t', 'ready', 'reason', 'link', 'progress'] as const;
 const MODE_FIELDS = ['t', 'hostOnly', 'shareAudio', 'shareSubs'] as const;
@@ -428,6 +452,7 @@ const WELCOME_FIELDS = [
   'timeline',
   'waiting',
   'caps',
+  'resume',
   'now',
 ] as const;
 const SERVER_TIMELINE_FIELDS = [
