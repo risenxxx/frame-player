@@ -42,7 +42,8 @@ import { osdSeq, showOsd } from './osd.svelte';
 import { player, waitPlaybackSettled } from './player.svelte';
 import { publishState, wire } from './sync/wire.svelte';
 import { requestThumb, thumbs } from './thumbs.svelte';
-import { PreciseDrag } from './precise-seek';
+import { PRECISE_FULL_PX, PreciseDrag, pastThreshold, preciseFactor, type PrecisePlace } from './precise-seek';
+import { precisePrefs } from './precise-prefs.svelte';
 
 /**
  * What the seek code needs from the frame-stepper, which lives in the page.
@@ -90,8 +91,13 @@ class Seek {
   /// `scrubbing` and `settling` are for.
   value = $state(0);
   dragging = $state(false);
-  /// The pointer is above the bar while it is held: the drag is the precise one (`precise-seek.ts`).
+  /// Precise seeking is switched on where the bar is held (`precise-prefs.svelte.ts`): the drag is
+  /// relative from the press, and its hint is shown. Off, the drag is absolute, as in version 1.
+  preciseOn = $state(false);
+  /// The pointer is past the threshold above the held bar: the drag is the precise one (`precise-seek.ts`).
   precise = $state(false);
+  /// The share of the pointer's movement the playhead takes while `precise` is set, for the hint.
+  preciseScale = $state(1);
   hoverTime = $state<number | null>(null);
   hoverX = $state(0);
   /// A press has held the bar since the pointer last moved over it without one: set by the press, cleared
@@ -115,11 +121,12 @@ class Seek {
   wrapEl = $state<HTMLElement | null>(null);
 
   /// Holds the knob at the released position until the final seek lands.
-  /// Deliberately not reactive: it gates a write inside the `time-pos` handler
-  /// and nothing renders from it.
-  settling = false;
+  /// Reactive because the seekbar draws from it: a stream's cache band is
+  /// hidden while a gesture owns the knob and must come back when it ends,
+  /// even over a paused picture where nothing else changes.
+  settling = $state(false);
   /// A wheel scrub is running.
-  scrubbing = false;
+  scrubbing = $state(false);
   /// The scrub muted mpv for itself. The sound is silent, but the viewer did
   /// not ask for silence, so the volume bar and the mute icon must not show
   /// it: they read `playback.muted`, which looks past this.
@@ -223,7 +230,7 @@ function shareSeek(position: number) {
   publishState(player.paused, Math.max(0, position), wire.timeline.speed || 1);
 }
 
-export function onSeekDown(e: PointerEvent) {
+export function onSeekDown(e: PointerEvent, place: PrecisePlace = 'window') {
   if (!player.hasFile || player.duration <= 0) return;
   if (roomRefuses()) return;
   if (hooks.stepMode()) hooks.cancelStep();
@@ -235,21 +242,27 @@ export function onSeekDown(e: PointerEvent) {
   dragShownAt = null;
   dragShownExact = false;
   const frac = seekFrac(e);
-  precise = new PreciseDrag(frac, e.clientX);
+  const prefs = precisePrefs[place];
+  seek.preciseOn = prefs.on;
+  precise = prefs.on ? new PreciseDrag(frac, e.clientX, prefs.start, PRECISE_FULL_PX[place]) : null;
   seek.value = frac * player.duration;
 }
 
-/// The drag in progress: relative from the press, finer above the bar.
+/// The drag in progress where precise seeking is on: relative from the press, finer past the threshold.
 let precise: PreciseDrag | null = null;
 
-/// Where a held pointer puts the playhead: the press's place moved by the pointer's movement, scaled by
-/// how far above the bar it is (`preciseFactor`).
+/// Where a held pointer puts the playhead. With precise seeking off, under the pointer wherever it is
+/// (version 1's drag); on, the press's place moved by the pointer's movement, scaled by how far past the
+/// threshold above the bar it is (`preciseFactor`).
 function dragFrac(e: PointerEvent): number {
+  if (!seek.preciseOn) return seekFrac(e);
   const el = seek.wrapEl ?? (e.currentTarget as HTMLElement);
   const rect = el.getBoundingClientRect();
   const lift = Math.max(0, rect.top - e.clientY);
-  seek.precise = lift > 0;
-  if (!precise) precise = new PreciseDrag(seekFrac(e), e.clientX);
+  // onSeekDown builds the drag with its place's threshold; without one there is nothing to be relative to.
+  if (!precise) return seekFrac(e);
+  seek.precise = pastThreshold(lift, precise.start);
+  seek.preciseScale = preciseFactor(lift, precise.start, precise.full);
   return precise.move(e.clientX, lift, rect.width);
 }
 
@@ -361,6 +374,7 @@ export function onSeekUp(e: PointerEvent) {
   seek.value = (seekMoved ? dragFrac(e) : seekFrac(e)) * player.duration;
   precise = null;
   seek.precise = false;
+  seek.preciseOn = false;
   // The remote path: one SEEK to the TV on release, none of the local
   // machinery — the probe, the exact/keyframe split and the settle are all
   // about local decode cost. cast.time is set optimistically on send, so the
@@ -432,6 +446,7 @@ export function onSeekCancel() {
   seek.dragging = false;
   precise = null;
   seek.precise = false;
+  seek.preciseOn = false;
   clearTimeout(dragSettleTimer);
   if (dragResume) {
     dragResume = false;

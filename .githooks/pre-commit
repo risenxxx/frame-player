@@ -1,0 +1,5 @@
+#!/bin/sh
+# The repository is public: a commit that would publish this machine's paths or a pattern of
+# <git dir>/info/private-patterns is refused (scripts/check-private.mjs). Enabled once per clone:
+#   git config core.hooksPath .githooks
+exec node "$(git rev-parse --show-toplevel)/scripts/check-private.mjs" --staged

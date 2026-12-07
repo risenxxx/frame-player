@@ -277,7 +277,7 @@ async fn a_caption_url_is_made_of_the_token() {
     let file = dir.join("a.mp4");
     blob(&file, 100);
     let service = CastService::with_cache(dir.join("cache"));
-    serve_one_file(&service, "127.0.0.1".parse().unwrap(), &file, false).await.unwrap();
+    serve_one_file(&service, "127.0.0.1".parse().unwrap(), &file, false, None).await.unwrap();
     for (name, ext) in [("x.SRT", "srt"), ("x.s r\rt", "srt"), ("x.a/b", "srt"), ("x", "srt"), ("x.vtt", "vtt")] {
         let url = attach_caption(&service, &dir.join(name)).unwrap();
         let token = token_of(&url).to_string();
@@ -670,12 +670,20 @@ fn a_devices_file_is_held_to_loopback() {
             { "id": "e", "name": "E", "model": "", "ip": "127.0.0.1", "control_url": "http://192.0.2.7:5/av", "rendering_url": null, "mimes": [] },
             { "id": "f", "name": "F", "model": "", "ip": "127.0.0.1", "control_url": "http://127.0.0.1:5/av", "rendering_url": "http://192.0.2.7/rc", "mimes": [] },
             { "id": "g", "name": "G", "model": "", "ip": "127.0.0.1", "control_url": "http://127.0.0.1.example:5/av", "rendering_url": null, "mimes": [] },
+            { "id": "h", "name": "H", "model": "", "ip": "127.0.0.1", "location": "http://192.0.2.7:9197/dmr/d.xml", "control_url": "http://127.0.0.1:5/av", "rendering_url": null, "mimes": [] },
+            { "id": "i", "name": "I", "model": "", "ip": "127.0.0.1", "location": "http://127.0.0.1:5/d.xml", "control_url": "http://127.0.0.1:5/av", "rendering_url": null, "mimes": [] },
+            { "id": "j", "name": "J", "model": "", "ip": "127.0.0.1", "location": "", "control_url": "", "rendering_url": null, "mimes": [] },
+            // Starts like loopback, is a request to 192.0.2.7 (`127.0.0.1:5` the credentials).
+            { "id": "k", "name": "K", "model": "", "ip": "127.0.0.1", "location": "http://127.0.0.1:5@192.0.2.7/d.xml", "control_url": "http://127.0.0.1:5/av", "rendering_url": null, "mimes": [] },
+            { "id": "l", "name": "L", "model": "", "ip": "127.0.0.1", "control_url": "http://127.0.0.1:5@192.0.2.7/av", "rendering_url": null, "mimes": [] },
+            { "id": "m", "name": "M", "model": "", "ip": "127.0.0.1", "control_url": "http://[::1]:5/av", "rendering_url": "http://127.0.0.1:5/rc", "mimes": [] },
+            { "id": "n", "name": "N", "model": "", "ip": "127.0.0.1", "control_url": "https://127.0.0.1:5/av", "rendering_url": null, "mimes": [] },
         ],
     });
     let kept = loopback_only(all);
     let ids = |kind: &str| kept[kind].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
     assert_eq!(ids("cast"), ["a"]);
-    assert_eq!(ids("dlna"), ["d"]);
+    assert_eq!(ids("dlna"), ["d", "i", "m"]);
     assert_eq!(loopback_only(serde_json::Value::Null), serde_json::json!({ "cast": [], "dlna": [] }));
 }
 

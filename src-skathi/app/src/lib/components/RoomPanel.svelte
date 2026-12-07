@@ -266,7 +266,7 @@
     </div>
   {:else}
     <div class="room-head">
-      <span class="room-code" aria-label={t('sync.join_label')}>{formatCode(wire.room)}</span>
+      <span class="room-code" data-selectable aria-label={t('sync.join_label')}>{formatCode(wire.room)}</span>
       {#if fit.low}{@render copies()}{/if}
       {@render close()}
     </div>

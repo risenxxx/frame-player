@@ -21,6 +21,38 @@ export interface ReportParts {
   native: { lines: string[]; dropped: number; capture: string } | null;
   mpv: { source: string; tail: string; total: number; shown: number } | null;
   mpvNote: string | null;
+  /// Skathi's `[skathi compat]` warnings, out of the interface log (`splitCompat`).
+  compat: CompatLine[];
+}
+
+export interface CompatLine {
+  text: string;
+  count: number;
+}
+
+/// `HH:MM:SS.mmm [level] [skathi compat] …`, as `console-log.ts` records a line: only the prefix is
+/// matched, so a line that merely quotes the words stays in the log.
+const COMPAT = /^\S+ (\[[a-z]+\] \[skathi compat\].*)$/s;
+
+/**
+ * Skathi's compatibility warnings (a CSS property or an API it does not have) say the same thing
+ * every time the page does the same thing, and would bury the lines around them. They leave the
+ * interface log and are listed once each, in the order first seen, with how often.
+ */
+export function splitCompat(lines: string[]): { lines: string[]; compat: CompatLine[] } {
+  const rest: string[] = [];
+  const seen = new Map<string, CompatLine>();
+  for (const line of lines) {
+    const m = COMPAT.exec(line);
+    if (!m) {
+      rest.push(line);
+      continue;
+    }
+    const known = seen.get(m[1]);
+    if (known) known.count++;
+    else seen.set(m[1], { text: m[1], count: 1 });
+  }
+  return { lines: rest, compat: [...seen.values()] };
 }
 
 /**
@@ -113,7 +145,7 @@ export function assemble(p: ReportParts): string {
   if (p.native) {
     out.push(
       '',
-      `## Native log (${p.native.lines.length} lines${dropped(p.native.dropped)}; stderr ${p.native.capture})`,
+      `## Native log (${p.native.lines.length} lines${dropped(p.native.dropped)}; ${p.native.capture})`,
       ...p.native.lines,
     );
   } else {
@@ -124,6 +156,13 @@ export function assemble(p: ReportParts): string {
     out.push('', `## mpv log (${part}, ${p.mpv.source})`, p.mpv.tail.trimEnd());
   } else {
     out.push('', '## mpv log', p.mpvNote ?? '(none)');
+  }
+  if (p.compat.length) {
+    out.push(
+      '',
+      `## Skathi compatibility warnings (${p.compat.length} distinct)`,
+      ...p.compat.map((c) => (c.count > 1 ? `${c.text} (×${c.count})` : c.text)),
+    );
   }
   return out.join('\n');
 }

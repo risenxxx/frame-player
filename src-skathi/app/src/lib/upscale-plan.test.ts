@@ -11,6 +11,7 @@ import {
   nextUpscale,
   resolveUpscale,
   shaderFor,
+  shaderToSend,
   upscaleEngaged,
   upscaleRatio,
   type OsdBox,
@@ -103,6 +104,14 @@ describe('shaderFor', () => {
 
   it('takes the mode as asked before the source is measured', () => {
     expect(shaderFor('strong', { w: 0, h: 0 })).toBe('strong');
+  });
+
+  it('sends nothing for strong before the source is measured, so one file compiles one network', () => {
+    expect(shaderToSend('strong', { w: 0, h: 0 })).toBeNull();
+    expect(shaderToSend('strong', { w: 854, h: 480 })).toBe('strong');
+    expect(shaderToSend('strong', { w: 1920, h: 1080 })).toBe('video');
+    expect(shaderToSend('video', { w: 0, h: 0 })).toBe('video');
+    expect(shaderToSend('off', { w: 0, h: 0 })).toBeNull();
   });
 
   it('leaves the other modes alone', () => {

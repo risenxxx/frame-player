@@ -24,6 +24,8 @@
   import { formatCode } from '$lib/sync/protocol';
   import { wire, type RoomEvent } from '$lib/sync/wire.svelte';
   import type { TorrentStatus } from '$lib/torrent.svelte';
+  import type { StallReadout } from '$lib/buffering-readout';
+  import { fmtSpeed } from '$lib/units';
   import type { Waiting } from '$lib/updater.svelte';
 
   interface Props {
@@ -47,6 +49,8 @@
     updateReady: boolean;
     torrentChip: TorrentStatus | null;
     torrentLabel: string | readonly string[] | null;
+    /// A stream stopped mid-film to refill its cache (`opening.streamStall`).
+    streamStall: StallReadout | null;
     onTitlebarMouseDown: (e: MouseEvent) => void;
     onInstallUpdate: () => void;
     onMinimize: () => void;
@@ -81,6 +85,7 @@
     updateReady,
     torrentChip,
     torrentLabel,
+    streamStall,
     onTitlebarMouseDown,
     onInstallUpdate,
     onMinimize,
@@ -299,6 +304,42 @@
   </div>
 {/if}
 
+<!-- A stream's stall: the torrent chip's place and look, because it answers the
+     same question — "why has the film stopped, and is it coming back" — for a
+     link that is not a torrent. Up only while the stall lasts, so it needs no
+     idle rule of its own: the moment it exists is the moment to read it. The
+     bar is the refill towards `cache-pause-wait`, the rate how fast it is
+     arriving. A torrent keeps its own chip, which knows about peers. -->
+{#if streamStall && !torrentChip}
+  <div class="torchip afloat waiting">
+    <div class="torchip-line">
+      <svg class="torchip-icon" viewBox="0 0 16 16" aria-hidden="true">
+        <path
+          d="M8 2.5v8m0 0L4.8 7.3M8 10.5l3.2-3.2M3 13.5h10"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        />
+      </svg>
+      {#if streamStall.speed !== null}
+        <Parts
+          line={[
+            streamStall.percent !== null ? t('load.buffering', { percent: streamStall.percent }) : t('load.stalled'),
+            fmtSpeed(streamStall.speed),
+          ]}
+        />
+      {:else}
+        <span>{streamStall.percent !== null ? t('load.buffering', { percent: streamStall.percent }) : t('load.stalled')}</span>
+      {/if}
+    </div>
+    {#if streamStall.progress !== null}
+      <div class="torchip-bar"><span style="width: {streamStall.progress * 100}%"></span></div>
+    {/if}
+  </div>
+{/if}
+
 <!-- Watching together, and the one thing about it that must survive the UI
      going idle: whether the room is waiting for somebody. That is exactly when
      it happens — a torrent runs out of pieces while nobody is touching the
@@ -322,7 +363,7 @@
        the picture, so `pointer-events` goes with the opacity. -->
   <button
     class="roomchip afloat"
-    class:below={!!torrentChip}
+    class:below={!!torrentChip || !!streamStall}
     class:hidden={idle && !alert}
     class:gone={roomGone.on}
     class:waiting={alert}
