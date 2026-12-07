@@ -232,7 +232,13 @@ async function submit(request: Request, env: Env): Promise<Response> {
       stored = null
     }
     if (stored !== null) {
-      await env.DB.prepare("UPDATE reports SET state = 'new' WHERE id = ? AND state = 'pending'").bind(id).run()
+      // The report is kept either way: a row left `pending` by a failed update is still listed
+      // and can be read and deleted, so the sender gets the id rather than an error to retry.
+      try {
+        await env.DB.prepare("UPDATE reports SET state = 'new' WHERE id = ? AND state = 'pending'").bind(id).run()
+      } catch {
+        // Stays `pending`.
+      }
       return Response.json({ id }, { status: 201 })
     }
     await env.DB.batch([
