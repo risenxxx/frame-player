@@ -1,0 +1,32 @@
+diff --git a/meson.build b/meson.build
+index cbf06cc..a67c98b 100644
+--- a/meson.build
++++ b/meson.build
+@@ -2380,9 +2380,14 @@ foreach check : all_checks
+       else
+         req = get_option(opt_name)
+         pkg_name = opts.get('pkg', name)
++        # A subproject that stands in for a library is linked into FFmpeg's own libraries, so it is
++        # built static even when they are shared. Given `static: false` (a shared FFmpeg), meson
++        # builds the fallback shared whatever default_options say: a DLL more beside FFmpeg's.
++        # Without it a found system library is linked as meson prefers (prefer_static), as before.
++        fallback_opts = ['default_library=static']
+         if opts.has_key('versions')
+           foreach version: opts['versions']
+-            dep = dependency(pkg_name, required: false, version: version, static: conf.get('static').is_odd())
++            dep = dependency(pkg_name, required: false, version: version, default_options: fallback_opts)
+             if dep.found()
+               break
+             endif
+@@ -2392,9 +2397,9 @@ foreach check : all_checks
+             error('@0@ @1@ could not be found'.format(pkg_name, opts['versions']))
+           endif
+         elif opts.has_key('version')
+-          dep = dependency(pkg_name, required : req, version: opts.get('version'), static: conf.get('static').is_odd())
++          dep = dependency(pkg_name, required : req, version: opts.get('version'), default_options: fallback_opts)
+         else
+-          dep = dependency(pkg_name, required : req, static: conf.get('static').is_odd())
++          dep = dependency(pkg_name, required : req, default_options: fallback_opts)
+         endif
+         found = dep.found()
+         internal_dep = dep.type_name() == 'internal'

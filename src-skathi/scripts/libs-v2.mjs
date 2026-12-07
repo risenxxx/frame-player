@@ -11,8 +11,12 @@
 //   name hashes scripts/build-macos-libs-v2.sh (whole-line comments and blank lines taken out, as
 //   version 1's key does: a reworded note must not ask for a forty-minute rebuild) and
 //   patches/mpv-vulkan-render-api.diff (verbatim).
-// Windows: src-skathi/lib-win (libmpv-2.dll and the MSVC runtime beside it). The name hashes
-//   patches/windows-libmpv.txt (the recipe and its pins) and patches/mpv-d3d11-overlay.diff.
+// Windows: src-skathi/lib-win (libmpv-2.dll, the FFmpeg DLLs, ffmpeg.exe and the MSVC runtime: what
+//   ships beside the executable) and src-skathi/ffmpeg (the FFmpeg SDK the thumbnail decoder is built
+//   against), built by scripts/build-windows-libs.ps1 in .github/workflows/windows-libs-v2.yml. The name
+//   hashes every input of that build: patches/windows-libmpv.txt (the recipe and its pins), the script,
+//   patches/windows/ (the lock and the two meson files the build lays over other sources), and the four
+//   patches it applies, each with whole-line comments taken out except the patches.
 //
 // The sets live beside version 1's in the libs bucket (FP_LIBS_URL, default its public address), under
 // names version 1's never take (`v2-…`), so neither version's pruning reaches the other's.
@@ -48,11 +52,17 @@ const SETS = {
     prefix: 'v2-win-x64',
     inputs: () => [
       stripComments(readFileSync(join(skathi, 'patches/windows-libmpv.txt'), 'utf8')),
+      stripComments(readFileSync(join(skathi, 'scripts/build-windows-libs.ps1'), 'utf8')),
+      ...['windows/libs.lock', 'windows/ffnvcodec/meson.build', 'windows/vpl/meson.build'].map(
+        (f) => `${f}\n${stripComments(readFileSync(join(skathi, 'patches', f), 'utf8'))}`,
+      ),
       // Verbatim, as a diff's lines are content; line ends normalised, so a checkout with CRLF
       // computes the same name.
-      readFileSync(join(skathi, 'patches/mpv-d3d11-overlay.diff'), 'utf8').replace(/\r\n/g, '\n'),
+      ...['mpv-d3d11-overlay.diff', 'ffmpeg-meson-amf.diff', 'ffmpeg-meson-libvpl.diff', 'ffmpeg-meson-static-deps.diff'].map((f) =>
+        readFileSync(join(skathi, 'patches', f), 'utf8').replace(/\r\n/g, '\n'),
+      ),
     ],
-    dirs: ['lib-win'],
+    dirs: ['lib-win', 'ffmpeg'],
     marker: 'lib-win/libmpv-2.dll',
   },
 };
@@ -92,7 +102,10 @@ async function fetchSet(which) {
   const set = SETS[which];
   const name = setName(which);
   const stamp = join(skathi, set.dirs[0], '.libs-key');
-  if (existsSync(stamp) && readFileSync(stamp, 'utf8').trim() === name && existsSync(join(skathi, set.marker))) {
+  // Every directory of the set, not only the one holding the stamp: a checkout whose SDK was deleted
+  // would otherwise be told the set is here by the command the build sends it back to.
+  const here = existsSync(join(skathi, set.marker)) && set.dirs.every((d) => existsSync(join(skathi, d)));
+  if (existsSync(stamp) && readFileSync(stamp, 'utf8').trim() === name && here) {
     console.log(`libs: ${name} already here`);
     return;
   }
@@ -100,7 +113,7 @@ async function fetchSet(which) {
   if (!archive) {
     throw new Error(
       `${base}/${name}.tar.gz is not published. The name hashes this checkout's recipe, so this checkout ` +
-        `changed how the set is built: ${which === 'macos' ? 'release-v2.yml builds and publishes it' : 'build it on Windows and publish it (docs/v2-beta-release.md, "The libraries")'}.`,
+        `changed how the set is built: ${which === 'macos' ? 'release-v2.yml builds and publishes it' : 'windows-libs-v2.yml builds and publishes it once its run for this change is green (docs/v2-beta-release.md, "The libraries")'}.`,
     );
   }
   const sum = await get(`${base}/${name}.tar.gz.sha256`);

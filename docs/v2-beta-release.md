@@ -440,7 +440,7 @@ downgrade); a timestamp in the signed message would close that and is not worth 
 
 **The jobs.** `check` (the tag gate, `src-skathi/VERSION`, the configuration) → `build`, a matrix of
 `osx-arm64` on `macos-26` and `win-x64` on `windows-latest`, each: libraries, page gates (macOS),
-build with `FP_VERSION`, `cargo clippy -D warnings` and `cargo test`, the previous release
+build with `FP_VERSION` (no clippy and no tests: on Windows `windows-libs-v2.yml` runs both), the previous release
 (`vpk download http`, after its feed's signature verified, and the downloaded package matched against
 it), `vpk pack`, the installers → `publish`, on Linux, only when both built: trim each feed to its
 newest three versions, sign, upload packages (`immutable`, a year), installers (`no-cache`), feeds and
@@ -461,9 +461,45 @@ Where it differs from "CI" above:
 - **The libraries** are published once under the hash of what decides them, in the libs bucket beside
   version 1's sets (`scripts/libs-v2.mjs`, names `v2-macos-arm64-<hash>` and `v2-win-x64-<hash>`). A
   macOS set nobody published is built by the release and published, as version 1's release does. The
-  Windows set has no build script (`src-skathi/patches/windows-libmpv.txt` is its recipe and pins); it
-  is built on a Windows machine, packed with `libs-v2.mjs pack windows` and uploaded by hand, and a
-  release whose Windows set is missing stops with the name it looked for.
+  Windows set is built by its own workflow, `windows-libs-v2.yml` (`src-skathi/scripts/build-windows-libs.ps1`
+  over the recipe and pins in `src-skathi/patches/windows-libmpv.txt` and `windows/libs.lock`): libmpv-2.dll,
+  FFmpeg as DLLs beside it with `ffmpeg.exe`, and the FFmpeg SDK the thumbnail decoder compiles against,
+  so the release fetches nothing else for FFmpeg. That workflow runs on a push that changes the set's
+  inputs, lists what its FFmpeg can encode and mux, runs `ffmpeg.exe` through what casting asks of it and
+  libmpv through playback with no window and no sound, runs the host's clippy and tests against it, and
+  packs the app with it and with the set it replaces, for the sizes. **When all of that is green it
+  publishes the set itself** (its `publish` job): the artifact's name must be the one `libs-v2.mjs key
+  windows` prints for that commit and its checksum must match the archive; a set already published is
+  left alone, since a name is a content hash and is never overwritten; then the archive goes up first and
+  the checksum second, as the macOS step does, and the job fetches it back through `libs-v2.mjs fetch
+  windows`. It uses the release's credentials for the libs bucket (variables `R2_BUCKET_LIBS`,
+  `R2_PUBLIC_URL_LIBS`; secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`), and only on a
+  push to this repository's own branches (`v2-win-ffmpeg*`, `v2-win-libs-*`, `v2`) or a manual run, never
+  for a pull request. So a branch that changes the set has it published before it is merged, and the
+  release finds it. Its `publish` asks the bucket itself whether the checksum is there and stops on any
+  answer but yes or not found, and both of its writes are conditional: it never writes over an archive it
+  has not seen (one left without a checksum by a publish cut short is replaced by its ETag) nor over a
+  checksum, and it fetches the set back at the end, so a pair it finds being written by another upload
+  stays that upload's. On `v2` the workflow runs too, but a first job asks whether this commit's set is
+  published and ends the run when it is: a push to `v2` that touches only the host costs a minute, and
+  only a set whose inputs changed on `v2` itself is built (hours) and published there. A release whose
+  Windows set is missing stops, never builds it, and names the `windows-libs-v2.yml` run for its commit
+  that will publish it. A manual run with `publish_run_id` set to an earlier green run publishes that
+  run's `windows-libs-set` artifact without building again (the same checks; a workflow listed only on a
+  branch other than the default one may not offer a manual run, in which case a push is the way).
+  **By hand**, as the fallback when the workflow cannot publish (the bucket's keys are not in the
+  repository's secrets, and its `publish` job fails for want of them): download the `windows-libs-set`
+  artifact of a run whose `libs` and `app` jobs passed (`v2-win-x64-<hash>.tar.gz`
+  and `.sha256`, the name `libs-v2.mjs key windows` prints for that commit), check it with
+  `sha256sum -c`, make sure no run of the workflow is publishing the same name, and upload the archive
+  first and the checksum second:
+  `aws s3 cp v2-win-x64-<hash>.tar.gz s3://$R2_BUCKET_LIBS/` and the same for `.tar.gz.sha256`, with
+  `--endpoint-url https://$R2_ACCOUNT_ID.r2.cloudflarestorage.com` and the bucket's keys; then
+  `FP_LIBS_URL=$R2_PUBLIC_URL_LIBS node src-skathi/scripts/libs-v2.mjs exists windows` says whether it is
+  there. When `windows/libs.lock` is empty the workflow resolves (takes the newest of every subproject the
+  recipe does not pin), publishes nothing (the set is named after a lock nobody committed) and leaves the
+  lock it wrote as the `windows-libs-lock` artifact: commit it, and the next run builds and publishes the
+  set.
 - **No release notes copy to `main` and no site rebuild** (decision 9's step): the site's side is
   another piece of work. The workflow reads `changelog-v2/<version>.md` when it exists and passes it to
   `vpk pack --releaseNotes`, which is what the update button's tooltip shows.

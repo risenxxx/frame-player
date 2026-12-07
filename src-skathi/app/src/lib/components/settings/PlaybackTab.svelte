@@ -1,7 +1,7 @@
 <script lang="ts">
   /// Settings → Playback: seek steps, the wheel, hover thumbnails, the queue.
   import { IS_MAC } from '$lib/platform';
-  import { t } from '$lib/i18n.svelte';
+  import { locale, t, type MessageKey } from '$lib/i18n.svelte';
   import { hintPair } from '$lib/keys.svelte';
   import { playlist, setPlaylistPref } from '$lib/playlist.svelte';
   import {
@@ -21,7 +21,8 @@
   } from '$lib/seek-steps.svelte';
   import SettingRow from '$lib/components/settings/SettingRow.svelte';
   import SwitchRow from '$lib/components/settings/SwitchRow.svelte';
-  import { setExactThumbs, thumbs } from '$lib/thumbs.svelte';
+  import { EXACT_LIMIT_DEFAULT, EXACT_LIMIT_MAX, EXACT_LIMIT_MIN, EXACT_LIMIT_STEP, EXACT_MODES, type ExactMode } from '$lib/exact-mode';
+  import { setExactLimit, setExactMode, thumbs } from '$lib/thumbs.svelte';
   import { WHEEL_SENS_STEPS, wheelSensIndex, type WheelPrefs } from '$lib/wheel';
 
   function seekStepOf(kind: StepKind): number {
@@ -29,6 +30,16 @@
   }
 
   const SENS_LAST = WHEEL_SENS_STEPS.length - 1;
+
+  function exactLimitText(ms: number): string {
+    return t('set.seek_sec', { s: (ms / 1000).toLocaleString(locale(), { maximumFractionDigits: 2 }) });
+  }
+
+  const EXACT_LABEL: Record<ExactMode, MessageKey> = {
+    auto: 'set.thumb_exact_auto',
+    always: 'set.thumb_exact_always',
+    off: 'set.thumb_exact_off',
+  };
 </script>
 
 <!-- The pills are the common answers; the field beside them takes any other
@@ -168,12 +179,39 @@
     {@render reverse('reverseX')}
   </SettingRow>
 
-  <SwitchRow
-    id="set.thumb_exact"
-    hint={t('set.thumb_exact_hint')}
-    on={thumbs.exact}
-    onclick={() => setExactThumbs(!thumbs.exact)}
-  />
+  <SettingRow id="set.thumb_exact" hint={t('set.thumb_exact_hint')}>
+    <div class="segmented">
+      {#each EXACT_MODES as m (m)}
+        <button class="segopt" class:sel={thumbs.mode === m} onclick={() => setExactMode(m)}>
+          {t(EXACT_LABEL[m])}
+        </button>
+      {/each}
+    </div>
+  </SettingRow>
+
+  <!-- Auto's own question, so it stands only beside Auto: Always and Off do not ask it. -->
+  {#if thumbs.mode === 'auto'}
+    {@const ms = thumbs.limitMs}
+    <SettingRow id="set.thumb_wait" hint={t('set.thumb_wait_hint')}>
+      <div class="slider-row">
+        <input
+          type="range"
+          class="set-slider"
+          min={EXACT_LIMIT_MIN}
+          max={EXACT_LIMIT_MAX}
+          step={EXACT_LIMIT_STEP}
+          value={ms}
+          aria-label={t('set.thumb_wait')}
+          aria-valuetext={exactLimitText(ms)}
+          style="--progress: {((ms - EXACT_LIMIT_MIN) / (EXACT_LIMIT_MAX - EXACT_LIMIT_MIN)) * 100}%"
+          oninput={(e) => setExactLimit(+e.currentTarget.value)}
+          onchange={(e) => e.currentTarget.blur()}
+          ondblclick={() => setExactLimit(EXACT_LIMIT_DEFAULT)}
+        />
+        <span class="slider-value">{exactLimitText(ms)}</span>
+      </div>
+    </SettingRow>
+  {/if}
 </div>
 
 <div class="set-group">{t('sec.queue')}</div>

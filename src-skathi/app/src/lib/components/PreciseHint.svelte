@@ -6,6 +6,7 @@
   ///
   /// Only where precise seeking is switched on (ROADMAP-v2 V2-15): the dim line until the pointer passes
   /// the threshold, then, white, the scale the drag has reached ("×0.3") in place of the sentence.
+  import { hdrPicture } from '$lib/hdr-picture.svelte';
   import { locale, t } from '$lib/i18n.svelte';
   import { player } from '$lib/player.svelte';
   import { seek } from '$lib/seek.svelte';
@@ -13,7 +14,7 @@
 </script>
 
 {#if player.hasFile && seek.dragging && seek.preciseOn}
-  <div class="precise-hint" class:mini={mini.on} aria-hidden="true">
+  <div class="precise-hint" class:mini={mini.on} class:hdr={hdrPicture.on} aria-hidden="true">
     <!-- Past the threshold the scale starts at 1: the sentence stays until it reads below ×1.0. -->
     {#if seek.precise && seek.preciseScale < 0.95}
       <span class="on">
@@ -66,5 +67,19 @@
   /* Past the threshold: the drag is the precise one, and the line is its scale. */
   .precise-hint > span.on {
     color: #fff;
+  }
+
+  /* Over an HDR picture shown as HDR, 45 % lets a highlight through brighter than the line. 82 % left
+     the resting line at 3.0 to 1 over a highlight in an 8-bit window; 90 % is counted to give 4.6. */
+  @media (dynamic-range: high) {
+    .precise-hint.hdr > span {
+      background: rgba(0, 0, 0, 0.9);
+    }
+
+    /* Windows, the window in half float (shell/hdr-text.svelte.ts `halfFloatAlpha`): what 0.9 lets
+       through in the 8-bit window. */
+    :global(html[data-hdr-window]) .precise-hint.hdr > span {
+      background: rgba(0, 0, 0, 0.967);
+    }
   }
 </style>

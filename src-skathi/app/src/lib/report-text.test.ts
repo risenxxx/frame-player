@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { assemble, describeValue, settingsLines, splitCompat } from './report-text';
+import { assemble, describeValue, feedbackBody, settingsLines, splitCompat } from './report-text';
 
 describe('settings in a report', () => {
   it('prints choices and hides anything shaped like an address, a path or a credential', () => {
@@ -148,5 +148,28 @@ describe("Skathi's compatibility warnings", () => {
 
   it('add no section when there are none', () => {
     expect(splitCompat(['a']).compat).toEqual([]);
+  });
+});
+
+describe('what Send posts', () => {
+  const base = { message: '  it froze  ', email: '', report: 'REPORT', version: '2.0.0-beta.90', os: 'macOS 26.5.0' };
+
+  it('carries the report with a problem and never with a request', () => {
+    const problem = JSON.parse(feedbackBody({ ...base, kind: 'problem' }));
+    expect(problem).toEqual({ kind: 'problem', message: 'it froze', email: null, report: 'REPORT', version: '2.0.0-beta.90', os: 'macOS 26.5.0' });
+    const request = JSON.parse(feedbackBody({ ...base, kind: 'request' }));
+    expect(request.report).toBeNull();
+  });
+
+  it('keeps the version and the system to the shapes the intake accepts', () => {
+    const body = JSON.parse(feedbackBody({ ...base, kind: 'problem', version: '?', os: 'Windows 10.0.26100 «ARM»' }));
+    expect(body.version).toBe('unknown');
+    expect(body.os).toBe('Windows 10.0.26100 ARM');
+    expect(body.version).toMatch(/^[0-9A-Za-z.+-]{1,64}$/);
+    expect(body.os).toMatch(/^[0-9A-Za-z .,()_+-]{1,120}$/);
+  });
+
+  it('sends an email only when one was typed', () => {
+    expect(JSON.parse(feedbackBody({ ...base, kind: 'problem', email: ' a@b.co ' })).email).toBe('a@b.co');
   });
 });

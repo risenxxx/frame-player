@@ -26,15 +26,22 @@
 
   let langQueryEl = $state<HTMLInputElement | undefined>();
 
-  /// What the row says under its name: for HDR output what the display is
-  /// doing, once the host knows.
+  /// What the row says under its name: for HDR output what an HDR file does
+  /// with the choice on this display, once the host knows the display.
   function hintOf(s: SettingDef): string | undefined {
     const display = mpv.displayHdr;
     if (s.key !== 'target-colorspace-hint' || !display) return s.hint;
     if (!display.supported) return t('set.hdr_unsupported');
+    if (mpv.settingsValues[s.key] === 'no') return t(IS_MAC ? 'set.hdr_sdr_mac' : 'set.hdr_sdr_win');
     if (!display.enabled) return t(IS_MAC ? 'set.hdr_off_mac' : 'set.hdr_off_win');
-    if (mpv.settingsValues[s.key] === null) return t(IS_MAC ? 'set.hdr_forced_mac' : 'set.hdr_forced_win');
     return t(IS_MAC ? 'set.hdr_on_mac' : 'set.hdr_on_win');
+  }
+
+  /// A line equal to the default is the default: `target-colorspace-hint=auto`,
+  /// which Auto wrote before it became the default, shows as Auto.
+  function chosen(s: SettingDef, v: string | null): boolean {
+    const saved = mpv.settingsValues[s.key];
+    return saved === v || (v === null && saved === s.liveDefault);
   }
 
   async function openLangPicker(def: SettingDef) {
@@ -159,11 +166,7 @@
         {#each s.options as o (o.label)}
           <button
             class="segopt"
-            class:sel={mpv.settingsValues[s.key] === o.v}
-            disabled={s.key === 'target-colorspace-hint' &&
-              o.v !== null &&
-              mpv.displayHdr !== null &&
-              !mpv.displayHdr.supported}
+            class:sel={chosen(s, o.v)}
             onclick={() => mpv.setSetting(s, o.v)}
           >
             {o.label}

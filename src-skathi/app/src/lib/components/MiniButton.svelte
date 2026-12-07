@@ -9,6 +9,7 @@
   ///
   /// The corner is a rounded square as the system's: its radius is no answer to the window's own
   /// corner, which the system decides, and it stands 10px in from it.
+  import { hdrPicture } from '$lib/hdr-picture.svelte';
   import { t } from '$lib/i18n.svelte';
   import { withKey } from '$lib/keys.svelte';
   import { playback, togglePause } from '$lib/playback.svelte';
@@ -44,6 +45,7 @@
     {#if !seek.dragging}
     <button
       class="mini-play"
+      class:hdr={hdrPicture.on}
       data-tip={withKey(t('osc.play'), 'pause')}
       aria-label={t('osc.play')}
       ondblclick={stop}
@@ -133,6 +135,27 @@
 
   .mini-play:hover {
     background: rgba(0, 0, 0, 0.18);
+  }
+
+  /* Over an HDR picture shown as HDR the shade alone does not hold the white mark: a plate under it. */
+  @media (dynamic-range: high) {
+    .mini-play.hdr {
+      background: rgba(0, 0, 0, 0.85);
+    }
+
+    .mini-play.hdr:hover {
+      background: rgba(0, 0, 0, 0.92);
+    }
+
+    /* Windows, the window in half float (shell/hdr-text.svelte.ts `halfFloatAlpha`): what 0.85 and 0.92
+       let through in the 8-bit window. */
+    :global(html[data-hdr-window]) .mini-play.hdr {
+      background: rgba(0, 0, 0, 0.944);
+    }
+
+    :global(html[data-hdr-window]) .mini-play.hdr:hover {
+      background: rgba(0, 0, 0, 0.974);
+    }
   }
 
   :global(.player.mini.idle-ui) .mini-corner,

@@ -19,8 +19,8 @@
 //!   chain of our own, in a top-level window that Skathi's window is made the owned window of, so that it
 //!   lies directly under it; the page is transparent over it (`backdrop: transparent`). The swap chain is
 //!   HDR10 (R10G10B10A2, ST 2084 / BT.2020) while the element's display is in HDR, with mpv's SDR white at the
-//!   desktop's SDR white level, and 8-bit sRGB otherwise (`FPUI_LAYER_SDR=1` forces that); it is made anew
-//!   when the display's mode changes. Skathi's window stays 8-bit. No ring, no copy, no overlay pass (the
+//!   desktop's SDR white level, and 8-bit sRGB otherwise (the viewer's SDR output, `hdr_choice.rs`, and
+//!   `FPUI_LAYER_SDR=1` force that); it is made anew when the display's mode or that choice changes. Skathi's window stays 8-bit. No ring, no copy, no overlay pass (the
 //!   picture is the element's size, so the text in it is sharp).
 //! - `sklayer` (default; REPORT 45.11): as `layer`, with the swap chain a visual in Skathi's own
 //!   composition underlay (`<sk-layer name="video">`, `skathi::Layer`) instead of a window of ours.
@@ -45,6 +45,19 @@
 //! Threads: the caller's (options, commands, properties), a render thread that owns the D3D11
 //! immediate context for mpv and calls only `mpv_render_*`, mpv's event loop, and a control
 //! thread that keeps `target-peak` on the element's headroom and reads the video's size.
+
+/// The preview core: a second libmpv for the frame under a resting cursor (ROADMAP-v2 V2-12).
+#[path = "preview.rs"]
+pub mod preview;
+/// When there is a preview core, and on which file (V2-12).
+#[path = "preview_host.rs"]
+pub mod preview_host;
+/// The layer under `<sk-layer name="preview">` (V2-12).
+#[path = "preview_layer.rs"]
+pub mod preview_layer;
+/// The storyboard's HDR cells tone-mapped as mpv maps the picture (V2-12, step 5).
+#[path = "tonemap.rs"]
+pub mod tonemap;
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -602,6 +615,8 @@ struct Api {
     observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     free: unsafe extern "C" fn(*mut c_void),
     command: unsafe extern "C" fn(Handle, *const *const c_char) -> c_int,
+    /// The preview core's seeks: their reply orders them among the events (preview.rs `seek`).
+    command_async: unsafe extern "C" fn(Handle, u64, *const *const c_char) -> c_int,
     // logs.rs: `expand-path`, whose answer is a node.
     command_ret: unsafe extern "C" fn(Handle, *const *const c_char, *mut Node) -> c_int,
     free_node_contents: unsafe extern "C" fn(*mut Node),
@@ -673,6 +688,7 @@ impl Api {
                 observe_property: sym!("mpv_observe_property"),
                 free: sym!("mpv_free"),
                 command: sym!("mpv_command"),
+                command_async: sym!("mpv_command_async"),
                 command_ret: sym!("mpv_command_ret"),
                 free_node_contents: sym!("mpv_free_node_contents"),
                 wait_event: sym!("mpv_wait_event"),
@@ -856,6 +872,17 @@ impl Wake {
     }
 }
 
+/// The kind of chain the render thread draws into from its last turn on: 0 none yet, 1 8-bit, 2 HDR10.
+static RENDER_KIND: AtomicU32 = AtomicU32::new(0);
+
+/// A render even when mpv has no new frame, now.
+fn kick_sk_forced() {
+    let wake = SK_WAKE.load(Ordering::Relaxed);
+    if !wake.is_null() {
+        unsafe { &*wake }.kick(true);
+    }
+}
+
 /// glass.rs: the glass box changed; wake the render thread (it decides whether to draw again).
 pub fn kick_sk() {
     let wake = SK_WAKE.load(Ordering::Relaxed);
@@ -889,12 +916,17 @@ fn retry<T>(stop: &AtomicBool, what: &str, mut f: impl FnMut() -> Result<T, Surf
     }
 }
 
+/// The adapter Skathi renders on, once playback has made its device there: the preview core's device goes
+/// on it too (preview_host.rs).
+pub static SKATHI_ADAPTER: Mutex<Option<windows::Win32::Foundation::LUID>> = Mutex::new(None);
+
 /// A D3D11 device of our own on the adapter Skathi renders on: the shared textures are opened on
 /// its D3D12 device.
 unsafe fn own_device(stop: &AtomicBool, surface: &SurfaceHandle) -> Result<ID3D11Device, String> {
     let d12 = retry(stop, "d3d12_device", || surface.d3d12_device())?;
     let raw = d12.as_raw();
     let luid = ID3D12Device::from_raw_borrowed(&raw).ok_or("no D3D12 device")?.GetAdapterLuid();
+    *SKATHI_ADAPTER.lock().unwrap() = Some(luid);
     let factory: IDXGIFactory4 = CreateDXGIFactory1().map_err(|e| e.to_string())?;
     let adapter: IDXGIAdapter = factory.EnumAdapterByLuid(luid).map_err(|e| format!("EnumAdapterByLuid: {e}"))?;
     // Not D3D11_CREATE_DEVICE_SINGLETHREADED: with it d3d11va falls back to a copying decoder.
@@ -1971,6 +2003,7 @@ impl skathi::Layer for SkVideoLayer {
             s.visual = None;
             s.frame = None;
             s.clip = None;
+            preview_layer::VIDEO_COMPOSES.store(host.composition.is_some(), Ordering::Relaxed);
             let Some(c) = host.composition else {
                 s.no_composition = true;
                 s.device = None;
@@ -2097,13 +2130,25 @@ impl skathi::Layer for SkVideoLayer {
 }
 
 /// Whether the layer is an HDR10 swap chain or an 8-bit one (REPORT 45.9): HDR10 while the display the element
-/// is on is in HDR, 8-bit sRGB otherwise, and `None` until the display is known. `FPUI_LAYER_SDR=1` forces
-/// the 8-bit path on any display.
-fn layer_hdr(display: &skathi::SurfaceDisplay) -> Option<bool> {
-    if std::env::var("FPUI_LAYER_SDR").is_ok_and(|v| v == "1") {
-        return Some(false);
+/// is on is in HDR, 8-bit sRGB otherwise, and `None` until the display is known. The viewer's SDR output
+/// (hdr_choice.rs) and `FPUI_LAYER_SDR=1` force the 8-bit path on any display: mpv then tone-maps an HDR file
+/// to SDR, and DWM composes the chain as SDR at the desktop's SDR white. A change of the choice remakes the
+/// chain at the next frame, as a change of the display's mode does.
+fn layer_hdr(display: &skathi::SurfaceDisplay, sdr: bool) -> Option<bool> {
+    if sdr || std::env::var("FPUI_LAYER_SDR").is_ok_and(|v| v == "1") {
+        return display.known.then_some(false);
     }
     display.known.then_some(display.hdr)
+}
+
+/// The layer's target for a display (REPORT 45.9): HDR10 or 8-bit, the SDR white (Windows' "SDR content
+/// brightness") and the peak in nits (`FPUI_LAYER_PEAK` overrides it). `None` until the display is known.
+/// Playback's control thread sets its `target-*` from it, and the preview core draws for the same.
+fn layer_display(d: &skathi::SurfaceDisplay, sdr: bool) -> Option<preview::Display> {
+    let hdr = layer_hdr(d, sdr)?;
+    let white = d.sdr_white_nits.filter(|w| *w >= 40.0).unwrap_or(203.0).round();
+    let peak = std::env::var("FPUI_LAYER_PEAK").ok().and_then(|v| v.parse::<f32>().ok()).or(d.peak_nits).filter(|p| *p >= white).unwrap_or(1000.0).round();
+    Some(preview::Display { hdr, white: white as f64, peak: peak as f64 })
 }
 
 /// A window of ours directly under Skathi's, with a flip swap chain mpv renders into.
@@ -2112,6 +2157,13 @@ struct Layer {
     sk: Option<Arc<Mutex<SkVisual>>>,
     /// The swap chain's kind: `Some(true)` HDR10, `Some(false)` 8-bit sRGB.
     hdr: Option<bool>,
+    /// `sklayer`: since when a chain of the other kind waits for mpv's target (`TARGET_KIND`) before the
+    /// visual takes it.
+    kind_since: Option<Instant>,
+    /// `sklayer`: the kind of the chain the visual shows (`hdr` is the kind rendered into).
+    shown_hdr: Option<bool>,
+    /// `sklayer`: since when the visual has refused the pending chain (`SetContent`), for `KIND_RETRY_FOR`.
+    refused_since: Option<Instant>,
     above: HWND,
     win: HWND,
     factory: IDXGIFactory2,
@@ -2119,6 +2171,22 @@ struct Layer {
     size: (u32, u32),
     rect: (i32, i32, i32, i32),
 }
+
+/// The kind of chain mpv's target was last set for (`Some(true)` HDR10) and when, by the control thread;
+/// `(None, None)` while it writes a new target.
+static TARGET_KIND: Mutex<(Option<bool>, Option<Instant>)> = Mutex::new((None, None));
+/// How long a chain of the other kind is rendered into, unseen, after mpv's target was set for it, before
+/// the visual takes it. mpv applies a changed target a while after the property is set (render options
+/// reach the render API through its VO thread, and nothing says when: `video-target-params` is empty under
+/// the render API), and a frame drawn in between with the old target shows wrong colours (measured on the
+/// HDR output switch: 67-80 ms of a washed-out frame paused, flashes of up to 60 ms playing). Until then the
+/// visual keeps the old chain's last frame.
+const TARGET_SETTLE: Duration = Duration::from_millis(200);
+/// A chain of the other kind is shown after this however mpv's target stands, rather than never.
+const KIND_GIVE_UP: Duration = Duration::from_millis(1000);
+/// How long a refused hand-over or a failed present of a chain of the other kind asks for more turns while
+/// nothing else would (paused). After that the next frame mpv sends tries again, as for any other chain.
+const KIND_RETRY_FOR: Duration = Duration::from_millis(3000);
 
 /// How long the element's box must keep its size before the `sklayer` swap chain is made that size.
 const SETTLE: Duration = Duration::from_millis(120);
@@ -2133,16 +2201,65 @@ impl Layer {
     /// (`target_visual`), the visual takes it as its content, with the stretch for its size, in one commit of
     /// ours: content and transform change together, after the chain's first frame was handed to the
     /// compositor (and `wait` more, a refresh, so that it is the frame composed). The old chain goes.
-    unsafe fn presented_size(&self, wait: Duration) {
-        let (Some(sk), Some(chain)) = (&self.sk, &self.chain) else { return };
-        if sk.lock().unwrap().chain.as_ref() == Some(chain) {
+    /// A chain of the other kind (`kind_since`) is taken only once mpv's target has been set for its kind
+    /// for `TARGET_SETTLE`; until then frames keep going to it unseen, a redraw asked for each (paused).
+    /// `began`: when the turn that rendered the presented frame began. A confirmed hand-over needs a frame
+    /// whose render began once mpv's target had settled for the chain's kind, not only a settled target.
+    /// `rendered`: mpv rendered the frame without an error; a chain of the other kind is not shown on one
+    /// that failed, since the old chain's frame is known to be right.
+    unsafe fn presented_size(&mut self, wait: Duration, began: Instant, rendered: bool) {
+        let (Some(sk), Some(chain)) = (self.sk.clone(), self.chain.clone()) else { return };
+        if sk.lock().unwrap().chain.as_ref() == Some(&chain) {
             return;
+        }
+        // The target a confirmed hand-over was judged on, checked again just before the visual takes the chain.
+        let mut judged = None;
+        if let Some(since) = self.kind_since {
+            let (kind, at) = *TARGET_KIND.lock().unwrap();
+            let ready = rendered && kind == self.hdr && at.is_some_and(|t| began >= t + TARGET_SETTLE);
+            if !ready && since.elapsed() < KIND_GIVE_UP {
+                kick_sk_forced();
+                return;
+            }
+            if ready {
+                judged = Some((kind, at));
+            }
+            eprintln!("[frameplayer mpv] sk-layer: chain of the other kind shown after {} ms{}", since.elapsed().as_millis(), if ready { "" } else { " (mpv's target not confirmed)" });
         }
         std::thread::sleep(wait);
         let mut s = sk.lock().unwrap();
-        if let Some(v) = &s.visual {
-            let _ = v.SetContent(chain);
+        // The control thread empties `TARGET_KIND` before it writes mpv's target and stamps it after, so a target
+        // that began to move during the wait shows here as a change: the frame is no longer known to be right, and
+        // the chain waits for one rendered after the new target settled (the one-second fallback stays as it was).
+        if let (Some(was), Some(since)) = (judged, self.kind_since) {
+            if *TARGET_KIND.lock().unwrap() != was && since.elapsed() < KIND_GIVE_UP {
+                drop(s);
+                eprintln!("[frameplayer mpv] sk-layer: mpv's target moved before the hand-over; the chain waits");
+                kick_sk_forced();
+                return;
+            }
         }
+        // Refused, the visual keeps what it had and nothing is recorded: the next present tries again, rather
+        // than a chain counted as shown while the old one stays on screen. A redraw is asked for, a refresh
+        // later (paused, nothing else would come).
+        let refused = s.visual.as_ref().and_then(|v| v.SetContent(&chain).err());
+        if let Some(e) = refused {
+            eprintln!("[frameplayer mpv] sk-layer: the visual refused the new chain: {e}");
+            drop(s);
+            // Any pending chain, of the other kind or of a new size: paused, nothing else would ask again.
+            if self.refused_since.get_or_insert_with(Instant::now).elapsed() < KIND_RETRY_FOR {
+                std::thread::sleep(wait.max(Duration::from_millis(8)));
+                kick_sk_forced();
+            }
+            return;
+        }
+        // A chain of the other kind is now the one shown: one more turn hands its frame to the glass backdrop,
+        // which the settling turns did not.
+        if self.kind_since.take().is_some() {
+            kick_sk_forced();
+        }
+        self.refused_since = None;
+        self.shown_hdr = self.hdr;
         s.chain = Some(chain.clone());
         s.chain_size = self.size;
         // An animation that waited for this chain (a laid-out picture's span) starts in the same commit.
@@ -2168,12 +2285,12 @@ impl Layer {
         // An owned window is always above its owner: Skathi's window becomes ours.
         SetWindowLongPtrW(above, GWLP_HWNDPARENT, win.0 as isize);
         let factory: IDXGIFactory2 = dev.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetParent()).map_err(|e| format!("IDXGIFactory2: {e}"))?;
-        Ok(Self { sk: None, hdr: None, above, win, factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
+        Ok(Self { sk: None, hdr: None, kind_since: None, shown_hdr: None, refused_since: None, above, win, factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
     }
 
     unsafe fn new_visual(dev: &ID3D11Device, sk: Arc<Mutex<SkVisual>>) -> Result<Self, String> {
         let factory: IDXGIFactory2 = dev.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetParent()).map_err(|e| format!("IDXGIFactory2: {e}"))?;
-        Ok(Self { sk: Some(sk), hdr: None, above: HWND::default(), win: HWND::default(), factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
+        Ok(Self { sk: Some(sk), hdr: None, kind_since: None, shown_hdr: None, refused_since: None, above: HWND::default(), win: HWND::default(), factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
     }
 
     /// `sklayer`: the swap chain at the element's size (as `place` last gave it), made or resized here and
@@ -2214,13 +2331,22 @@ impl Layer {
         // (measured, KNOWN-ISSUES 50).
         let uncovered = !s.fs_moving_picture() && laid_out().is_some_and(|(k, _)| size != (w as u32, h as u32) && !laid_covers(k, self.size, w as u32, h as u32));
         if self.chain.is_some() && self.hdr != Some(want_hdr) {
-            if let Some(v) = &s.visual {
-                let _ = v.SetContent(None::<&windows::core::IUnknown>);
+            // The other kind of chain (the display's mode, or the viewer's HDR output choice, changed): made at
+            // the size the visual shows and handed over as a resize's is, by `presented_size`, once mpv's target
+            // is set for it (`TARGET_KIND`), so the visual keeps the old chain's last frame until then. Emptied
+            // first, the visual showed the black backstop for a frame at each switch of the choice (measured at
+            // 60 fps, one captured frame); handed over at its first frame, it showed frames drawn with the old
+            // target.
+            let size = s.chain_size;
+            self.chain = Some(self.make_chain(dev, size, want_hdr)?);
+            self.hdr = Some(want_hdr);
+            self.kind_since = Some(Instant::now());
+            self.size = size;
+            let wake = SK_WAKE.load(Ordering::Relaxed);
+            if !wake.is_null() {
+                (*wake).force.store(true, Ordering::Relaxed);
             }
-            s.chain = None;
-            self.chain = None;
-        }
-        if self.chain.is_none() {
+        } else if self.chain.is_none() {
             let chain = self.make_chain(dev, size, want_hdr)?;
             if let Some(v) = &s.visual {
                 let _ = v.SetContent(&chain);
@@ -2228,6 +2354,7 @@ impl Layer {
             s.chain = Some(chain.clone());
             s.chain_size = size;
             self.hdr = Some(want_hdr);
+            self.shown_hdr = Some(want_hdr);
             self.chain = Some(chain);
             self.size = size;
             s.apply(true);
@@ -2248,6 +2375,7 @@ impl Layer {
             }
         }
         let Some(chain) = &self.chain else { return Ok(None) };
+        RENDER_KIND.store(if self.hdr == Some(true) { 2 } else { 1 }, Ordering::Release);
         // A frame is drawn from here until this is called again; a hold set meanwhile waits for that.
         LAID_TURN.store(true, Ordering::Release);
         if LAID_HOLD.load(Ordering::Acquire) {
@@ -2708,7 +2836,7 @@ fn render_thread(
                     (Some(ui), true) => ui.display().unwrap_or(info.display),
                     _ => info.display,
                 };
-                let target = match layer.target(&dev, layer_hdr(&shown_on)) {
+                let target = match layer.target(&dev, layer_hdr(&shown_on, crate::hdr_choice::sdr())) {
                     Ok(t) => t,
                     Err(e) => {
                         if logged_errors < 20 {
@@ -2731,7 +2859,10 @@ fn render_thread(
                 }
                 // A backdrop reads the video and has no frame of it that matches the screen (the glass appeared over
                 // a paused picture, or over one paused or resized while the bar was hidden).
-                let wants_backdrop = backdrop_pass.as_mut().is_some_and(|b| {
+                // Not while a chain of the other kind settles: asked with the new chain's format, the backdrop would
+                // drop the picture it holds, and nothing would replace it until the hand-over.
+                let kind_settling = layer.kind_since.is_some() || (layer.sk.is_some() && layer.shown_hdr != layer.hdr);
+                let wants_backdrop = !kind_settling && backdrop_pass.as_mut().is_some_and(|b| {
                     let bounds = sk_visual.lock().unwrap().bounds;
                     let format = if layer.hdr == Some(true) { DXGI_FORMAT_R10G10B10A2_UNORM } else { DXGI_FORMAT_B8G8R8A8_UNORM };
                     b.wants_frame(bounds.map(|b| (layer.size, b, format)))
@@ -2807,7 +2938,10 @@ fn render_thread(
                         }
                     }
                 }
-                if let (Some(bp), true) = (backdrop_pass.as_mut(), e >= 0) {
+                // A chain of the other kind still settling (`presented_size`) is not shown, and neither is its frame
+                // as the glass's picture: the backdrop keeps the last one handed over, and nothing waits for it.
+                let settling = layer.kind_since.is_some() || (layer.sk.is_some() && layer.shown_hdr != layer.hdr);
+                if let (Some(bp), true, false) = (backdrop_pass.as_mut(), e >= 0, settling) {
                     let bounds = sk_visual.lock().unwrap().bounds;
                     if let Some(b) = bounds {
                         let format = if layer.hdr == Some(true) { DXGI_FORMAT_R10G10B10A2_UNORM } else { DXGI_FORMAT_B8G8R8A8_UNORM };
@@ -2823,7 +2957,7 @@ fn render_thread(
                 }
                 // The hold is not part of the turn the pacing plans for (it shifts the present, not the render).
                 let held = Instant::now();
-                if let Some(bp) = backdrop_pass.as_ref() {
+                if let (Some(bp), false) = (backdrop_pass.as_ref(), settling) {
                     bp.wait_presented();
                 }
                 let held = held.elapsed();
@@ -2854,7 +2988,7 @@ fn render_thread(
                             ));
                         }
                         last_present = Instant::now();
-                        layer.presented_size(info.display.refresh_period.unwrap_or(last_period));
+                        layer.presented_size(info.display.refresh_period.unwrap_or(last_period), began, e >= 0);
                         stats.presented.fetch_add(1, Ordering::Relaxed);
                         stats.ring_w.store(layer.size.0, Ordering::Relaxed);
                         stats.ring_h.store(layer.size.1, Ordering::Relaxed);
@@ -2864,6 +2998,11 @@ fn render_thread(
                         if logged_errors < 20 {
                             logged_errors += 1;
                             eprintln!("[frameplayer mpv] layer present: {e}");
+                        }
+                        // A chain of the other kind waits for a present to be shown: paused, nothing else asks.
+                        if layer.kind_since.is_some_and(|t| t.elapsed() < KIND_RETRY_FOR) {
+                            std::thread::sleep(Duration::from_millis(8));
+                            kick_sk_forced();
                         }
                     }
                 }
@@ -3264,11 +3403,13 @@ pub struct Core {
     pub display: Arc<Mutex<Option<skathi::SurfaceDisplay>>>,
     pub stats: Arc<Stats>,
     live: Mutex<Option<Live>>,
+    /// The second core, for the frame under a resting cursor (preview_host.rs).
+    preview: preview_host::Host,
 }
 
 impl Core {
     pub fn new(dll: String, mute: bool, route: Route) -> Self {
-        Self { dll, mute, route, ui: OnceLock::new(), surface: OnceLock::new(), overlay: OnceLock::new(), window: std::sync::atomic::AtomicIsize::new(0), sk_visual: Arc::default(), display: Arc::default(), stats: Arc::new(Stats::default()), live: Mutex::new(None) }
+        Self { dll, mute, route, ui: OnceLock::new(), surface: OnceLock::new(), overlay: OnceLock::new(), window: std::sync::atomic::AtomicIsize::new(0), sk_visual: Arc::default(), display: Arc::default(), stats: Arc::new(Stats::default()), live: Mutex::new(None), preview: preview_host::Host::default() }
     }
 
     fn handle(&self) -> Result<(Arc<Api>, Raw), String> {
@@ -3382,6 +3523,10 @@ impl Core {
         if std::env::var("FPUI_MPV_LOG").is_ok_and(|v| v == "1") {
             eprintln!("[frameplayer mpv] options: {all:?}");
         }
+        self.preview.options(&all, &sdr_trc);
+        // The viewer's HDR output choice from the options as mpv takes them (the last line wins), before
+        // any thread draws (hdr_choice.rs).
+        crate::hdr_choice::start(all.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         for (k, v) in &all {
             let (kc, vc) = (cstr(k)?, cstr(v)?);
             let e = unsafe { (api.set_option_string)(handle.0, kc.as_ptr(), vc.as_ptr()) };
@@ -3494,6 +3639,8 @@ impl Core {
                     let handle = handle;
                     let (mut peak_set, mut hz_set) = (203.0f64, 0.0f64);
                     let mut layer_set = (-1i64, 0i64, 0i64);
+                    // V2-12 step 5: what the storyboard's HDR cells are tone-mapped with, re-read every half second.
+                    let mut tone_tick = 0u32;
                     let int = |name: &str| -> i64 {
                         let n = cstr(name).unwrap();
                         let mut v: i64 = 0;
@@ -3523,9 +3670,10 @@ impl Core {
                         unsafe { (api.free)(p.cast()) };
                         Some(s)
                     };
-                    let set = |name: &str, value: &str| {
+                    // Whether mpv took the value.
+                    let set = |name: &str, value: &str| -> bool {
                         let (n, v) = (cstr(name).unwrap(), cstr(value).unwrap());
-                        unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) };
+                        unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) >= 0 }
                     };
                     while !stop.load(Ordering::Relaxed) {
                         std::thread::sleep(Duration::from_millis(50));
@@ -3563,8 +3711,15 @@ impl Core {
                             };
                             *PIC_LAYOUT.lock().unwrap() = layout;
                         }
+                        // The viewer's HDR output choice (hdr_choice.rs), stored first: from here the render thread
+                        // draws into a chain of the kind it calls for, which the visual takes only once mpv's target
+                        // below has been set for that kind (`TARGET_KIND`), so the old chain keeps its last frame and
+                        // no frame drawn with the other target is shown.
+                        let sdr = crate::hdr_choice::parse(text("target-colorspace-hint").as_deref()).unwrap_or_else(crate::hdr_choice::sdr);
+                        crate::hdr_choice::store(sdr);
                         let info = surface.info();
-                        let peak = (203.0 * info.content_headroom() as f64).max(203.0);
+                        // SDR output chosen: an HDR file is tone-mapped to SDR white on the other routes too.
+                        let peak = if sdr { 203.0 } else { (203.0 * info.content_headroom() as f64).max(203.0) };
                         if layer_route {
                             // REPORT 45.9. HDR10 layer: PQ in BT.2020 to the display's peak, with SDR white at the
                             // desktop's SDR white level (Windows' "SDR content brightness", as Skathi reads it for the
@@ -3578,29 +3733,57 @@ impl Core {
                                 },
                                 None => info.display,
                             };
-                            if let Some(hdr) = layer_hdr(&d) {
-                                let white = d.sdr_white_nits.filter(|w| *w >= 40.0).unwrap_or(203.0).round();
-                                let peak_nits = std::env::var("FPUI_LAYER_PEAK").ok().and_then(|v| v.parse::<f32>().ok()).or(d.peak_nits).filter(|p| *p >= white).unwrap_or(1000.0).round();
+                            if let Some(preview::Display { hdr, white, peak: peak_nits }) = layer_display(&d, sdr) {
                                 let key = if hdr { (1, white as i64, peak_nits as i64) } else { (0, 0, 0) };
                                 if key != layer_set {
-                                    if hdr {
-                                        set("target-trc", "pq");
-                                        set("target-prim", "bt.2020");
-                                        set("target-peak", &format!("{peak_nits:.0}"));
-                                        set("hdr-reference-white", &format!("{white:.0}"));
+                                    // A switch of kind on the sklayer route: mpv's target moves only once the render
+                                    // thread has begun a turn on a chain of the new kind. A turn already rendering into
+                                    // the old chain would otherwise draw with the new target, and that wrong frame is the
+                                    // one the visual holds while the new chain settles (measured: 4 of 22 playing switches,
+                                    // ~230 ms of a near-black, red or washed-out picture). A redraw is asked for (paused);
+                                    // after 150 ms the target moves anyway.
+                                    if told.is_some() && layer_set.0 >= 0 && (layer_set.0 == 1) != hdr {
+                                        let want = if hdr { 2 } else { 1 };
+                                        let t0 = Instant::now();
+                                        kick_sk_forced();
+                                        while RENDER_KIND.load(Ordering::Acquire) != want && t0.elapsed() < Duration::from_millis(150) {
+                                            std::thread::sleep(Duration::from_millis(2));
+                                        }
+                                        eprintln!("[frameplayer mpv] layer target: the render thread on the new chain after {} ms{}", t0.elapsed().as_millis(), if RENDER_KIND.load(Ordering::Acquire) == want { "" } else { " (not confirmed)" });
+                                    }
+                                    let (peak_text, white_text) = (format!("{peak_nits:.0}"), format!("{white:.0}"));
+                                    let target: [(&str, &str); 4] = if hdr {
+                                        [("target-trc", "pq"), ("target-prim", "bt.2020"), ("target-peak", peak_text.as_str()), ("hdr-reference-white", white_text.as_str())]
                                     } else {
-                                        set("target-trc", &sdr_trc);
-                                        set("target-prim", "bt.709");
-                                        set("target-peak", "auto");
-                                        set("hdr-reference-white", "auto");
+                                        [("target-trc", sdr_trc.as_str()), ("target-prim", "bt.709"), ("target-peak", "auto"), ("hdr-reference-white", "auto")]
+                                    };
+                                    // Every value written, or the target is not counted as set: the next tick tries again,
+                                    // and a chain of the other kind waits (`TARGET_KIND`) rather than taking a half target.
+                                    // Emptied before the first write, so that a hand-over judged on the old stamp sees the
+                                    // target move (`presented_size` reads it again just before the visual takes the chain).
+                                    *TARGET_KIND.lock().unwrap() = (None, None);
+                                    let refused: Vec<&str> = target.iter().filter(|(k, v)| !set(k, v)).map(|(k, _)| *k).collect();
+                                    if !refused.is_empty() {
+                                        eprintln!("[frameplayer mpv] layer target: mpv refused {refused:?}; tried again");
+                                        continue;
                                     }
                                     eprintln!(
-                                        "[frameplayer mpv] layer target: {} (display hdr {}, SDR white {:?} nits, peak {:?} nits{})",
+                                        "[frameplayer mpv] layer target: {} (display hdr {}, SDR white {:?} nits, peak {:?} nits, output choice {}{})",
                                         if hdr { format!("HDR10, SDR white {white:.0}, peak {peak_nits:.0}") } else { format!("8-bit sRGB, target-trc {sdr_trc}") },
-                                        d.hdr, d.sdr_white_nits, d.peak_nits, if told.is_some() { "; from on_display_change" } else { "" }
+                                        d.hdr, d.sdr_white_nits, d.peak_nits, if sdr { "SDR" } else { "Auto" },
+                                        if told.is_some() { "; display from on_display_change" } else { "" }
                                     );
                                     layer_set = key;
+                                    *TARGET_KIND.lock().unwrap() = (Some(hdr), Some(Instant::now()));
+                                    tone_tick = 0;
                                 }
+                                // The cells' tone map follows mpv's for the playing file (tonemap.rs): its metadata,
+                                // the target and the options, as mpv has them now; a change makes a new table.
+                                if tone_tick.is_multiple_of(10) {
+                                    let params = if hdr { tonemap::read_params(&text, &|k, or| dbl(k, or), &|k| flag(k, false), peak_nits) } else { None };
+                                    tonemap::set_params(text("path").unwrap_or_default(), params);
+                                }
+                                tone_tick = tone_tick.wrapping_add(1);
                             }
                         }
                         if !layer_route && (peak - peak_set).abs() > 0.005 * peak_set {
@@ -3619,6 +3802,8 @@ impl Core {
                 })
                 .unwrap()
         };
+        // Up for good (nothing below fails): the keeper may read playback's counters until `destroy`.
+        self.preview.start(api.clone(), handle);
         // Says when one render call runs long (a shader compiling): render_watch.rs.
         let mut threads = vec![events, control];
         threads.extend(crate::render_watch::spawn(self.ui.get().cloned(), stop.clone()));
@@ -3626,8 +3811,34 @@ impl Core {
         Ok(())
     }
 
+    /// Whether the storyboard's cells go to the preview layer as PQ pictures (ROADMAP-v2 V2-12, step 5):
+    /// the layer can be shown and draws for an HDR display, so the exact frame on it is HDR10 too, and a
+    /// cell of an HDR file written the same way hands over to it in the same light. Otherwise the page's
+    /// SDR JPEGs.
+    pub fn storyboard_hdr(&self) -> bool {
+        self.route == Route::SkLayer && preview_layer::ready() && self.display.lock().unwrap().as_ref().and_then(|d| layer_display(d, crate::hdr_choice::sdr())).is_some_and(|d| d.hdr)
+    }
+
+    /// The frame a click at `pos` of `path` would land on, drawn by the preview core onto the layer
+    /// under `<sk-layer name="preview">`: the frame's time once it is there. An error is the page's
+    /// word to ask `thumbs.rs` instead. The `sklayer` route only: the layer is a visual under the page.
+    pub fn preview_frame(&self, path: &str, source: &str, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
+        if self.route != Route::SkLayer {
+            return Err("the preview core is shown on the sklayer route only".into());
+        }
+        let (api, _) = self.handle()?;
+        let shown_on = (*self.display.lock().unwrap()).ok_or("the window's display is not known yet")?;
+        let display = layer_display(&shown_on, crate::hdr_choice::sdr()).ok_or("the window's display is not known yet")?;
+        let adapter = (*SKATHI_ADAPTER.lock().unwrap()).ok_or("playback has no device yet")?;
+        self.preview.frame(api, path, source, pos, width, display, adapter, always, limit_ms)
+    }
+
     pub fn command(&self, name: &str, args: &[Value]) -> Result<(), String> {
         let (api, handle) = self.handle()?;
+        // Another file: the preview core's decoder session is free before playback asks for one.
+        if matches!(name, "loadfile" | "loadlist" | "stop" | "playlist-next" | "playlist-prev" | "playlist-play-index") {
+            self.preview.close();
+        }
         // FPUI_MUTE: a toggle or a step of the volume must not undo it (the interface toggles
         // with `cycle`, never by writing the property).
         if self.mute && matches!(name, "cycle" | "cycle-values" | "add" | "multiply" | "set") {
@@ -3670,6 +3881,7 @@ impl Core {
         if e < 0 {
             return Err(format!("Failed to set property '{name}' to '{v}': {}", api.err(e)));
         }
+        self.preview.changed(name, &v);
         Ok(())
     }
 
@@ -3696,6 +3908,7 @@ impl Core {
     }
 
     pub fn destroy(&self) {
+        self.preview.detach();
         let Some(mut live) = self.live.lock().unwrap().take() else { return };
         live.stop.store(true, Ordering::Relaxed);
         // The render context goes before the handle it was made from.

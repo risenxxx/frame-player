@@ -38,6 +38,7 @@ library build under `../scripts`, `../scripts/dmg-settings.py`, and `../.prototo
 | `src/catalog.rs`, `src/catalog_module.rs` | `native:catalog`: the catalog, as version 1 has it (`.claude/rules/catalog.md`, which holds for both): `catalog.rs` is version 1's file without Tauri (the metadata proxy's trending, search and details, the remote configuration, the release search over Torznab or the jacred API and its filtering, a release's `.torrent`, the update check), `catalog_module.rs` the module. Every call is started and answered with the module's `done` event on `net_runtime.rs`, as `native:torrents`'s are. A `.torrent` fetched for a release is cached where adding a torrent looks first (`torrent::cache_metadata`). `chost:` and `clog` of `FPUI_GLASS_SEQ` drive the page's own path |
 | `app/src/shell/{Root.svelte,Overrides.svelte,fonts.ts}` | The video surfaces under the page (`Root.svelte`), and where Skathi's page differs from a browser's: the CSS restated for it (`Overrides.svelte`, global rules over the page's classes; KNOWN-ISSUES 10–13), Rubik's `unicode-range` faces loaded at start (`fonts.ts`) |
 | `src/macos/` | The `native:mpv` module (`app.rs`), libmpv and its render routes (`mpv.rs`), the Vulkan producer (`vk.rs`) and its Metal un-premultiply pass (`unpremul.m`), the `<sk-layer>` route (`child.rs`), Now Playing, AppKit glue |
+| `src/macos/preview.rs`, `preview_host.rs`, `preview_layer.rs`, `app/src/lib/components/PreviewLayer.svelte` | The preview core (ROADMAP-v2 V2-12): a second libmpv core in the process for the exact frame under a resting cursor, paused, without audio, drawing through a render context of its own on playback's Vulkan device (`VkEnv::shared`, the queue locked between the two) with playback's colour options. `preview.rs` is the core (a control thread and a render thread, which seek is whose frame, the decoder timing) and its selftest; `preview_host.rs` when there is one and on what (local files, made by the first hover, closed 6 s after the last and before playback opens a file, playback's decoder first); `preview_layer.rs` the CAMetalLayer under `<sk-layer name="preview">`, tagged as the video's. The page asks through `previewFrame` (`host/thumbs.ts`); on a rejection it falls back to `thumbGet`'s exact frame in Always, which is also what a host without the call gets, and to the storyboard's cell in Auto (`thumbShow` when the cell is drawn on the layer, an HDR file's). **A CSS transform does not reach a native layer**, and the popup is moved by one: the layer's element is laid out by `PreviewLayer.svelte` at the box the seekbar measured, and the popup paints only the outline there |
 | `src/windows/` | The same module, libmpv with the D3D11 producer and the swap-chain layer routes, Win32 glue |
 | `patches/` | The mpv patches the default routes need (see its README) |
 | `lua/`, `shaders/`, `icons/`, `dmg/` | mpv's scripts (`zoompan.lua`, `sublines.lua`); the upscaler shaders with the onboarding backdrop's shaders and loop; `icon.png` (`app/sk.config.json`), `icon.ico` (the Windows exe, `src/windows/app.rc`) and `icon.icns` (the bundle and the disk image); the disk image's background. The artwork's masters, and the scripts that render them, are version 1's |
@@ -254,7 +255,9 @@ chosen. `FPUI_` is the prototype's prefix.
 | `FPUI_RING` | both | picture ring size |
 | `FPUI_HIDDEN=1` | both | the window is never shown |
 | `FPUI_NO_THUMBS=1` | both | no storyboard |
+| `FPUI_PREVIEW_LOG=1`, `FPUI_PREVIEW_DUMP=<dir>`, `FPUI_PREVIEW_EXTRA` | both | the preview core (V2-12, `src/macos/preview*.rs`, `src/windows/preview*.rs`): each answered hover with its time and decoder, the decoder timing's verdict, the layer's placements; every answered frame as a PNG in that folder (create it first: a missing one is no dump, without a message); `"k=v;k=v"` appended to the core's options. `frameplayer --preview-selftest OUT [switches] FILE…` measures the core without a window (the switches are listed over `selftest` in each platform's `preview.rs`; Windows has more of them — `--adapter`, `--display`, `--white`, `--peak` among them) |
 | `FPUI_MPV_EXTRA`, `FPUI_MPV_LOG=1` | both | `"k=v;k=v"` appended to mpv's options; print them |
+| `FP_FEEDBACK_URL` | both | a debug build only (a release build ignores it): where "Send" in the issue report posts (`src/feedback.rs`); unset, `https://frameplayer.app/api/feedback`. For a local `wrangler dev -c site/feedback/wrangler.jsonc`, `http://localhost:8787/submit` |
 | `FPUI_SDR8` | macOS | `0`: beta.8's colour, every file linear into half float or 8-bit; the file-driven surfaces are the default since REPORT s39 |
 | `FPUI_HDR`, `FPUI_HDR_FMT` | macOS | `linear`: HDR as linear EDR, mpv tone-mapping; `16`: the PQ layer in half float (both measured and rejected, KNOWN-ISSUES 25) |
 | `FPUI_QUIT_HALT`, `FPUI_QUIT_TEST`, `FPUI_QUIT_LOG`, `FPUI_QUIT_ASK` | macOS | quit timing: `0` as before; a way out in process (`key`, `menu`, `close`, `dock` @ seconds); the steps on the uptime clock (KNOWN-ISSUES 26) |
@@ -474,20 +477,19 @@ error and no warning; `cargo clippy` warns 8 times (KNOWN-ISSUES.md).
    repository root for it: the page and its `tsconfig` are the app's own). The tarball hashes did **not** match the Mac's `bun.lock` on the
    first Windows build (KNOWN-ISSUES.md).
 3. `cargo build --release` in `src-skathi/`, with clang-cl on `PATH` for Skathi's C++ parts. The
-   FFmpeg SDK (`bin`, `include`, `lib`) is looked for in `src-skathi/ffmpeg` and `libclang.dll` in
+   FFmpeg SDK (`include`, `lib`) is looked for in `src-skathi/ffmpeg` and `libclang.dll` in
    `src-skathi/tools` (`.cargo/config.toml`); `FFMPEG_DIR` and `LIBCLANG_PATH` in the environment
-   name other folders. Nothing fetches into those two yet: on a machine where `bun run fetch-libs`
-   has put the SDK under `src-tauri\ffmpeg` and `src-tauri\tools`, either copy the two folders
-   here or set the two variables to them. `scripts/build-windows.sh` (steps 1 to 3 in one) checks
-   before it builds and stops with a message naming the variables; it does not fall back to
-   version 1's folders by itself. The release exe is a GUI-subsystem program with `icons/icon.ico`
-   (`src/windows/app.rc`).
-4. A folder laid out as an install: `target/release/frameplayer.exe` as `FramePlayer2.exe`, libmpv from PR #18845 +
-   `patches/mpv-d3d11-overlay.diff` as `libmpv-2.dll` (it links the MSVC runtime dynamically, so
-   `msvcp140.dll`, `vcruntime140.dll` and `vcruntime140_1.dll` from Visual Studio's
-   `VC\Redist\MSVC\…\x64\Microsoft.VC143.CRT` go beside it), the SDK's seven FFmpeg DLLs and its
-   `ffmpeg.exe` (its `bin`; casting prepares a file with the tool, which loads those DLLs from its own folder),
-   `app.skpk`, and `resources/`. `app.skpk` beside the exe is what makes it an installed copy.
+   name other folders. The SDK comes with the library set (`node src-skathi/scripts/libs-v2.mjs fetch
+   windows` unpacks `lib-win/` and `ffmpeg/`); libclang is LLVM's own (`LIBCLANG_PATH='C:\Program
+   Files\LLVM\bin'`, as CI sets it). `scripts/build-windows.sh` (steps 1 to 3 in one) checks before it
+   builds and stops with a message naming the variables; it does not fall back to version 1's folders.
+   The release exe is a GUI-subsystem program with `icons/icon.ico` (`src/windows/app.rc`).
+4. A folder laid out as an install, `scripts/layout-windows.sh`: `target/release/frameplayer.exe` as
+   `FramePlayer2.exe`, and everything in the set's `lib-win/`: `libmpv-2.dll` (PR #18845 +
+   `patches/mpv-d3d11-overlay.diff`), the seven FFmpeg DLLs it and the thumbnail decoder share,
+   `ffmpeg.exe` (casting prepares a file with it; it loads those DLLs from its own folder), and the
+   MSVC runtime they link dynamically (`msvcp140.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`);
+   then `app.skpk` and `resources/`. `app.skpk` beside the exe is what makes it an installed copy.
    Before it is packed, `node src-skathi/scripts/payload-version.mjs check <version> <folder>/app.skpk`
    holds the payload to the number `vpk` is about to be given: nothing else on Windows does.
 5. `vpk pack -u FramePlayer2 -v <version> -c win-x64-stable -r win-x64 -e FramePlayer2.exe
@@ -499,10 +501,15 @@ error and no warning; `cargo clippy` warns 8 times (KNOWN-ISSUES.md).
    the earlier package did not have, so beta.68 gets its desktop shortcut from the update too
    (Velopack's shortcut handling; not checked). Nothing is signed.
 
-`.github/workflows/release-v2.yml` runs steps 1 to 5 on `windows-latest`: the FFmpeg SDK and libclang
-from version 1's `scripts/fetch-libs.ps1`, libmpv from the libs bucket (`scripts/libs-v2.mjs fetch
-windows` into `src-skathi/lib-win`: `libmpv-2.dll` and the MSVC runtime, published by hand from a
-Windows build of `patches/windows-libmpv.txt`'s recipe), step 4 as `scripts/layout-windows.sh`.
+`.github/workflows/release-v2.yml` runs steps 1 to 5 on `windows-latest`: the library set from the
+libs bucket (`scripts/libs-v2.mjs fetch windows`), libclang from the image's LLVM, step 4 as
+`scripts/layout-windows.sh`. The set itself is built by `scripts/build-windows-libs.ps1` (mpv's own
+Windows CI recipe, pinned by `patches/windows-libmpv.txt` and `patches/windows/libs.lock`), in CI by
+`.github/workflows/windows-libs-v2.yml`, which also runs the host's clippy and tests on Windows and,
+when they pass, publishes it (docs/v2-beta-release.md, "The libraries"). On a Windows machine with Visual Studio
+(the C++ tools and its own C++ Clang tools for Windows — the script takes clang from Visual Studio
+and drops a standalone LLVM from `PATH`), NASM, Python, meson at the recipe's version and ninja, `pwsh src-skathi/scripts/build-windows-libs.ps1`
+builds the same set into `src-skathi/lib-win` and `src-skathi/ffmpeg`.
 
 `src/windows/velo.rs` is the Velopack side: `VelopackApp::build().run()` is the first thing
 `main` does, so the install, update and uninstall hooks run and exit before anything else.

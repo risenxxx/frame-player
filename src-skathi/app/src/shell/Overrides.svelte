@@ -753,7 +753,8 @@
   :global(html .player.mini .osc.pip .oscscrim),
   :global(html[data-glass] .player.mini .osc.pip .oscscrim) {
     display: block;
-    top: -40px;
+    /* 20px over the bar: 40 shaded more of a small picture than the line of times needs. */
+    top: -20px;
   }
   :global(html .player.mini .osc.pip .seekrow .seekwrap),
   :global(html[data-glass][data-bar^='v1'] .player.mini .osc.pip .seekrow .seekwrap) {
@@ -845,5 +846,78 @@
   :global(html .player.mini .osc.pip .seekrow .time:last-child),
   :global(html[data-glass][data-bar^='v1'] .player.mini .osc.pip .seekrow .time:last-child) {
     margin-right: 0;
+  }
+
+  /* Over an HDR picture in an HDR window what stands over the picture is brighter than SDR white
+     (shell/hdr-text.svelte.ts: `data-hdr-text` while an HDR file is open, the tones 1.8 times today's
+     white, #e8e8ec and #d6d6de). Icons follow through `currentColor`; an icon with a colour of its own is
+     clipped at white by Skathi. In an 8-bit window the tones are white. */
+  @media (dynamic-range: high) {
+    :global(html[data-hdr-text] .topbar .title),
+    :global(html[data-hdr-text] .brand .appname),
+    :global(html[data-hdr-text] .osc .seekrow .time),
+    :global(html[data-hdr-text] .osc .controls button:not(.active):not(.cast-on):not(.sel)) {
+      color: var(--hdr-text) !important;
+    }
+    :global(html[data-hdr-text][data-glass][data-bar^='v1'] .osc .seekrow .time),
+    :global(html[data-hdr-text][data-glass][data-bar^='v1'] .osc .controls button.speed),
+    :global(html[data-hdr-text] .player.mini .osc.pip .seekrow .time),
+    :global(html[data-hdr-text] .hovertip .tiptext),
+    :global(html[data-hdr-text] .mini-play),
+    :global(html[data-hdr-text] .mini-corner),
+    :global(html[data-hdr-text] .osd .osd-text),
+    :global(html[data-hdr-text] .precise-hint > span.on) {
+      color: var(--hdr-white) !important;
+    }
+    :global(html[data-hdr-text] .winbtn),
+    :global(html[data-hdr-text] .hovertip .hover-chapter),
+    :global(html[data-hdr-text] .osd .osd-sub),
+    :global(html[data-hdr-text] .precise-hint > span:not(.on)) {
+      color: var(--hdr-dim) !important;
+    }
+    /* The seekbar's played part (and a chapter already played) and knob: white boxes beside the brighter times, they read grey. */
+    :global(html[data-hdr-text] .seekfill),
+    :global(html[data-hdr-text] .seekpiece.played),
+    :global(html[data-hdr-text] .seekknob) {
+      background: var(--hdr-white) !important;
+    }
+    /* A torrent's buffered stretch inside a chapter already played is SDR white over the brighter fill:
+       it would read as a dimmer patch of the played part. Played is all there, so it is not drawn. */
+    :global(html[data-hdr-text] .seekpiece.played .seekbuffered) {
+      display: none !important;
+    }
+    /* The caption buttons' glyphs: their dark halo path, and a stroke-only path's default fill, give the
+       icon a colour of its own, which Skathi clips at white; without them it is a `currentColor` mask and
+       takes the tone. The dense shade under the title bar stands in for the halo. */
+    :global(html[data-hdr-text] .winbtn .halo) {
+      stroke: none !important;
+    }
+    :global(html[data-hdr-text] .winbtn svg path[stroke]) {
+      fill: none !important;
+    }
+  }
+
+  /* Windows, while the window is in half float for the brighter text (`data-hdr-window`,
+     hdr-text.svelte.ts): DWM composes it over the picture in linear light, where a black layer at alpha a
+     lets 1 - a through, more than the 8-bit window these were chosen in. Each takes the alpha that lets
+     through what it does there (`halfFloatAlpha`); the shades and plates over the picture have theirs
+     in their components. The matte bar is its own plate (it has no shade); the mini player's stays
+     transparent, by its own more specific rule. */
+  :global(html[data-hdr-window] .settings-backdrop) {
+    background: rgba(0, 0, 0, 0.697);
+  }
+  :global(html[data-hdr-window]:not([data-theme='matte']):not([data-theme='minimal'])) {
+    --plate: rgba(20, 20, 26, 0.967);
+    --sheet: rgba(19, 19, 25, 0.967);
+  }
+  :global(html[data-hdr-window][data-glass][data-bar^='v1'] .osc .hovertip[data-place='near']),
+  :global(html[data-hdr-window][data-theme='glass'] .volplate),
+  :global(html[data-hdr-window][data-theme='glass'] .speedplate),
+  :global(html[data-hdr-window][data-bar-style='matte'] .osc) {
+    background: rgba(20, 20, 26, 0.874);
+  }
+  :global(html[data-hdr-window][data-theme='matte'] .volplate),
+  :global(html[data-hdr-window][data-theme='matte'] .speedplate) {
+    background: rgba(24, 24, 30, 0.958);
   }
 </style>

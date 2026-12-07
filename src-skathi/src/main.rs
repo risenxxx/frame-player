@@ -24,6 +24,7 @@ mod catalog_module;
 mod commands;
 mod dlna;
 mod feed;
+mod feedback;
 mod file_types;
 mod lan_sweep;
 mod logs;
@@ -39,7 +40,9 @@ mod upnp;
 
 mod color;
 mod crop;
+mod hdr_choice;
 mod power;
+mod preview_verdict;
 mod render_watch;
 
 #[cfg(target_os = "macos")]
@@ -54,6 +57,9 @@ mod app;
 #[cfg(target_os = "macos")]
 #[path = "macos/child.rs"]
 mod child;
+#[cfg(target_os = "macos")]
+#[path = "macos/preview_layer.rs"]
+mod preview_layer;
 #[cfg(target_os = "macos")]
 #[path = "macos/glass.rs"]
 mod glass;

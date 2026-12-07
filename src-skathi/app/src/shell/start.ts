@@ -16,11 +16,13 @@ import { installCounters, installSeekHold, installStep } from '../dev/mpv';
 import { installRzProbe } from '../dev/rz-probe';
 import { installSeekbarDriversMac } from '../dev/seekbar-macos';
 import { installSeekbarDriversWindows } from '../dev/seekbar-windows';
+import { installScrim } from '../dev/scrim';
 import { installSeq } from '../dev/seq';
 import { installSettingsDrive } from '../dev/settings-drive';
 import { installGlassWarmupSwitch, installStartLog } from '../dev/start-log';
 import { installThumbLog } from '../dev/thumb-log';
 import { OSD_PROPERTIES } from './glass-content';
+import { installHdrText } from './hdr-text.svelte';
 import { applyLook, glassMode } from './look';
 import { installStartBase, installStartCover } from './start-cover';
 // A leaf (no imports): the chrome reads it, so importing the chrome itself here would be a cycle.
@@ -52,6 +54,8 @@ try {
 }
 // The window's size for the stylesheets, before the first paint and outside the block below (lib/window-size.ts).
 startWindowSize();
+// What stands over an HDR picture brighter than SDR white, and the window's HDR request (hdr-text.svelte.ts).
+installHdrText();
 // One block: a host without one of the calls a step makes ends the steps there, as it always has.
 try {
   const g = glassMode();
@@ -66,6 +70,7 @@ try {
   installStartLog();
   installGlassWarmupSwitch();
   installSeq();
+  installScrim();
   installSettingsDrive();
   installMenuDrive();
   installCounters();

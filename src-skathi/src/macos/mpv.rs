@@ -34,6 +34,12 @@ use crate::sys::{IoSurface, SharedEvent};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 
+/// The preview core: a second libmpv for the frame under a resting cursor (ROADMAP-v2 V2-12).
+#[path = "preview.rs"]
+pub mod preview;
+#[path = "preview_host.rs"]
+pub mod preview_host;
+
 const RING: usize = 3;
 /// The Vulkan routes' ring (`FPUI_RING` overrides).
 const VK_RING: usize = 2;
@@ -60,7 +66,8 @@ impl Route {
     }
 }
 
-/// The `target-trc` the page last asked for (SDR files), and whether the file playing is HDR.
+/// The `target-trc` the page last asked for (SDR files), and whether the file playing is drawn as HDR (an HDR
+/// file, and the viewer's choice is not SDR output: hdr_choice.rs).
 static PAGE_TRC: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 static HDR_NOW: AtomicBool = AtomicBool::new(false);
 
@@ -71,6 +78,14 @@ static HDR_NOW: AtomicBool = AtomicBool::new(false);
 /// peak) and was brighter than QuickTime elsewhere (measured, ui-port REPORT s39).
 pub fn hdr_pq() -> bool {
     std::env::var("FPUI_HDR").map_or(true, |v| v != "linear")
+}
+
+/// Whether the storyboard's cells go to the preview layer as PQ pictures (ROADMAP-v2 V2-12, step 5):
+/// the file plays as HDR, written as PQ into a 10-bit layer (`hdr_pq`, child.rs `configure`), and the
+/// layer can be shown. Then the exact frame under a resting cursor is PQ too, and a cell made the
+/// same way hands over to it with no change of brightness or colour. Otherwise the page's SDR JPEGs.
+pub fn storyboard_hdr() -> bool {
+    HDR_NOW.load(Ordering::Relaxed) && hdr_pq() && std::env::var("FPUI_HDR_FMT").map_or(true, |v| v != "16") && crate::preview_layer::ready()
 }
 
 /// The video's display size after rotation (control thread → render thread), 0 when unknown.
@@ -190,6 +205,7 @@ struct Api {
     observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     free: unsafe extern "C" fn(*mut c_void),
     command: unsafe extern "C" fn(Handle, *const *const c_char) -> c_int,
+    command_async: unsafe extern "C" fn(Handle, u64, *const *const c_char) -> c_int,
     // logs.rs: `expand-path`, whose answer is a node.
     command_ret: unsafe extern "C" fn(Handle, *const *const c_char, *mut Node) -> c_int,
     free_node_contents: unsafe extern "C" fn(*mut Node),
@@ -263,6 +279,7 @@ impl Api {
                 observe_property: sym!("mpv_observe_property"),
                 free: sym!("mpv_free"),
                 command: sym!("mpv_command"),
+                command_async: sym!("mpv_command_async"),
                 command_ret: sym!("mpv_command_ret"),
                 free_node_contents: sym!("mpv_free_node_contents"),
                 wait_event: sym!("mpv_wait_event"),
@@ -717,6 +734,7 @@ mod exp {
     /// layer, `target-trc` the page's own (version 1's "As in mpv" / "As in macOS"), `target-peak`
     /// 203. HDR (PQ/HLG): mpv writes PQ into a 10-bit BT.2100 PQ layer and macOS maps it (`hdr_pq`;
     /// `FPUI_HDR=linear`: half float, linear, EDR, `target-peak` on the headroom, as section 16).
+    /// An HDR file with SDR output chosen (hdr_choice.rs) is drawn as an SDR one, mpv tone-mapping it.
     /// The default since REPORT s39: it was only on with `FPUI_SDR8=auto` (the `lean` set, never
     /// packaged), and without it every file, HDR too, went linear into 8-bit sRGB drawables —
     /// mid-grey at 0.29 where QuickTime shows 0.55, shadows crushed, HDR without EDR at all.
@@ -846,7 +864,7 @@ fn render_thread_vk(
     let mut st_last = Instant::now();
     let t_start = Instant::now();
     unsafe {
-        let mut env = match VkEnv::new() {
+        let env = match VkEnv::new() {
             Ok(env) => env,
             Err(e) => return fail(format!("Vulkan: {e}")),
         };
@@ -1283,10 +1301,12 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
     unsafe {
         // Copy mode blits into the drawable; FPUI_CHILD_FBO=0 also asks for uncompressed drawables
         // CoreAnimation lets MoltenVK import (framebufferOnly drawables are '&BGA', lossless-compressed).
-        let mut env = match VkEnv::new() {
-            Ok(env) => env,
+        // A device a second render context may draw on too (the queue locked): the preview core's.
+        let env = match VkEnv::shared() {
+            Ok(env) => Arc::new(env),
             Err(e) => return fail(format!("Vulkan: {e}")),
         };
+        *preview_host::PLAYBACK_DEVICE.lock().unwrap() = Some(env.clone());
         eprintln!("[fpui mpv] section 26: child layer, {} ({})", env.description, if copy { "copy" } else { "direct" });
         let api_type = CString::new("vulkan").unwrap();
         let mut advanced: c_int = 1;
@@ -1583,6 +1603,7 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
         retire_all(&env, &mut slots, &mut own);
         (api.render_set_update_callback)(ctx, None, std::ptr::null_mut());
         (api.render_free)(ctx);
+        *preview_host::PLAYBACK_DEVICE.lock().unwrap() = None;
         drop(env);
     }
 }
@@ -1607,11 +1628,13 @@ pub struct Core {
     live: Mutex<Option<Live>>,
     /// `halt`'s pause, joined before the handle goes.
     halting: Mutex<Option<JoinHandle<()>>>,
+    /// The second core, for the frame under a resting cursor (preview_host.rs).
+    preview: preview_host::Host,
 }
 
 impl Core {
     pub fn new(lib_dir: String, mute: bool, route: Route) -> Self {
-        Self { lib_dir, mute, route, ui: OnceLock::new(), surface: OnceLock::new(), overlay: OnceLock::new(), live: Mutex::new(None), halting: Mutex::new(None) }
+        Self { lib_dir, mute, route, ui: OnceLock::new(), surface: OnceLock::new(), overlay: OnceLock::new(), live: Mutex::new(None), halting: Mutex::new(None), preview: preview_host::Host::default() }
     }
 
     fn handle(&self) -> Result<(Arc<Api>, Raw), String> {
@@ -1687,6 +1710,10 @@ impl Core {
                 }
             }
         }
+        self.preview.options(&all);
+        // The viewer's HDR output choice from the options as mpv takes them (the last line wins), before
+        // any thread draws (hdr_choice.rs).
+        crate::hdr_choice::start(all.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         for (k, v) in &all {
             let (kc, vc) = (cstr(k)?, cstr(v)?);
             let e = unsafe { (api.set_option_string)(handle.0, kc.as_ptr(), vc.as_ptr()) };
@@ -1819,12 +1846,16 @@ impl Core {
                             geo.w.store(w, Ordering::Relaxed);
                             geo.h.store(h, Ordering::Relaxed);
                         }
-                        // Section 21: the file decides (PQ/HLG = HDR). mpv's target moves first,
-                        // then the render thread changes the surfaces' format.
+                        // Section 21: the file decides (PQ/HLG = HDR), unless the viewer chose SDR output
+                        // (hdr_choice.rs): then an HDR file is tone-mapped by mpv to SDR white (target-peak
+                        // 203 below) into the 8-bit sRGB layer, as an SDR file is drawn. mpv's target moves
+                        // first, then the render thread changes the surfaces' format, live.
                         if sdr_auto {
+                            let sdr = crate::hdr_choice::parse(Some(string("target-colorspace-hint").as_str())).unwrap_or_else(crate::hdr_choice::sdr);
+                            crate::hdr_choice::store(sdr);
                             let g = string("video-params/gamma");
                             if !g.is_empty() {
-                                let now = g == "pq" || g == "hlg";
+                                let now = (g == "pq" || g == "hlg") && !sdr;
                                 if now != hdr {
                                     hdr = now;
                                     HDR_NOW.store(hdr, Ordering::Relaxed);
@@ -1832,12 +1863,23 @@ impl Core {
                                     let pq = hdr_pq();
                                     let trc = if !hdr { back.as_str() } else if pq { "pq" } else { "linear" };
                                     let prim = if hdr && pq { "bt.2020" } else { "bt.709" };
-                                    for (n, v) in [("target-prim", prim), ("target-trc", trc)] {
+                                    // The peak with the rest of the target, before the layer's format: set after it, a
+                                    // frame on the new layer was tone-mapped for the old peak (10000 on an 8-bit layer,
+                                    // 203 on a PQ one).
+                                    let room = if route == Route::Child { crate::child::headroom() } else { surface.info().content_headroom() as f64 };
+                                    let peak = if !hdr { 203.0 } else if hdr_pq() { 10000.0 } else { (203.0 * room).max(203.0) };
+                                    let peak_text = format!("{peak:.0}");
+                                    for (n, v) in [("target-prim", prim), ("target-trc", trc), ("target-peak", peak_text.as_str())] {
                                         let (n, v) = (cstr(n).unwrap(), cstr(v).unwrap());
                                         unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) };
                                     }
+                                    set = peak;
                                     geo.hdr.store(hdr, Ordering::Relaxed);
-                                    eprintln!("[fpui mpv] section 21: gamma {g}: {}", if hdr { "HDR" } else { "SDR" });
+                                    // The render thread reads `geo.hdr` only on a turn: mpv's redraw for the target can
+                                    // come (and be taken, on the old format) before the store, and paused nothing else
+                                    // follows. A forced turn changes the layer and draws on it.
+                                    crate::child::kick();
+                                    eprintln!("[fpui mpv] section 21: gamma {g}: {}", if hdr { "HDR" } else if g == "pq" || g == "hlg" { "SDR (chosen: tone-mapped)" } else { "SDR" });
                                 }
                             }
                         }
@@ -1862,6 +1904,8 @@ impl Core {
                 })
                 .unwrap()
         };
+        // Up for good (nothing below fails): the keeper may read playback's counters until `destroy`.
+        self.preview.start(api.clone(), handle);
         // Says when one render call runs long (a shader compiling): render_watch.rs.
         let mut threads = vec![events, control];
         threads.extend(crate::render_watch::spawn(self.ui.get().cloned(), stop.clone()));
@@ -1869,8 +1913,20 @@ impl Core {
         Ok(())
     }
 
+    /// The frame a click at `pos` of `path` would land on, drawn by the preview core onto the layer
+    /// under `<sk-layer name="preview">`: the frame's time once it is there. An error is the page's
+    /// word to ask `thumbs.rs` instead.
+    pub fn preview_frame(&self, path: &str, source: &str, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
+        let (api, _) = self.handle()?;
+        self.preview.frame(api, path, source, pos, width, always, limit_ms)
+    }
+
     pub fn command(&self, name: &str, args: &[Value]) -> Result<(), String> {
         let (api, handle) = self.handle()?;
+        // Another file: the preview core's decoder session is free before playback asks for one.
+        if matches!(name, "loadfile" | "loadlist" | "stop" | "playlist-next" | "playlist-prev" | "playlist-play-index") {
+            self.preview.close();
+        }
         let mut owned = vec![cstr(name)?];
         for a in args {
             if let Some(t) = text(a) {
@@ -1901,6 +1957,7 @@ impl Core {
         if e < 0 {
             return Err(format!("Failed to set property '{name}' to '{v}': {}", api.err(e)));
         }
+        self.preview.changed(name, &v);
         Ok(())
     }
 
@@ -1957,6 +2014,7 @@ impl Core {
         if let Some(h) = self.halting.lock().unwrap().take() {
             let _ = h.join();
         }
+        self.preview.detach();
         let Some(mut live) = self.live.lock().unwrap().take() else { return };
         live.stop.store(true, Ordering::Relaxed);
         // The render context goes before the handle it was made from.
