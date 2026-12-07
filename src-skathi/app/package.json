@@ -15,7 +15,8 @@
     "check-host": "node ../scripts/check-host-boundary.mjs",
     "check-separation": "node ../scripts/check-separation.mjs",
     "test": "vitest run",
-    "gates": "bun run check && bun run check-runes && bun run check-imports && bun run check-host && bun run check-separation && bun run css-orphans && bun run test"
+    "check-private": "node ../../scripts/check-private.mjs",
+    "gates": "bun run check-private && bun run check && bun run check-runes && bun run check-imports && bun run check-host && bun run check-separation && bun run css-orphans && bun run test"
   },
   "dependencies": {
     "@skathi-native/runtime": "file:.skathi/skathi-native-runtime.tgz",

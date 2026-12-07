@@ -31,7 +31,7 @@ import { mainWindow } from '$host/window';
 import { ActivationGate } from './activation';
 import { chrome, closeWindow, exitFullscreen, pokeUi, toggleFullscreen } from './chrome.svelte';
 import { backToStart } from './start-screen.svelte';
-import { inTextField } from './dom';
+import { copiesSelection, dropStraySelection, inTextField } from './dom';
 import { endOfFile, openFromEnd, takeSkip } from './endscreen.svelte';
 import { menuTakesSettings } from './app-menu';
 import { actionFor, chordOf, isDigitJump, type ActionId } from './keys.svelte';
@@ -119,6 +119,7 @@ export function initInput(): () => void {
   // previous one recorded.
   const onPress = (e: PointerEvent) => {
     if (e.button === 0) pressTarget = e.target;
+    dropStraySelection(e.target, window.getSelection?.());
   };
   window.addEventListener('focus', onFocus);
   window.addEventListener('pointerdown', onPress, true);
@@ -682,6 +683,8 @@ export function onKeydown(e: KeyboardEvent) {
     }
     return;
   }
+  // Copy over selected text is the text's copy, whatever the chord is bound to.
+  if (copiesSelection(chordOf(e), IS_MAC, window.getSelection?.())) return;
   // e.code is the physical key, so hotkeys work in any keyboard layout — and
   // that is what the editor stores, so the property survives a rebind.
   const action = actionFor(chordOf(e));

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HoverRest } from './hover-rest';
+import { HoverRest, hoverEngaged } from './hover-rest';
 
 const DELAY = 120;
 const GRACE = 300;
@@ -124,5 +124,21 @@ describe('HoverRest', () => {
     g.set(false);
     g.reset();
     expect(changes).toEqual([]);
+  });
+});
+
+describe('hoverEngaged', () => {
+  it('a pass over the bar that has not rested engages nothing', () => {
+    expect(hoverEngaged(true, false, false)).toBe(false);
+  });
+  it('a rested hover engages', () => {
+    expect(hoverEngaged(true, true, false)).toBe(true);
+  });
+  it('a press engages at once, before any rest', () => {
+    expect(hoverEngaged(true, false, true)).toBe(true);
+  });
+  it('no hover engages nothing, even with the gate still open', () => {
+    expect(hoverEngaged(false, true, false)).toBe(false);
+    expect(hoverEngaged(false, true, true)).toBe(false);
   });
 });

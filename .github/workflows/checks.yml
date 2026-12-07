@@ -20,7 +20,7 @@ name: Checks
 
 on:
   push:
-    branches: [main]
+    branches: [main, v2]
   pull_request:
 
 jobs:
@@ -45,6 +45,49 @@ jobs:
       # a CSS rule whose markup went to another component. Then the unit tests.
       - name: Gates
         run: bun run gates
+
+  # Version 2's page (src-skathi/app): its own gates, which until now ran only inside a release
+  # (release-v2.yml), so a push to `v2` that broke them was found by the next release. macOS, as
+  # the release runs them: Skathi's packages and the staged public directory are the same there.
+  page-v2:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup toolchain
+        uses: moonrepo/setup-toolchain@v0
+        with:
+          auto-install: true
+
+      # fetch-skathi.mjs reads the pinned Skathi checkout through cargo and builds sk check's CSS
+      # checker for wasm32; the toolchain is src-skathi/rust-toolchain.toml's, as release-v2.yml's.
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.0'
+          targets: wasm32-unknown-unknown
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-skathi
+          key: page-v2
+
+      - name: Skathi's packages
+        run: |
+          set -euo pipefail
+          node src-skathi/scripts/fetch-skathi.mjs
+          (cd src-skathi/app && bun install --frozen-lockfile)
+
+      - name: The page's gates
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          ./node_modules/.bin/svelte-kit sync
+          cd src-skathi/app
+          bun run stage
+          bun run gates
 
   services:
     runs-on: ubuntu-latest

@@ -21,6 +21,8 @@ export function installSeq(): void {
     return r ? [r.left + r.width * fx, r.top + r.height * fy] : null;
   };
   if (seq) {
+    /// `upscale:` steps: the render-busy lines are subscribed to once.
+    let upscaleLogged = false;
     void import('$lib/chrome.svelte').then((c) => {
       for (const item of seq.split(',')) {
         const [act, at] = item.split('@');
@@ -682,6 +684,23 @@ export function installSeq(): void {
             if (choice === 'own' && value) m.setOwnAccent({ hue: Number(value.split('/')[0]), level: Number(value.split('/')[1] ?? 1) });
             else m.chooseAccent(choice as never);
             console.log(`[glass] accent ${JSON.stringify(m.accent.pick)} system ${m.accent.system ?? '-'} ${JSON.stringify(m.accent.colors)}`);
+          });
+          // upscale:<off|video|anime|strong>: the upscaler's mode, as the picture panel sets it (this file's
+          // scope). From the first such step on, every report of a long render call and its end is an
+          // `[upscale] busy` / `[upscale] done` line (render_watch.rs), the first with the call's start, the
+          // second with how long the plate was up; both with the epoch clock of `Date.now()`.
+          else if (act.startsWith('upscale:')) void Promise.all([import('$lib/upscale.svelte'), import('$host/mpv')]).then(([m, h]) => {
+            if (!upscaleLogged) {
+              upscaleLogged = true;
+              let since = 0;
+              h.onRenderBusy((s) => {
+                if (s) console.log(`[upscale] busy since=${s} at=${Date.now()} shader=${m.upscale.given ?? '-'} plate=${m.upscale.preparingSince ? 'up' : 'down'}`);
+                else console.log(`[upscale] done at=${Date.now()} ms=${since ? Date.now() - since : -1}`);
+                since = s;
+              });
+            }
+            m.setUpscale(act.slice(8) as never);
+            console.log(`[upscale] mode ${m.upscale.mode} shader ${m.upscale.shader ?? '-'} engaged ${m.upscale.engaged} at=${Date.now()}`);
           });
           else if (act === 'exact') void import('$lib/thumbs.svelte').then((m) => m.setExactThumbs(true));
           else if (act === 'unhover') {

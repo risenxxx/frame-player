@@ -189,7 +189,7 @@ export async function initPlayer(config: PlayerHooks): Promise<Array<() => void>
   // raises every module to at least that while a file is open), truncates it
   // when it opens it, and a `log-file` in the viewer's mpv.conf wins, as every
   // line of theirs does.
-  const logFile = await mpvLogPath<string>().catch(() => null);
+  const logFile = await mpvLogPath().catch(() => null);
   if (logFile) initialOptions['log-file'] = logFile;
 
   // The compiled shaders, kept across sessions as the mpv CLI keeps them.

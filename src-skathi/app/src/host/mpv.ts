@@ -73,6 +73,18 @@ export type MpvEvent =
 /** mpv's events as the host hands them over; `connectHostEvents` feeds it. */
 export const mpvEvents = signal<MpvEvent>();
 
+/**
+ * One of mpv's render calls has run long (`render_watch.rs`): a number is when it began, in
+ * `Date.now()` terms, sent once it has run past 300 ms; 0 is "it has returned". A shader compiling
+ * (the upscaler's first run, a pass list rebuilt for a new size) is the case it is there for: the
+ * picture stands still while the core answers and the position moves.
+ */
+export const renderBusy = signal<number>();
+
+export function onRenderBusy(handler: (since: number) => void): () => void {
+  return renderBusy.on(handler);
+}
+
 // Properties somebody other than the page's mirrors wants observed (the glass bar reads the
 // picture's margins): mpv takes its whole list once, at `init`.
 const alsoObserved: [string, MpvFormat][] = [];
@@ -141,9 +153,12 @@ export function mpvShaderCacheDir(): Promise<string> {
   return call('mpv.shaderCacheDir', () => mpv.mpvShaderCacheDir());
 }
 
-/** Feature `mpvLogFile`: no path, so mpv is not pointed at a file in a folder that does not exist. */
-export function mpvLogPath<R = string | null>(): Promise<R> {
-  return notYet('mpvLogFile', 'mpv.logPath');
+/**
+ * mpv's `log-file` for this session: `logs/mpv.log` in the cache folder, created, with last
+ * session's file kept beside it as `mpv.prev.log`. The issue report reads its tail.
+ */
+export function mpvLogPath(): Promise<string> {
+  return call('mpv.logPath', () => mpv.mpvLogPath());
 }
 
 /** Feature `nativeVideoWindow`: there is no window handle to give mpv. */
