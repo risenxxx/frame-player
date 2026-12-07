@@ -33,7 +33,9 @@ struct MpvModule {
 
 /// The events are the same on both platforms, so the page can listen to all of them: `overlay` is
 /// Windows' (never sent here), `band`, `resizing`, `fullscreen`, `topbar` and `open` are macOS'.
-#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value))]
+/// `render-busy` is both systems' (render_watch.rs), and the page subscribes to it at start: an
+/// event the page subscribes to and the module lacks stops the app there.
+#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, "render-busy" = Value))]
 impl MpvModule {
     /// The plugin's `init`: options in order, then `[name, format]` pairs to observe.
     pub fn init(&self, options: Vec<(String, Value)>, observed: Vec<(String, String)>) -> Result<(), String> {
@@ -345,6 +347,36 @@ impl MpvModule {
 
     pub fn debug_log_set(&self, on: bool) -> Value {
         commands::debug_log_set(on)
+    }
+
+    /// logs.rs: the file mpv writes its log to this session (`log-file`), in the cache folder.
+    /// A task: it creates the folder and keeps last session's file.
+    #[task]
+    pub fn mpv_log_path(&self) -> Result<String, String> {
+        crate::logs::mpv_log_path()
+    }
+
+    /// logs.rs: the tail of mpv's log, `null` when there is no file.
+    #[task]
+    pub fn diag_mpv_tail(&self) -> Value {
+        crate::logs::diag_mpv_tail()
+    }
+
+    /// logs.rs: the tail of the host's own log (`frameplayer.log`), or why there is none.
+    #[task]
+    pub fn diag_native_tail(&self) -> Value {
+        crate::logs::diag_native_tail()
+    }
+
+    /// logs.rs: the file the report's "Open log folder" shows. A task: it asks the disk.
+    #[task]
+    pub fn diag_log_file(&self) -> Option<String> {
+        crate::logs::diag_log_file()
+    }
+
+    /// logs.rs: whether this copy is installed, and the previews' FFmpeg.
+    pub fn diag_build(&self) -> Value {
+        crate::logs::diag_build()
     }
 
     pub fn subtitle_fonts_dir(&self) -> Result<String, String> {

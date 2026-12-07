@@ -78,7 +78,7 @@ describe('deviceKind', () => {
     id: 'c', name: 'n', model, ip: '10.0.0.2', port: 8009, video,
   });
   const dlnaHalf = (mimes: string[]) => ({
-    id: 'd', name: 'n', model: '', ip: '10.0.0.2', control_url: '', rendering_url: null, mimes,
+    id: 'd', name: 'n', model: '', ip: '10.0.0.2', location: '', control_url: '', rendering_url: null, mimes,
   });
   const tv = (d: Partial<TvDevice>): TvDevice => ({ ...base, ...d });
 

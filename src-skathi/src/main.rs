@@ -40,6 +40,7 @@ mod upnp;
 mod color;
 mod crop;
 mod power;
+mod render_watch;
 
 #[cfg(target_os = "macos")]
 #[path = "macos/airplay.rs"]

@@ -3,9 +3,11 @@
 //! - [`startup`] is the first thing `main` does: Velopack's install / update / uninstall hooks run in
 //!   it, and the process exits there when it was started for one. Every hook writes a line to
 //!   `velopack.log` in the data folder ([`commands::data_dir`]), as does Velopack's own logging (the
-//!   `log` crate, its targets only).
+//!   `log` crate, its targets only;
+//!   every other target goes to stderr, `logs::install_logger`).
 //! - An installed copy (the payload beside the exe, [`commands::installed`]) has no console: when
-//!   nobody redirected stderr, stdout and stderr go to `frameplayer.log` in the data folder.
+//!   nobody redirected stderr, stdout and stderr go to `frameplayer.log` in the data folder;
+//!   its tail is the issue report's native log ([`log_file`]).
 //! - The update itself is `update.rs`: the page checks, downloads and asks for the restart through
 //!   `native:mpv` (`updateCheck`, `updateDownload`, `updateState`, `updateApply`); [`close_for_update`]
 //!   is the end of the apply, the window closed the ordinary way so that mpv shuts down before the
@@ -23,7 +25,7 @@ use std::sync::atomic::{AtomicIsize, Ordering};
 use velopack::sources::FileSource;
 use velopack::{UpdateManager, VelopackApp};
 
-use crate::{commands, shell, update};
+use crate::{commands, logs, shell, update};
 
 static HWND: AtomicIsize = AtomicIsize::new(0);
 
@@ -37,19 +39,13 @@ pub fn log(event: &str) {
     }
 }
 
-struct VeloLog;
-impl log::Log for VeloLog {
-    fn enabled(&self, m: &log::Metadata) -> bool {
-        m.target().starts_with("velopack")
-    }
-    fn log(&self, r: &log::Record) {
-        if self.enabled(r.metadata()) {
-            log(&format!("velopack {} {}", r.level(), r.args()));
-        }
-    }
-    fn flush(&self) {}
+static LOG_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// `frameplayer.log` when this process sent its stderr there; `None` when stderr was left where it
+/// was (a terminal, a pipe, a file a test run chose), which the issue report then says.
+pub fn log_file() -> Option<&'static std::path::Path> {
+    LOG_FILE.get().map(|p| p.as_path())
 }
-static LOGGER: VeloLog = VeloLog;
 
 fn version() -> String {
     UpdateManager::new(FileSource::new("."), None, None)
@@ -80,16 +76,15 @@ fn log_to_file() {
         let _ = SetStdHandle(STD_ERROR_HANDLE, h);
         let _ = SetStdHandle(STD_OUTPUT_HANDLE, h);
     }
+    let _ = LOG_FILE.set(dir.join("frameplayer.log"));
 }
 
 pub fn startup() {
     let installed = commands::installed();
     if installed {
         log_to_file();
-        if log::set_logger(&LOGGER).is_ok() {
-            log::set_max_level(log::LevelFilter::Debug);
-        }
     }
+    logs::install_logger(installed);
     VelopackApp::build()
         .on_after_install_fast_callback(|v| {
             log(&format!("hook after-install {v}"));
