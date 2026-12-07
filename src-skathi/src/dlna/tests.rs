@@ -363,8 +363,30 @@ async fn the_growing_stream_follows_the_encoder_to_its_end() {
         async move { client.get(&url).send().await.unwrap().bytes().await.unwrap().to_vec() }
     });
     tokio::time::sleep(Duration::from_millis(300)).await;
-    append(&path, &full[9000..]);
-    conversion.done_by_hand();
+    // A renderer that reads range by range while the encode runs: each `206` names exactly the
+    // bytes it carries, the next asks from the byte after, and the pieces put together are the file.
+    // From 1000: `bytes=0-` is the whole stream, which the request above already follows.
+    let mut joined: Vec<u8> = full[..1000].to_vec();
+    let mut written = 9000;
+    loop {
+        let from = joined.len();
+        let (status, range, body) = ranged(&client, &url, from as u64).await;
+        let last = from + body.len() - 1;
+        let total = if written == full.len() { full.len().to_string() } else { "*".to_string() };
+        assert_eq!((status, range.as_deref()), (206, Some(format!("bytes {from}-{last}/{total}").as_str())));
+        assert_eq!(last + 1, written, "a range stops at what is written");
+        joined.extend_from_slice(&body);
+        if written == full.len() {
+            break;
+        }
+        let next = (written + 1000).min(full.len());
+        append(&path, &full[written..next]);
+        written = next;
+        if written == full.len() {
+            conversion.done_by_hand();
+        }
+    }
+    assert!(joined == full, "the ranges put together are not what was written");
     assert!(whole.await.unwrap() == full, "the whole stream is not what was written");
     // Finished: the length is said, and past it is unsatisfiable.
     let (status, range, body) = ranged(&client, &url, 1000).await;

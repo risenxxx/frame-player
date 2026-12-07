@@ -203,6 +203,28 @@ describe('one attempt in charge', () => {
     expect(cast.active && session.currentDevice === renderer && session.conversion !== null).toBe(true);
   });
 
+  it('a file changed while an earlier session is still being let go is not converted', async () => {
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const first = acceptConversion();
+    await settle();
+    host.convertStart[0].answer.resolve(info('ts', 30));
+    expect(await first).toBe(true);
+    let release!: () => void;
+    vi.mocked(hostCast.transportDisconnect).mockImplementationOnce(() => new Promise((r) => (release = () => r(0))));
+    const ending = endCast({ osd: '', resumeLocal: false });
+    await settle();
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const second = acceptConversion();
+    await settle();
+    // The player moves on while the start waits for the end of the last session.
+    player.filePath = '/f/another.avi';
+    release();
+    await ending;
+    expect(await second).toBe(false);
+    expect(host.convertStart).toHaveLength(1);
+    expect(osd()?.text).toBe('Another file is open now, so nothing is converted');
+  });
+
   it('a conversion accepted in place of a live session hands back to what was before that one', async () => {
     const both: TvDevice = { ...renderer, cast: chromecast.cast };
     player.paused = false;

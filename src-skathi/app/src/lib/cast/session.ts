@@ -930,7 +930,7 @@ export async function acceptConversion(): Promise<boolean> {
     // The file may have changed while the session ended; `castConverted` reads the one open now.
     if (stale()) return false;
   }
-  return castConverted(offer.device, offer.target, same, { resumeUnpaused });
+  return castConverted(offer.device, offer.target, same, { resumeUnpaused, offered: offer.path });
 }
 
 /// The selected sound track as a conversion asks for it (`convertAudioIndex`): the film's first when
@@ -985,7 +985,7 @@ async function castConverted(
   device: TvDevice,
   target: 'hls' | 'ts',
   keep: boolean,
-  opts: { at?: number; audioIndex?: number; paused?: boolean; resumeUnpaused?: boolean } = {},
+  opts: { at?: number; audioIndex?: number; paused?: boolean; resumeUnpaused?: boolean; offered?: string } = {},
 ): Promise<boolean> {
   const mine = beginAttempt();
   session.convertAttempt = mine;
@@ -994,6 +994,12 @@ async function castConverted(
   if (!live(mine)) return false;
   const path = player.filePath;
   if (!path) return false;
+  // An accepted offer is for the file it was made for: one that changed while an earlier session
+  // was still being let go is not converted in its place.
+  if (opts.offered !== undefined && opts.offered !== path) {
+    showOsd(t('cast.convert_stale'));
+    return false;
+  }
   // Counted among the film's own tracks, as the host counts them; a restart keeps the one the
   // conversion carries. A dub beside the film cannot be carried: refused, never swapped for another
   // track — and a live session the queue was following ends with the reason.
