@@ -739,14 +739,22 @@ func TestProgressCannotHoldTheRoomForever(t *testing.T) {
 	if _, err := r.join(c, 16, now); err != nil {
 		t.Fatal(err)
 	}
-	at := now
-	// Up to just past the ceiling, renewing every 30 s: the wait must end at
-	// the ceiling itself, not one grace after the last renewal it accepted.
-	for i := 1; at.Sub(now) <= readyHoldMax; i++ {
-		at = at.Add(30 * time.Second)
+	// Renewing every 30 s and once more a second before the ceiling: the wait
+	// must end at the ceiling itself, not one grace after the last renewal it
+	// accepted.
+	i := 1
+	for at := now.Add(30 * time.Second); at.Sub(now) < readyHoldMax; at = at.Add(30 * time.Second) {
 		r.setReady(c.id, false, "slow", "", float64(i), at)
 		r.tick(at)
+		i++
 	}
+	r.setReady(c.id, false, "slow", "", float64(i), now.Add(readyHoldMax-time.Second))
+	r.tick(now.Add(readyHoldMax - time.Second))
+	if !r.snapshot().Paused {
+		t.Fatal("the room went on before the ceiling")
+	}
+	at := now.Add(readyHoldMax + time.Millisecond)
+	r.tick(at)
 	if r.snapshot().Paused {
 		t.Fatal("a growing counter held the room past the ceiling")
 	}

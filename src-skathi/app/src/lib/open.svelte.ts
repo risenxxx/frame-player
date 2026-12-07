@@ -792,7 +792,9 @@ export async function turnOnPortForwarding() {
       : null;
   const run = opens.begin();
   const stopped = await setPortForward(true);
-  if (stopped) {
+  // Only the stopped torrent's state: a newer open may already have filled it
+  // in while the session was being rebuilt.
+  if (stopped && torrent.info === info) {
     torrent.info = null;
     torrent.status = null;
   }
