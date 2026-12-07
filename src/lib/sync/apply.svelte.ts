@@ -37,7 +37,7 @@ import { untrack } from 'svelte';
 import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
-import { loadFiles, player, positionNow } from '../player.svelte';
+import { hasYtdlp, loadFiles, player, positionNow } from '../player.svelte';
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { parseTorrentUrl } from '../source';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
@@ -52,10 +52,12 @@ import type { ContentRef, Member, Timeline, TrackKind } from './protocol';
 /// Both kinds, in one place, so a loop over them cannot forget one.
 const TRACK_KINDS: readonly TrackKind[] = ['audio', 'sub'];
 import {
+  checkConnection,
   initWire,
   netStats,
   publishContent,
   publishSettling,
+  publishState,
   reportLink,
   reportReady,
   serverNow,
@@ -72,6 +74,17 @@ const TICK_MS = 1000;
 /// moment and the demuxer is still working. Correcting against that would seek
 /// to the start and then back.
 const SETTLE_AFTER_LOAD_MS = 1500;
+
+/// How long a failed load of the room's film is given to turn into a success
+/// before it is called a failure — the same grace the link box gives
+/// (`LOAD_FAIL_GRACE`): mpv's ytdl hook raises an `end-file` error on the way
+/// to succeeding.
+const LOAD_FAIL_GRACE_MS = 2500;
+
+/// At the end of the file and the room is there too, give or take: a member
+/// whose film ran out a moment before the room's projection did is not to be
+/// hauled back a second to play it again.
+const END_SLACK_S = 1;
 
 class Sync {
   /// What the room is watching that this player cannot open by itself: a local
@@ -183,6 +196,10 @@ let loadedAt = 0;
 /// them. `playback-restart` is the event that means frames are being produced;
 /// it fires again on every seek, which only re-states what is already true.
 let startedSrc = $state<string | null>(null);
+/// The room's film as this player last asked mpv to open it, for telling a
+/// failed load of *that* from any other (`syncNoteLoadFailed`).
+let roomLoad: { src: string; at: number } | null = null;
+let loadFailTimer: ReturnType<typeof setTimeout> | undefined;
 /// The speed last written for drift correction, so the reconciler does not
 /// rewrite mpv's `speed` every second with a value a hair from the last.
 let correctedSpeed = 0;
@@ -251,7 +268,8 @@ export function initSync() {
 
   // A question about a file that is no longer open has no answer worth giving.
   $effect(() => {
-    if (sync.ask && (!wire.on || sync.ask.src !== player.filePath)) sync.ask = null;
+    // `present`: a moment of reconnecting does not withdraw the question.
+    if (sync.ask && (!wire.present || sync.ask.src !== player.filePath)) sync.ask = null;
   });
 
   // The room's track choices, per kind and only for the kinds the room shares.
@@ -295,6 +313,23 @@ export function initSync() {
       untrack(reportReadiness);
     }, TICK_MS);
     return () => clearInterval(timer);
+  });
+
+  // The room closed under us — the relay restarted and could not re-create it
+  // (an older relay) — said where the viewer is looking, not only in a panel
+  // they may never open. The panel keeps the sentence.
+  $effect(() => {
+    if (wire.error === 'room_closed') untrack(() => showOsd(t('sync.room_closed'), { sub: t('sync.room_closed_sub') }));
+  });
+
+  // Back into view after the lid, a minimized window or another desktop:
+  // whatever happened to the connection meanwhile has not been looked at.
+  $effect(() => {
+    const onVisible = () => {
+      if (!document.hidden) checkConnection();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
   });
 
   // A stall on the source is a disruption — but only its onset, and only once
@@ -511,8 +546,16 @@ async function openContent(ref: ContentRef | null) {
       return;
     }
 
+    if (ref.kind === 'url' && !hasYtdlp() && !looksDirect(ref.url)) {
+      // A page, not a file, and nothing here can read a page: mpv would try,
+      // fail quietly and leave the room waiting for this viewer. Said at once.
+      reportOpenFailure(t('sync.need_ytdlp'));
+      return;
+    }
+
     sync.opening = true;
     if (ref.kind === 'url') {
+      roomLoad = { src: ref.url, at: performance.now() };
       await loadFiles([ref.url]);
       if (run.stale) return;
     } else {
@@ -530,6 +573,7 @@ async function openContent(ref: ContentRef | null) {
         reportOpenFailure(t('sync.no_such_file'));
         return;
       }
+      roomLoad = { src: file.url, at: performance.now() };
       await loadFiles([file.url]);
       if (run.stale) return;
       await queueTorrent(videos, file.url);
@@ -677,6 +721,13 @@ function reconcile() {
   // to a position that means nothing in it.
   if (sync.unopenable && sync.match === 'unknown') return;
   if (sync.match === 'mismatch' || wire.elsewhere) return;
+  // **At the end of the film, stand still.** mpv has parked on the last frame
+  // and paused itself (`keep-open`); the room does not know the length, so its
+  // projection runs on past it. Unpausing here, and later seeking past the
+  // end, restarted the end screen's countdown over and over. The member who
+  // got here first tells the room (`syncNoteReachedEnd`); until the room moves
+  // somewhere earlier, this player stays where the film ended.
+  if (atEnd(targetPosition())) return;
 
   if (player.paused !== tl.paused) {
     // An absolute set rather than `cycle`: a toggle against a mirror that has
@@ -710,6 +761,66 @@ function reconcile() {
     case 'nothing':
       restoreSpeed();
       break;
+  }
+}
+
+/// This player is parked on the last frame, and the room is at the end too.
+function atEnd(target: number): boolean {
+  return player.eofReached && player.duration > 0 && target >= player.duration - END_SLACK_S;
+}
+
+/**
+ * The film ran out here.
+ *
+ * The room's timeline knows nothing of lengths, so somebody has to tell it the
+ * film is over — or it goes on "playing" past the end, and every member who
+ * joins later is seeked to a position that is not in the file. The member who
+ * gets there first and may drive publishes a pause at the end; anyone else
+ * just holds (the reconciler stands still at the end, `atEnd`). Moving on to
+ * the next file is the end screen's, and in a room it is done only by somebody
+ * who may drive it — the others follow the room (`roomHoldsAdvance`).
+ */
+export function syncNoteReachedEnd() {
+  if (!wire.on || wire.elsewhere || !wire.mayDrive || !wire.timeline.content) return;
+  if (sync.match === 'mismatch' || player.duration <= 0) return;
+  const tl = wire.timeline;
+  // Already said, by us or by somebody else.
+  if (tl.paused && tl.position >= player.duration - END_SLACK_S) return;
+  publishState(true, player.duration, tl.speed || 1);
+}
+
+/**
+ * mpv could not open something. If it was the room's film, that is a failure
+ * the room has to hear about — the viewer is otherwise "opening" for ever, and
+ * holding the room up until the grace lets them go.
+ *
+ * Judged after the same grace the link box gives an `end-file` error, and only
+ * when nothing of the room's film has started meanwhile.
+ */
+export function syncNoteLoadFailed() {
+  const attempt = roomLoad;
+  if (!wire.on || !attempt) return;
+  clearTimeout(loadFailTimer);
+  loadFailTimer = setTimeout(() => {
+    if (!wire.on || roomLoad !== attempt) return;
+    if (startedSrc === attempt.src && player.filePath === attempt.src) return;
+    if (player.hasFile && player.filePath === attempt.src) return;
+    roomLoad = null;
+    const isLink = wire.timeline.content?.kind === 'url';
+    reportOpenFailure(isLink ? t(hasYtdlp() ? 'sync.link_failed' : 'sync.need_ytdlp') : '');
+  }, LOAD_FAIL_GRACE_MS);
+}
+
+/**
+ * A link mpv can play by itself, without yt-dlp: it names a media file or a
+ * stream manifest rather than a page. A guess by extension, and a generous one
+ * — wrong the other way it only costs a load that fails and is reported.
+ */
+function looksDirect(url: string): boolean {
+  try {
+    return /\.(mp4|m4v|mkv|webm|mov|avi|ts|m3u8|mpd|mp3|m4a|flac|ogg|opus|wav)$/i.test(new URL(url).pathname);
+  } catch {
+    return true;
   }
 }
 
@@ -748,6 +859,10 @@ function restoreSpeed() {
  */
 export function syncNotePlaybackRestart() {
   startedSrc = player.filePath;
+  if (roomLoad && roomLoad.src === player.filePath) {
+    roomLoad = null;
+    clearTimeout(loadFailTimer);
+  }
 }
 
 /**

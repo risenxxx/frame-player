@@ -63,7 +63,7 @@ import {
   castToggleMute,
   castTogglePause,
 } from './cast.svelte';
-import { publishState, wire } from './sync/wire.svelte';
+import { publishState, publishStep, wire } from './sync/wire.svelte';
 import { raiseCurtain } from './curtain.svelte';
 import { formatTime } from './format';
 import { nextSpeed } from './speed';
@@ -85,7 +85,7 @@ import {
 } from './player.svelte';
 import { type PlaylistEntry, playEntry } from './playlist.svelte';
 import { seek, seekPercent, seekRelative } from './seek.svelte';
-import { togglePlayback } from './step-engine.svelte';
+import { stepBy, togglePlayback } from './step-engine.svelte';
 
 /**
  * The scale the volume bar and the volume keys speak, on both transports.
@@ -266,6 +266,21 @@ export function togglePause() {
   if (cast.remote) castTogglePause();
   else void togglePlayback();
   share({ paused });
+}
+
+/**
+ * One frame forward or back.
+ *
+ * In a room the frame is the room's: a step is a pause on that frame, and the
+ * room is told once the stepping stops (`publishStep`). It was this machine's
+ * alone, and the reconciler undid it within a second — a few steps add up past
+ * the paused tolerance while the room still said where the film had been. In
+ * a host-only room a guest is refused, as for any other move of the playhead.
+ */
+export async function stepFrame(delta: number) {
+  if (refusedByRoom()) return;
+  await stepBy(delta);
+  publishStep(positionNow);
 }
 
 /// Relative seek. `precise` is a local concept — it asks for an exact seek
@@ -571,9 +586,10 @@ const CAST_BEHAVIOR: Record<ActionId, 'local' | Feature> = {
  *   the room would follow it there — a deletion on one disk is not something
  *   the others agreed to have happen to their evening.
  *
- * Frame stepping is deliberately `personal` rather than `solo`: it moves the
- * position by a frame, which is an order of magnitude under the drift threshold,
- * and it is done on a paused film that the room has paused too. Repeat mode is
+ * Frame stepping is `shared`: a step is a pause on a frame, published once the
+ * stepping stops (`stepFrame`). It was `personal` on the argument that one
+ * frame is under the drift threshold — true of one, not of the few a viewer
+ * actually presses, which the reconciler then undid within a second. Repeat mode is
  * `personal` for a subtler reason — a viewer whose file loops while the room
  * moves on ends up on different content, and that heals itself, because
  * `apply` opens whatever the room is watching.
@@ -597,8 +613,8 @@ const SYNC_BEHAVIOR: Record<ActionId, 'shared' | 'personal' | 'solo'> = {
   speed_reset: 'shared',
   ab_loop: 'solo',
   ab_clear: 'solo',
-  frame_prev: 'personal',
-  frame_next: 'personal',
+  frame_prev: 'shared',
+  frame_next: 'shared',
   loop: 'personal',
   volume_up: 'personal',
   volume_down: 'personal',

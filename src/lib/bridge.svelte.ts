@@ -52,7 +52,12 @@ import { resetSeekProbe, seek } from './seek.svelte';
 import { backBufferFor } from './source';
 import { armVideoReady, enterStartScreen, startScreen } from './start-screen.svelte';
 import { cancelStep, schedulePrewarm, step, USE_STEP_ENGINE } from './step-engine.svelte';
-import { syncNoteFileLoaded, syncNotePlaybackRestart } from './sync/apply.svelte';
+import {
+  syncNoteFileLoaded,
+  syncNoteLoadFailed,
+  syncNotePlaybackRestart,
+  syncNoteReachedEnd,
+} from './sync/apply.svelte';
 import { maybeStartThumbs } from './thumbs.svelte';
 import { slideTitle, title } from './title.svelte';
 import { attachTorrentSubtitles, releaseTorrent, torrent } from './torrent.svelte';
@@ -97,7 +102,12 @@ export const playerHooks: PlayerHooks = {
     if (videos.length === 1) void queueFolder(videos[0]);
     else void loadPlaylist();
   },
-  loadFailed: reportLoadFailure,
+  loadFailed: () => {
+    reportLoadFailure();
+    // The room's own film failing is the room's business as well: without
+    // this the viewer stayed "opening" until the relay's grace let them go.
+    syncNoteLoadFailed();
+  },
   openTorrentFile: (path) => void openTorrent(path),
   playbackRestart: () => {
     armVideoReady();
@@ -176,8 +186,10 @@ function onPlayerProperty(name: ObservedName) {
       // Decoding backward, the start of the file is mpv's end: the frame
       // stepper reaching the first frame is not the film being over.
       if (frameStep.reverse) break;
-      if (player.eofReached) onReachedEnd();
-      else resetEnd();
+      if (player.eofReached) {
+        onReachedEnd();
+        syncNoteReachedEnd();
+      } else resetEnd();
       break;
     case 'playlist-count':
       void loadPlaylist();

@@ -30,6 +30,7 @@ import { jumpToChapter, openEntry, playback } from './playback.svelte';
 import { chapterAt, player, skipKind } from './player.svelte';
 import { ADVANCE_MS, ensurePoster, neighbour, playlist } from './playlist.svelte';
 import { step } from './step-engine.svelte';
+import { roomHoldsAdvance } from './sync/wire.svelte';
 
 /// Fetch the poster this many seconds before the end, so the card is not blank
 /// at the moment it appears. One decode, and only when a queue exists.
@@ -192,6 +193,8 @@ export function onReachedEnd() {
     if (prev) await ensurePoster(prev.path);
   })();
   if (!next || !playlist.autoAdvance) return;
+  // In a room, the next film is the room's to choose — see `roomHoldsAdvance`.
+  if (roomHoldsAdvance()) return;
   endOfFile.advancing = true;
   endOfFile.seq++;
   clearTimeout(advanceTimer);

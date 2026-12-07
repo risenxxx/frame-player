@@ -101,6 +101,30 @@ const PING_SLOW_MS = 10_000;
 const PUBLISH_SETTLE_MS = 1500;
 
 /**
+ * The watchdog: how this player notices a dead connection without waiting for
+ * the relay to.
+ *
+ * A socket that has died without closing — a laptop lid, a network that
+ * changed under it — looks exactly like a quiet one, and the relay only finds
+ * out at its own ping, up to twenty seconds later. So a ping left unanswered
+ * for `SUSPECT_MS` switches the clock loop to a ping every `PING_SUSPECT_MS`,
+ * and **three unanswered in a row** close the socket and reconnect at once —
+ * as the same member, with the resume token, so nobody else sees more than a
+ * moment of "reconnecting".
+ */
+const SUSPECT_MS = 2500;
+const PING_SUSPECT_MS = 1000;
+const DEAD_AFTER = 3;
+/// The clock loop's own wake-up arriving this much later than it asked for is
+/// a machine that slept (or a page frozen for as long): whatever the socket
+/// says about itself, it is reconnected rather than trusted.
+const WOKE_AFTER_MS = 15_000;
+
+/// A frame step's position goes to the room this long after the last step,
+/// so holding the key down is one publish rather than thirty a second.
+const STEP_PUBLISH_MS = 350;
+
+/**
  * What this player tells a room about itself in `hello` — which build it is
  * and what it can open — so the others can see it in the member list and be
  * warned before publishing something it cannot play. The relay stores both
@@ -114,15 +138,21 @@ export const CLIENT_CAPS = ['torrent', 'url', 'file', 'ready-progress', 'host-tr
 /// or readiness is never held back.
 const PROGRESS_EVERY_MS = 7500;
 
-/** A refusal worth showing, or a socket that will not open. */
-export type SyncError = ErrorCode | 'unreachable' | 'no_relay';
+/**
+ * A refusal worth showing, or a socket that will not open. `room_closed` is
+ * `no_room` arriving on a *reconnect* — the viewer typed nothing, so "check
+ * the code" would be blaming them for a relay that restarted.
+ */
+export type SyncError = ErrorCode | 'unreachable' | 'no_relay' | 'room_closed';
 
 export type Phase = 'off' | 'connecting' | 'joined';
 
 export interface RoomEvent {
   /// `host`: the role moved to `name` — handed over, or inherited when the
-  /// host left (`left` is then whoever that was).
-  kind: 'joined' | 'left' | 'host';
+  /// host left (`left` is then whoever that was). `away`: their connection was
+  /// lost and they may still come back. `late`: the room stopped waiting for
+  /// them and plays on without them.
+  kind: 'joined' | 'left' | 'host' | 'away' | 'late';
   name: string;
   /// For `host`: this viewer is the one who got it.
   me?: boolean;
@@ -183,10 +213,25 @@ class Wire {
    * on somebody's own film used to move the room's to wherever theirs was.
    */
   elsewhere = $state(false);
+  /**
+   * The connection to the room was lost and is being re-established.
+   *
+   * Not `on` — nothing can be published into a socket that is not there — but
+   * still in the room as far as the viewer is concerned: the chip and the
+   * panel keep the room on screen and say "reconnecting", instead of the panel
+   * falling back to "create or join" while the player is about to be back in
+   * the same room as the same member.
+   */
+  reconnecting = $state(false);
 
   /// In a room at all — what every publisher checks before doing anything.
   get on(): boolean {
     return this.phase === 'joined';
+  }
+
+  /// In a room, or on the way back into it — what the room's *surfaces* check.
+  get present(): boolean {
+    return this.on || this.reconnecting;
   }
 
   /// Somebody is holding the room up.
@@ -327,6 +372,20 @@ let attempt = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let pingTimer: ReturnType<typeof setTimeout> | undefined;
 let pingsSent = 0;
+/// When the clock loop expects to wake next, by the wall clock — the sleep
+/// detector (`WOKE_AFTER_MS`).
+let pingDueAt = 0;
+/// The address the current room is on, for a reconnect that does not wait.
+let roomUrl = '';
+/**
+ * This member's way back after a lost connection (`welcome.resume`), for the
+ * room in `wantRoom` only. In memory and nowhere else: it lets a connection
+ * *become* this member, so it is not worth keeping past the session — a
+ * player that restarts is a new member, which is what everybody else would
+ * expect anyway.
+ */
+let resumeToken = '';
+let stepTimer: ReturnType<typeof setTimeout> | undefined;
 
 let samples: Sample[] = [];
 /// The last few pings, answered or not. The clock estimator only ever sees the
@@ -399,6 +458,7 @@ export function joinRoom(code: string | null) {
   }
   wantRoom = wanted;
   wantJoin = true;
+  roomUrl = url;
   attempt = 0;
   wire.error = null;
   wire.phase = 'connecting';
@@ -408,8 +468,12 @@ export function joinRoom(code: string | null) {
 export function leaveRoom(opts: { quiet?: boolean } = {}) {
   wantJoin = false;
   wantRoom = null;
+  resumeToken = '';
+  roomUrl = '';
+  wire.reconnecting = false;
   clearTimeout(retryTimer);
   clearTimeout(pingTimer);
+  clearTimeout(stepTimer);
   const sock = socket;
   socket = null;
   if (sock && sock.readyState === WebSocket.OPEN) {
@@ -470,6 +534,11 @@ function open(url: string) {
       name: displayName(),
       app: appVersion ? `${APP_PREFIX}/${appVersion}` : APP_PREFIX,
       caps: [...CLIENT_CAPS],
+      // Coming back to a room this player was in: as the same member, and —
+      // if the relay restarted and forgot it — into the same code. Both are
+      // fields, which an older relay ignores.
+      ...(wire.reconnecting && resumeToken ? { resume: resumeToken } : {}),
+      ...(wire.reconnecting && wantRoom ? { recreate: true } : {}),
     });
   };
 
@@ -494,6 +563,10 @@ function open(url: string) {
       wire.phase = 'off';
       return;
     }
+    // Said at once rather than after the retry ladder: the room is still
+    // there, this player is on its way back into it, and for the first thirty
+    // seconds the honest word is "reconnecting", not nothing.
+    if (wire.phase === 'joined') wire.reconnecting = true;
     wire.phase = 'connecting';
     retry(url);
   };
@@ -517,10 +590,43 @@ function retry(url: string) {
 }
 
 function fail(code: SyncError) {
+  // On the way back into a room, a refusal ends the room for this viewer: the
+  // panel goes back to "create or join", and the reason is said rather than
+  // left to a code nobody typed.
+  if (wire.reconnecting) {
+    leaveRoom({ quiet: true });
+    wire.error = code === 'no_room' ? 'room_closed' : code;
+    onRoomCb();
+    return;
+  }
   wire.error = code;
   wantJoin = false;
   wantRoom = null;
   wire.phase = 'off';
+}
+
+/**
+ * Close the socket and open a new one now, without waiting for the backoff.
+ *
+ * What the watchdog does with a connection it has stopped trusting. Safe when
+ * the socket was in fact alive: the relay closes the older connection of a
+ * member who comes back (`resume`), and a close frame is not a goodbye there.
+ */
+function reconnectNow() {
+  const sock = socket;
+  if (!sock || !wantJoin || !roomUrl) return;
+  console.warn('[sync] connection stopped answering; reconnecting');
+  socket = null;
+  clearTimeout(pingTimer);
+  clearTimeout(retryTimer);
+  try {
+    sock.close();
+  } catch {
+    // it was dead already
+  }
+  if (wire.phase === 'joined') wire.reconnecting = true;
+  wire.phase = 'connecting';
+  open(roomUrl);
 }
 
 function send(msg: ClientMsg) {
@@ -537,6 +643,10 @@ function handle(msg: ServerMsg) {
   switch (msg.t) {
     case 'welcome': {
       attempt = 0;
+      wire.reconnecting = false;
+      // Absent from a relay without `resume`, which simply means a reconnect
+      // is a new member there, as it always was.
+      resumeToken = typeof msg.resume === 'string' ? msg.resume : '';
       wire.phase = 'joined';
       wire.room = msg.room;
       wire.me = msg.me;
@@ -555,6 +665,7 @@ function handle(msg: ServerMsg) {
       wire.uncertainty = Infinity;
       wire.net = null;
       pingsSent = 0;
+      pingDueAt = 0;
       schedulePing();
       // Authoritative: a handshake describes the room as it is now, and a room
       // that has been created afresh counts revisions from zero again.
@@ -590,6 +701,8 @@ function handle(msg: ServerMsg) {
     case 'pong': {
       const ping = pings.find((p) => p.c === msg.c);
       if (ping) ping.answered = true;
+      // Back to the ordinary pace if the watchdog had sped it up.
+      if (ping) schedulePing();
       const sample = sampleOf(msg.c, msg.s, Date.now());
       if (!sample) break;
       samples = pushSample(samples, sample);
@@ -672,6 +785,21 @@ function noteMembership(next: Member[], host: string) {
   const gone = before.find((m) => !has.has(m.id));
   if (gone) {
     wire.event = { kind: 'left', name: gone.name, at: performance.now() };
+    return;
+  }
+  // Somebody's connection dropped: not "left" — they are still in the room,
+  // and with the resume token will be back as themselves.
+  const was = new Map(before.map((m) => [m.id, m]));
+  const dropped = next.find((m) => m.away && !was.get(m.id)?.away && m.id !== wire.me);
+  if (dropped) {
+    wire.event = { kind: 'away', name: dropped.name, at: performance.now() };
+    return;
+  }
+  // The room stopped waiting for somebody — the one change in readiness that
+  // is news, because from now on the film plays without them.
+  const letGo = next.find((m) => m.late && !was.get(m.id)?.late && m.id !== wire.me);
+  if (letGo) {
+    wire.event = { kind: 'late', name: letGo.name, at: performance.now() };
   }
 }
 
@@ -731,6 +859,41 @@ export function publish(patch: TimelinePatch) {
 export function publishState(paused: boolean, position: number, speed: number) {
   if (wire.elsewhere) return;
   publish({ content: wire.timeline.content, tracks: wire.timeline.tracks, paused, position, speed });
+}
+
+/**
+ * A frame step happened here: the room is paused on this frame.
+ *
+ * A step used to be this machine's alone, and the reconciler undid it within a
+ * second — a few steps add up past the paused tolerance, and the room still
+ * said where the film had been. Now the position goes to the room, paused,
+ * once the stepping stops (`STEP_PUBLISH_MS`), and the reconciler stands down
+ * from the first step — the same settling window our own publish gets.
+ *
+ * `position` is read when the publish goes out, not when the step happened:
+ * the last of a run of steps is the one the room should land on.
+ */
+export function publishStep(position: () => number) {
+  if (!wire.on || wire.elsewhere || !wire.mayDrive) return;
+  publishedUntil = performance.now() + PUBLISH_SETTLE_MS + STEP_PUBLISH_MS;
+  clearTimeout(stepTimer);
+  stepTimer = setTimeout(() => {
+    if (!wire.on || wire.elsewhere) return;
+    publishState(true, position(), wire.timeline.speed || 1);
+  }, STEP_PUBLISH_MS);
+}
+
+/**
+ * In a room where moving on to the next file is somebody else's call.
+ *
+ * The end screen's countdown used to run on every member's screen, and each
+ * moved on to *their* next file on their own — in a host-only room, a guest's
+ * queue overriding the host's. Now only a member who may drive the room moves
+ * it on; the rest wait at the end and follow the room's next film when it is
+ * published. Not for a film of the viewer's own, nor alone in a room.
+ */
+export function roomHoldsAdvance(): boolean {
+  return wire.on && !wire.elsewhere && wire.timeline.content !== null && wire.members.length > 1 && !wire.mayDrive;
 }
 
 /** Announce what this viewer is playing, and start it from `position`. */
@@ -891,13 +1054,64 @@ function applyRules(rules: { hostOnly: boolean; shareAudio: boolean; shareSubs: 
 function schedulePing() {
   clearTimeout(pingTimer);
   if (!socket) return;
-  const wait = pingsSent < PING_FAST_COUNT ? PING_FAST_MS : PING_SLOW_MS;
-  pingTimer = setTimeout(() => {
-    if (!socket) return;
+  const now = Date.now();
+  const last = pings.at(-1);
+  let due = (last ? last.c : now) + pingInterval(now);
+  // A ping still out is looked at again the moment it should have come back,
+  // rather than at the next slow ping ten seconds on: that is what makes the
+  // watchdog seconds rather than half a minute.
+  if (last && !last.answered) due = Math.min(due, last.c + SUSPECT_MS + 50);
+  due = Math.max(due, now + 50);
+  pingDueAt = due;
+  pingTimer = setTimeout(pingTick, due - now);
+}
+
+function pingInterval(now: number): number {
+  if (unanswered(now) > 0) return PING_SUSPECT_MS;
+  return pingsSent < PING_FAST_COUNT ? PING_FAST_MS : PING_SLOW_MS;
+}
+
+function pingTick() {
+  if (!socket) return;
+  const at = Date.now();
+  // Woke up far later than asked: the machine slept, and a socket that slept
+  // through it is not to be trusted however it looks. Not while the page is
+  // hidden, where a browser may legitimately run timers late.
+  const overslept = at - pingDueAt > WOKE_AFTER_MS && !document.hidden;
+  if (overslept || unanswered(at) >= DEAD_AFTER) {
+    reconnectNow();
+    return;
+  }
+  const last = pings.at(-1);
+  if (!last || at - last.c >= pingInterval(at) - 20) {
     pingsSent += 1;
-    const c = Date.now();
-    pings = [...pings, { c, answered: false }].slice(-PING_LOG);
-    send({ t: 'ping', c });
-    schedulePing();
-  }, wait);
+    pings = [...pings, { c: at, answered: false }].slice(-PING_LOG);
+    send({ t: 'ping', c: at });
+  }
+  schedulePing();
+}
+
+/// Pings at the end of the log that went unanswered, counting only the ones
+/// old enough to have been answered by now (`SUSPECT_MS`).
+function unanswered(now: number): number {
+  let n = 0;
+  for (let i = pings.length - 1; i >= 0; i--) {
+    const p = pings[i];
+    if (p.answered) break;
+    if (now - p.c >= SUSPECT_MS) n += 1;
+  }
+  return n;
+}
+
+/**
+ * Check the connection now: the window came back into view, and whatever
+ * happened while it was away (the lid, the network) has not been looked at.
+ * One ping, and the watchdog takes it from there.
+ */
+export function checkConnection() {
+  if (!socket || !wire.on) return;
+  const c = Date.now();
+  pings = [...pings, { c, answered: false }].slice(-PING_LOG);
+  send({ t: 'ping', c });
+  schedulePing();
 }

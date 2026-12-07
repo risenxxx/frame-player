@@ -174,7 +174,7 @@
   /// see without touching the keyboard — which is precisely when a room goes
   /// quiet, somebody leaves, or a torrent runs dry.
   const alert = $derived(
-    wire.waiting.length > 0 || sync.opening || sync.failed || shownEvent !== null,
+    wire.reconnecting || wire.waiting.length > 0 || sync.opening || sync.failed || shownEvent !== null,
   );
 
   /// Off the page once faded, not only transparent — `faded` says why.
@@ -186,6 +186,8 @@
     const name = e.name || t('sync.anon');
     if (e.kind === 'joined') return t('sync.ev_joined', { name });
     if (e.kind === 'left') return t('sync.ev_left', { name });
+    if (e.kind === 'away') return t('sync.ev_away', { name });
+    if (e.kind === 'late') return t('sync.ev_late', { name });
     // A new host, said whichever way it happened — and to the one who got it,
     // in the second person: the room's rules are theirs from now on.
     if (e.left !== undefined) {
@@ -351,7 +353,9 @@
      Stacked below the torrent chip rather than beside it: both are top-right
      (top-left is where `.osd` appears, and it would cover either outright), and
      when a torrent is feeding a shared room both are legitimately up. -->
-{#if wire.on}
+<!-- `present`, not `on`: while the connection is being re-established the
+     room is still the viewer's, and the chip says so rather than vanishing. -->
+{#if wire.present}
   <!-- A control, unlike the torrent readout beside it, and that is a deliberate
        exception to the rule those two share. The rule is that a *readout* over
        the video must not eat clicks — the top bar's gradient taught it once, and
@@ -394,7 +398,9 @@
          here. They are ranked rather than stacked, because a chip that grows a
          line reflows the corner of the picture. -->
     <div class="roomchip-line roomchip-second">
-      {#if sync.failed}
+      {#if wire.reconnecting}
+        <span>{t('sync.reconnecting')}</span>
+      {:else if sync.failed}
         <span>{t('sync.open_failed')}</span>
       {:else if sync.opening}
         <span>{t('sync.opening')}</span>
@@ -407,12 +413,12 @@
       {:else if shownEvent}
         <span class="roomchip-event">{eventText(shownEvent)}</span>
       {:else}
-        <!-- The roster. A dot per member: everybody listed is connected, since
-             the relay drops a member the moment their socket goes — so the dot
-             is not "online", it is whether they are ready to be played to. -->
+        <!-- The roster. A dot per member: whether they are ready to be played
+             to — and dimmed for somebody whose connection dropped and who is
+             on their way back (`away`). -->
         {#each roster as member (member.id)}
           <span class="roomchip-who" class:me={member.id === wire.me}>
-            <i class="roomchip-dot" class:loading={!member.ready}></i>
+            <i class="roomchip-dot" class:loading={!member.ready} class:away={member.away}></i>
             {member.id === wire.me ? t('sync.you') : member.name || t('sync.anon')}
           </span>
         {/each}
@@ -738,6 +744,10 @@
     height: 6px;
     border-radius: 50%;
     background: #5ad18f;
+  }
+
+  .roomchip-dot.away {
+    opacity: 0.35;
   }
 
   .roomchip-dot.loading {

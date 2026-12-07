@@ -1,0 +1,173 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+// The way back into a room after a lost connection, driven against a fake
+// socket. Worth a test because every way of getting it wrong is silent until a
+// real network misbehaves: a reconnect that forgets its token is a new member
+// without the host's role, a `no_room` read as a typed code blames the viewer
+// for a relay restart, and a watchdog that never fires leaves a dead socket
+// looking like a quiet one.
+
+vi.mock('@tauri-apps/api/app', () => ({ getVersion: () => Promise.resolve('1.0.0') }));
+
+class FakeSocket {
+  static all: FakeSocket[] = [];
+  static OPEN = 1;
+  readyState = 0;
+  sent: Record<string, unknown>[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  constructor(public url: string) {
+    FakeSocket.all.push(this);
+  }
+  send(raw: string) {
+    this.sent.push(JSON.parse(raw));
+  }
+  close() {
+    this.readyState = 3;
+  }
+  // test side
+  async open() {
+    this.readyState = FakeSocket.OPEN;
+    this.onopen?.();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  receive(msg: unknown) {
+    this.onmessage?.({ data: JSON.stringify(msg) });
+  }
+  drop() {
+    this.readyState = 3;
+    this.onclose?.();
+  }
+  last(t: string) {
+    return [...this.sent].reverse().find((m) => m.t === t);
+  }
+}
+
+const welcome = (over: Record<string, unknown> = {}) => ({
+  t: 'welcome',
+  ver: 1,
+  room: 'ABC123',
+  me: 'm1',
+  host: 'm1',
+  hostOnly: false,
+  shareAudio: true,
+  shareSubs: false,
+  members: [{ id: 'm1', name: 'a', ready: true }],
+  timeline: { content: null, tracks: null, paused: true, position: 0, speed: 1, at: 0, rev: 0, by: '' },
+  waiting: [],
+  caps: ['resume', 'recreate'],
+  resume: 'TOKEN',
+  now: Date.now(),
+  ...over,
+});
+
+let w: typeof import('./wire.svelte');
+
+beforeEach(async () => {
+  vi.useFakeTimers();
+  FakeSocket.all = [];
+  vi.stubGlobal('WebSocket', FakeSocket);
+  localStorage.setItem('frameplayer.relay', 'ws://127.0.0.1:1');
+  vi.resetModules();
+  w = await import('./wire.svelte');
+});
+
+afterEach(() => {
+  w.leaveRoom();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  localStorage.removeItem('frameplayer.relay');
+});
+
+async function joined() {
+  w.joinRoom('ABC123');
+  const sock = FakeSocket.all.at(-1)!;
+  await sock.open();
+  sock.receive(welcome());
+  return sock;
+}
+
+describe('a lost connection', () => {
+  it('comes back as the same member, into the same code', async () => {
+    const first = await joined();
+    expect(first.last('hello')).not.toHaveProperty('resume');
+
+    first.drop();
+    expect(w.wire.reconnecting).toBe(true);
+    expect(w.wire.present).toBe(true);
+    expect(w.wire.on).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(600);
+    const second = FakeSocket.all.at(-1)!;
+    expect(second).not.toBe(first);
+    await second.open();
+    expect(second.last('hello')).toMatchObject({ room: 'ABC123', resume: 'TOKEN', recreate: true });
+
+    second.receive(welcome());
+    expect(w.wire.reconnecting).toBe(false);
+    expect(w.wire.on).toBe(true);
+  });
+
+  it('says the room closed, not "check the code", when it is gone', async () => {
+    const first = await joined();
+    first.drop();
+    await vi.advanceTimersByTimeAsync(600);
+    const second = FakeSocket.all.at(-1)!;
+    await second.open();
+    second.receive({ t: 'error', code: 'no_room', message: '' });
+    expect(w.wire.error).toBe('room_closed');
+    expect(w.wire.present).toBe(false);
+  });
+
+  it('a typed code that is not there is still the code', async () => {
+    w.joinRoom('ZZZZZZ');
+    const sock = FakeSocket.all.at(-1)!;
+    await sock.open();
+    expect(sock.last('hello')).not.toHaveProperty('recreate');
+    sock.receive({ t: 'error', code: 'no_room', message: '' });
+    expect(w.wire.error).toBe('no_room');
+  });
+});
+
+describe('the watchdog', () => {
+  it('reconnects after three pings go unanswered', async () => {
+    const first = await joined();
+    // Answer the fast pings while the clock settles, then go silent.
+    for (let i = 0; i < 8; i++) {
+      await vi.advanceTimersByTimeAsync(500);
+      const ping = first.last('ping') as { c: number } | undefined;
+      if (ping) first.receive({ t: 'pong', c: ping.c, s: Date.now() });
+    }
+    const before = FakeSocket.all.length;
+    // A slow ping goes out and is never answered; the watchdog speeds up and
+    // gives up after three.
+    await vi.advanceTimersByTimeAsync(10_000 + 2_600 + 3 * 1_000 + 2_600);
+    expect(FakeSocket.all.length).toBeGreaterThan(before);
+    expect(w.wire.reconnecting).toBe(true);
+  });
+
+  it('leaves an answering connection alone', async () => {
+    const first = await joined();
+    for (let i = 0; i < 60; i++) {
+      await vi.advanceTimersByTimeAsync(500);
+      const ping = first.last('ping') as { c: number } | undefined;
+      if (ping) first.receive({ t: 'pong', c: ping.c, s: Date.now() });
+    }
+    expect(FakeSocket.all.length).toBe(1);
+    expect(w.wire.on).toBe(true);
+  });
+});
+
+describe('what the chip announces', () => {
+  it('a dropped member is reconnecting, not gone; a let-go member is played without', async () => {
+    const sock = await joined();
+    const base = { t: 'members', host: 'm1', hostOnly: false, shareAudio: true, shareSubs: false, waiting: [] };
+    sock.receive({ ...base, members: [{ id: 'm1', name: 'a', ready: true }, { id: 'm2', name: 'b', ready: true }] });
+    sock.receive({ ...base, members: [{ id: 'm1', name: 'a', ready: true }, { id: 'm2', name: 'b', ready: true, away: true }] });
+    expect(w.wire.event).toMatchObject({ kind: 'away', name: 'b' });
+    sock.receive({ ...base, members: [{ id: 'm1', name: 'a', ready: true }, { id: 'm2', name: 'b', ready: true, late: true }] });
+    expect(w.wire.event).toMatchObject({ kind: 'late', name: 'b' });
+  });
+});
