@@ -800,10 +800,13 @@ export async function turnOnPortForwarding() {
   }
   showOsd(t('torrent.port_turned_on'));
   void refreshPortStatus();
-  if (!stopped || !open || !magnet || run.stale) return;
+  // Another file on screen meanwhile is newer too, although a local one does
+  // not go through `opens`; the stopped stream itself may leave none (`null`).
+  const replaced = () => player.filePath !== null && player.filePath !== src;
+  if (!stopped || !open || !magnet || run.stale || replaced()) return;
   try {
     const fresh = await addTorrent(magnet);
-    if (overtaken(run)) return;
+    if (overtaken(run) || replaced()) return;
     const file = fresh.files.find((f) => f.index === open.index);
     if (file) await playTorrentFile(fresh, file);
   } catch (e) {

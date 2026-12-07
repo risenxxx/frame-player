@@ -743,6 +743,7 @@ export async function syncNoteFileLoaded() {
 }
 
 let identifyRun = 0;
+let shareRun = 0;
 
 /**
  * Wait for the length of a local file, which is not there yet when the file is loaded (its event comes
@@ -766,6 +767,9 @@ async function durationKnown(src: string | null) {
  */
 async function shareWhatIsPlaying(openAt = roomOpens) {
   if (!wire.on) return;
+  // Only the newest identification may act: A, then B, then A again before the
+  // first read ended passes the path check below with the first A's answer.
+  const mark = ++shareRun;
   const src = player.filePath;
   await durationKnown(src);
   const ref = await contentOf(src, {
@@ -774,7 +778,7 @@ async function shareWhatIsPlaying(openAt = roomOpens) {
     torrent: torrent.info,
   });
   // The file changed again while the hash was being read.
-  if (!wire.on || player.filePath !== src) return;
+  if (!wire.on || player.filePath !== src || mark !== shareRun) return;
   openedHash = src && ref?.kind === 'file' && ref.hash ? { src, hash: ref.hash } : null;
   const room = wire.timeline.content;
   if (sameContent(ref, room)) {
