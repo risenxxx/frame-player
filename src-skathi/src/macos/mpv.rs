@@ -636,7 +636,10 @@ fn render_thread(api: Arc<Api>, mpv: Raw, surface: SurfaceHandle, stop: Arc<Atom
                 RenderParam { kind: PARAM_BLOCK_FOR_TARGET_TIME, data: (&mut block as *mut c_int).cast() },
                 RenderParam { kind: PARAM_END, data: std::ptr::null_mut() },
             ];
-            let e = (api.render_render)(ctx, params.as_mut_ptr());
+            let e = {
+                let _busy = crate::render_watch::busy();
+                (api.render_render)(ctx, params.as_mut_ptr())
+            };
             if e != 0 {
                 eprintln!("[fpui mpv] render: {}", api.err(e));
             }
@@ -1096,7 +1099,10 @@ fn render_thread_vk(
             params.push(RenderParam { kind: PARAM_END, data: std::ptr::null_mut() });
             let bench_target = if bench::on() { bench::target(&api, mpv, ctx) } else { 0 };
             let t0 = Instant::now();
-            let e = (api.render_render)(ctx, params.as_mut_ptr());
+            let e = {
+                let _busy = crate::render_watch::busy();
+                (api.render_render)(ctx, params.as_mut_ptr())
+            };
             if stats_on {
                 let dt = t0.elapsed();
                 st_rendered += 1;
@@ -1507,7 +1513,10 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
                 RenderParam { kind: PARAM_END, data: std::ptr::null_mut() },
             ];
             let t0 = Instant::now();
-            let e = (api.render_render)(ctx, params.as_mut_ptr());
+            let e = {
+                let _busy = crate::render_watch::busy();
+                (api.render_render)(ctx, params.as_mut_ptr())
+            };
             let dt = t0.elapsed();
             st_rendered += 1;
             st_rt_sum += dt;
@@ -1853,7 +1862,10 @@ impl Core {
                 })
                 .unwrap()
         };
-        *live = Some(Live { api, handle, stop, threads: vec![events, control], render: Some(render) });
+        // Says when one render call runs long (a shader compiling): render_watch.rs.
+        let mut threads = vec![events, control];
+        threads.extend(crate::render_watch::spawn(self.ui.get().cloned(), stop.clone()));
+        *live = Some(Live { api, handle, stop, threads, render: Some(render) });
         Ok(())
     }
 

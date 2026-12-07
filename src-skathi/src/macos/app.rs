@@ -33,7 +33,9 @@ struct MpvModule {
 
 /// The events are the same on both platforms, so the page can listen to all of them: `overlay` is
 /// Windows' (never sent here), `band`, `resizing`, `fullscreen`, `topbar` and `open` are macOS'.
-#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value))]
+/// `render-busy` is both systems' (render_watch.rs), and the page subscribes to it at start: an
+/// event the page subscribes to and the module lacks stops the app there.
+#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, "render-busy" = Value))]
 impl MpvModule {
     /// The plugin's `init`: options in order, then `[name, format]` pairs to observe.
     pub fn init(&self, options: Vec<(String, Value)>, observed: Vec<(String, String)>) -> Result<(), String> {
