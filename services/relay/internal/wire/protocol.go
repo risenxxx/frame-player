@@ -202,8 +202,9 @@ type ClientMsg struct {
 	// A counter that grows while a not-ready member is getting somewhere —
 	// bytes arrived, peers found, seconds buffered; what it counts is the
 	// client's business. The relay compares it only with the previous one: a
-	// larger number restarts the member's grace. Optional, and an older relay
-	// ignores it.
+	// different number restarts the member's grace — larger is growth, smaller
+	// is the client counting a new phase — and none (0) keeps the previous
+	// one. Optional, and an older relay ignores it.
 	Progress float64 `json:"progress,omitempty"`
 
 	// wait — the member the host keeps waiting for.
