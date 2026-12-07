@@ -98,14 +98,46 @@ const PING_SLOW_MS = 10_000;
  */
 const PUBLISH_SETTLE_MS = 1500;
 
-/** A refusal worth showing, or a socket that will not open. */
-export type SyncError = ErrorCode | 'unreachable' | 'no_relay';
+/**
+ * The watchdog. A socket whose network went away says nothing: no close, no
+ * error, until TCP gives up minutes later — the relay notices at its next ping,
+ * the player did not notice at all, and the room panel went on showing a room
+ * it was no longer in. So the clock loop's own pings are watched: a ping not
+ * answered in `PING_MISSED_MS` is missed, after one miss the next go every
+ * `PING_SUSPECT_MS` instead of every ten seconds, and `MISSED_TO_RECONNECT` in
+ * a row close the socket and open another at once — the resume token brings
+ * the same member back. A socket gone silent is noticed in sixteen seconds at
+ * most (the ten until the next ping, then three missed two seconds apart).
+ */
+const PING_MISSED_MS = 1500;
+const PING_SUSPECT_MS = 2000;
+const MISSED_TO_RECONNECT = 3;
+/// When a ping is looked at again, to start the suspect cadence early.
+const PING_LOOK_MS = PING_MISSED_MS + 100;
+
+/**
+ * A machine that slept. The wall clock jumped while no timer ran, so whatever
+ * the socket says, it is a socket of before the sleep: closed and opened again
+ * at once rather than when the pings notice. Skathi keeps a hidden window's
+ * timers within a tenth of a second (its background tick), so a beat this late
+ * is a sleep or a stopped process, not a minimised window.
+ */
+const WAKE_BEAT_MS = 2000;
+const WAKE_GAP_MS = 10_000;
+
+/** A refusal worth showing, or a socket that will not open. `room_gone`: the
+ * room this player was in is not on the relay any more and could not be made
+ * again (a restart, and a relay that cannot recreate). */
+export type SyncError = ErrorCode | 'unreachable' | 'no_relay' | 'room_gone';
 
 export type Phase = 'off' | 'connecting' | 'joined';
 
 export interface RoomEvent {
-  /// `late`: the room stopped waiting for somebody (`Member.late`).
-  kind: 'joined' | 'left' | 'host' | 'late';
+  /// `late`: the room stopped waiting for somebody (`Member.late`). `away`:
+  /// somebody's connection was lost and the relay keeps their place
+  /// (`Member.away`). `restored`: the relay had restarted and this player made
+  /// the room again under its code (`hello.recreate`).
+  kind: 'joined' | 'left' | 'host' | 'late' | 'away' | 'restored';
   name: string;
   /// `host` after somebody left: the member who has it now. `host` on its own:
   /// whether that is this viewer.
@@ -175,6 +207,13 @@ class Wire {
   /// room's film to a position in another one.
   identifying = $state(false);
 
+  /// Back in a room the relay forgot and made again, as a guest: the member
+  /// who is its host now is putting back what it was watching (`restore`).
+  /// Until that lands — or the room turns out to have nobody else in it, or
+  /// `RESTORE_WAIT_MS` passes — a film of this player's own is not published
+  /// into it: arriving after the restore, it would replace the room's film.
+  awaitingRestore = $state(false);
+
   /// In a room at all — what every publisher checks before doing anything.
   get on(): boolean {
     return this.phase === 'joined';
@@ -187,7 +226,7 @@ class Wire {
 
   /// What this viewer does to playback is the room's: in a room, and on its film.
   get shared(): boolean {
-    return this.on && !this.elsewhere && !this.identifying;
+    return this.on && !this.elsewhere && !this.identifying && !this.awaitingRestore;
   }
 
   /// The relay listed this among what it understands.
@@ -208,7 +247,7 @@ class Wire {
   /// published when made here, and taken when made elsewhere. One answer, so
   /// two members cannot disagree about what the room does.
   shares(kind: TrackKind): boolean {
-    if (this.elsewhere || this.identifying) return false;
+    if (this.elsewhere || this.identifying || this.awaitingRestore) return false;
     return kind === 'audio' ? this.shareAudio : this.shareSubs;
   }
 }
@@ -297,7 +336,8 @@ export function socketUrl(setting: string): string | null {
 // imported, because that is the whole reason this file is a leaf.
 
 type TimelineHandler = (timeline: Timeline, fromSelf: boolean) => void;
-type RoomHandler = () => void;
+/// `welcome`: the room was (re)joined just now, rather than changed around us.
+type RoomHandler = (welcome: boolean) => void;
 
 let onTimelineCb: TimelineHandler = () => {};
 let onRoomCb: RoomHandler = () => {};
@@ -318,6 +358,32 @@ let attempt = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let pingTimer: ReturnType<typeof setTimeout> | undefined;
 let pingsSent = 0;
+/// The address the socket was opened with, for a reconnect.
+let wantUrl = '';
+/// The watchdog's beat (`WAKE_BEAT_MS`) and when it last ran.
+let wakeTimer: ReturnType<typeof setInterval> | undefined;
+let lastBeat = 0;
+/**
+ * This member's way back after a lost connection (`welcome.resume`), for the
+ * room it was given in. In memory only: it is a credential for one room on one
+ * relay process, and a player started again is somebody joining again.
+ */
+let resume: { room: string; token: string } | null = null;
+/// The room this player has been in during this attempt to be in one — what
+/// makes a `hello` a return rather than a first join (`recreate`, `room_gone`).
+let beenIn = '';
+/// The `hello` on this socket asked for the room to be made again, and
+/// whether that has already been retried once since the last `welcome`. A room
+/// the relay's sweeper closes during the handshake answers `no_room` even to
+/// `recreate` (it was found, then closed); the next `hello` makes it.
+let sentRecreate = false;
+let recreateRetried = false;
+/// What the last `welcome` said the relay understands, kept across a drop:
+/// a `hello` is sent before the next one says it again.
+let relayCaps: string[] = [];
+/// Who this player was in the room before the socket went — to tell a return
+/// from a room made again after a restart.
+let lastMe = '';
 
 let samples: Sample[] = [];
 /// The last few pings, answered or not. The clock estimator only ever sees the
@@ -329,6 +395,57 @@ const PING_LOG = 8;
 /// usable value before the first round trip completes.
 let offset = 0;
 let publishedUntil = 0;
+/// A hold of its own (`holdFor`), apart from `publishedUntil`: the echo of an
+/// earlier publish clears that one, and must not end a frame step's hold.
+let heldUntil = 0;
+/// Operations under way that the reconciler must leave alone however long they
+/// take (`holdDuring`): a frame step may wait seconds for mpv.
+let holding = 0;
+/// How many timelines this player has published — for a deferred publish to
+/// tell that something newer has gone since it was scheduled (`stepFrame`).
+let publishes = 0;
+export function publishCount(): number {
+  return publishes;
+}
+/// How many times another member moved the room — a seek, Play or Pause, a
+/// speed, another film — for a deferred publish to tell that its state is no
+/// longer the newest (`stepFrame`). A restatement that moves nothing (another
+/// member's track change, which re-sends a playing room's projected position)
+/// is not counted.
+let roomMoves = 0;
+export function roomMoveCount(): number {
+  return roomMoves;
+}
+
+/// How far a playing room's restated position may sit from the previous
+/// snapshot's projection and still be the same playback, not a seek: the
+/// publisher read its clock offset and the relay stamped the arrival, so the
+/// two never agree to the millisecond.
+const RESTATE_SLACK_S = 0.25;
+
+/// How long a guest back in a recreated room waits for its host's restore
+/// before a film of its own may be said (`awaitingRestore`): the host's
+/// restore follows its own welcome, so a room still empty after this has
+/// nobody putting it back.
+const RESTORE_WAIT_MS = 5000;
+let restoreWaitTimer: ReturnType<typeof setTimeout> | undefined;
+function endRestoreWait() {
+  clearTimeout(restoreWaitTimer);
+  wire.awaitingRestore = false;
+}
+
+/** Whether `next` is a change of the room's state rather than a restatement of `prev`. */
+export function movesRoom(prev: Timeline, next: Timeline): boolean {
+  if (next.paused !== prev.paused || next.speed !== prev.speed) return true;
+  if (JSON.stringify(next.content) !== JSON.stringify(prev.content)) return true;
+  if (prev.paused) return next.position !== prev.position;
+  // The projection's slack is for a restatement of something else — the
+  // tracks (another member's track choice re-sends the position projected to
+  // now). A snapshot that changes nothing but the position is somebody's
+  // seek, however small.
+  if (JSON.stringify(next.tracks) === JSON.stringify(prev.tracks)) return true;
+  return Math.abs(positionAt(prev, next.at) - next.position) > RESTATE_SLACK_S;
+}
 
 /// What we last told the relay about ourselves, so a reconnect can restate it
 /// without waiting for the next thing to change.
@@ -351,8 +468,9 @@ let progressSentAt = 0;
 let progressPhase = '';
 /// What this player says about itself in `hello` (`setClientInfo`).
 let clientApp = '';
-let clientCaps: () => readonly string[] = () => [];
-let lastPublished: Timeline | null = null;
+/// `null` until `setClientInfo`: a list without the open words would read to
+/// the others as a player that can open nothing (`cannotOpen`).
+let clientCaps: (() => readonly string[]) | null = null;
 
 /// The relay's clock, as well as we can tell. Whole milliseconds — see
 /// `relayClock`, which is where the reason lives and where it is tested.
@@ -372,7 +490,27 @@ export function targetPosition(): number {
  * echo would send it forward again, which reads as the film twitching.
  */
 export function publishSettling(): boolean {
-  return performance.now() < publishedUntil;
+  const now = performance.now();
+  return now < publishedUntil || now < heldUntil || holding > 0;
+}
+
+/**
+ * Keep the reconciler off this player for `ms`, as an own publish does: a frame
+ * step is on its way to the room (`stepFrame`), and correcting the player
+ * against the timeline it is about to replace would undo it.
+ */
+export function holdFor(ms: number) {
+  heldUntil = Math.max(heldUntil, performance.now() + ms);
+}
+
+/** Stand the reconciler down until `work` settles, however long it takes. */
+export async function holdDuring<T>(work: Promise<T>): Promise<T> {
+  holding += 1;
+  try {
+    return await work;
+  } finally {
+    holding -= 1;
+  }
 }
 
 /**
@@ -395,17 +533,29 @@ export function joinRoom(code: string | null) {
   }
   wantRoom = wanted;
   wantJoin = true;
+  wantUrl = url;
   attempt = 0;
   wire.error = null;
   wire.phase = 'connecting';
+  startWatch();
   open(url);
 }
 
 export function leaveRoom(opts: { quiet?: boolean } = {}) {
+  // Leaving while the connection is down: there is no socket to say goodbye
+  // on, and the relay would keep the seat — and a host's controls — for the
+  // whole resume window. Come back on a socket of its own just to say it.
+  const live = socket !== null && socket.readyState === WebSocket.OPEN && wire.on;
+  if (!live && resume && wantUrl && wantRoom === resume.room) releaseSeat(wantUrl, resume.room, resume.token);
   wantJoin = false;
   wantRoom = null;
+  resume = null;
+  beenIn = '';
+  relayCaps = [];
+  lastMe = '';
   clearTimeout(retryTimer);
   clearTimeout(pingTimer);
+  stopWatch();
   const sock = socket;
   socket = null;
   if (sock && sock.readyState === WebSocket.OPEN) {
@@ -433,6 +583,7 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   wire.caps = [];
   wire.elsewhere = false;
   wire.identifying = false;
+  endRestoreWait();
   samples = [];
   pings = [];
   lastLink = '';
@@ -441,9 +592,9 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   progressPhase = '';
   offset = 0;
   publishedUntil = 0;
-  lastPublished = null;
+  heldUntil = 0;
   if (!opts.quiet) wire.error = null;
-  onRoomCb();
+  onRoomCb(false);
 }
 
 function open(url: string) {
@@ -458,14 +609,27 @@ function open(url: string) {
 
   sock.onopen = () => {
     if (socket !== sock) return;
+    const room = wantRoom ?? '';
+    // A return to the room this player was in: the token brings the same member
+    // back, and a relay that restarted is asked to make the room again under
+    // its code. Never on a first join — a code typed wrong must still be "no
+    // such room", not a new one.
+    const back = room !== '' && room === beenIn;
+    sentRecreate = back && relayCaps.includes('recreate');
     send({
       t: 'hello',
       ver: PROTOCOL_VERSION,
-      room: wantRoom ?? '',
+      room,
       name: displayName(),
       // Fields an older relay ignores, which is why they need no announcement.
       ...(clientApp ? { app: clientApp } : {}),
-      ...(clientApp ? { caps: [...clientCaps()] } : {}),
+      // `resume` beside what it can open: the relay holds a dropped member's
+      // seat only for a player that says it will come back with the token.
+      // The open words are known at once (`setClientInfo`); only the version
+      // waits, so a join before it still says `resume`.
+      ...(clientCaps ? { caps: [...clientCaps(), 'resume'] } : {}),
+      ...(back && resume?.room === room ? { resume: resume.token } : {}),
+      ...(sentRecreate ? { recreate: true } : {}),
     });
   };
 
@@ -516,7 +680,94 @@ function fail(code: SyncError) {
   wire.error = code;
   wantJoin = false;
   wantRoom = null;
+  resume = null;
+  beenIn = '';
+  stopWatch();
   wire.phase = 'off';
+}
+
+/**
+ * Close the socket and open another now, rather than at the next step of the
+ * ladder: the watchdog decided this one is dead (`PING_MISSED_MS`, a wake).
+ * The old socket is let go first, so whatever it says on its way out — a late
+ * close, a late message — is not this session's (`socket !== sock`).
+ */
+function reconnectNow(why: string) {
+  if (!wantJoin || !wantUrl) return;
+  console.info(`[sync] reconnecting: ${why}`);
+  const sock = socket;
+  socket = null;
+  clearTimeout(pingTimer);
+  clearTimeout(retryTimer);
+  try {
+    sock?.close();
+  } catch {
+    // going regardless
+  }
+  wire.phase = 'connecting';
+  attempt = 0;
+  open(wantUrl);
+}
+
+function startWatch() {
+  stopWatch();
+  lastBeat = Date.now();
+  wakeTimer = setInterval(() => {
+    const now = Date.now();
+    const gap = now - lastBeat;
+    lastBeat = now;
+    if (gap > WAKE_BEAT_MS + WAKE_GAP_MS) reconnectNow(`woke after ${Math.round(gap / 1000)} s`);
+  }, WAKE_BEAT_MS);
+}
+
+function stopWatch() {
+  clearInterval(wakeTimer);
+  wakeTimer = undefined;
+}
+
+/// How long a seat release may take before its socket is simply closed.
+const RELEASE_MS = 5000;
+
+/**
+ * Take back the seat a dropped connection left, after the viewer chose to
+ * leave: resume it and say `bye` at once. Nothing on this socket reaches the
+ * room's state — the viewer has already left as far as the player is
+ * concerned — and any failure only means the relay lets the seat go when its
+ * window runs out, as it would have anyway. As version 1.
+ */
+function releaseSeat(url: string, room: string, token: string) {
+  let sock: WebSocket;
+  try {
+    sock = new WebSocket(url);
+  } catch {
+    return;
+  }
+  const give = setTimeout(() => sock.close(), RELEASE_MS);
+  sock.onopen = () => {
+    sock.send(
+      JSON.stringify({
+        t: 'hello',
+        ver: PROTOCOL_VERSION,
+        room,
+        name: displayName(),
+        ...(clientApp ? { app: clientApp } : {}),
+        ...(clientCaps ? { caps: [...clientCaps(), 'resume'] } : {}),
+        resume: token,
+      } satisfies ClientMsg),
+    );
+  };
+  sock.onmessage = (ev) => {
+    try {
+      if ((JSON.parse(String(ev.data)) as ServerMsg).t === 'welcome') {
+        sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
+      }
+    } catch {
+      // closed below regardless
+    }
+    clearTimeout(give);
+    sock.close();
+  };
+  sock.onclose = () => clearTimeout(give);
 }
 
 function send(msg: ClientMsg) {
@@ -533,11 +784,27 @@ function handle(msg: ServerMsg) {
   switch (msg.t) {
     case 'welcome': {
       attempt = 0;
+      // What this player held before the socket went: a room the relay forgot
+      // and has just made again is told it (`restore` below).
+      const returning = beenIn !== '' && beenIn === msg.room;
+      const held = wire.timeline;
+      const heldRules = { hostOnly: wire.hostOnly, shareAudio: wire.shareAudio, shareSubs: wire.shareSubs };
+      const heldAt = serverNow();
+      const resumed = returning && msg.me === lastMe;
       wire.phase = 'joined';
       wire.room = msg.room;
+      // A room this player created is the room a reconnect goes back to: the
+      // `hello` of a create carries no code, and sending none again would make
+      // another room.
+      wantRoom = msg.room;
+      beenIn = msg.room;
+      recreateRetried = false;
       wire.me = msg.me;
       wire.host = msg.host;
       wire.caps = Array.isArray(msg.caps) ? msg.caps : [];
+      relayCaps = wire.caps;
+      resume = msg.resume ? { room: msg.room, token: msg.resume } : null;
+      lastMe = msg.me;
       applyRules(msg);
       wire.members = msg.members;
       wire.waiting = msg.waiting;
@@ -552,15 +819,51 @@ function handle(msg: ServerMsg) {
       wire.net = null;
       pingsSent = 0;
       schedulePing();
+      // A room the relay forgot and made again, which this player puts back as
+      // it was (`restore`) — the host only, the first one back. Everybody's
+      // welcome may say revision zero if they raced in, and a second
+      // restatement would put the room back on whatever *that* member last saw.
+      const restoring =
+        returning && !resumed && msg.timeline.rev === 0 && !msg.timeline.content && !!held.content && wire.isHost;
       // Authoritative: a handshake describes the room as it is now, and a room
-      // that has been created afresh counts revisions from zero again.
-      applyTimeline(msg.timeline, true);
+      // that has been created afresh counts revisions from zero again. Not
+      // handed on when it is about to be restored: an empty room passing
+      // through would close the film here, and the restore's echo open it again.
+      if (restoring) wire.timeline = msg.timeline;
+      else applyTimeline(msg.timeline, true);
       // Restate what the relay cannot know after a reconnect: whether we are
-      // ready, and what we were playing. Without the second, a host who dropped
-      // and came back would find the room still pointing at the old file.
+      // ready, and — for a room it has just made again — where the room was.
       sendReady();
-      if (lastPublished && msg.timeline.rev === 0) publish(lastPublished);
-      onRoomCb();
+      // A room made afresh at revision 0 has the relay's default rules, and a
+      // host-only room would come back open to everybody: whoever is its host
+      // now — the first back, guest or not before — restates the rules it
+      // held, before the film, so no timeline from anybody else lands between.
+      // Not on a resume as the same member: the relay kept the room and its
+      // rules, and these may be older than a change of ours it applied just
+      // before the drop.
+      if (
+        returning &&
+        !resumed &&
+        msg.timeline.rev === 0 &&
+        wire.isHost &&
+        (heldRules.hostOnly !== msg.hostOnly ||
+          heldRules.shareAudio !== msg.shareAudio ||
+          heldRules.shareSubs !== msg.shareSubs)
+      ) {
+        setRoomRules(heldRules);
+      }
+      if (restoring) restore(held, heldAt);
+      // A guest back in a recreated room with others in it: the host restores.
+      endRestoreWait();
+      if (returning && !resumed && msg.timeline.rev === 0 && !msg.timeline.content && !wire.isHost && wire.members.length > 1) {
+        wire.awaitingRestore = true;
+        restoreWaitTimer = setTimeout(() => {
+          if (!wire.awaitingRestore) return;
+          wire.awaitingRestore = false;
+          onRoomCb(false);
+        }, RESTORE_WAIT_MS);
+      }
+      onRoomCb(true);
       break;
     }
     case 'timeline':
@@ -581,7 +884,9 @@ function handle(msg: ServerMsg) {
       wire.host = msg.host;
       applyRules(msg);
       wire.waiting = msg.waiting;
-      onRoomCb();
+      // Nobody else left to restore the room: what plays here may be said.
+      if (wire.members.length < 2) endRestoreWait();
+      onRoomCb(false);
       break;
     case 'pong': {
       const ping = pings.find((p) => p.c === msg.c);
@@ -595,7 +900,16 @@ function handle(msg: ServerMsg) {
       break;
     }
     case 'error': {
-      const code: SyncError = isErrorCode(msg.code) ? msg.code : 'bad_message';
+      let code: SyncError = isErrorCode(msg.code) ? msg.code : 'bad_message';
+      // Going back to a room that is no longer there, on a relay that could not
+      // make it again: it restarted and forgot every room. Said as it is,
+      // rather than "no such room" about a code that was fine a minute ago.
+      if (!wire.on && code === 'no_room' && sentRecreate && !recreateRetried) {
+        recreateRetried = true;
+        reconnectNow('the room closed during the handshake');
+        break;
+      }
+      if (!wire.on && code === 'no_room' && beenIn !== '' && beenIn === wantRoom) code = 'room_gone';
       // Always logged, with whatever the relay said. This is the one class of
       // failure a viewer cannot diagnose and a developer cannot reproduce from
       // a description — and it cost a real session: a fractional `at` made every
@@ -652,6 +966,12 @@ function noteMembership(next: Member[], host: string) {
     wire.event = { kind: 'joined', name: arrived.name, at };
     return;
   }
+  // Somebody's connection was lost: still in the room, coming back (`away`).
+  const away = next.find((m) => m.away && m.id !== wire.me && !before.find((b) => b.id === m.id)?.away);
+  if (away) {
+    wire.event = { kind: 'away', name: away.name, at };
+    return;
+  }
   const gone = before.find((m) => !has.has(m.id));
   if (gone) {
     wire.event = newHost
@@ -675,6 +995,8 @@ function applyTimeline(next: Timeline, authoritative = false) {
   // Our own change coming back is what ends the settling window: from here the
   // authoritative timeline and this viewer's player agree.
   if (fromSelf) publishedUntil = 0;
+  if (next.content) endRestoreWait();
+  if (!fromSelf && movesRoom(wire.timeline, next)) roomMoves++;
   wire.timeline = next;
   onTimelineCb(next, fromSelf);
 }
@@ -693,6 +1015,7 @@ export type TimelinePatch = Pick<Timeline, 'content' | 'tracks' | 'paused' | 'po
  * every one of them would be a seek on somebody else's machine.
  */
 export function publish(patch: TimelinePatch) {
+  publishes++;
   if (!wire.on) return;
   if (!wire.mayDrive) {
     wire.error = 'not_allowed';
@@ -709,7 +1032,6 @@ export function publish(patch: TimelinePatch) {
   // Optimistically ours, so the projection is right for this viewer at once and
   // the room's own arithmetic does not fight the gesture that just happened.
   wire.timeline = next;
-  lastPublished = next;
   publishedUntil = performance.now() + PUBLISH_SETTLE_MS;
   send({ t: 'timeline', timeline: next });
 }
@@ -724,7 +1046,7 @@ export function publish(patch: TimelinePatch) {
  */
 export function publishState(paused: boolean, position: number, speed: number) {
   // Their own film's state is not the room's.
-  if (wire.elsewhere || wire.identifying) return;
+  if (wire.elsewhere || wire.identifying || wire.awaitingRestore) return;
   publish({ content: wire.timeline.content, tracks: wire.timeline.tracks, paused, position, speed });
 }
 
@@ -758,6 +1080,10 @@ export function publishContent(content: ContentRef | null, position: number, pau
 export function publishTrack(kind: TrackKind, wish: SharedTracks['audio']) {
   if (!wire.shared) return;
   const tl = wire.timeline;
+  // The room's choice already: nothing to say. Said anyway, it would be a
+  // snapshot that changes nothing but the position — read as a seek, and
+  // cancel a frame step waiting to be published.
+  if (JSON.stringify(tl.tracks?.[kind] ?? null) === JSON.stringify(wish)) return;
   const tracks: SharedTracks = {
     audio: tl.tracks?.audio ?? null,
     sub: tl.tracks?.sub ?? null,
@@ -819,8 +1145,8 @@ const PROGRESS_EVERY_MS = 10_000;
  * The others' players read the second to warn before publishing a film
  * somebody cannot open; the relay reads neither.
  */
-export function setClientInfo(app: string, caps: () => readonly string[]) {
-  clientApp = app;
+export function setClientInfo(app: string | null, caps: () => readonly string[]) {
+  if (app !== null) clientApp = app;
   clientCaps = caps;
 }
 
@@ -909,16 +1235,63 @@ function applyRules(rules: { hostOnly: boolean; shareAudio: boolean; shareSubs: 
 
 // ---- the clock loop ---------------------------------------------------------
 
-function schedulePing() {
+function schedulePing(wait = PING_FAST_MS) {
   clearTimeout(pingTimer);
   if (!socket) return;
-  const wait = pingsSent < PING_FAST_COUNT ? PING_FAST_MS : PING_SLOW_MS;
   pingTimer = setTimeout(() => {
     if (!socket) return;
-    pingsSent += 1;
     const c = Date.now();
+    const missed = missedInARow(pings, c);
+    if (missed >= MISSED_TO_RECONNECT) {
+      reconnectNow(`${missed} pings unanswered`);
+      return;
+    }
+    pingsSent += 1;
     pings = [...pings, { c, answered: false }].slice(-PING_LOG);
     send({ t: 'ping', c });
-    schedulePing();
+    const next = missed > 0 ? PING_SUSPECT_MS : pingsSent < PING_FAST_COUNT ? PING_FAST_MS : PING_SLOW_MS;
+    if (next <= PING_LOOK_MS) {
+      schedulePing(next);
+      return;
+    }
+    // A look once this ping has had its chance: unanswered, and the next one
+    // goes at the suspect cadence rather than ten seconds later.
+    pingTimer = setTimeout(() => {
+      if (!socket) return;
+      const answered = pings.find((p) => p.c === c)?.answered ?? true;
+      schedulePing((answered ? next : PING_SUSPECT_MS) - PING_LOOK_MS);
+    }, PING_LOOK_MS);
   }, wait);
+}
+
+/**
+ * Pings missed in a row, newest first: unanswered and older than
+ * `PING_MISSED_MS`. The youngest ones have not had their chance yet and are
+ * skipped; the first answered one ends the run.
+ */
+export function missedInARow(log: readonly { c: number; answered: boolean }[], now: number): number {
+  let n = 0;
+  for (let i = log.length - 1; i >= 0; i--) {
+    const p = log[i];
+    if (p.answered) break;
+    if (now - p.c > PING_MISSED_MS) n += 1;
+  }
+  return n;
+}
+
+/**
+ * A room the relay forgot and this player has just made again (`recreate`):
+ * where it was — the film, paused or playing, as this player was showing it,
+ * projected to now on the clock it had before the drop. The rules go first, in
+ * the welcome, from whoever is host of the new room (the first back).
+ */
+function restore(held: Timeline, at: number) {
+  wire.event = { kind: 'restored', name: '', at: performance.now() };
+  publish({
+    content: held.content,
+    tracks: held.tracks,
+    paused: held.paused,
+    position: positionAt(held, at),
+    speed: held.speed || 1,
+  });
 }

@@ -49,7 +49,7 @@
  * *leaf*, and none of them may read it.
  */
 
-import { command } from '$host/mpv';
+import { command, getProperty } from '$host/mpv';
 
 import {
   cast,
@@ -63,7 +63,7 @@ import {
   castToggleMute,
   castTogglePause,
 } from './cast.svelte';
-import { publishState, wire } from './sync/wire.svelte';
+import { holdDuring, holdFor, publishCount, publishState, roomMoveCount, wire } from './sync/wire.svelte';
 import { raiseCurtain } from './curtain.svelte';
 import { formatTime } from './format';
 import { nextSpeed } from './speed';
@@ -85,7 +85,7 @@ import {
 } from './player.svelte';
 import { type PlaylistEntry, playEntry } from './playlist.svelte';
 import { seek, seekPercent, seekRelative } from './seek.svelte';
-import { togglePlayback } from './step-engine.svelte';
+import { stepBy, togglePlayback } from './step-engine.svelte';
 
 /**
  * The scale the volume bar and the volume keys speak, on both transports.
@@ -364,6 +364,81 @@ export function advance(dir: 1 | -1) {
 }
 
 /// Open a specific queue entry — the panel's rows, and Enter on the end screen.
+/// How long after the last frame step its position goes to the room: a held key
+/// steps several times a second, and the room is told where it stopped.
+const STEP_SHARE_MS = 250;
+/// How long the reconciler leaves a step alone before it is published — at
+/// least a second, so a step in a playing room is not undone before the room
+/// has heard of it.
+const STEP_HOLD_MS = 1000;
+let stepShareTimer: ReturnType<typeof setTimeout> | undefined;
+/// Which step a scheduled publication belongs to: the latest one that was
+/// accepted. A publication of an earlier step — its timer, or its read of the
+/// position still in flight — must not land after a newer step and send the
+/// room a frame it has already left.
+let stepGen = 0;
+/// Steps pressed and not yet finished (or turned away). While one runs, a
+/// pending publication waits for it rather than sending the frame it is about
+/// to leave; if it turns out to have been turned away (a step still busy),
+/// the earlier publication goes out after all.
+let stepsInFlight = 0;
+
+/**
+ * A frame forward or back, and in a room the room's: the frame a member stepped
+ * to is the frame the room pauses on. mpv pauses for a step, so what is
+ * published is a pause at the frame reached, once the steps stop
+ * (`STEP_SHARE_MS`). Until then the reconciler stands down (`holdFor`): in a
+ * playing room it would otherwise unpause this player and seek it back before
+ * the pause had reached anybody.
+ */
+export async function stepFrame(delta: number) {
+  if (refusedByRoom()) return;
+  if (!wire.shared) {
+    await stepBy(delta);
+    return;
+  }
+  // Held for the whole step (the stepper may wait seconds for mpv), then for
+  // `STEP_HOLD_MS` after it.
+  // What has happened by the time the step is pressed: a play, a seek or
+  // anything else published after it supersedes its pause — and so does
+  // another member's seek, Play, Pause or film (`roomMoveCount`), including
+  // one that arrives while the step is still running. Read before the step,
+  // not after it, or a move made during it would be the baseline.
+  const since = publishCount();
+  const moves = roomMoveCount();
+  // And the film it was on: the room changing film within the delay must not
+  // have this pause land on the new one, at the old one's position.
+  const film = JSON.stringify(wire.timeline.content);
+  stepsInFlight += 1;
+  let accepted = false;
+  try {
+    accepted = await holdDuring(stepBy(delta));
+  } finally {
+    stepsInFlight -= 1;
+  }
+  // Turned away: the step that is running publishes when it ends.
+  if (!accepted || !wire.shared) return;
+  const gen = ++stepGen;
+  clearTimeout(stepShareTimer);
+  holdFor(STEP_HOLD_MS);
+  const later = () => (stepShareTimer = setTimeout(share, STEP_SHARE_MS));
+  const share = () => {
+    if (gen !== stepGen) return;
+    if (stepsInFlight > 0) return void later();
+    void (async () => {
+      // Read, not the mirror: it can lag a step.
+      const pos = await getProperty('time-pos', 'double').catch(() => null);
+      if (gen !== stepGen) return;
+      if (stepsInFlight > 0) return void later();
+      if (!wire.shared || !playback.paused) return;
+      if (publishCount() !== since || roomMoveCount() !== moves) return;
+      if (JSON.stringify(wire.timeline.content) !== film) return;
+      publishState(true, clampPosition(typeof pos === 'number' ? pos : player.timePos), wire.timeline.speed || 1);
+    })();
+  };
+  later();
+}
+
 export function openEntry(entry: PlaylistEntry) {
   if (refusedByRoom()) return;
   if (cast.active) {
@@ -574,10 +649,9 @@ const CAST_BEHAVIOR: Record<ActionId, 'local' | Feature> = {
  *   the room would follow it there — a deletion on one disk is not something
  *   the others agreed to have happen to their evening.
  *
- * Frame stepping is deliberately `personal` rather than `solo`: it moves the
- * position by a frame, which is an order of magnitude under the drift threshold,
- * and it is done on a paused film that the room has paused too. Repeat mode is
- * `personal` for a subtler reason — a viewer whose file loops while the room
+ * Frame stepping is `shared`: `stepFrame` publishes the frame reached as a
+ * pause, and a paused room is met to the frame (`framedRev` in apply). Repeat
+ * mode is `personal` for a subtler reason — a viewer whose file loops while the room
  * moves on ends up on different content, and that heals itself, because
  * `apply` opens whatever the room is watching.
  */
@@ -600,8 +674,8 @@ const SYNC_BEHAVIOR: Record<ActionId, 'shared' | 'personal' | 'solo'> = {
   speed_reset: 'shared',
   ab_loop: 'solo',
   ab_clear: 'solo',
-  frame_prev: 'personal',
-  frame_next: 'personal',
+  frame_prev: 'shared',
+  frame_next: 'shared',
   loop: 'personal',
   volume_up: 'personal',
   volume_down: 'personal',

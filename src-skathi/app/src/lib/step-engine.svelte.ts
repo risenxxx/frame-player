@@ -68,12 +68,10 @@ export function schedulePrewarm() {
   }, 150);
 }
 
-export async function stepBy(delta: number) {
-  if (!player.hasFile || busy) return;
-  if (!USE_STEP_ENGINE) {
-    await frameStepBy(delta);
-    return;
-  }
+/** Step one frame. False when the press was turned away (no file, a step still running). */
+export async function stepBy(delta: number): Promise<boolean> {
+  if (!player.hasFile || busy) return false;
+  if (!USE_STEP_ENGINE) return frameStepBy(delta);
   busy = true;
   try {
     if (!step.on) {
@@ -94,6 +92,7 @@ export async function stepBy(delta: number) {
   } finally {
     busy = false;
   }
+  return true;
 }
 
 /** Exit without seeking: used when the user is about to set the position. */

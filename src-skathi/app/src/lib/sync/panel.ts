@@ -90,6 +90,8 @@ export type MemberTag =
   | 'failed'
   | 'unopenable'
   | 'elsewhere'
+  /// Their connection was lost and the relay keeps their place (`Member.away`).
+  | 'away'
   | null;
 
 /** The reasons sent while not ready that have a word of their own. */
@@ -117,6 +119,9 @@ export function memberState(member: Member, link: LinkWord | null): MemberState 
   const reason = member.reason ?? '';
   const late = member.late === true;
   const holding = !member.ready;
+  // Coming back: not left, and not waited for. Whatever they last said about
+  // themselves is from before the connection went.
+  if (member.away === true) return { tag: 'away', holding: false, late: false, dot: 'fair' };
   if (reason === 'failed' || reason === 'unopenable') return { tag: reason, holding, late: false, dot: 'poor' };
   const level: QualityLevel = link ? levelOf(link) : 'good';
   // Watching something else is not a fault: the dot is still their connection.
@@ -147,6 +152,26 @@ export function cannotOpen(ref: ContentRef | null, members: readonly Member[], m
   const need = capFor(ref);
   if (!need) return [];
   return members.filter((m) => m.id !== me && Array.isArray(m.caps) && !m.caps.includes(need));
+}
+
+/**
+ * What the host may do about a member, from the "⋯" beside their row: hand them
+ * the host's role, or keep the room waiting for one it went on without. Only
+ * the host has any, never about themselves, and each only where the relay
+ * understands the message. The order is the menu's.
+ */
+export type MemberAction = 'host' | 'wait';
+
+export function memberActions(
+  member: Member,
+  me: { id: string; host: boolean },
+  can: (cap: 'host' | 'wait') => boolean,
+): MemberAction[] {
+  if (!me.host || member.id === me.id) return [];
+  const out: MemberAction[] = [];
+  if (can('host') && member.away !== true) out.push('host');
+  if (can('wait') && member.late === true) out.push('wait');
+  return out;
 }
 
 /**

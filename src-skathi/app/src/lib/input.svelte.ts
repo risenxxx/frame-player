@@ -49,6 +49,7 @@ import {
   seekBy,
   seekFraction,
   stepChapter,
+  stepFrame,
   toggleMute,
   togglePause,
 } from './playback.svelte';
@@ -58,7 +59,6 @@ import { scrubBy } from './seek.svelte';
 import { seekSteps } from './seek-steps.svelte';
 import { ADJUST_KEY_STEP, nudgeAdjust, resetAdjust } from './picture-adjust.svelte';
 import { cycleUpscale } from './upscale.svelte';
-import { stepBy } from './step-engine.svelte';
 import { trashCurrentFile } from './trash';
 import { cycleSubs, nudgeDelayHere, nudgeSubScale, toggleSecondSubs, toggleSubs } from './tracks.svelte';
 import { mini, toggleMini, toggleWindowShape, windowPrefs } from './window-prefs.svelte';
@@ -568,8 +568,8 @@ export function runAction(id: ActionId) {
     case 'seek_fwd_10': seekBy(seekSteps.long); break;
     case 'seek_start': seekFraction(0); break;
     case 'seek_end': seekFraction(100); break;
-    case 'frame_prev': void stepBy(-1); break;
-    case 'frame_next': void stepBy(1); break;
+    case 'frame_prev': void stepFrame(-1); break;
+    case 'frame_next': void stepFrame(1); break;
     case 'chapter_prev': stepChapter(-1); break;
     case 'chapter_next': stepChapter(1); break;
     case 'playlist_prev': advance(-1); break;

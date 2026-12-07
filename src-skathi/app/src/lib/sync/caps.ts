@@ -15,7 +15,10 @@
  *   sake, which lists it; nothing here is warned about on it.
  *
  * Version 1 lists `ready-progress` and `host-transfer` too; they are not read.
+ * `resume` is the one word the relay does read — it holds a dropped member's
+ * seat only for a player that lists it — and the wire adds it to this list.
  */
+import { AUDIO_EXTENSIONS, VIDEO_EXTENSIONS } from '../media-extensions';
 import type { ContentRef } from './protocol';
 
 export type ClientCap = 'torrent' | 'url' | 'file';
@@ -30,8 +33,10 @@ export function clientCaps(ytdlp: boolean): ClientCap[] {
 }
 
 /// A link straight to a media file or a stream's playlist: mpv opens it with
-/// no yt-dlp, so every player can.
-const DIRECT = /\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|m3u8|mpd|mp3|m4a|aac|flac|ogg|oga|opus|wav)$/i;
+/// no yt-dlp, so every player can. The media files are the player's own lists
+/// (`media-extensions.ts`) — a shorter list here refused `.mpeg`, `.wmv` and
+/// the rest of what the player opens for want of a yt-dlp they do not need.
+const DIRECT = new Set([...VIDEO_EXTENSIONS, ...AUDIO_EXTENSIONS, 'm3u8', 'mpd']);
 
 /** The word a member needs to open this, or null when everybody can. */
 export function capFor(ref: ContentRef | null): ClientCap | null {
@@ -41,9 +46,15 @@ export function capFor(ref: ContentRef | null): ClientCap | null {
   return null;
 }
 
+/// Streaming protocols mpv speaks itself, with no page in between to read.
+const NATIVE = /^(rtsps?|rtmp[es]?|rtmpt[es]?|srt|udp|rtp|mmsh?|mmst):$/i;
+
 function isDirect(url: string): boolean {
   try {
-    return DIRECT.test(new URL(url).pathname);
+    const u = new URL(url);
+    if (NATIVE.test(u.protocol)) return true;
+    const dot = u.pathname.lastIndexOf('.');
+    return dot >= 0 && DIRECT.has(u.pathname.slice(dot + 1).toLowerCase());
   } catch {
     return false;
   }

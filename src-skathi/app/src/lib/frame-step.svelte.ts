@@ -249,9 +249,10 @@ function probeFile(f: FileState, pos: number): Promise<GopProbe | null> {
 /// as the player having hung.
 const WAITING_AFTER_MS = 1000;
 
-export async function frameStepBy(delta: number) {
+/** Step one frame. False when the press was turned away (no file, a step still running). */
+export async function frameStepBy(delta: number): Promise<boolean> {
   const path = player.filePath;
-  if (!player.hasFile || !path || busy) return;
+  if (!player.hasFile || !path || busy) return false;
   busy = true;
   stepping = true;
   superseded = false;
@@ -286,6 +287,7 @@ export async function frameStepBy(delta: number) {
     busy = false;
     lastStepEnd = performance.now();
   }
+  return true;
 }
 
 /// A seek still running (an arrow key's, a click's) when the step is pressed lands first. mpv's

@@ -12,6 +12,7 @@ import {
   cannotOpen,
   lateMembers,
   lengths,
+  memberActions,
   memberState,
   whoColor,
 } from './panel';
@@ -136,6 +137,39 @@ describe('a member the room waits for, or stopped waiting for', () => {
 
   it('is watching something else without being a fault', () => {
     expect(memberState(member({ reason: 'elsewhere' }), 'good')).toEqual({ tag: 'elsewhere', holding: false, late: false, dot: 'good' });
+  });
+
+  it('is reconnecting, not gone and not late, while the relay keeps their place', () => {
+    // What they said before the connection went is not what they are doing.
+    expect(memberState(member({ away: true, ready: true, late: false, reason: 'no-peers' }), 'good')).toEqual({
+      tag: 'away',
+      holding: false,
+      late: false,
+      dot: 'fair',
+    });
+  });
+});
+
+describe('what the host may do about a member', () => {
+  const all = () => true;
+  const host = { id: 'me', host: true };
+  it('is nothing for a guest, and nothing about oneself', () => {
+    expect(memberActions(member({ id: 'a', late: true }), { id: 'me', host: false }, all)).toEqual([]);
+    expect(memberActions(member({ id: 'me', late: true }), host, all)).toEqual([]);
+  });
+
+  it('hands the role over, and keeps waiting only for somebody the room went on without', () => {
+    expect(memberActions(member({ id: 'a' }), host, all)).toEqual(['host']);
+    expect(memberActions(member({ id: 'a', late: true }), host, all)).toEqual(['host', 'wait']);
+  });
+
+  it('asks only a relay that understands the message', () => {
+    expect(memberActions(member({ id: 'a', late: true }), host, (c) => c === 'wait')).toEqual(['wait']);
+    expect(memberActions(member({ id: 'a', late: true }), host, () => false)).toEqual([]);
+  });
+
+  it('does not hand the role to somebody whose connection is lost', () => {
+    expect(memberActions(member({ id: 'a', away: true }), host, all)).toEqual([]);
   });
 });
 

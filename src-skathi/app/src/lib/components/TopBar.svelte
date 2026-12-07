@@ -135,11 +135,15 @@
 
   const roster = $derived(wire.members.slice(0, ROSTER_MAX));
 
+  /// The connection to the room went and is being got back: the chip stays, and says so — from the
+  /// moment the socket goes (or the watchdog gives up on it), not half a minute later.
+  const roomLost = $derived(wire.phase === 'connecting' && wire.room !== '');
+
   /// The chip stays up through the idle fade for anything the viewer needs to
   /// see without touching the keyboard — which is precisely when a room goes
   /// quiet, somebody leaves, or a torrent runs dry.
   const alert = $derived(
-    wire.waiting.length > 0 || sync.opening || sync.failed || sync.asking || shownEvent !== null,
+    roomLost || wire.waiting.length > 0 || sync.opening || sync.failed || sync.asking || shownEvent !== null,
   );
 
   /// Off the page once faded, not only transparent — `faded` says why.
@@ -156,6 +160,8 @@
       return t('sync.ev_left', { name });
     }
     if (e.kind === 'late') return t('sync.ev_late', { name });
+    if (e.kind === 'away') return t('sync.ev_away', { name });
+    if (e.kind === 'restored') return t('sync.ev_restored');
     return e.me ? t('sync.ev_host_you') : t('sync.ev_host', { name });
   }
 
@@ -352,7 +358,7 @@
      Stacked below the torrent chip rather than beside it: both are top-right
      (top-left is where `.osd` appears, and it would cover either outright), and
      when a torrent is feeding a shared room both are legitimately up. -->
-{#if wire.on && !roomOpen}
+{#if (wire.on || roomLost) && !roomOpen}
   <!-- A control, unlike the torrent readout beside it, and that is a deliberate
        exception to the rule those two share. The rule is that a *readout* over
        the video must not eat clicks — the top bar's gradient taught it once, and
@@ -395,7 +401,9 @@
          here. They are ranked rather than stacked, because a chip that grows a
          line reflows the corner of the picture. -->
     <div class="roomchip-line roomchip-second">
-      {#if sync.failed}
+      {#if roomLost}
+        <span>{t('sync.reconnecting')}</span>
+      {:else if sync.failed}
         <span>{t('sync.open_failed')}</span>
       {:else if sync.opening}
         <span>{t('sync.opening')}</span>
@@ -417,7 +425,7 @@
              is not "online", it is whether they are ready to be played to. -->
         {#each roster as member (member.id)}
           <span class="roomchip-who" class:me={member.id === wire.me}>
-            <i class="roomchip-dot" class:loading={!member.ready}></i>
+            <i class="roomchip-dot" class:loading={!member.ready || member.away}></i>
             {member.id === wire.me ? t('sync.you') : member.name || t('sync.anon')}
           </span>
         {/each}

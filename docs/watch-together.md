@@ -150,6 +150,38 @@ And it is written straight to mpv rather than through the playback verb, because
 it is this machine catching up — publishing it would have every peer chasing
 every other peer.
 
+## The end of a film, and a frame
+
+- **At the end of a file the reconciler stands still.** mpv parks on the last
+  frame (`keep-open`), and a room still "playing" has a target that runs on past
+  the end: the reconciler unpaused a player with nothing left to play and
+  sought it past its end every second. Within a second of the end, or past it,
+  it now does nothing; a target further back is somebody who sought back, and
+  is followed.
+- **The member who reaches the end says so**, if they may drive: a pause at the
+  film's length, once. The others stand at the end too instead of being carried
+  on into nothing.
+- **The next file is opened by somebody who may drive the room**, and the
+  others follow it: the end screen's countdown does not run for anybody else.
+  A guest's countdown in a host-only room opened a film of their own (or was
+  refused with a popup); in any room it raced the room's own move. The next
+  entry of the queue the room's film played from goes to the room without the
+  "show to everyone?" question, as the next file of its torrent does — version
+  1's `sameQueue`.
+- **A frame step is the room's frame.** A frame is far under the paused
+  tolerance (0.25 s), so a step one member made left the others where they
+  were. Stepping now publishes a pause at the frame reached, 250 ms after the
+  last step (a held key steps several times a second), and keeps the reconciler
+  off this player for a second meanwhile — in a playing room it would otherwise
+  unpause and seek back before the pause had reached anybody. A play or a seek
+  inside those 250 ms supersedes the step's pause rather than being followed by
+  it. A paused room is met to the frame (`correctionFor`'s `frame`: more than
+  half a frame off, since neighbouring frames' times differ by a frame give or
+  take rounding), **once per revision**: an exact
+  seek lands on the first frame at or after its target, up to a frame away, and
+  a second try would land there again every second for as long as the room
+  stayed paused. A guest in a host-only room is refused a step, as a seek.
+
 ## Readiness: one person buffering stops the room
 
 The relay decides this, and it decides it by **stamping a real timeline** rather
@@ -169,7 +201,9 @@ Three rules make it usable rather than annoying:
   again, and lifts it at the right moment.
 - **A member who stops getting anywhere is counted as ready after 45 seconds.**
   Without it, one player that died mid-buffer holds an evening with nothing on
-  screen able to explain it.
+  screen able to explain it. Forty-five seconds rather than "somewhere between
+  45 and 60": the relay's sweep, which is what notices a clock reaching a
+  number, ran every fifteen seconds and now runs every second.
 
 Joining a room also counts as not-ready, which is correct: the newcomer has a
 file to open, and the others should wait for the person who just arrived.
@@ -199,6 +233,20 @@ Two decisions sit next to that:
   of the evening. Bringing them back into the wait is a person's decision —
   **the host's `wait` message**, "keep waiting for X", which restarts that
   member's grace and freezes the room as their arrival did.
+- **Progress extends one wait for five minutes at most.** The counter is the
+  member's own report, and a counter is cheap to grow; without a ceiling one
+  guest could keep a room paused for as long as they liked. A wait that long is
+  better decided by a person, so past it the room goes on and the host's `wait`
+  is how it waits on.
+- **Letting someone go lasts until the film changes.** Measured with two probes
+  and a throttled one: the member let go is behind, and the moment they are
+  briefly ready their reconciler seeks them to where the room is — into data
+  they do not have — so they stall, report not-ready, and the room froze for
+  another 45 seconds; then again, every few minutes, all evening. So `released`
+  is sticky: being ready clears `late` on the wire (they are watching), but a
+  later stall is not a new wait. A different film (`content` bytes change — the
+  relay does not read them, so a re-stated title also counts, at the cost of
+  one more wait) or the host's `wait` ends it.
 - **Letting someone go is said out loud.** The member entry carries **`late`**:
   not ready by their own report, and no longer waited for. `ready` stays true —
   it is the relay's answer to "does the room wait" — and `late` is what lets the
@@ -214,7 +262,7 @@ ignores a field it does not know. **A new message type does cost something**:
 the relay answers an unknown `t` with `bad_message`, which a player shows for the
 rest of the session. So the relay **announces** what it understands beyond the
 first version in `welcome.caps` (`ready-progress`, `wait`, `host`,
-`member-app`), and a player sends `wait` or `host` only to a relay that listed
+`member-app`, `resume`, `recreate`), and a player sends `wait` or `host` only to a relay that listed
 them — against an older relay the button is simply not there. Bumping `ver`
 instead would have locked every installed player out of a new relay, which is
 the opposite of what an additive change should do.
@@ -225,6 +273,122 @@ player and its version, `fp1/1.53.0`) and **`caps`** (what it can open:
 back in every `members` entry. That is what lets a room show which build each
 member runs, and lets a player warn before publishing something another
 member's player says it cannot open.
+
+## A lost connection is not leaving
+
+A laptop lid, a tunnel, a router restarting. The relay notices a dead socket
+only at its next ping — it was up to thirty seconds and is now up to twenty —
+and the player reconnects as soon as the network is back. But it came back as a
+**new member**: a new id, at the end of the join order, and without the host's
+role it had a minute earlier, which in a host-only room meant the evening's
+controls had moved to somebody else because one person's Wi-Fi blinked.
+
+- **`welcome.resume` is a token** (26 characters of the code alphabet, the one
+  value the relay hands out that works as a credential). The player keeps it in
+  memory for the room it is in and sends it back in `hello.resume`. Within
+  **two minutes** of a drop the relay puts the new connection in the old
+  member's place — the same id, the same place in the join order, the host's
+  role if they had it, and whether the room was waiting for them — and closes a
+  connection of theirs that is still open: one member, one socket, and the
+  newest is the one that can still hear. An unknown or expired token is not an
+  error; the player simply joins as somebody new. **Only a player that lists
+  `resume` in `hello.caps` is held for**: an older one reconnects as somebody
+  new anyway, so keeping its seat would only fill a slot in a full room — and,
+  in a host-only room, hold the controls — for a member who never returns. The
+  window is enforced when the token is presented, not only by the sweep.
+- **A goodbye and a lost connection are different events.** `bye` is a person
+  deciding to go, and the others see them leave. Anything else — the network,
+  the outbox overflowing, the player's own watchdog closing a socket it stopped
+  trusting — leaves the member in the room, **`away`**, and the others read
+  "reconnecting". The close frame is deliberately not read as a goodbye: a
+  watchdog closes a socket that may in fact be alive, and that must not cost
+  the member their place.
+- **An away member holds nobody up.** They cannot say they are ready until they
+  are back, and their player restates it in its first message. Readiness is
+  *kept* across the gap rather than reset to "just joined": the film was playing
+  on their screen a moment ago, and resetting it would freeze everybody each
+  time one connection blinked.
+- **The role goes to somebody who is here.** If the host leaves, succession
+  skips away members; with nobody connected the role waits, and the first
+  member back — resumed or new — has it. A transfer to a member whose
+  connection has dropped is a no-op. While the host *themselves* is away the
+  role stays theirs for the window: that is what resuming is for, and in a
+  host-only room it costs the others the controls for at most two minutes.
+- **One member, one socket, also for what was in flight.** A message the
+  replaced connection had already read is dropped (`owns`) rather than applied
+  as the member; a welcome that fails to reach somebody *new* removes them at
+  once (they never got a token), while one that fails to reach a returning
+  member leaves them away.
+
+**When the last connected member goes, a playing film is paused** where it had
+reached, as a person's pause rather than the relay's, so nothing resumes it but
+somebody pressing play. An empty room used to go on "playing" for its five
+minutes, and whoever came back first landed minutes past where everybody had
+stopped — the timeline's position is a projection from `at`, and nobody had
+stopped the clock.
+
+**A relay restart forgets every room**, and the player used to answer it with
+"No such room, check the code" — to a viewer who had typed nothing. Now a
+`hello` with **`recreate`** and a code makes a room under that code if none
+exists; the first member back is its host, and a player that sends it (the
+player from this round on; an older one never does) restates the timeline it
+*held* (see "A room made again is told where it was" below; a `welcome` at
+revision 0 is a room that starts from nothing). A room the sweeper closes is marked so under its own lock, so a
+handshake that found it a moment earlier is told `no_room` (and, with
+`recreate`, makes it again) instead of joining a room nobody else can reach.
+A code is not worth guarding against being *created*: a room made
+under a code nobody else knows is a room for one. A relay that does not know
+`recreate` still answers `no_room`, and the player says what happened — the room
+closed because the server restarted — instead of blaming the code.
+
+### The player's half (version 2)
+
+- **A dead socket says nothing, so the pings are watched.** A network that goes
+  away gives a WebSocket no close and no error until TCP gives up, minutes
+  later; the room panel went on showing a room the player was no longer in. The
+  clock loop's pings were already there: one unanswered for 1.5 s is missed,
+  after a miss the next go every 2 s instead of every 10, and **three missed in
+  a row** close the socket and open another at once. Measured against a local
+  relay behind a proxy that stopped forwarding: noticed in 14 s from the moment
+  the connection went silent (at most 16: the ten until the next ping, then
+  three two seconds apart), and back as the same member.
+- **A machine that slept is a socket of before the sleep.** A 2 s beat compares
+  the wall clock with its last run; a gap over 12 s closes and reopens at once.
+  Skathi keeps a hidden or minimised window's timers within a tenth of a second
+  (its background tick, `sk-app/src/background.rs`), so a gap that size is a
+  sleep or a stopped process, never a minimised window — the reconciler's tick
+  lateness is in the issue report to say so on a viewer's machine. Measured by
+  stopping the page's thread for 13 s: reconnected on the next beat, same member.
+- **A created room is the room a reconnect goes back to.** The `hello` of a
+  create carries no code, and the player kept sending none: a host who dropped
+  made a *new* room on reconnecting and left their guests in the old one. The
+  code from `welcome` is now what every later `hello` asks for.
+- **What "reconnecting" looks like.** The panel keeps the room with a line
+  saying it is being got back to, and the chip over the picture stays up and
+  says "Reconnecting…" from the moment the socket goes — it used to vanish
+  until the room was back. Another member who is `away` has "reconnecting" on
+  their row, and the chip says once that they lost the connection.
+- **A room made again is told where it was.** After `recreate` (a `welcome` at
+  revision 0, with nothing playing, to a player that had been in that room as
+  somebody else), the player republishes the timeline it *held* — the film,
+  paused or playing, projected to now — rather than the last thing it published
+  itself, which could be an hour old — on the clock offset it had before the
+  drop. Whoever is host of the remade room — the first back, host before or
+  not — restates the rules it held, before the film, when they differ from the
+  relay's defaults: a host-only room would otherwise come back open to
+  everybody. Only that host restates the film: everybody's welcome may say
+  revision zero if they raced in, and a second restatement would put the room
+  back on what that member last saw. Version 1 does the same from its own
+  reconnect round on; a version 1 player from before it sends no `recreate`.
+- **Leaving while reconnecting gives the seat back.** There is no socket to
+  say goodbye on, and the relay would hold the seat — and a host's controls —
+  for the whole resume window; the player opens a socket of its own, resumes
+  with the token and says `bye` at once.
+- **Alone on the room's film, the player is the room.** The relay pauses a film
+  when its last member drops, but the film went on playing here; with nobody
+  else in the room the reconciler stands down, so the room would have gone on
+  saying "paused, five minutes ago" to the next to join. A player that comes
+  back to a room of one, on its film, publishes what it is doing.
 
 ## The host can hand the role over
 

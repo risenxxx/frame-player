@@ -38,8 +38,10 @@
     inviteLink,
     lateMembers,
     lengths,
+    memberActions,
     memberState,
     whoColor,
+    type MemberAction,
     type MemberTag,
   } from '$lib/sync/panel';
   import { formatCode, type Member, type RoomRules } from '$lib/sync/protocol';
@@ -67,6 +69,8 @@
     const onPress = (e: PointerEvent) => {
       const held = document.activeElement as HTMLElement | null;
       if (held?.closest('.roompanel input') && !(e.target as HTMLElement | null)?.closest('.roompanel')) held.blur();
+      // A member's menu goes with a press anywhere but on it or its button.
+      if (menuFor !== null && !(e.target as HTMLElement | null)?.closest('.who-menu, .who-more')) menuFor = null;
     };
     window.addEventListener('pointerdown', onPress, true);
     return () => {
@@ -199,13 +203,14 @@
     return m.id === wire.me ? wire.link : parseLink(m.link);
   }
 
-  /// A member's second line, as its parts (`Parts`): none, the readiness, or the link and our ping —
-  /// and which player they run, where theirs said.
+  /// A member's second line, as its parts (`Parts`): their status and nothing else — none, the
+  /// readiness, or the link and our ping. Which player they run is in the row's tooltip (`tipOf`).
   function lineOf(m: Member, word: LinkWord | null): string[] {
-    const app = appText(m);
-    if (!word) return [...(m.ready && !m.reason ? [t('sync.ready')] : []), ...app];
+    // What they said before their connection went is not what they are doing.
+    if (m.away) return [];
+    if (!word) return m.ready && !m.reason ? [t('sync.ready')] : [];
     const text = t(`sync.link_${word.replace('-', '_')}` as 'sync.link_good');
-    return m.id === wire.me && wire.net ? [text, t('sync.ping', { rtt: wire.net.rtt }), ...app] : [text, ...app];
+    return m.id === wire.me && wire.net ? [text, t('sync.ping', { rtt: wire.net.rtt })] : [text];
   }
 
   /// Only somebody else's: this viewer knows what they run.
@@ -216,11 +221,82 @@
     return ['version' in app ? t('sync.app_version', { version: app.version }) : app.other];
   }
 
-  /// A tooltip is drawn as text: the line's separator is a character there.
+  /// The row's tooltip, drawn as text (the line's separator is a character there): the status, the
+  /// player they run, and our own round trip.
   function tipOf(m: Member, line: string[]): string {
-    const text = plainLine(line);
-    return m.id === wire.me && wire.net ? `${text}\n${t('sync.link_rtt', wire.net)}` : text;
+    return [
+      plainLine(line),
+      ...appText(m),
+      m.id === wire.me && wire.net ? t('sync.link_rtt', wire.net) : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
   }
+
+  // ---- what the host may do about a member ----
+
+  /// Whose "⋯" menu is open, by member id.
+  let menuFor = $state<string | null>(null);
+
+  function actionsOf(m: Member): MemberAction[] {
+    if (face !== 'room') return [];
+    return memberActions(m, { id: wire.me, host: wire.isHost }, (cap) => wire.can(cap));
+  }
+
+  /// Any row has a menu: every row then keeps the button's place, so the statuses stand in one column.
+  const anyActions = $derived(wire.members.some((m) => actionsOf(m).length > 0));
+
+  // A menu whose member left, or whose actions went (the role was handed over), closes.
+  $effect(() => {
+    const open = wire.members.find((m) => m.id === menuFor);
+    if (menuFor !== null && (!open || actionsOf(open).length === 0)) menuFor = null;
+  });
+
+  function act(action: MemberAction, id: string) {
+    menuFor = null;
+    if (action === 'host') makeHost(id);
+    else keepWaiting(id);
+  }
+
+  /// The menu's keys are the menu's, never the player's: Space and Enter press
+  /// the focused item (Space is pause to the window), the arrows move between
+  /// items (volume to the window), Escape closes it and gives the focus back to
+  /// its button, before the panel hears it.
+  function menuKey(e: KeyboardEvent, id: string) {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.stopPropagation();
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      e.stopPropagation();
+      const items = [...(e.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('button')];
+      if (items.length === 0) return;
+      const at = items.indexOf(document.activeElement as HTMLButtonElement);
+      const next =
+        e.key === 'Home' ? 0
+        : e.key === 'End' ? items.length - 1
+        : at < 0 ? (e.key === 'ArrowDown' ? 0 : items.length - 1)
+        : (at + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
+      items[next].focus();
+      return;
+    }
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    menuFor = null;
+    [...document.querySelectorAll<HTMLButtonElement>('.who-more')].find((el) => el.dataset.member === id)?.focus();
+  }
+
+  /// The first row takes the focus when the menu opens, so the keys reach it.
+  function focusFirst(node: HTMLElement) {
+    node.querySelector<HTMLButtonElement>('button')?.focus();
+  }
+
+  const ACTIONS = {
+    host: 'sync.make_host',
+    wait: 'sync.keep_waiting',
+  } as const satisfies Record<MemberAction, string>;
 
   const TAGS = {
     loading: 'sync.loading_badge',
@@ -232,6 +308,7 @@
     failed: 'sync.badge_failed',
     unopenable: 'sync.badge_unopenable',
     elsewhere: 'sync.badge_elsewhere',
+    away: 'sync.badge_away',
   } as const satisfies Record<NonNullable<MemberTag>, string>;
 </script>
 
@@ -428,12 +505,16 @@
               {@const word = linkOf(member)}
               {@const state = memberState(member, word)}
               {@const line = lineOf(member, word)}
-              <li class="room-person">
+              {@const tip = tipOf(member, line)}
+              {@const actions = actionsOf(member)}
+              <!-- The right edge is the status, then the "⋯" of what the host may do about this member
+                   (the owner's variant B): never hidden, only quiet until the row is pointed at. -->
+              <li class="room-person" data-tip={tip || undefined}>
                 <span class="who" style="background: var(--who-{whoColor(member.id)})" aria-hidden="true">
                   {#if initialOf(member.name)}{initialOf(member.name)}{:else}<Glyph name="people" size={18} />{/if}
                   <span class="who-dot {state.dot}"></span>
                 </span>
-                <span class="who-text" data-tip={line.length ? tipOf(member, line) : undefined}>
+                <span class="who-text">
                   <span class="who-top">
                     <span class="who-name">{member.name || t('sync.anon')}</span>
                     {#if member.id === wire.host}<span class="tag">{t('sync.host_badge')}</span>{/if}
@@ -441,10 +522,6 @@
                   </span>
                   {#if line.length}<span class="room-sub"><Parts {line} wrap /></span>{/if}
                 </span>
-                <!-- The host hands the role over from the row of whom it goes to. -->
-                {#if face === 'room' && wire.isHost && member.id !== wire.me && wire.can('host')}
-                  <button class="btn-quiet room-sm who-act" onclick={() => makeHost(member.id)}>{t('sync.make_host')}</button>
-                {/if}
                 {#if state.late}
                   <span class="tag bad" data-tip={t('sync.late_hint')}>{t('sync.badge_late')}</span>
                 {:else if state.tag}
@@ -455,6 +532,29 @@
                   <span class="who-ok" role="img" aria-label={t('sync.ready')} data-tip={t('sync.ready')}>
                     <Glyph name="check" size={16} />
                   </span>
+                {/if}
+                {#if actions.length}
+                  <button
+                    class="iconbtn sm who-more"
+                    class:open={menuFor === member.id}
+                    data-member={member.id}
+                    data-tip={t('sync.member_menu')}
+                    aria-label={t('sync.member_menu_of', { name: member.name || t('sync.anon') })}
+                    aria-haspopup="menu"
+                    aria-expanded={menuFor === member.id}
+                    onclick={() => (menuFor = menuFor === member.id ? null : member.id)}
+                  >
+                    <Glyph name="dots" size={16} />
+                  </button>
+                  {#if menuFor === member.id}
+                    <div class="who-menu" role="menu" tabindex="-1" use:focusFirst onkeydown={(e) => menuKey(e, member.id)}>
+                      {#each actions as action (action)}
+                        <button class="menu-item" role="menuitem" onclick={() => act(action, member.id)}>{t(ACTIONS[action])}</button>
+                      {/each}
+                    </div>
+                  {/if}
+                {:else if anyActions}
+                  <span class="who-more-slot" aria-hidden="true"></span>
                 {/if}
               </li>
             {/each}
@@ -875,6 +975,7 @@
   }
 
   .room-person {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
@@ -949,10 +1050,58 @@
     color: var(--ok);
   }
 
-  button.who-act {
+  /* Quiet, never gone: the place stays, so every row's status stands in the same column. */
+  .who-more {
+    margin-left: -6px;
+    opacity: 0.35;
+    transition: opacity 0.12s ease;
+  }
+
+  .room-person:hover .who-more,
+  .room-person:focus-within .who-more,
+  .who-more.open {
+    opacity: 1;
+  }
+
+  /* No pointer to point with: the button stays at its full strength. */
+  @media (hover: none) {
+    .who-more {
+      opacity: 1;
+    }
+  }
+
+  .who-more-slot {
     flex: none;
-    min-height: 26px;
-    padding: 2px 10px;
+    width: 28px;
+    margin-left: -6px;
+  }
+
+  .who-menu {
+    position: absolute;
+    top: calc(100% - 6px);
+    right: 0;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    min-width: 180px;
+    padding: 5px;
+    border-radius: var(--r2);
+    /* --plate is translucent in the glass themes, and the row under the menu
+       read through it; the sheet colour under it keeps its tint and stops that. */
+    background: linear-gradient(var(--plate), var(--plate)), rgb(var(--sheet-rgb));
+    border: 1px solid var(--plate-line);
+    box-shadow: var(--shade);
+    outline: none;
+  }
+
+  .who-menu .menu-item {
+    white-space: nowrap;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .who-more {
+      transition: none;
+    }
   }
 
   .room-rules {
