@@ -779,22 +779,29 @@ export async function togglePortForward() {
  */
 export async function turnOnPortForward(): Promise<{ infoHash: string; index: number } | null> {
   const ref = player.filePath ? parseTorrentUrl(player.filePath) : null;
+  const left = departures;
   if (!torrentPrefs.portForward) await togglePortForward();
+  // Left during the rebuild: the setting is on, and there is nothing to reopen.
+  if (left !== departures) return null;
   return ref ? { infoHash: ref.infoHash, index: ref.index } : null;
 }
 
 /// Reopen a torrent's file after the session was rebuilt under it.
 export async function reopenTorrentFile(infoHash: string, index: number) {
   // The viewer may stop, or open something else, while the torrent comes back;
-  // that choice is newer than this one, and wins.
-  const left = departures;
+  // that choice is newer than this one, and wins. An open of its own, so that
+  // another torrent opened during the wait (which begins a newer one) and
+  // leaving (`abandonOpening`) both overtake it; the file path catches a local
+  // file, which does not go through `opens`.
+  const run = opens.begin();
   const before = player.filePath;
   try {
     const info = await addTorrent(`magnet:?xt=urn:btih:${infoHash}`);
-    if (left !== departures || player.filePath !== before) return;
+    if (overtaken(run) || player.filePath !== before) return;
     const file = info.files.find((f) => f.index === index);
     if (file) await playTorrentFile(info, file);
   } catch (e) {
+    if (run.stale) return;
     showOsd(t('torrent.error'), { sub: torrentFailureText(e) });
   }
 }

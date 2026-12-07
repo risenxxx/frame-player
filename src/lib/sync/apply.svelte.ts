@@ -422,6 +422,10 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
       openedFor = next.content;
       privateSrc = null;
       sync.ask = null;
+      // And an open of the room's previous film still on its way is not wanted:
+      // left current, it would load that film over this one when it lands.
+      opens.begin();
+      sync.opening = false;
     } else if (!wire.elsewhere) {
       void openContent(next.content);
     }
@@ -588,11 +592,14 @@ export async function shareHere() {
   const pending = sync.ask;
   sync.ask = null;
   const src = player.filePath;
+  // The room this was asked in: the hash can take seconds, and a viewer who
+  // moved to another room meanwhile did not ask to show it there.
+  const room = `${wire.room}/${wire.me}`;
   const ref =
     pending && pending.src === src
       ? pending.ref
       : await contentOf(src, { title: player.mediaTitle, duration: player.duration, torrent: torrent.info });
-  if (!wire.on || player.filePath !== src) return;
+  if (!wire.on || `${wire.room}/${wire.me}` !== room || player.filePath !== src) return;
   publishOpened(ref, src);
 }
 
@@ -811,6 +818,10 @@ async function shareWhatIsPlaying() {
     }
     return;
   }
+  // "Just me" said about this file stands until the viewer shows it themselves
+  // (`shareHere`): every membership change runs this again for a room with
+  // nothing on, and the member it was said because of leaving is not consent.
+  if (privateSrc !== null && privateSrc === src) return;
   // Only for a new kind of source: a member who could not open the room's
   // torrent has already been told about the first episode.
   const cannot = room?.kind === ref?.kind ? [] : membersWhoCannot(ref);
