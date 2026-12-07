@@ -265,6 +265,7 @@ func (r *room) resumeLocked(c *client, id string, now time.Time) wire.Welcome {
 	old := r.members[id]
 	c.id = id
 	r.members[id] = c
+	c.awaySince = r.away[id]
 	delete(r.away, id)
 	r.emptySince = time.Time{}
 	// The role went nowhere while everybody was away (`removeLocked`): the
@@ -322,7 +323,10 @@ func (r *room) leave(c *client, now time.Time) bool {
 // The difference from `leave` is the whole of the resume feature: a `bye` is a
 // person deciding to go, and the others see them leave; a dead socket is a
 // network, and the others see "reconnecting" — the host still the host.
-func (r *room) drop(c *client, now time.Time) {
+// `since`, when given, is when the member first went away — for a connection
+// that resumed and failed before its welcome went out, so the failure does not
+// restart the resume window.
+func (r *room) drop(c *client, now time.Time, since ...time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now = r.clockLocked(now)
@@ -341,6 +345,9 @@ func (r *room) drop(c *client, now time.Time) {
 		return
 	}
 	r.away[c.id] = now
+	if len(since) > 0 && !since[0].IsZero() && since[0].Before(now) {
+		r.away[c.id] = since[0]
+	}
 	if r.connectedLocked() == 0 {
 		r.pauseEmptyLocked(now)
 	}
@@ -585,6 +592,12 @@ func (r *room) setReady(id string, ready bool, reason, link string, progress flo
 	}
 	was, wasLate := r.readyLocked(id, now), r.lateLocked(id, now)
 	if ready {
+		// A wait that ran out before the sweep noticed is still a wait that
+		// ran out: latched here, or forgetting its timers would let the next
+		// stall start a fresh one and pause the room again.
+		if _, waiting := r.notReadySince[id]; waiting && !r.isAway(id) && r.expiredLocked(id, now) {
+			r.released[id] = true
+		}
 		delete(r.notReadySince, id)
 		delete(r.progress, id)
 		delete(r.waitBegan, id)
