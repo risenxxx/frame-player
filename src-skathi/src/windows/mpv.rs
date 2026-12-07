@@ -2128,6 +2128,8 @@ struct Layer {
     /// `sklayer`: since when a chain of the other kind waits for mpv's target (`TARGET_KIND`) before the
     /// visual takes it.
     kind_since: Option<Instant>,
+    /// `sklayer`: the kind of the chain the visual shows (`hdr` is the kind rendered into).
+    shown_hdr: Option<bool>,
     above: HWND,
     win: HWND,
     factory: IDXGIFactory2,
@@ -2176,18 +2178,26 @@ impl Layer {
                 return;
             }
             eprintln!("[frameplayer mpv] sk-layer: chain of the other kind shown after {} ms{}", since.elapsed().as_millis(), if ready { "" } else { " (mpv's target not confirmed)" });
-            self.kind_since = None;
         }
         std::thread::sleep(wait);
         let mut s = sk.lock().unwrap();
-        if let Some(v) = &s.visual {
-            // Refused, the visual keeps what it had and nothing is recorded: the next present tries again,
-            // rather than a chain counted as shown while the old one stays on screen.
-            if let Err(e) = v.SetContent(&chain) {
-                eprintln!("[frameplayer mpv] sk-layer: the visual refused the new chain: {e}");
-                return;
-            }
+        // Refused, the visual keeps what it had and nothing is recorded: the next present tries again, rather
+        // than a chain counted as shown while the old one stays on screen. A redraw is asked for, a refresh
+        // later (paused, nothing else would come).
+        let refused = s.visual.as_ref().and_then(|v| v.SetContent(&chain).err());
+        if let Some(e) = refused {
+            eprintln!("[frameplayer mpv] sk-layer: the visual refused the new chain: {e}");
+            drop(s);
+            std::thread::sleep(wait.max(Duration::from_millis(8)));
+            kick_sk_forced();
+            return;
         }
+        // A chain of the other kind is now the one shown: one more turn hands its frame to the glass backdrop,
+        // which the settling turns did not.
+        if self.kind_since.take().is_some() {
+            kick_sk_forced();
+        }
+        self.shown_hdr = self.hdr;
         s.chain = Some(chain.clone());
         s.chain_size = self.size;
         // An animation that waited for this chain (a laid-out picture's span) starts in the same commit.
@@ -2213,12 +2223,12 @@ impl Layer {
         // An owned window is always above its owner: Skathi's window becomes ours.
         SetWindowLongPtrW(above, GWLP_HWNDPARENT, win.0 as isize);
         let factory: IDXGIFactory2 = dev.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetParent()).map_err(|e| format!("IDXGIFactory2: {e}"))?;
-        Ok(Self { sk: None, hdr: None, kind_since: None, above, win, factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
+        Ok(Self { sk: None, hdr: None, kind_since: None, shown_hdr: None, above, win, factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
     }
 
     unsafe fn new_visual(dev: &ID3D11Device, sk: Arc<Mutex<SkVisual>>) -> Result<Self, String> {
         let factory: IDXGIFactory2 = dev.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetParent()).map_err(|e| format!("IDXGIFactory2: {e}"))?;
-        Ok(Self { sk: Some(sk), hdr: None, kind_since: None, above: HWND::default(), win: HWND::default(), factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
+        Ok(Self { sk: Some(sk), hdr: None, kind_since: None, shown_hdr: None, above: HWND::default(), win: HWND::default(), factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
     }
 
     /// `sklayer`: the swap chain at the element's size (as `place` last gave it), made or resized here and
@@ -2282,6 +2292,7 @@ impl Layer {
             s.chain = Some(chain.clone());
             s.chain_size = size;
             self.hdr = Some(want_hdr);
+            self.shown_hdr = Some(want_hdr);
             self.chain = Some(chain);
             self.size = size;
             s.apply(true);
@@ -2864,7 +2875,7 @@ fn render_thread(
                 }
                 // A chain of the other kind still settling (`presented_size`) is not shown, and neither is its frame
                 // as the glass's picture: the backdrop keeps the last one handed over, and nothing waits for it.
-                let settling = layer.kind_since.is_some();
+                let settling = layer.kind_since.is_some() || (layer.sk.is_some() && layer.shown_hdr != layer.hdr);
                 if let (Some(bp), true, false) = (backdrop_pass.as_mut(), e >= 0, settling) {
                     let bounds = sk_visual.lock().unwrap().bounds;
                     if let Some(b) = bounds {
@@ -2922,6 +2933,11 @@ fn render_thread(
                         if logged_errors < 20 {
                             logged_errors += 1;
                             eprintln!("[frameplayer mpv] layer present: {e}");
+                        }
+                        // A chain of the other kind waits for a present to be shown: paused, nothing else asks.
+                        if layer.kind_since.is_some() || (layer.sk.is_some() && layer.shown_hdr != layer.hdr) {
+                            std::thread::sleep(Duration::from_millis(8));
+                            kick_sk_forced();
                         }
                     }
                 }
@@ -3394,8 +3410,6 @@ impl Core {
             .filter(|(k, _)| !matches!(k.as_str(), "wid" | "vo" | "gpu-api" | "gpu-context"))
             .filter_map(|(k, v)| text(v).map(|v| (k.clone(), v)))
             .collect();
-        // The viewer's HDR output choice, before any thread draws (hdr_choice.rs).
-        crate::hdr_choice::start(all.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         for (k, v) in [
             ("vo", "libmpv"),
             ("target-trc", "linear"),
@@ -3442,6 +3456,9 @@ impl Core {
         if std::env::var("FPUI_MPV_LOG").is_ok_and(|v| v == "1") {
             eprintln!("[frameplayer mpv] options: {all:?}");
         }
+        // The viewer's HDR output choice from the options as mpv takes them (the last line wins), before
+        // any thread draws (hdr_choice.rs).
+        crate::hdr_choice::start(all.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         for (k, v) in &all {
             let (kc, vc) = (cstr(k)?, cstr(v)?);
             let e = unsafe { (api.set_option_string)(handle.0, kc.as_ptr(), vc.as_ptr()) };

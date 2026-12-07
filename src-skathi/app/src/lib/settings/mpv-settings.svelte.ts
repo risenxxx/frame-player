@@ -437,8 +437,11 @@ export class MpvSettings {
   async refreshHdrStatus() {
     const seq = ++this.#hdrAsked;
     const st = await hdrStatus();
-    if (!st || seq < this.#hdrTaken) return;
+    // A newer read, even one that came back unknown, makes an older one stale: a sample taken before it
+    // could announce a switch the display has already undone.
+    if (seq < this.#hdrTaken) return;
     this.#hdrTaken = seq;
+    if (!st) return;
     const prev = this.displayHdr;
     this.displayHdr = st;
     // Version 1 re-applied the hint here, because mpv embedded through wid missed the display's switch.
