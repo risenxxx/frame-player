@@ -127,12 +127,17 @@ func (s *server) serveWS(w http.ResponseWriter, r *http.Request) {
 		_ = conn.Close(websocket.StatusPolicyViolation, err.Error())
 		return
 	}
-	defer func() {
-		room.leave(c.id, time.Now())
-	}()
-
 	go c.writePump(ctx, conn)
-	c.readLoop(ctx, conn, room)
+	// **A goodbye and a lost connection are different events**, and only the
+	// first is somebody leaving. Anything else — the network, a lid closed, the
+	// outbox overflowing, the player watchdog closing a socket it stopped
+	// trusting — leaves the member in the room, `away`, so that the same player
+	// can come back as the same member (`resume`).
+	if c.readLoop(ctx, conn, room) {
+		room.leave(c, time.Now())
+	} else {
+		room.drop(c, time.Now())
+	}
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 }
 
@@ -167,15 +172,18 @@ func (s *server) handshake(ctx context.Context, conn *websocket.Conn, c *client,
 
 	now := time.Now()
 	var room *room
-	if msg.Room == "" {
+	switch {
+	case msg.Room == "":
 		room, err = s.hub.create(now)
-	} else {
+	case msg.Recreate:
+		room, err = s.hub.getOrCreate(msg.Room, now)
+	default:
 		room, err = s.hub.get(msg.Room)
 	}
 	if err != nil {
 		return nil, err
 	}
-	welcome, err := room.join(c, s.cfg.MaxMembers, now)
+	welcome, err := room.join(c, s.cfg.MaxMembers, now, msg.Resume)
 	if err != nil {
 		return nil, err
 	}
@@ -184,25 +192,29 @@ func (s *server) handshake(ctx context.Context, conn *websocket.Conn, c *client,
 	// be the first thing the client sees, and the outbox already holds the
 	// members broadcast that `join` produced.
 	if err := writeJSON(ctx, conn, s.cfg.WriteTimeout, welcome); err != nil {
-		room.leave(c.id, time.Now())
+		// Away rather than gone: a welcome that did not reach a resuming
+		// member must not cost them the place they came back for.
+		room.drop(c, time.Now())
 		return nil, wire.ErrBadMessage
 	}
 	return room, nil
 }
 
-func (c *client) readLoop(ctx context.Context, conn *websocket.Conn, room *room) {
+// readLoop runs until the connection ends, and reports whether it ended with a
+// goodbye.
+func (c *client) readLoop(ctx context.Context, conn *websocket.Conn, room *room) (bye bool) {
 	// A client with nothing to say is normal — a paused film says nothing for
 	// an hour — so liveness is the ping's job, not a read deadline's.
 	limiter := &bucket{tokens: c.hub.cfg.MsgBurst, last: time.Now()}
 	for {
 		_, raw, err := conn.Read(ctx)
 		if err != nil {
-			return
+			return false
 		}
 		now := time.Now()
 		if !allow(limiter, now, c.hub.cfg.MsgPerSecond, c.hub.cfg.MsgBurst) {
 			c.sendError("rate_limited", nil)
-			return
+			return false
 		}
 		var msg wire.ClientMsg
 		if err := json.Unmarshal(raw, &msg); err != nil {
@@ -240,7 +252,7 @@ func (c *client) readLoop(ctx context.Context, conn *websocket.Conn, room *room)
 		case "hello":
 			c.sendError("bad_message", nil)
 		case "bye":
-			return
+			return true
 		}
 	}
 }

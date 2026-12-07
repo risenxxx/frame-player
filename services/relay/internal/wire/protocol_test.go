@@ -115,9 +115,10 @@ func TestWireFieldsMatchSharedContract(t *testing.T) {
 	}{
 		{"timeline", tl},
 		{"member", Member{ID: "m1", Name: "n", Ready: true, Reason: "buffering", Link: "good",
-			Late: true, App: "fp1/1.0.0", Caps: []string{"torrent"}}},
+			Late: true, Away: true, App: "fp1/1.0.0", Caps: []string{"torrent"}}},
 
-		{"client:hello", ClientMsg{T: "hello", Ver: 1, Room: "ABC123", Name: "n", App: "fp1/1.0.0", Caps: []string{"torrent"}}},
+		{"client:hello", ClientMsg{T: "hello", Ver: 1, Room: "ABC123", Name: "n", App: "fp1/1.0.0", Caps: []string{"torrent"},
+			Resume: "tok", Recreate: true}},
 		{"client:timeline", ClientMsg{T: "timeline", Timeline: &tl}},
 		{"client:ready", ClientMsg{T: "ready", Ready: &yes, Reason: "buffering", Link: "good", Progress: 3}},
 		{"client:mode", ClientMsg{T: "mode", HostOnly: &yes, ShareAudio: &yes, ShareSubs: &yes}},
@@ -127,7 +128,7 @@ func TestWireFieldsMatchSharedContract(t *testing.T) {
 		{"client:bye", ClientMsg{T: "bye"}},
 
 		{"server:welcome", Welcome{T: "welcome", Ver: 1, Room: "ABC123", Me: "m1", Host: "m1",
-			ShareAudio: true, Members: []Member{}, Timeline: tl, Waiting: []string{}, Caps: RelayCaps, Now: 1}},
+			ShareAudio: true, Members: []Member{}, Timeline: tl, Waiting: []string{}, Caps: RelayCaps, Resume: "tok", Now: 1}},
 		{"server:timeline", NewTimelineMsg(tl)},
 		{"server:members", MembersMsg{T: "members", Members: []Member{}, Host: "m1", ShareAudio: true, Waiting: []string{}}},
 		{"server:pong", Pong{T: "pong", C: 1, S: 2}},

@@ -1,0 +1,399 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+
+	"frameplayer/relay/internal/wire"
+)
+
+// ---- a lost connection, and the way back -------------------------------------
+
+// A dropped connection is somebody on a bad network, not somebody who left:
+// they stay in the room, as themselves, and the host keeps the role.
+func TestALostConnectionIsAwayNotGone(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	r.drop(a, now)
+
+	if r.host != a.id {
+		t.Fatalf("host = %s — the role went with a Wi-Fi blink", r.host)
+	}
+	if !memberFlag(t, b, a.id, "away") {
+		t.Fatal("the others were not told the host is reconnecting")
+	}
+	if r.snapshot().Paused {
+		t.Fatal("somebody is still here, so the film goes on")
+	}
+}
+
+func TestResumeIsTheSameMember(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	a, b := testClient(h, "a"), testClient(h, "b")
+	wa, _ := r.join(a, 16, now)
+	if _, err := r.join(b, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	if wa.Resume == "" {
+		t.Fatal("welcome carried no token")
+	}
+	idA := a.id
+	r.drop(a, now)
+
+	a2 := testClient(h, "a")
+	w, err := r.join(a2, 16, now.Add(30*time.Second), wa.Resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Me != idA || a2.id != idA {
+		t.Fatalf("came back as %s, was %s", w.Me, idA)
+	}
+	if w.Host != idA {
+		t.Fatalf("host = %s — the role was not restored", w.Host)
+	}
+	if w.Resume != wa.Resume {
+		t.Fatal("the token changed, so a second drop would lose the member")
+	}
+	if r.size() != 2 {
+		t.Fatalf("%d members — resuming added somebody", r.size())
+	}
+	if memberFlag(t, b, idA, "away") {
+		t.Fatal("still shown as reconnecting after coming back")
+	}
+	// The old connection's clean-up, arriving late, must not remove them.
+	r.leave(a, now.Add(31*time.Second))
+	if r.size() != 2 {
+		t.Fatal("the replaced connection's goodbye took the member with it")
+	}
+}
+
+// A connection that is still alive when the same member comes back on another
+// is closed: one member, one socket.
+func TestResumeEvictsTheOldConnection(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	killed := false
+	a := testClient(h, "a")
+	a.cancel = func() { killed = true }
+	wa, _ := r.join(a, 16, now)
+
+	a2 := testClient(h, "a")
+	if _, err := r.join(a2, 16, now, wa.Resume); err != nil {
+		t.Fatal(err)
+	}
+	if !killed {
+		t.Fatal("the old connection was left open beside the new one")
+	}
+	r.drop(a, now)
+	if memberFlag(t, a2, a2.id, "away") {
+		t.Fatal("the evicted connection's drop marked the new one away")
+	}
+}
+
+func TestAfterTheWindowTheTokenIsNobodys(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	token := r.tokens[a.id]
+	idA := a.id
+	r.drop(a, now)
+	r.tick(now.Add(ResumeWindow + time.Second))
+
+	if r.size() != 1 {
+		t.Fatalf("%d members — a member gone past the window is still here", r.size())
+	}
+	if r.host != b.id {
+		t.Fatalf("host = %s, want the member who is still here", r.host)
+	}
+	c := testClient(testHub(), "a")
+	w, err := r.join(c, 16, now.Add(ResumeWindow+2*time.Second), token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Me == idA {
+		t.Fatal("an expired token brought the old member back")
+	}
+}
+
+// Somebody away holds no one up: the room was waiting for them to be ready,
+// and they cannot say so until they are back.
+func TestAnAwayMemberIsNotWaitedFor(t *testing.T) {
+	now := time.Now()
+	r, _, _ := roomWithTwo(t, now)
+	c := testClient(testHub(), "c")
+	if _, err := r.join(c, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	if !r.snapshot().Paused {
+		t.Fatal("not frozen for the newcomer")
+	}
+	r.drop(c, now.Add(time.Second))
+	if r.snapshot().Paused {
+		t.Fatal("the room went on waiting for a member whose connection is gone")
+	}
+}
+
+// When the host's connection is lost and they do not come back, the role goes
+// to somebody who is here rather than to another dropped connection.
+func TestSuccessionSkipsTheAway(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	c := testClient(testHub(), "c")
+	if _, err := r.join(c, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.drop(b, now)
+	r.leave(a, now)
+	if r.host != c.id {
+		t.Fatalf("host = %s, want %s (the one still connected)", r.host, c.id)
+	}
+}
+
+// ---- the empty room ------------------------------------------------------------
+
+// Everybody gone while it played: the film stops where it was, and stays
+// stopped until somebody presses play.
+func TestTheLastOneOutPausesTheFilm(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	r.leave(a, now.Add(10*time.Second))
+	r.drop(b, now.Add(20*time.Second))
+
+	tl := r.snapshot()
+	if !tl.Paused {
+		t.Fatal("an empty room went on playing")
+	}
+	if tl.Position < 19.9 || tl.Position > 20.1 {
+		t.Fatalf("paused at %v, want where it had reached (20)", tl.Position)
+	}
+	if r.autoPaused {
+		t.Fatal("the pause is the relay's, so the next ready member would resume it")
+	}
+
+	// The one who comes back, and reports ready, finds it still paused.
+	b2 := testClient(testHub(), "b")
+	if _, err := r.join(b2, 16, now.Add(40*time.Second), r.tokens[b.id]); err != nil {
+		t.Fatal(err)
+	}
+	r.setReady(b2.id, true, "", "", 0, now.Add(41*time.Second))
+	if !r.snapshot().Paused {
+		t.Fatal("coming back resumed a film nobody pressed play on")
+	}
+}
+
+// A freeze the relay put on for a loader must not thaw itself once nobody is
+// connected — "nobody to wait for" is not "play".
+func TestAFreezeOverAnEmptyRoomIsNotLifted(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	r.setReady(b.id, false, "buffering", "", 0, now)
+	if !r.snapshot().Paused || !r.autoPaused {
+		t.Fatal("not frozen for the buffering member")
+	}
+	r.drop(a, now)
+	r.drop(b, now)
+	if !r.snapshot().Paused {
+		t.Fatal("the relay's own freeze lifted itself over an empty room")
+	}
+}
+
+// ---- late is sticky -------------------------------------------------------------
+
+// Measured: a member let go is behind, is moved to where the room is the
+// moment they are briefly ready, stalls on data they do not have and reports
+// not-ready again — and every one of those froze the room for another grace.
+func TestALateMemberStaysLateUntilTheFilmChanges(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	r.setReady(b.id, false, "slow", "", 0, now)
+	at := now.Add(readyGrace + time.Second)
+	r.tick(at)
+	if r.snapshot().Paused {
+		t.Fatal("not let go after the grace")
+	}
+
+	// Briefly ready, then stalled again: the room must not wait a second time.
+	r.setReady(b.id, true, "", "", 0, at.Add(time.Second))
+	if memberFlag(t, a, b.id, "late") {
+		t.Fatal("late while watching")
+	}
+	r.setReady(b.id, false, "buffering", "", 0, at.Add(2*time.Second))
+	if r.snapshot().Paused {
+		t.Fatal("a member the room went on without froze it again")
+	}
+	if !memberFlag(t, a, b.id, "late") {
+		t.Fatal("the others are not told the room is playing without them")
+	}
+
+	// A different film is a fresh start.
+	other := wire.Timeline{Content: json.RawMessage(`{"kind":"url","url":"y"}`), Speed: 1}
+	if err := r.setTimeline(a.id, other, at.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if !r.snapshot().Paused {
+		t.Fatal("on a new film the room did not wait for a member who is not ready")
+	}
+}
+
+func TestKeepWaitingEndsLate(t *testing.T) {
+	now := time.Now()
+	r, a, b := roomWithTwo(t, now)
+	r.setReady(b.id, false, "slow", "", 0, now)
+	at := now.Add(readyGrace + time.Second)
+	r.tick(at)
+	r.setReady(b.id, true, "", "", 0, at)
+
+	// Ready at the moment the host chooses to wait — the next stall is waited for.
+	if err := r.keepWaiting(a.id, b.id, at); err != nil {
+		t.Fatal(err)
+	}
+	r.setReady(b.id, false, "buffering", "", 0, at.Add(time.Second))
+	if !r.snapshot().Paused {
+		t.Fatal("the host said to wait for them, and the room did not")
+	}
+}
+
+// The grace is 45 seconds, not "45 to 60": the sweep that notices it runs every
+// second.
+func TestTheSweepIsFrequentEnoughToBePrecise(t *testing.T) {
+	if got := defaultConfig().SweepInterval; got > time.Second {
+		t.Fatalf("sweep every %v — the grace would really be up to %v", got, readyGrace+got)
+	}
+}
+
+// ---- recreate --------------------------------------------------------------------
+
+func TestRecreateMakesTheRoomUnderItsCode(t *testing.T) {
+	h := newHub(defaultConfig())
+	now := time.Now()
+	r, err := h.getOrCreate("ABC123", now)
+	if err != nil || r.code != "ABC123" {
+		t.Fatalf("got %v, %v", r, err)
+	}
+	again, err := h.getOrCreate("ABC123", now)
+	if err != nil || again != r {
+		t.Fatal("a second member back made a second room")
+	}
+	if _, err := h.getOrCreate("no", now); err != errNoRoom {
+		t.Fatalf("a malformed code became a room: %v", err)
+	}
+}
+
+// ---- over the wire -------------------------------------------------------------
+
+func (p *peer) helloWith(msg wire.ClientMsg) map[string]any {
+	p.t.Helper()
+	msg.T, msg.Ver = "hello", wire.ProtocolVersion
+	p.send(msg)
+	w := p.next("welcome")
+	p.me, _ = w["me"].(string)
+	p.room, _ = w["room"].(string)
+	return w
+}
+
+// awayOf reads the next `members` until `id`'s `away` flag is `want`.
+func (p *peer) awaitAway(id string, want bool) {
+	p.t.Helper()
+	for {
+		m := p.next("members")
+		rows, _ := m["members"].([]any)
+		for _, row := range rows {
+			r, _ := row.(map[string]any)
+			if r["id"] == id {
+				away, _ := r["away"].(bool)
+				if away == want {
+					return
+				}
+			}
+		}
+	}
+}
+
+func TestResumeOverTheWire(t *testing.T) {
+	_, url := startRelay(t, func(c *Config) { c.PingInterval = 200 * time.Millisecond; c.WriteTimeout = 200 * time.Millisecond })
+	host := dial(t, url)
+	w := host.hello("", "host")
+	token, _ := w["resume"].(string)
+	if token == "" {
+		t.Fatal("welcome carried no resume token")
+	}
+	caps, _ := w["caps"].([]any)
+	if !containsAny(caps, "resume") || !containsAny(caps, "recreate") {
+		t.Fatalf("caps = %v", caps)
+	}
+	guest := dial(t, url)
+	guest.hello(host.room, "guest")
+
+	// The host's socket dies without a goodbye.
+	_ = host.conn.CloseNow()
+	guest.awaitAway(host.me, true)
+
+	back := dial(t, url)
+	w2 := back.helloWith(wire.ClientMsg{Room: host.room, Resume: token})
+	if w2["me"] != host.me || w2["host"] != host.me {
+		t.Fatalf("came back as %v with host %v, was %s", w2["me"], w2["host"], host.me)
+	}
+	guest.awaitAway(host.me, false)
+
+	// The same token on yet another socket closes this one.
+	third := dial(t, url)
+	third.helloWith(wire.ClientMsg{Room: host.room, Resume: token})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for {
+		if _, _, err := back.conn.Read(ctx); err != nil {
+			break
+		}
+	}
+	if ctx.Err() != nil {
+		t.Fatal("the replaced connection was left open")
+	}
+}
+
+// A goodbye is leaving: the others see the member go, at once.
+func TestByeIsLeaving(t *testing.T) {
+	_, url := startRelay(t, nil)
+	host := dial(t, url)
+	host.hello("", "host")
+	guest := dial(t, url)
+	guest.hello(host.room, "guest")
+	guest.send(wire.ClientMsg{T: "bye"})
+	_ = guest.conn.Close(websocket.StatusNormalClosure, "")
+	for {
+		m := host.next("members")
+		rows, _ := m["members"].([]any)
+		if len(rows) == 1 {
+			return
+		}
+	}
+}
+
+func TestRecreateOverTheWire(t *testing.T) {
+	_, url := startRelay(t, nil)
+	p := dial(t, url)
+	w := p.helloWith(wire.ClientMsg{Room: "ABC123", Recreate: true, Resume: "from-a-relay-that-is-gone"})
+	if w["room"] != "ABC123" {
+		t.Fatalf("room = %v", w["room"])
+	}
+	// Without the flag, the same code for a room that is not there is no_room.
+	q := dial(t, url)
+	q.send(wire.ClientMsg{T: "hello", Ver: wire.ProtocolVersion, Room: "DEF456"})
+	if got := q.next("error"); got["code"] != "no_room" {
+		t.Fatalf("code = %v", got["code"])
+	}
+}
+
+func containsAny(list []any, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
