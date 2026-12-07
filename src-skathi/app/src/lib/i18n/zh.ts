@@ -461,7 +461,7 @@ export const zh = {
   'cast.convert_no_space': '磁盘空间不足，无法转换此影片',
   'cast.convert_no_duration': '无法读取此视频的时长，因此不进行转换',
   'cast.convert_incomplete': '文件仍在下载，下载完成后才能转换',
-  'cast.convert_stale': '已打开另一个文件，因此不进行转换',
+  'cast.convert_stale': '该文件已不再打开，因此不进行转换',
   'cast.convert_title': '转换为电视可播放的格式？',
   'cast.convert_what': '画面将从当前位置开始重新编码为所有电视都能播放的 H.264，声音以电视支持的格式发送。',
   'cast.convert_cost': '这台电脑会满负荷转换影片，速度是播放的数倍，并在投屏结束前保留一份与影片大小相当的临时副本。整个播放期间电视都从这台电脑获取视频，请保持开机且不要休眠。',

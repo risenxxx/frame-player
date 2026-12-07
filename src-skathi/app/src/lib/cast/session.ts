@@ -906,6 +906,17 @@ async function offerConversion(device: TvDevice, reason: string, speak: boolean,
 export async function acceptConversion(): Promise<boolean> {
   const offer = cast.offer;
   if (!offer) return false;
+  const stale = () => {
+    if (offer.path === player.filePath) return false;
+    showOsd(t('cast.convert_stale'));
+    return true;
+  };
+  // First, before anything about this file's tracks: an offer for another file is dropped, whatever
+  // the file open now has selected.
+  if (stale()) {
+    cast.offer = null;
+    return false;
+  }
   // A dub beside the film cannot go with the converted picture: said, and the offer stays for the
   // viewer to pick one of the film's own tracks and accept again.
   if (selectedConvertAudio() === null) {
@@ -913,12 +924,6 @@ export async function acceptConversion(): Promise<boolean> {
     return false;
   }
   cast.offer = null;
-  const stale = () => {
-    if (offer.path === player.filePath) return false;
-    showOsd(t('cast.convert_stale'));
-    return true;
-  };
-  if (stale()) return false;
   // Offered inside a live session (the queue reached a file the television cannot decode): the
   // connection it has is used when it is the one the conversion goes over, and ended when not.
   const over = offer.target === 'ts' ? 'dlna' : 'cast';
@@ -993,13 +998,13 @@ async function castConverted(
   await endSettled();
   if (!live(mine)) return false;
   const path = player.filePath;
-  if (!path) return false;
-  // An accepted offer is for the file it was made for: one that changed while an earlier session
-  // was still being let go is not converted in its place.
+  // An accepted offer is for the file it was made for: one that changed — or closed — while an
+  // earlier session was still being let go is not converted in its place, and that is said.
   if (opts.offered !== undefined && opts.offered !== path) {
     showOsd(t('cast.convert_stale'));
     return false;
   }
+  if (!path) return false;
   // Counted among the film's own tracks, as the host counts them; a restart keeps the one the
   // conversion carries. A dub beside the film cannot be carried: refused, never swapped for another
   // track — and a live session the queue was following ends with the reason.

@@ -222,7 +222,7 @@ describe('one attempt in charge', () => {
     await ending;
     expect(await second).toBe(false);
     expect(host.convertStart).toHaveLength(1);
-    expect(osd()?.text).toBe('Another file is open now, so nothing is converted');
+    expect(osd()?.text).toBe('That file is no longer open, so nothing is converted');
   });
 
   it('a conversion accepted in place of a live session hands back to what was before that one', async () => {
@@ -249,7 +249,37 @@ describe('one attempt in charge', () => {
     expect(await acceptConversion()).toBe(false);
     expect(hostCast.castConvertStart).not.toHaveBeenCalled();
     expect(cast.offer).toBeNull();
-    expect(osd()?.text).toBe('Another file is open now, so nothing is converted');
+    expect(osd()?.text).toBe('That file is no longer open, so nothing is converted');
+  });
+
+  it('an offer for another file is dropped before that file\'s dub is mentioned', async () => {
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    player.filePath = '/f/another.avi';
+    player.audioTracks = [track(1, 'English'), { ...track(2, 'Dub'), external: true, selected: true } as unknown as Track];
+    expect(await acceptConversion()).toBe(false);
+    expect(cast.offer).toBeNull();
+    expect(osd()?.text).toBe('That file is no longer open, so nothing is converted');
+  });
+
+  it('a file closed while an earlier session is still being let go is said too', async () => {
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const first = acceptConversion();
+    await settle();
+    host.convertStart[0].answer.resolve(info('ts', 30));
+    expect(await first).toBe(true);
+    let release!: () => void;
+    vi.mocked(hostCast.transportDisconnect).mockImplementationOnce(() => new Promise((r) => (release = () => r(0))));
+    const ending = endCast({ osd: '', resumeLocal: false });
+    await settle();
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const second = acceptConversion();
+    await settle();
+    player.filePath = null;
+    release();
+    await ending;
+    expect(await second).toBe(false);
+    expect(host.convertStart).toHaveLength(1);
+    expect(osd()?.text).toBe('That file is no longer open, so nothing is converted');
   });
 
   it('a file changed while the session it replaces ends is not converted either', async () => {
@@ -271,7 +301,7 @@ describe('one attempt in charge', () => {
     expect(player.filePath).toBe('/f/another.avi');
     expect(host.convertStart).toHaveLength(1);
     expect(hostCast.castConnect).not.toHaveBeenCalled();
-    expect(osd()?.text).toBe('Another file is open now, so nothing is converted');
+    expect(osd()?.text).toBe('That file is no longer open, so nothing is converted');
   });
 
   it('a second poll does not start while the first still waits', async () => {
