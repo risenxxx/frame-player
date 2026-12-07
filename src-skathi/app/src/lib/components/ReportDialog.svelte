@@ -60,8 +60,11 @@
   let sendError = $state<string | null>(null);
 
   const problem = $derived(kind === 'problem');
-  /// A problem may be the report alone; an idea is its words.
-  const canSend = $derived(!!report && !busy && !sending && !sentId && (problem || message.trim() !== ''));
+  /// A problem is sent with its report, and may be the report alone; an idea is its words and
+  /// needs no report.
+  const canSend = $derived(
+    !sending && !sentId && (problem ? !!report && !busy : message.trim() !== ''),
+  );
 
   $effect(() => {
     void collect();
@@ -116,12 +119,14 @@
   }
 
   async function send() {
-    if (!report || !canSend) return;
+    if (!canSend) return;
     sending = true;
     sendError = null;
     try {
-      sentId = readableId(await sendFeedback({ kind, message, email, report }));
-      showOsd(t('report.sent', { id: sentId }));
+      // The fields are locked while this runs, so the answer is about what is on screen.
+      const id = await sendFeedback({ kind, message, email, report: problem ? report : null });
+      sentId = id ? readableId(id) : '';
+      showOsd(sentId ? t('report.sent', { id: sentId }) : t('report.sent_plain'));
     } catch (e) {
       console.warn('report send failed:', e);
       sendError = String(e);
@@ -130,13 +135,14 @@
     }
   }
 
-  /// Typing goes to the field, not to the player's hotkeys; Escape still closes.
+  /// Typing goes to the field, not to the player's hotkeys; Escape still closes, and Tab reaches
+  /// the dialog, which keeps focus inside it.
   function fieldKeys(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       e.preventDefault();
       onclose();
     }
-    e.stopPropagation();
+    if (e.key !== 'Tab') e.stopPropagation();
   }
 
   function setKind(next: FeedbackKind) {
@@ -170,6 +176,7 @@
         class:sel={kind === value}
         role="radio"
         aria-checked={kind === value}
+        disabled={sending}
         onclick={() => setKind(value as FeedbackKind)}
       >
         {label}
@@ -183,6 +190,7 @@
     maxlength="10000"
     placeholder={t(problem ? 'report.message_problem' : 'report.message_request')}
     bind:value={message}
+    disabled={sending}
     oninput={() => (sentId = null)}
     onkeydown={fieldKeys}
   ></textarea>
@@ -195,16 +203,24 @@
     maxlength="254"
     placeholder={t('report.email')}
     bind:value={email}
+    disabled={sending}
+    oninput={() => (sentId = null)}
     onkeydown={fieldKeys}
   />
 
-  {#if sentId}
+  {#if sentId !== null}
     <div class="note ok report-part" role="status">
-      <Glyph name="check" />{t('report.sent', { id: sentId })} {t('report.sent_hint')}
+      <Glyph name="check" />{#if sentId}{t('report.sent', { id: sentId })} {t('report.sent_hint')}{:else}{t('report.sent_plain')}{/if}
     </div>
   {:else if sendError}
     <div class="note bad report-part" role="alert">
-      <Glyph name="warn" />{t(sendError === 'too_many' ? 'report.send_too_many' : 'report.send_failed')}
+      <Glyph name="warn" />{t(
+        sendError === 'too_many'
+          ? 'report.send_too_many'
+          : problem
+            ? 'report.send_failed'
+            : 'report.send_failed_request',
+      )}
     </div>
   {/if}
 

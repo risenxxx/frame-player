@@ -20,9 +20,16 @@ const URL: &str = "https://frameplayer.app/api/feedback";
 /// A report can be a few megabytes before it is packed; on a slow upload that is seconds.
 const TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Where reports go. `FP_FEEDBACK_URL` points a development run at a local `wrangler dev`.
+/// Where reports go. `FP_FEEDBACK_URL` points a development build at a local `wrangler dev`; a
+/// release build ignores it, so the dialog's promise of where the words go holds whatever the
+/// environment a copy was started with.
 fn url() -> String {
-    std::env::var("FP_FEEDBACK_URL").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| URL.to_string())
+    if cfg!(debug_assertions) {
+        if let Some(u) = std::env::var("FP_FEEDBACK_URL").ok().filter(|u| !u.is_empty()) {
+            return u;
+        }
+    }
+    URL.to_string()
 }
 
 fn gzip(body: &[u8]) -> Result<Vec<u8>, String> {
@@ -52,6 +59,8 @@ pub async fn send(body: String) -> Result<Sent, String> {
     let client = reqwest::Client::builder()
         .user_agent(format!("FramePlayer/{}", env!("CARGO_PKG_VERSION")))
         .timeout(TIMEOUT)
+        // A redirect would carry the body somewhere the dialog did not name.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
     let res = client
@@ -71,7 +80,13 @@ pub async fn send(body: String) -> Result<Sent, String> {
         eprintln!("[feedback] refused: {status} {}", why.chars().take(80).collect::<String>());
         return Err(refusal(status).into());
     }
-    let sent: Sent = res.json().await.map_err(|e| format!("bad answer: {e}"))?;
+    // A 201 is the intake's word that it kept the report. An answer that cannot be read after it
+    // is still a delivery, so the viewer is not sent to send it again: an empty id says "sent,
+    // with no reference".
+    let sent = res.json::<Sent>().await.unwrap_or_else(|e| {
+        eprintln!("[feedback] sent, but the answer was unreadable: {e}");
+        Sent { id: String::new() }
+    });
     eprintln!("[feedback] sent as {}", sent.id);
     Ok(sent)
 }

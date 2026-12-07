@@ -356,15 +356,16 @@ export async function sendFeedback(p: {
   kind: FeedbackKind;
   message: string;
   email: string;
-  report: Report;
+  /// Null for an idea whose report could not be collected: an idea does not carry it anyway.
+  report: Report | null;
 }): Promise<string> {
   const body = feedbackBody({
     kind: p.kind,
     message: p.message,
     email: p.email,
-    report: p.report.text,
-    version: p.report.version,
-    os: p.report.os,
+    report: p.report?.text ?? null,
+    version: p.report?.version ?? (await getVersion().catch(() => 'unknown')),
+    os: p.report?.os ?? 'unknown',
   });
   const { id } = await feedbackSend({ body });
   return id;
