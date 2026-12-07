@@ -75,5 +75,11 @@
     .precise-hint.hdr > span {
       background: rgba(0, 0, 0, 0.9);
     }
+
+    /* Windows, the window in half float (shell/hdr-text.svelte.ts `halfFloatAlpha`): what 0.9 lets
+       through in the 8-bit window. */
+    :global(html[data-hdr-window]) .precise-hint.hdr > span {
+      background: rgba(0, 0, 0, 0.967);
+    }
   }
 </style>

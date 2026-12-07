@@ -146,6 +146,16 @@
     .mini-play.hdr:hover {
       background: rgba(0, 0, 0, 0.92);
     }
+
+    /* Windows, the window in half float (shell/hdr-text.svelte.ts `halfFloatAlpha`): what 0.85 and 0.92
+       let through in the 8-bit window. */
+    :global(html[data-hdr-window]) .mini-play.hdr {
+      background: rgba(0, 0, 0, 0.944);
+    }
+
+    :global(html[data-hdr-window]) .mini-play.hdr:hover {
+      background: rgba(0, 0, 0, 0.974);
+    }
   }
 
   :global(.player.mini.idle-ui) .mini-corner,

@@ -195,6 +195,31 @@
         rgba(0, 0, 0, 0.000) 100%
       );
     }
+
+    /* Windows, the window in half float for the brighter text (shell/hdr-text.svelte.ts): the alpha that
+       lets through what the stops above do in the 8-bit window, each through `halfFloatAlpha`. */
+    :global(html[data-hdr-window]) .oscscrim.hdr {
+      background: linear-gradient(
+        to top,
+        rgba(0, 0, 0, 0.958) 0%,
+        rgba(0, 0, 0, 0.958) 6.25%,
+        rgba(0, 0, 0, 0.958) 12.50%,
+        rgba(0, 0, 0, 0.958) 18.75%,
+        rgba(0, 0, 0, 0.958) 25%,
+        rgba(0, 0, 0, 0.958) 31.25%,
+        rgba(0, 0, 0, 0.958) 37.50%,
+        rgba(0, 0, 0, 0.958) 43.75%,
+        rgba(0, 0, 0, 0.955) 50%,
+        rgba(0, 0, 0, 0.932) 56.25%,
+        rgba(0, 0, 0, 0.871) 62.50%,
+        rgba(0, 0, 0, 0.741) 68.75%,
+        rgba(0, 0, 0, 0.547) 75%,
+        rgba(0, 0, 0, 0.322) 81.25%,
+        rgba(0, 0, 0, 0.117) 87.50%,
+        rgba(0, 0, 0, 0.018) 93.75%,
+        rgba(0, 0, 0, 0.000) 100%
+      );
+    }
   }
 
   .osc.hidden {
