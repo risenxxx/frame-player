@@ -211,8 +211,8 @@ let startedSrc = $state<string | null>(null);
 /// failed load of *that* from any other (`syncNoteLoadFailed`).
 let roomLoad: { src: string; at: number } | null = null;
 let loadFailTimer: ReturnType<typeof setTimeout> | undefined;
-/// The film ended here while the connection was down (`syncNoteReachedEnd`).
-let endWhileAway = false;
+/// The file that ended here while the connection was down (`syncNoteReachedEnd`).
+let endWhileAway: string | null = null;
 /// The timeline before the one that just arrived, for telling a room that
 /// paused, or a paused room that *moved* (`STEP_ALIGN_S`), from a restatement.
 let previousTl: Timeline | null = null;
@@ -535,15 +535,20 @@ function onRoom() {
   // Back in the room after the film ended here meanwhile: on the same film
   // (a room that moved on has loaded another, which is not at its end), the
   // end is said and the end screen's advance judged now.
-  if (wire.on && endWhileAway) {
-    endWhileAway = false;
-    if (player.eofReached) {
+  if (wire.on && endWhileAway !== null) {
+    const ended = endWhileAway;
+    endWhileAway = null;
+    // Still that file, and the room not opening another over it: the welcome
+    // applies the room's timeline first, so a film changed meanwhile is
+    // already being opened (`sync.opening`) while the old one's end and
+    // verdict are still on the mirrors.
+    if (player.eofReached && player.filePath === ended && !sync.opening) {
       syncNoteReachedEnd();
       reachedEndAgain();
     }
   }
   if (!wire.on) {
-    endWhileAway = false;
+    endWhileAway = null;
     // Leaving a room must not leave the film running at a corrected speed.
     restoreSpeed();
     forgetRoomLoad();
@@ -902,14 +907,17 @@ export function syncNoteReachedEnd() {
   // and nothing else would retry it: the film sits at its end, and the
   // reconciler stands still there (`atEnd`).
   if (!wire.on && wire.present) {
-    endWhileAway = true;
+    endWhileAway = player.filePath;
     return;
   }
   if (!wire.on || wire.elsewhere || !wire.mayDrive || !wire.timeline.content) return;
   // Only about the film the room is on. A film of the viewer's own that the
   // room cannot vouch for (`unknown`: a hidden one, a local copy of no known
   // length) ending here says nothing about where the room's film is.
-  if ((sync.match !== 'exact' && sync.match !== 'rip') || player.duration <= 0) return;
+  // Judged now, not read from `sync.match`: after a reconnect the room may be
+  // on another film whose verdict the effect has not computed yet.
+  const match = compareLocal(wire.timeline.content, currentLocal());
+  if ((match !== 'exact' && match !== 'rip') || player.duration <= 0) return;
   const tl = wire.timeline;
   // Already said, by us or by somebody else.
   if (tl.paused && tl.position >= player.duration - END_SLACK_S) return;

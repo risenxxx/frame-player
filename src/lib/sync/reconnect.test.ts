@@ -370,6 +370,14 @@ describe('a frame step', () => {
     expect(stepSaid(sock)).toBe(false);
   });
 
+  it('is still said after the already shared track is chosen again', async () => {
+    const sock = await steppedOn(url('a'));
+    w.publishTrack('audio', null);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stepSaid(sock)).toBe(true);
+    expect(timelines(sock).filter((m) => (m.timeline as { position: number }).position !== 12)).toHaveLength(0);
+  });
+
   it('is not said once somebody else publishes over a hidden film', async () => {
     const sock = await steppedOn({ kind: 'hidden' });
     from(sock, { kind: 'hidden' });

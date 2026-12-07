@@ -1097,6 +1097,10 @@ export function publishContent(content: ContentRef | null, position: number, pau
 export function publishTrack(kind: TrackKind, wish: SharedTracks['audio']) {
   if (!wire.on || wire.elsewhere) return;
   const tl = wire.timeline;
+  // The room's choice already: nothing to say. Said anyway, it would be a
+  // snapshot that changes nothing but the position — read as a seek, and
+  // cancel a frame step waiting to be published.
+  if (JSON.stringify(tl.tracks?.[kind] ?? null) === JSON.stringify(wish)) return;
   const tracks: SharedTracks = {
     audio: tl.tracks?.audio ?? null,
     sub: tl.tracks?.sub ?? null,
