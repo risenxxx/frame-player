@@ -63,7 +63,10 @@ func main() {
 		log.Fatalf("dial %s: %v", *relay, err)
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(wire.MaxFrameBytes)
+	// The relay's own limit is on what a client sends. What it sends back can
+	// be larger — a full room's member list, each with its player and caps —
+	// so the probe reads up to a generous bound instead.
+	conn.SetReadLimit(64 << 10)
 
 	p := &probe{conn: conn, ctx: ctx, skew: *skew}
 	p.send(map[string]any{"t": "hello", "ver": wire.ProtocolVersion, "room": *room, "name": *name,
@@ -424,12 +427,19 @@ func (p *probe) memberID(who string) string {
 			return m.ID
 		}
 	}
+	// A name has to be unambiguous: names are the clients' own and need not
+	// be unique, and picking the first would hand the role to the wrong person.
+	found := ""
 	for _, m := range p.members {
 		if m.Name == who {
-			return m.ID
+			if found != "" {
+				fmt.Println("  more than one member has that name; use the id")
+				return ""
+			}
+			found = m.ID
 		}
 	}
-	return ""
+	return found
 }
 
 func (p *probe) relayHas(cap string) bool {
