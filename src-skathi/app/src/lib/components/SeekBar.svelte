@@ -204,6 +204,11 @@
   /// answer the question the bar is read for — will a jump there land, or wait.
   const streamBand = $derived.by((): [number, number][] => {
     const end = player.cacheTime;
+    // Not while a gesture owns the knob: `played` is then the gesture's place,
+    // and the cache end is still the one from before the seek, so the band
+    // would mark what lies between them as cached. `scrubbing` and `settling`
+    // are not reactive; `played` and `cacheTime` re-run this when they end.
+    if (seek.dragging || seek.scrubbing || seek.settling) return [];
     if (end === null || !(barDuration > 0)) return [];
     if (!isNetworkSource(player.filePath) || parseTorrentUrl(player.filePath ?? '')) return [];
     const to = Math.min(1, end / barDuration);

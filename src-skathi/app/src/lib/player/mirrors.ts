@@ -232,14 +232,17 @@ const RESYNC: Record<ObservedName, boolean> = {
   'osd-dimensions/mr': true,
   'osd-dimensions/mt': true,
   'osd-dimensions/mb': true,
+  // mpv reports these only when they change, so a lost one is not repeated:
+  // a rate that dropped to zero, or a cache end that stopped moving during a
+  // stall, would stand on the chip and the seekbar. Swept, and cleared when
+  // the source changes (`path`), so nothing of the previous file's is shown.
+  'cache-speed': true,
+  'demuxer-cache-time': true,
 
   // Re-reported by mpv on its own, so a dropped one costs a tick at most.
   'time-pos': false,
   duration: false,
   'cache-buffering-state': false,
-  // Re-reported by mpv about once a second while there is a cache.
-  'cache-speed': false,
-  'demuxer-cache-time': false,
   // Re-reported at the next line; a lost one leaves a line up a few seconds
   // too long.
   'sub-text': false,
@@ -390,7 +393,11 @@ export function applyProperty(ev: PropertyChange) {
     }
     case 'duration': player.duration = ev.data ?? 0; break;
     case 'filename': player.filename = ev.data; break;
-    case 'path': player.filePath = ev.data; break;
+    case 'path':
+      player.filePath = ev.data;
+      player.cacheSpeed = null;
+      player.cacheTime = null;
+      break;
     case 'media-title': player.mediaTitle = ev.data; break;
     case 'volume':
       // Not an echo of a write the page has already moved past (`Setpoint`).
