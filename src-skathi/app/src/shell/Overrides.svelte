@@ -875,8 +875,9 @@
     :global(html[data-hdr-text] .precise-hint > span:not(.on)) {
       color: var(--hdr-dim) !important;
     }
-    /* The seekbar's played part and knob: white boxes beside the brighter times, they read grey. */
+    /* The seekbar's played part (and a chapter already played) and knob: white boxes beside the brighter times, they read grey. */
     :global(html[data-hdr-text] .seekfill),
+    :global(html[data-hdr-text] .seekpiece.played),
     :global(html[data-hdr-text] .seekknob) {
       background: var(--hdr-white) !important;
     }
@@ -895,7 +896,8 @@
      hdr-text.svelte.ts): DWM composes it over the picture in linear light, where a black layer at alpha a
      lets 1 - a through, more than the 8-bit window these were chosen in. Each takes the alpha that lets
      through what it does there (`halfFloatAlpha`); the shades and plates over the picture have theirs
-     in their components. */
+     in their components. The matte bar is its own plate (it has no shade); the mini player's stays
+     transparent, by its own more specific rule. */
   :global(html[data-hdr-window] .settings-backdrop) {
     background: rgba(0, 0, 0, 0.697);
   }
@@ -905,7 +907,8 @@
   }
   :global(html[data-hdr-window][data-glass][data-bar^='v1'] .osc .hovertip[data-place='near']),
   :global(html[data-hdr-window][data-theme='glass'] .volplate),
-  :global(html[data-hdr-window][data-theme='glass'] .speedplate) {
+  :global(html[data-hdr-window][data-theme='glass'] .speedplate),
+  :global(html[data-hdr-window][data-bar-style='matte'] .osc) {
     background: rgba(20, 20, 26, 0.874);
   }
 </style>

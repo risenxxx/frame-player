@@ -758,6 +758,11 @@
     .hovertip.hdr.row:not([data-place]) .tiptext {
       background: none;
     }
+
+    /* …and over the half-float rule, which is more specific than the line above. */
+    :global(html[data-hdr-window]) .hovertip.hdr.row:not([data-place]) .tiptext {
+      background: none;
+    }
   }
 
   /* A readout the preview has come down over (`hideTime`). Its box stays. */
