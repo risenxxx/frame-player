@@ -294,9 +294,11 @@ async fn serve_cast_inner(shared: Arc<ServeShared>, req: Request<hyper::body::In
             return simple(StatusCode::NOT_FOUND);
         }
         // A segment of a conversion that is not made yet is waited for (and the encoder moved to it
-        // when it is far), so the receiver sees a film that is all there.
+        // when it is far), so the receiver sees a film that is all there. A `HEAD` only asks: it
+        // waits for what the encoder is making and never moves it.
         if let (Some(conversion), Some(index)) = (&live, super::convert::segment_index(name)) {
-            if !conversion.wait_segment(index).await {
+            let ready = if req.method() == Method::HEAD { conversion.probe_segment(index).await } else { conversion.wait_segment(index).await };
+            if !ready {
                 return simple(StatusCode::SERVICE_UNAVAILABLE);
             }
         }
@@ -583,7 +585,10 @@ pub(crate) async fn serve_conversion(
     mime: &'static str,
 ) -> Result<String, String> {
     use super::convert::{Target, PLAYLIST, STREAM};
-    let (ip, port, shared) = ensure_server(service, device_ip).await?;
+    // A listener bound for a conversion a newer start has replaced meanwhile does not take the
+    // newer one's place: see `commit_server`.
+    let wanted = || super::convert::current(service).is_some_and(|c| Arc::ptr_eq(&c, &conversion));
+    let (ip, port, shared) = ensure_server_for(service, device_ip, wanted).await?;
     let token = format!("{:032x}", rand::random::<u128>());
     let hls = conversion.info.target == Target::Hls;
     let (path, url) = if hls {
@@ -770,6 +775,16 @@ pub(super) async fn ensure_server(
     service: &Arc<CastService>,
     device_ip: IpAddr,
 ) -> Result<(IpAddr, u16, Arc<ServeShared>), String> {
+    ensure_server_for(service, device_ip, || true).await
+}
+
+/// `ensure_server` for a caller that may stop being wanted while the listener is bound (`wanted`,
+/// asked when it is committed).
+async fn ensure_server_for(
+    service: &Arc<CastService>,
+    device_ip: IpAddr,
+    wanted: impl Fn() -> bool,
+) -> Result<(IpAddr, u16, Arc<ServeShared>), String> {
     let lan_ip = lan_ip_for(device_ip).ok_or("no usable network interface")?;
 
     {
@@ -840,13 +855,34 @@ pub(super) async fn ensure_server(
     });
 
     let mut inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
-    inner.server = Some(Server {
-        ip: lan_ip,
-        port,
-        shared: shared.clone(),
-        task,
-    });
-    Ok((lan_ip, port, shared))
+    commit_server(&mut inner.server, Server { ip: lan_ip, port, shared, task }, wanted)
+}
+
+/// Install a listener bound outside the lock, under it. Another call may have installed one while
+/// this one was binding, and the slot is never simply overwritten — that would leave the other
+/// caller's URL behind a listener nobody can reach to stop:
+/// - one on the same address serves this caller too, and the new listener goes;
+/// - a caller no longer wanted (a conversion a newer start replaced) installs nothing;
+/// - otherwise the new listener replaces the old one, which is stopped.
+fn commit_server(
+    slot: &mut Option<Server>,
+    candidate: Server,
+    wanted: impl Fn() -> bool,
+) -> Result<(IpAddr, u16, Arc<ServeShared>), String> {
+    if let Some(existing) = slot.as_ref().filter(|s| s.ip == candidate.ip) {
+        candidate.task.abort();
+        return Ok((existing.ip, existing.port, existing.shared.clone()));
+    }
+    if !wanted() {
+        candidate.task.abort();
+        return Err("canceled".into());
+    }
+    if let Some(old) = slot.take() {
+        old.task.abort();
+    }
+    let answer = (candidate.ip, candidate.port, candidate.shared.clone());
+    *slot = Some(candidate);
+    Ok(answer)
 }
 
 /// Take the LAN server down and let go of what it was serving.
@@ -917,6 +953,39 @@ pub(crate) fn release_server(service: &Arc<CastService>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn idle_server(ip: IpAddr, port: u16) -> Server {
+        let shared = Arc::new(ServeShared {
+            reg: Mutex::new(None),
+            hits: AtomicU64::new(0),
+            peers: Mutex::new(Vec::new()),
+            own_ip: ip,
+            remote_hits: AtomicU64::new(0),
+            live: Mutex::new(None),
+        });
+        Server { ip, port, shared, task: crate::net_runtime::spawn(std::future::pending::<()>()) }
+    }
+
+    /// Two starts bind at once: the listener the later commit brings never replaces the one already
+    /// installed for the same address, and one bound for a conversion that was replaced installs
+    /// nothing at all.
+    #[test]
+    fn a_listener_bound_meanwhile_does_not_replace_the_installed_one() {
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        let other: IpAddr = "127.0.0.2".parse().unwrap();
+        let mut slot = Some(idle_server(ip, 1000));
+        // The stale start's listener, same address: the installed one answers for both.
+        let (_, port, _) = commit_server(&mut slot, idle_server(ip, 2000), || false).unwrap();
+        assert_eq!(port, 1000);
+        assert_eq!(slot.as_ref().map(|s| s.port), Some(1000));
+        // Another address, no longer wanted: canceled, and the installed one stays.
+        assert_eq!(commit_server(&mut slot, idle_server(other, 3000), || false).err().as_deref(), Some("canceled"));
+        assert_eq!(slot.as_ref().map(|s| s.port), Some(1000));
+        // Another address, still wanted: it replaces the old one.
+        let (_, port, _) = commit_server(&mut slot, idle_server(other, 4000), || true).unwrap();
+        assert_eq!(port, 4000);
+        assert_eq!(slot.as_ref().map(|s| s.port), Some(4000));
+    }
 
     #[test]
     fn lan_ip_prefers_matching_subnet() {

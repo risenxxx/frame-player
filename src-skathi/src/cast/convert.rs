@@ -780,14 +780,30 @@ impl Conversion {
     fn launch(self: &Arc<Self>, launch: Launch) {
         let me = self.clone();
         std::thread::spawn(move || {
-            let handoff = me.handoff.lock().unwrap_or_else(|p| p.into_inner());
-            let retired = std::mem::take(&mut me.lock().retired);
-            for mut old in retired {
-                let _ = old.kill();
-                let _ = old.wait();
+            if let Some(handoff) = me.hand_over(launch.generation) {
+                me.clone().run(launch.generation, launch.start, launch.segment, launch.length, handoff);
             }
-            me.clone().run(launch.generation, launch.start, launch.segment, launch.length, handoff);
         });
+    }
+
+    /// The hand-over, on a launch's thread: `handoff` taken, every replaced encoder ended and
+    /// reaped, and then whether run `generation` may still spawn — not when the conversion stopped,
+    /// or a newer run was decided, while it waited. `stop` takes `handoff` too, so an encoder it took
+    /// is reaped before any launch gets here, and a launch that got here first has its own encoder
+    /// registered (or ended) before `stop` looks.
+    fn hand_over(&self, generation: u64) -> Option<std::sync::MutexGuard<'_, ()>> {
+        let handoff = self.handoff.lock().unwrap_or_else(|p| p.into_inner());
+        let retired = std::mem::take(&mut self.lock().retired);
+        for mut old in retired {
+            let _ = old.kill();
+            let _ = old.wait();
+        }
+        let run = self.lock();
+        if run.stopped || run.generation != generation {
+            return None;
+        }
+        drop(run);
+        Some(handoff)
     }
 
     fn start_run(self: &Arc<Self>, segment: usize) {
@@ -985,9 +1001,15 @@ impl Conversion {
     /// Ends the conversion: no run starts again, its own running encoder is killed (never another
     /// conversion's, nor a prepare's), its files go.
     pub(crate) fn stop(&self) {
+        // Published first: a launch that checks after this spawns nothing, and one that spawned
+        // already ends its own encoder when it sees it.
+        self.lock().stopped = true;
+        // Then the encoders are taken and ended inside the hand-over, never beside it: a launch
+        // between draining the replaced encoders and spawning its own would otherwise find nothing
+        // to reap while one taken here still writes.
+        let handoff = self.handoff.lock().unwrap_or_else(|p| p.into_inner());
         let children = {
             let mut run = self.lock();
-            run.stopped = true;
             let mut children = std::mem::take(&mut run.retired);
             children.extend(run.child.take());
             children
@@ -996,6 +1018,7 @@ impl Conversion {
             let _ = child.kill();
             let _ = child.wait();
         }
+        drop(handoff);
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 
@@ -1014,6 +1037,17 @@ impl Conversion {
     /// request left over from before a seek (a receiver's prefetch, a retry) does not drag the
     /// encoder back from where the newer one put it.
     pub(crate) async fn wait_segment(self: &Arc<Self>, index: usize) -> bool {
+        self.hold_segment(index, true).await
+    }
+
+    /// The same wait for a request that only asks about segment `index` (a `HEAD`): it never moves
+    /// the encoder, so a receiver probing far ahead does not take it from where playback needs it.
+    /// A segment the running encoder is not going to reach is `false` at once.
+    pub(crate) async fn probe_segment(self: &Arc<Self>, index: usize) -> bool {
+        self.hold_segment(index, false).await
+    }
+
+    async fn hold_segment(self: &Arc<Self>, index: usize, may_move: bool) -> bool {
         if index >= self.segments {
             return false;
         }
@@ -1029,8 +1063,12 @@ impl Conversion {
                 if run.stopped {
                     return false;
                 }
-                let arrived = *seen.get_or_insert(run.generation);
-                if !moved && run.generation == arrived && self.should_move(&run, index) {
+                if !may_move {
+                    if self.should_move(&run, index) {
+                        return false;
+                    }
+                    None
+                } else if !moved && run.generation == *seen.get_or_insert(run.generation) && self.should_move(&run, index) {
                     moved = true;
                     self.begin(&mut run, index)
                 } else {
@@ -1322,8 +1360,14 @@ pub fn available_encoder() -> Option<&'static str> {
 /// are checked at moments a real encoder would not hold still for.
 #[cfg(test)]
 pub(crate) fn by_hand(service: &Arc<CastService>) -> Arc<Conversion> {
+    by_hand_for(service, Target::Ts)
+}
+
+/// `by_hand` for either target: an HLS one has no segments until a test writes them.
+#[cfg(test)]
+pub(crate) fn by_hand_for(service: &Arc<CastService>, target: Target) -> Arc<Conversion> {
     let source = Source { video_stream: 0, width: 1280, height: 720, fps: 25.0, bit_depth: 8, hdr: false, duration: 60.0, audio: None };
-    let plan = Plan::new(Target::Ts, Encoder::VideoToolbox, &source, 0);
+    let plan = Plan::new(target, Encoder::VideoToolbox, &source, 0);
     let dir = service.cache_dir().join(super::HLS_DIR).join(format!("conv-{:016x}", rand::random::<u64>()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join(STREAM), b"").unwrap();
@@ -1336,7 +1380,7 @@ pub(crate) fn by_hand(service: &Arc<CastService>) -> Arc<Conversion> {
         info: ConvertInfo {
             path: dir.join(STREAM).to_string_lossy().into_owned(),
             encoder: "by_hand",
-            target: Target::Ts,
+            target,
             start: 0.0,
             duration: source.duration,
             width: source.width,
@@ -1397,6 +1441,65 @@ pub fn stop(service: &Arc<CastService>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A launch whose conversion stopped, or whose run was replaced, while it waited for the
+    /// hand-over spawns nothing; the run in charge does.
+    #[test]
+    fn a_launch_that_reaches_the_hand_over_after_a_stop_spawns_nothing() {
+        let cast = CastService::with_cache(crate::cast::tests::scratch("convert-handover").join("cache"));
+        let conversion = by_hand(&cast);
+        let first = conversion.begin(&mut conversion.lock(), 0).unwrap();
+        let second = conversion.begin(&mut conversion.lock(), 0).unwrap();
+        assert!(conversion.hand_over(first.generation).is_none(), "a replaced run spawns nothing");
+        assert!(conversion.hand_over(second.generation).is_some(), "the run in charge spawns");
+        conversion.stop();
+        assert!(conversion.hand_over(second.generation).is_none(), "a stopped conversion spawns nothing");
+    }
+
+    /// A `HEAD` for a segment far ahead of the encoder is answered at once and leaves the encoder
+    /// where it is; the same request as a `GET` moves it.
+    #[tokio::test]
+    async fn a_probe_far_ahead_does_not_move_the_encoder() {
+        let cast = CastService::with_cache(crate::cast::tests::scratch("convert-probe").join("cache"));
+        let conversion = by_hand_for(&cast, Target::Hls);
+        {
+            let mut run = conversion.lock();
+            run.first = 0;
+            run.limit = conversion.segments;
+        }
+        let far = AHEAD + 4;
+        assert!(far < conversion.segments);
+        assert!(!conversion.probe_segment(far).await);
+        assert_eq!(conversion.lock().generation, 0, "a probe moved the encoder");
+        // Written while a probe for it waits: it is answered once it exists.
+        std::fs::write(conversion.dir.join(segment_name(1)), b"ts").unwrap();
+        assert!(conversion.probe_segment(1).await);
+    }
+
+    /// `stop` ends the encoders it takes inside the hand-over: while a launch holds it, the replaced
+    /// encoder stays where that launch reaps it, and nothing is ended beside it.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_waits_for_the_hand_over_before_it_takes_an_encoder() {
+        let cast = CastService::with_cache(crate::cast::tests::scratch("convert-stop").join("cache"));
+        let conversion = by_hand(&cast);
+        let encoder = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        conversion.lock().retired.push(encoder);
+        let launch = conversion.handoff.lock().unwrap();
+        let stopping = {
+            let conversion = conversion.clone();
+            std::thread::spawn(move || conversion.stop())
+        };
+        std::thread::sleep(Duration::from_millis(150));
+        {
+            let run = conversion.lock();
+            assert!(run.stopped, "the stop is published at once");
+            assert_eq!(run.retired.len(), 1, "the encoder is not taken while a launch holds the hand-over");
+        }
+        drop(launch);
+        stopping.join().unwrap();
+        assert!(conversion.lock().retired.is_empty());
+    }
 
     fn source(w: u32, h: u32, audio: Option<(&str, u32)>) -> Source {
         Source {

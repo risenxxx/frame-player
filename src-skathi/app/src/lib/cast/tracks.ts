@@ -8,7 +8,7 @@ import { t } from '../i18n.svelte';
 import { showOsd } from '../osd.svelte';
 import { player, type Track } from '../player.svelte';
 import { airplaySwitch } from './airplay';
-import { dlnaRefusal } from './devices';
+import { dlnaRefusal, loadSuperseded } from './devices';
 import { endCast } from './handback';
 import { convertAudioIndex } from './conversion';
 import { CAST_AUDIO_COPY } from './ladder';
@@ -67,6 +67,10 @@ export async function castSwitchAudio(track: Track): Promise<void> {
   const channels = track.channels ?? 6;
   const hidden = isPrivatePath(src);
   const previous = session.preparedPath;
+  // The session this switch belongs to, and what its receiver was told the film is called: a session
+  // that ended or was replaced while the copy was made gets nothing of it.
+  const mine = session.attempt;
+  const title = session.castTitle;
   try {
     // The switch follows the session's transport: an HLS session gets a fresh
     // rendition (the displaced session dir is cleaned by cast_load Rust-side),
@@ -74,11 +78,11 @@ export async function castSwitchAudio(track: Track): Promise<void> {
     const prepared = session.sessionHls
       ? await prepareHls(src, transcode, audioIndex, channels, session.sessionHls === 'fmp4')
       : await prepareForCast(src, transcode, audioIndex, channels);
-    if (!cast.active) return;
+    if (!cast.active || session.attempt !== mine) return;
     await castLoad({
       path: prepared,
       position: cast.time,
-      title: hidden ? null : player.displayTitle,
+      title: hidden ? null : title,
       hidden,
       hls: session.sessionHls,
     });
@@ -94,6 +98,7 @@ export async function castSwitchAudio(track: Track): Promise<void> {
     showOsd(track.parts ?? track.label);
   } catch (e) {
     console.warn('castSwitchAudio failed:', e);
+    if (session.attempt !== mine || loadSuperseded(String(e))) return;
     // The session survives on the old track; the popup must still be replaced.
     if (cast.active) showOsd(t('cast.prepare_failed'));
   }
@@ -145,7 +150,7 @@ async function dlnaSwitchSub(track: Track | null): Promise<void> {
     const mime = await dlnaLoad({
       path: src,
       position: cast.time,
-      title: hidden ? null : player.displayTitle,
+      title: hidden ? null : session.castTitle,
       hidden,
       subtitle: next,
     });
@@ -154,6 +159,8 @@ async function dlnaSwitchSub(track: Track | null): Promise<void> {
   } catch (e) {
     console.warn('dlna subtitle switch failed:', e);
     session.advancing = false;
+    // A newer load (another subtitle picked, the queue) took the renderer over: nothing ended.
+    if (loadSuperseded(String(e))) return;
     // A reload the renderer refused says so in the report, with the MIME this load offered.
     const refusal = dlnaRefusal(String(e));
     if (refusal) noteRefusal(refusal.phase, refusal.mime);

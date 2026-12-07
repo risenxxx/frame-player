@@ -488,6 +488,7 @@ export const ru = {
   'cast.disconnect': 'Отключиться и продолжить здесь',
   'cast.stopped': 'Трансляция остановлена',
   'cast.ended': 'Воспроизведение на ТВ завершено',
+  'cast.follow_timeout': 'Следующий файл не открылся вовремя — трансляция остановлена',
   'cast.preparing': 'Подготовка файла… {pct}%',
   'cast.prepare_failed': 'Не удалось подготовить файл для ТВ',
   'cast.state_preparing': 'подготовка файла…',

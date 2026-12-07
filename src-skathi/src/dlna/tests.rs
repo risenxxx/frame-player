@@ -553,3 +553,55 @@ async fn a_name_with_a_hash_is_one_type() {
     disconnect(&service, &cast).await.unwrap();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Two loads one after the other, the second asked for while the first still waits for the
+/// renderer to start: the first sends nothing more once the second exists, the second runs alone,
+/// and the renderer ends on the second's URI.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_load_supersedes_one_still_talking_to_the_renderer() {
+    let dir = scratch("dlna-superseded");
+    let (first, second) = (dir.join("first.mp4"), dir.join("second.mp4"));
+    blob(&first, 1000);
+    blob(&second, 1000);
+    // Two refused Plays: the first load is still retrying when the second is asked for.
+    let tv = fake::start(Habits { play_refusals: 2, ..Default::default() }).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    connect(&service, tv.device()).unwrap();
+    let older = {
+        let (service, cast, path) = (service.clone(), cast.clone(), first.to_string_lossy().into_owned());
+        tokio::spawn(async move { load(&service, &cast, path, 0.0, None, false, None).await })
+    };
+    wait_for("the first Play", 10, || tv.actions().iter().any(|a| a == "Play")).await;
+    load(&service, &cast, second.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap();
+    assert_eq!(older.await.unwrap().unwrap_err(), SUPERSEDED);
+    let commands: Vec<String> = tv.actions().into_iter().filter(|a| ["Stop", "SetAVTransportURI", "Play"].contains(&a.as_str())).collect();
+    assert_eq!(commands, ["Stop", "SetAVTransportURI", "Play", "Stop", "SetAVTransportURI", "Play", "Play"]);
+    let uris = tv.log.lock().unwrap().uris.clone();
+    assert_eq!(uris.len(), 2);
+    assert!(uris[1].ends_with("/second.mp4"), "{uris:?}");
+    disconnect(&service, &cast).await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A disconnect while a load still retries `Play`: the load sends nothing after it, so the
+/// television is not started again behind the Stop that ended the session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_ends_a_load_still_retrying_play() {
+    let dir = scratch("dlna-disconnect-load");
+    let film = dir.join("film.mp4");
+    blob(&film, 1000);
+    let tv = fake::start(Habits { play_refusals: 2, ..Default::default() }).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    connect(&service, tv.device()).unwrap();
+    let loading = {
+        let (service, cast, path) = (service.clone(), cast.clone(), film.to_string_lossy().into_owned());
+        tokio::spawn(async move { load(&service, &cast, path, 0.0, None, false, None).await })
+    };
+    wait_for("the first Play", 10, || tv.actions().iter().any(|a| a == "Play")).await;
+    disconnect(&service, &cast).await.unwrap();
+    assert_eq!(loading.await.unwrap().unwrap_err(), SUPERSEDED);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let commands: Vec<String> = tv.actions().into_iter().filter(|a| ["Stop", "SetAVTransportURI", "Play"].contains(&a.as_str())).collect();
+    assert_eq!(commands, ["Stop", "SetAVTransportURI", "Play", "Stop"]);
+    let _ = std::fs::remove_dir_all(&dir);
+}

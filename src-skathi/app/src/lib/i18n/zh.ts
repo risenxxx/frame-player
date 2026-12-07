@@ -430,6 +430,7 @@ export const zh = {
   'cast.disconnect': '断开连接并在本机继续播放',
   'cast.stopped': '投屏已停止',
   'cast.ended': '电视上的播放已结束',
+  'cast.follow_timeout': '下一个文件未能及时打开，投屏已停止',
   'cast.preparing': '正在准备文件… {pct}%',
   'cast.prepare_failed': '无法为电视准备文件',
   'cast.state_preparing': '正在准备文件…',

@@ -81,6 +81,7 @@ export async function endCast(opts: {
   session.preparedPath = null;
   session.preparedHidden = false;
   session.castSrcPath = null;
+  session.castTitle = null;
   session.sessionHls = null;
   session.dlnaSubPath = null;
   session.airplayHls = null;

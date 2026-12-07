@@ -80,6 +80,30 @@ pub(crate) fn refused(phase: &str, mime: &str, said: &str) -> String {
     format!("refused:{phase}:{mime}:{said}")
 }
 
+/// How a load's `Play` budget ended.
+#[derive(Debug, PartialEq, Eq)]
+enum PlayOutcome {
+    /// It plays, or it is still `TRANSITIONING` and answering: a television preparing.
+    Started,
+    /// It answered to the end and never started: its refusal.
+    Refused,
+    /// The last status asked went unanswered at the transport level: the television went away,
+    /// whatever it said before — that is no refusal, and no start either.
+    Lost,
+}
+
+fn play_outcome(playing: bool, starting: bool, heard: bool) -> PlayOutcome {
+    if playing {
+        PlayOutcome::Started
+    } else if !heard {
+        PlayOutcome::Lost
+    } else if starting {
+        PlayOutcome::Started
+    } else {
+        PlayOutcome::Refused
+    }
+}
+
 /// Set and play `url` on the renderer of the session `control` names. `mime` is final: the caller
 /// negotiated it against that renderer's list (`renderer_snapshot` in mod.rs), and for a local file the LAN
 /// server already answers with it, so it is not decided a second time here, from another reading
@@ -87,6 +111,7 @@ pub(crate) fn refused(phase: &str, mime: &str, said: &str) -> String {
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn load_url(
     service: &Arc<DlnaService>,
+    ticket: u64,
     control: &str,
     url: String,
     mime: String,
@@ -97,6 +122,13 @@ pub(super) async fn load_url(
     caption: Option<(String, &'static str)>,
     live: bool,
 ) -> Result<(), String> {
+    // One load at a time, and only the newest: asked before every command, so an older load stops
+    // where it is the moment a newer one has been asked for, and the newer one waits for it to.
+    let _turn = service.loading.lock().await;
+    let superseded = || (!service.newest_load(ticket)).then(|| super::SUPERSEDED.to_string());
+    if let Some(e) = superseded() {
+        return Err(e);
+    }
     let state = {
         let inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
         let session = inner.session.as_ref().ok_or("not connected")?;
@@ -123,6 +155,9 @@ pub(super) async fn load_url(
     // television. The Stop is best-effort by design; on an idle renderer it is
     // a no-op, and its failure says nothing about whether the load will work.
     let _ = soap(client, control, AVTRANSPORT, "Stop", "").await;
+    if let Some(e) = superseded() {
+        return Err(e);
+    }
     let name = title.unwrap_or_else(|| "Frame Player 2".into());
     // The URL is percent-encoded by the server that issued it, so nothing in it
     // needs escaping today; escaping anyway is what keeps that a property of
@@ -173,8 +208,13 @@ pub(super) async fn load_url(
     // started" its refusal and not a television that went away — one that answered first and then
     // stopped answering included.
     let mut heard = false;
+    // What the last status call failed with, when it failed at the transport level.
+    let mut lost: Option<String> = None;
     let deadline = std::time::Instant::now() + PLAY_BUDGET;
     loop {
+        if let Some(e) = superseded() {
+            return Err(e);
+        }
         match soap(client, control, AVTRANSPORT, "Play", "<Speed>1</Speed>").await {
             Ok(_) => {
                 playing = true;
@@ -194,6 +234,7 @@ pub(super) async fn load_url(
             Ok(_) => true,
             Err(e) => answered(e),
         };
+        lost = info.as_ref().err().filter(|_| !heard).cloned();
         if let Ok(info) = info {
             match tag(&info, "CurrentTransportState").unwrap_or("") {
                 "PLAYING" => {
@@ -217,13 +258,19 @@ pub(super) async fn load_url(
         }
         tokio::time::sleep(PLAY_RETRY).await;
     }
-    if !playing && !starting {
-        set_state(&state, |s| {
-            s.state = "error".into();
-            s.error = Some("load_failed".into());
-        });
-        let said = refusal.unwrap_or_else(|| "renderer never accepted Play".into());
-        return Err(if heard { refused("play", &mime, &said) } else { said });
+    match play_outcome(playing, starting, heard) {
+        PlayOutcome::Started => {}
+        outcome => {
+            set_state(&state, |s| {
+                s.state = "error".into();
+                s.error = Some("load_failed".into());
+            });
+            let said = refusal.unwrap_or_else(|| "renderer never accepted Play".into());
+            return Err(match outcome {
+                PlayOutcome::Refused => refused("play", &mime, &said),
+                _ => lost.unwrap_or(said),
+            });
+        }
     }
     if position > 1.0 {
         // Best-effort, and worth saying why it may do nothing: a renderer that
@@ -238,6 +285,9 @@ pub(super) async fn load_url(
         // from it would pin the whole session to the fallback. `seek_to` only
         // remembers what succeeded, so a failure at this point leaves the
         // ladder untouched for the viewer's first real seek.
+        if let Some(e) = superseded() {
+            return Err(e);
+        }
         let _ = seek_to(client, control, &state, position).await;
     }
     // **Not "playing" — "buffering".** A renderer accepting `Play` says nothing
@@ -249,4 +299,22 @@ pub(super) async fn load_url(
     // session is honestly still starting.
     set_state(&state, |s| s.state = "buffering".into());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{play_outcome, PlayOutcome};
+
+    /// A television that said `TRANSITIONING` and then stopped answering has neither started nor
+    /// refused: the load fails with the transport's own error, which the page does not remember
+    /// as this file's kind refused.
+    #[test]
+    fn a_renderer_that_was_starting_and_went_away_is_lost_not_started() {
+        assert_eq!(play_outcome(false, true, false), PlayOutcome::Lost);
+        assert_eq!(play_outcome(false, false, false), PlayOutcome::Lost);
+        // Still answering, still preparing: a slow start, given its time.
+        assert_eq!(play_outcome(false, true, true), PlayOutcome::Started);
+        assert_eq!(play_outcome(false, false, true), PlayOutcome::Refused);
+        assert_eq!(play_outcome(true, false, false), PlayOutcome::Started);
+    }
 }

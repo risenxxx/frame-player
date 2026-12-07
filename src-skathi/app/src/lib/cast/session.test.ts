@@ -68,12 +68,14 @@ import * as mpv from '$host/mpv';
 import { setLocale, t } from '../i18n.svelte';
 import { osd } from '../osd.svelte';
 import { player, type Track } from '../player.svelte';
+import { playlist } from '../playlist.svelte';
 import { selectTrack } from '../tracks.svelte';
+import { history } from '../history.svelte';
 import { dlnaRefusal } from './devices';
 import { lastCastSession } from './record';
 import { castSeek, castTogglePause } from './controls';
 import { endCast } from './handback';
-import { acceptConversion, castCurrentFile } from './session';
+import { acceptConversion, castCurrentFile, castFollow, restartConversion } from './session';
 import { cast, session, type TvDevice } from './state.svelte';
 import { castSwitchAudio, castSwitchSub } from './tracks';
 
@@ -573,6 +575,202 @@ describe('the queue onto the other transport of the same device', () => {
     expect(await castCurrentFile(both, { keepSession: true })).toBe(false);
     expect(cast.active).toBe(false);
     expect(hostCast.castLoad).not.toHaveBeenCalled();
-    expect(lastCastSession()?.ending).toMatch(/./);
+    expect(lastCastSession()?.ending).toBe(t('cast.err_unreachable'));
+  });
+});
+
+describe('what reaches the television belongs to the file being cast', () => {
+  afterEach(() => {
+    history.prefs = { enabled: true, excluded: [] };
+    player.mediaTitle = null;
+    player.filename = null;
+  });
+
+  /// The player on `path`, called `title`, as mpv describes a file that has opened.
+  function on(path: string, title: string) {
+    player.filePath = path;
+    player.filename = path.split('/').pop()!;
+    player.mediaTitle = title;
+  }
+
+  it('a private file the player reaches while a conversion is made does not lend it its title', async () => {
+    history.prefs = { enabled: true, excluded: ['/private'] };
+    on('/f/film.avi', 'The film');
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    const started = acceptConversion();
+    await settle();
+    // A skip that was already on its way lands while the first segment is encoded.
+    on('/private/secret.avi', 'Secret');
+    host.convertStart[0].answer.resolve(info('hls'));
+    await started;
+    const sent = JSON.stringify(vi.mocked(hostCast.castLoadConverted).mock.calls);
+    expect(sent).not.toContain('Secret');
+    expect(hostCast.castLoadConverted).toHaveBeenCalledWith(expect.objectContaining({ title: 'The film', hidden: false }));
+  });
+
+  it('nor does it over DLNA, and a reload in the session says the title it began with', async () => {
+    history.prefs = { enabled: true, excluded: ['/private'] };
+    on('/f/film.avi', 'The film');
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const started = acceptConversion();
+    await settle();
+    on('/private/secret.avi', 'Secret');
+    host.convertStart[0].answer.resolve(info('ts', 30));
+    await started;
+    expect(hostCast.dlnaLoadConverted).toHaveBeenCalledWith(expect.objectContaining({ title: 'The film' }));
+    expect(session.castTitle).toBe('The film');
+  });
+
+  it('a private file sends no title at all', async () => {
+    history.prefs = { enabled: true, excluded: ['/f'] };
+    on('/f/film.avi', 'The film');
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    const started = acceptConversion();
+    await settle();
+    host.convertStart[0].answer.resolve(info('hls'));
+    await started;
+    expect(hostCast.castLoadConverted).toHaveBeenCalledWith(expect.objectContaining({ title: null, hidden: true }));
+  });
+});
+
+describe('a sound track switched while the television plays a prepared copy', () => {
+  it('a session replaced while the copy is made gets nothing of it, nor its title', async () => {
+    history.prefs = { enabled: true, excluded: [] };
+    player.filePath = '/f/film.mkv';
+    player.filename = 'film.mkv';
+    player.mediaTitle = 'The film';
+    props['video-format'] = 'h264';
+    expect(await castCurrentFile(chromecast)).toBe(true);
+    expect(session.castTitle).toBe('The film');
+    session.castSrcPath = '/f/film.mkv';
+    player.audioTracks = [track(1, 'English'), track(2, 'Russian')];
+    let made!: (path: string) => void;
+    vi.mocked(hostCast.castPrepare).mockImplementationOnce(() => new Promise((r) => (made = r)));
+    const switched = castSwitchAudio(player.audioTracks[1]);
+    await settle();
+    // Another film is cast while the copy of the first is still being made.
+    await endCast({ osd: '', resumeLocal: false });
+    player.filePath = '/f/other.mp4';
+    player.mediaTitle = 'Another film';
+    props['video-format'] = 'h264';
+    expect(await castCurrentFile(chromecast)).toBe(true);
+    vi.mocked(hostCast.castLoad).mockClear();
+    made('/c/film-russian.mp4');
+    await switched;
+    expect(hostCast.castLoad).not.toHaveBeenCalled();
+    player.mediaTitle = null;
+    player.filename = null;
+  });
+});
+
+describe('the queue handing the next file to a live session', () => {
+  const entry = { index: 1, path: '/f/next.avi', title: 'Next' } as unknown as Parameters<typeof castFollow>[0];
+
+  async function casting() {
+    expect(await castCurrentFile(renderer)).toBe(true);
+    vi.clearAllMocks();
+  }
+
+  it('a disconnect while mpv opens the next file does not start the television again', async () => {
+    await casting();
+    const following = castFollow(entry);
+    await settle();
+    await endCast({ osd: t('cast.stopped'), resumeLocal: false });
+    // mpv lands on the next file only now.
+    player.filePath = '/f/next.avi';
+    player.tracksOf = '/f/next.avi';
+    expect(await following).toBe(false);
+    expect(hostCast.dlnaLoad).not.toHaveBeenCalled();
+    expect(hostCast.dlnaConnect).not.toHaveBeenCalled();
+    expect(cast.active).toBe(false);
+  });
+
+  it('a next file whose tracks never arrive is not handed over with the previous one\'s', async () => {
+    await casting();
+    vi.useFakeTimers();
+    const following = castFollow(entry);
+    await vi.advanceTimersByTimeAsync(100);
+    // Path and duration arrive; the track list still describes the previous file.
+    player.filePath = '/f/next.avi';
+    player.tracksOf = '/f/film.avi';
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(await following).toBe(false);
+    expect(hostCast.dlnaLoad).not.toHaveBeenCalled();
+    expect(cast.active).toBe(false);
+    expect(lastCastSession()?.ending).toBe(t('cast.follow_timeout'));
+  });
+});
+
+describe('the end of a converted episode', () => {
+  afterEach(() => {
+    playlist.entries = [];
+    player.playlistPos = 0;
+  });
+
+  it('a next episode the conversion refuses ends the session once, with its own reason', async () => {
+    const film = { index: 0, path: '/f/film.avi', title: 'Film' };
+    const next = { index: 1, path: '/f/next.avi', title: 'Next' };
+    playlist.entries = [film, next] as unknown as typeof playlist.entries;
+    player.playlistPos = 0;
+    playlist.autoAdvance = true;
+    vi.useFakeTimers();
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    const started = acceptConversion();
+    await vi.advanceTimersByTimeAsync(10);
+    host.convertStart[0].answer.resolve(info('hls'));
+    expect(await started).toBe(true);
+    vi.mocked(hostCast.transportStatus).mockResolvedValue({ state: 'ended', time: 600, duration: 600, volume: 1, muted: false, volume_known: true, volume_fixed: false, error: null, fetches: 3 });
+    await vi.advanceTimersByTimeAsync(600);
+    // mpv opens the next episode, with a dub from a separate file selected.
+    player.filePath = '/f/next.avi';
+    player.playlistPos = 1;
+    player.audioTracks = [track(1, 'English'), { ...track(2, 'Dub'), external: true, selected: true } as unknown as Track];
+    player.tracksOf = '/f/next.avi';
+    await vi.advanceTimersByTimeAsync(2000);
+    vi.mocked(hostCast.transportStatus).mockReset();
+    expect(cast.active).toBe(false);
+    expect(lastCastSession()?.ending).toBe(t('cast.convert_external_audio'));
+  });
+});
+
+describe('a conversion begun in place of something else', () => {
+  it('a connect that fails after a live session was ended for it hands the film back playing', async () => {
+    const both: TvDevice = { ...renderer, key: 'h', cast: chromecast.cast };
+    player.paused = false;
+    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const first = acceptConversion();
+    await settle();
+    host.convertStart[0].answer.resolve(info('ts', 30));
+    expect(await first).toBe(true);
+    player.paused = true;
+    vi.mocked(mpv.setProperty).mockClear();
+    vi.mocked(hostCast.castConnect).mockRejectedValueOnce('timed out');
+    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    expect(await acceptConversion()).toBe(false);
+    expect(cast.active).toBe(false);
+    expect(mpv.setProperty).toHaveBeenCalledWith('pause', false);
+  });
+
+  it('an end while a DLNA restart is loaded hands back on the clock of the stream still playing', async () => {
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    const first = acceptConversion();
+    await settle();
+    host.convertStart[0].answer.resolve(info('ts', 100));
+    expect(await first).toBe(true);
+    let load!: (mime: string) => void;
+    vi.mocked(hostCast.dlnaLoadConverted).mockImplementationOnce(() => new Promise((r) => (load = r)));
+    const restarted = restartConversion(300);
+    await settle();
+    host.convertStart[1].answer.resolve(info('ts', 300));
+    await settle();
+    // The renderer has not taken the new stream: it reports 20 s into the one that began at 100.
+    vi.mocked(hostCast.transportDisconnect).mockResolvedValueOnce(20);
+    vi.mocked(mpv.command).mockClear();
+    player.filename = 'film.avi';
+    await endCast({ osd: '', resumeLocal: true });
+    player.filename = null;
+    load('video/mp2t');
+    expect(await restarted).toBe(false);
+    expect(mpv.command).toHaveBeenCalledWith('seek', [120, 'absolute']);
   });
 });

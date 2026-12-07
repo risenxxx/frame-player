@@ -47,7 +47,7 @@ import { suspendThumbs } from '../thumbs.svelte';
 import { IS_MAC } from '../platform';
 import { neighbour, playEntry, playlist, type PlaylistEntry } from '../playlist.svelte';
 import { airplayFallback, airplayNeedsCopy, airplaySelection, prepareAirPlayCopy, prepareAirPlayHls } from './airplay';
-import { deviceKind, dlnaRefusal, dlnaRefused, extensionOf, mimeAdvertised, refusedKey, transportFor } from './devices';
+import { deviceKind, dlnaRefusal, dlnaRefused, loadSuperseded, extensionOf, mimeAdvertised, refusedKey, transportFor } from './devices';
 import { endCast, endSettled, stopPoll } from './handback';
 import { cannotOpenText, convertAudioIndex, convertFailureText, convertTarget } from './conversion';
 import { airplayVerdict, castVerdict, conversionLimit, resolveCastSource } from './ladder';
@@ -115,6 +115,8 @@ export async function castCurrentFile(
   cast.kind = deviceKind(device);
   const path = player.filePath;
   if (!path) return false;
+  // Read with the path, before the first wait: see `receiverTitle`.
+  const title = receiverTitle(path);
   const resolved = await resolveCastSource(path);
   if (!live(mine)) return false;
   if ('refuse' in resolved) {
@@ -130,7 +132,7 @@ export async function castCurrentFile(
     // stream takes the renderer, as before any other file that needs no conversion.
     await clearConversion();
     if (!live(mine)) return false;
-    return castTorrentStream(device, resolved.stream, keep);
+    return castTorrentStream(device, resolved.stream, keep, path, title, mine);
   }
   const src = resolved.src;
   const transport = opts.forceTransport ?? transportFor(device, src);
@@ -142,7 +144,7 @@ export async function castCurrentFile(
     }
     await clearConversion();
     if (!live(mine)) return false;
-    return castOverDlna(device, src, keep, mine);
+    return castOverDlna(device, src, keep, mine, title);
   }
 
   const verdict = await castVerdict(src);
@@ -201,6 +203,7 @@ export async function castCurrentFile(
   // reason (the page gates on it).
   session.castSrcPath = src;
   const hidden = isPrivatePath(src);
+  session.castTitle = hidden ? null : title;
   const mode = castMode();
   // In HLS mode everything goes through the segmenter, direct-play files
   // included — the mode is the transport, and half its purpose today is
@@ -241,13 +244,13 @@ export async function castCurrentFile(
     await castLoad({
       path: castPath,
       position: player.timePos,
-      title: hidden ? null : player.displayTitle,
+      title: hidden ? null : title,
       hidden,
       hls: session.sessionHls,
     });
   } catch (e) {
     console.warn('cast_load failed:', e);
-    if (live(mine)) await endCast({ osd: t('cast.err_load'), resumeLocal: true });
+    if (live(mine) && !loadSuperseded(String(e))) await endCast({ osd: t('cast.err_load'), resumeLocal: true });
     return false;
   }
   if (!live(mine)) return false;
@@ -284,7 +287,10 @@ const STREAM_LEAD_TIMEOUT_MS = 45_000;
 async function castTorrentStream(
   device: TvDevice,
   stream: { infoHash: string; index: number; name: string; ext: string },
-  keep = false,
+  keep: boolean,
+  path: string,
+  title: string | null,
+  mine: number,
 ): Promise<boolean> {
   // Two ways in, and neither is a preference. A renderer that lists the
   // container takes the release untouched — the wide door, since torrents are
@@ -295,6 +301,7 @@ async function castTorrentStream(
   const dlnaTakes = rendererMime !== null;
   const castTakes =
     !dlnaTakes && !!device.cast && (await castVerdict(stream.name)).kind === 'direct';
+  if (!live(mine)) return false;
   if (!dlnaTakes && !castTakes) {
     showOsd(renderer ? t('cast.stream_format', { what: stream.ext || '?' }) : t('cast.stream_needs_dlna'));
     return false;
@@ -319,6 +326,8 @@ async function castTorrentStream(
       sticky: true,
     });
     await new Promise((r) => setTimeout(r, 500));
+    // Ended or replaced during the lead: nothing of this start reaches a television.
+    if (!live(mine)) return false;
   }
 
   if (!keep) {
@@ -331,12 +340,14 @@ async function castTorrentStream(
       }
     } catch (e) {
       console.warn('stream connect failed:', e);
-      showOsd(t('cast.err_unreachable'));
+      if (live(mine)) showOsd(t('cast.err_unreachable'));
       return false;
     }
+    if (!live(mine)) return false;
     session.resumeUnpaused = !player.paused;
   }
-  const hidden = isPrivatePath(player.filePath ?? '');
+  // The file this start admitted, not whatever the player has open after the lead and the connect.
+  const hidden = isPrivatePath(path);
   let url: string;
   try {
     url = await castServeTorrent<string>({
@@ -348,9 +359,10 @@ async function castTorrentStream(
     });
   } catch (e) {
     console.warn('cast_serve_torrent failed:', e);
-    showOsd(t('cast.err_load'));
+    if (live(mine)) showOsd(t('cast.err_load'));
     return false;
   }
+  if (!live(mine)) return false;
 
   cast.transport = dlnaTakes ? 'dlna' : 'cast';
   suspendThumbs(true);
@@ -361,9 +373,11 @@ async function castTorrentStream(
   cast.duration = player.duration;
   sawPlayback = false;
   session.castSrcPath = null;
+  session.castTitle = hidden ? null : title;
   session.sessionHls = null;
 
   await setProperty('pause', true).catch(() => {});
+  if (!live(mine)) return false;
   session.loadStartedAt = Date.now();
   session.dlnaSubPath = dlnaTakes ? dlnaSubtitle() : null;
   try {
@@ -372,7 +386,7 @@ async function castTorrentStream(
         subtitle: session.dlnaSubPath,
         url,
         position: player.timePos,
-        title: hidden ? null : player.displayTitle,
+        title: hidden ? null : title,
         duration: player.duration,
         // The renderer's own spelling, which is why `dlnaTakes` is true at all.
         // Rust negotiates again against the same Sink list, so this is the
@@ -387,14 +401,17 @@ async function castTorrentStream(
         url,
         name: stream.name,
         position: player.timePos,
-        title: hidden ? null : player.displayTitle,
+        title: hidden ? null : title,
       });
     }
   } catch (e) {
     console.warn('stream load failed:', e);
+    // Replaced by a newer load, whose start owns the session now.
+    if (!live(mine) || loadSuperseded(String(e))) return false;
     await endCast({ osd: t('cast.err_load'), resumeLocal: true });
     return false;
   }
+  if (!live(mine)) return false;
   startPoll();
   return true;
 }
@@ -408,7 +425,7 @@ async function castTorrentStream(
  * Main-10 HDR10 MKV with E-AC-3 5.1 plays, seeks (the TV reads the MKV's own
  * cues and range-requests the offset itself) and keeps its surround.
  */
-async function castOverDlna(device: TvDevice, src: string, keep: boolean, mine: number): Promise<boolean> {
+async function castOverDlna(device: TvDevice, src: string, keep: boolean, mine: number, title: string | null): Promise<boolean> {
   const renderer = device.dlna;
   if (!renderer) return false;
   if (isNetworkSource(src)) {
@@ -453,12 +470,13 @@ async function castOverDlna(device: TvDevice, src: string, keep: boolean, mine: 
   if (!live(mine)) return false;
   session.loadStartedAt = Date.now();
   const hidden = isPrivatePath(src);
+  session.castTitle = hidden ? null : title;
   session.dlnaSubPath = dlnaSubtitle();
   try {
     const mime = await dlnaLoad({
       path: src,
       position: player.timePos,
-      title: hidden ? null : player.displayTitle,
+      title: hidden ? null : title,
       hidden,
       subtitle: session.dlnaSubPath,
     });
@@ -466,6 +484,12 @@ async function castOverDlna(device: TvDevice, src: string, keep: boolean, mine: 
   } catch (e) {
     console.warn('dlna_load failed:', e);
     if (!live(mine)) return false;
+    // A reload inside this session (a subtitle picked meanwhile) took the renderer over: the session
+    // goes on with it.
+    if (loadSuperseded(String(e))) {
+      startPoll();
+      return true;
+    }
     // The renderer turned the file down while it was being handed over (it refused the URI, or
     // never started): the same failure the poll sees later, and the same way out — the Cast ladder,
     // or the end with its reason and the offer to convert.
@@ -691,6 +715,9 @@ async function pollOnce(mine: number) {
       // The queue is the player's, not the television's: mpv sits paused on
       // the file it handed over, so nothing advances unless we advance it.
       if (await castAdvance(1, { auto: true })) return;
+      // The next entry's start may have ended the session itself, with its own reason (a dub the
+      // conversion cannot carry): that is what stays, not a second end saying playback finished.
+      if (!cast.active) return;
       await endCast({ osd: t('cast.ended'), resumeLocal: true, resumePaused: true });
       return;
     case 'stopped':
@@ -776,21 +803,35 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
   if (!device || !cast.active) return false;
 
   const before = player.filePath;
+  // The session this hand-over belongs to: a disconnect (or another start) while it waits for mpv
+  // takes the next attempt number, and the television is not started again over it.
+  const mine = session.attempt;
   session.advancing = true;
   try {
     await playEntry(entry);
+    if (!live(mine)) return false;
     // Wait for mpv to actually be on the new file: everything below reads its
     // properties, and reading them a beat early describes the previous episode.
     // Its track list too (`tracksOf`), which arrives a beat after the path and the
     // duration: the conversion's sound track is chosen from it, and the previous
     // file's dub beside the film would refuse a file that has none.
-    const deadline = Date.now() + FOLLOW_TIMEOUT_MS;
-    while (Date.now() < deadline) {
+    const arrived = () => {
       const path = player.filePath;
-      if (path && path !== before && player.duration > 0 && player.tracksOf === path) break;
+      return !!path && path !== before && player.duration > 0 && player.tracksOf === path;
+    };
+    const deadline = Date.now() + FOLLOW_TIMEOUT_MS;
+    while (!arrived() && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 60));
+      if (!live(mine)) return false;
+    }
+    // Not there in time: what mpv describes now may still be the previous episode, and nothing of
+    // it is handed to the television as the next one's. The session ends and says so.
+    if (!arrived()) {
+      if (live(mine) && cast.active) await endCast({ osd: t('cast.follow_timeout'), resumeLocal: false });
+      return false;
     }
     await setProperty('pause', true).catch(() => {});
+    if (!live(mine) || !cast.active) return false;
     return await castCurrentFile(device, { keepSession: true });
   } finally {
     session.advancing = false;
@@ -877,6 +918,17 @@ async function fallbackToCast(reason: 'refused' | 'silent'): Promise<boolean> {
 
 /// What the last failed Cast start told the viewer, for the fallback to end the session with.
 let lastFailure: string | null = null;
+
+/**
+ * What the television is told the film is called — read in the same breath as the path a start
+ * admitted, before its first wait, and never after one. A file the player reaches while the start
+ * waits (the queue, a skip already on its way) would otherwise lend the receiver its own name, and
+ * that file may be private. Nothing at all for a private source, and nothing when the player is not
+ * on `path` any more.
+ */
+export function receiverTitle(path: string): string | null {
+  return player.filePath === path && !isPrivatePath(path) ? player.displayTitle : null;
+}
 
 // ---- Converting the picture.
 
@@ -1006,6 +1058,8 @@ async function castConverted(
   await endSettled();
   if (!live(mine)) return false;
   const path = player.filePath;
+  // Read with the path, before the next wait: see `receiverTitle`.
+  const title = path ? receiverTitle(path) : null;
   // An accepted offer is for the file it was made for: one that changed — or closed — while an
   // earlier session was still being let go is not converted in its place, and that is said.
   if (opts.offered !== undefined && opts.offered !== path) {
@@ -1045,7 +1099,11 @@ async function castConverted(
       else await castConnect({ device: device.cast });
     } catch (e) {
       console.warn('convert connect failed:', e);
-      if (live(mine)) showOsd(t('cast.err_unreachable'));
+      if (!live(mine)) return false;
+      showOsd(t('cast.err_unreachable'));
+      // Accepted in place of a live session, whose end left mpv paused for this one: with no session
+      // after all, the film is handed back as that end would have — playing, if it was before.
+      if (opts.resumeUnpaused && player.filePath === path) await setProperty('pause', false).catch(() => {});
       return false;
     }
     if (!live(mine)) return false;
@@ -1090,7 +1148,9 @@ async function castConverted(
   }
   session.conversion = info;
   session.convertAudio = audioIndex;
-  session.convertOffset = dlna ? info.start : 0;
+  // A DLNA stream's offset is published once the renderer has the new stream (below): until then
+  // its clock still counts from where the previous one began, and an end in between adds to that.
+  if (!dlna) session.convertOffset = 0;
   cast.duration = info.duration;
   cast.notice = t(dlna ? 'cast.convert_note_dlna' : 'cast.convert_note');
   noteConversion(info, 0);
@@ -1100,17 +1160,21 @@ async function castConverted(
   cast.state = 'loading';
   cast.time = dlna ? info.start : position;
   session.loadStartedAt = Date.now();
-  const hidden = isPrivatePath(src);
+  const hidden = isPrivatePath(src) || isPrivatePath(path);
+  session.castTitle = hidden ? null : title;
   try {
     if (dlna) {
-      const mime = await dlnaLoadConverted({ title: hidden ? null : player.displayTitle, hidden });
-      if (live(mine)) noteMime(mime);
+      const mime = await dlnaLoadConverted({ title: session.castTitle, hidden });
+      if (live(mine)) {
+        session.convertOffset = info.start;
+        noteMime(mime);
+      }
     } else {
-      await castLoadConverted({ position, title: hidden ? null : player.displayTitle, hidden });
+      await castLoadConverted({ position, title: session.castTitle, hidden });
     }
   } catch (e) {
     console.warn('converted load failed:', e);
-    if (!live(mine)) return false;
+    if (!live(mine) || loadSuperseded(String(e))) return false;
     // The last rung: a refusal here has nowhere further to go, and the record says where it was.
     const refusal = dlnaRefusal(String(e));
     if (refusal) noteRefusal(refusal.phase, refusal.mime);

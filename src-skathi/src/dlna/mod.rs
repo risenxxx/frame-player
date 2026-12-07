@@ -181,6 +181,27 @@ struct DlnaInner {
 #[derive(Default)]
 pub struct DlnaService {
     inner: Mutex<DlnaInner>,
+    /// The number of the newest load, taken when a load is asked for (`begin_load`): an older load
+    /// still talking to the renderer sends no further command once a newer one exists.
+    loads: std::sync::atomic::AtomicU64,
+    /// One load talks to the renderer at a time: a newer one waits for the older one to see it is
+    /// superseded, so their `Stop`, `SetAVTransportURI` and `Play` never interleave.
+    loading: tokio::sync::Mutex<()>,
+}
+
+/// What a load that a newer one replaced answers. The page has already moved on to the newer one.
+pub const SUPERSEDED: &str = "superseded";
+
+impl DlnaService {
+    /// A load begins: it supersedes every older one.
+    fn begin_load(&self) -> u64 {
+        self.loads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+    }
+
+    /// Whether load `ticket` is still the newest.
+    pub(super) fn newest_load(&self, ticket: u64) -> bool {
+        self.loads.load(std::sync::atomic::Ordering::SeqCst) == ticket
+    }
 }
 
 /// The player's one service.
@@ -448,6 +469,9 @@ pub async fn load(
     hidden: bool,
     subtitle: Option<String>,
 ) -> Result<String, String> {
+    // Taken before anything is registered: a newer load from here on replaces the served file, and
+    // this one sends the renderer nothing more.
+    let ticket = service.begin_load();
     let (ip, advertised, control) = renderer_snapshot(service)?;
     let file = std::path::PathBuf::from(&path);
     if !file.is_file() {
@@ -472,7 +496,7 @@ pub async fn load(
     let caption = attach_subtitle(cast_service, subtitle).await;
     // The privacy gate, as in `cast::load`: a hidden file's title stays here.
     let title = if hidden { None } else { title };
-    let loaded = avtransport::load_url(service, &control, url, mime.clone(), size, duration, position, title, caption, false).await;
+    let loaded = avtransport::load_url(service, ticket, &control, url, mime.clone(), size, duration, position, title, caption, false).await;
     // The session may have ended while the file was being registered (see `cast::load`): the server
     // made for it must not outlive it.
     if loaded.is_err() && service.inner.lock().unwrap_or_else(|p| p.into_inner()).session.is_none() {
@@ -497,13 +521,14 @@ pub async fn load_url(
     title: Option<String>,
     subtitle: Option<String>,
 ) -> Result<(), String> {
+    let ticket = service.begin_load();
     let (_, advertised, control) = renderer_snapshot(service)?;
     // The torrent path arrives with a MIME the frontend picked from its own
     // table; the renderer's list still gets the last word on how to spell it.
     let mime = negotiate_mime(&advertised, &extension_of(&url), &mime).to_string();
     let duration = (duration > 0.0).then_some(duration);
     let caption = attach_subtitle(cast_service, subtitle).await;
-    avtransport::load_url(service, &control, url, mime, size, duration, position, title, caption, false).await
+    avtransport::load_url(service, ticket, &control, url, mime, size, duration, position, title, caption, false).await
 }
 
 /// The spellings of MPEG-TS a renderer lists, in the order we would rather send them; `video/mpeg`
@@ -528,6 +553,9 @@ pub async fn load_converted(
     title: Option<String>,
     hidden: bool,
 ) -> Result<String, String> {
+    // Before the conversion is registered: a seek that starts it again while this load still talks
+    // to the renderer supersedes it, and this load's token (gone by then) is never sent.
+    let ticket = service.begin_load();
     let (ip, advertised, control) = renderer_snapshot(service)?;
     let conversion = crate::cast::convert::current(cast_service).ok_or("no conversion")?;
     if conversion.info.target != crate::cast::convert::Target::Ts {
@@ -538,7 +566,7 @@ pub async fn load_converted(
     let left = (conversion.info.duration - conversion.info.start).max(1.0);
     let url = crate::cast::serve_conversion(cast_service, ip, conversion, mime).await?;
     let title = if hidden { None } else { title };
-    let loaded = avtransport::load_url(service, &control, url, mime.to_string(), 0, Some(left), 0.0, title, None, true).await;
+    let loaded = avtransport::load_url(service, ticket, &control, url, mime.to_string(), 0, Some(left), 0.0, title, None, true).await;
     if loaded.is_err() && service.inner.lock().unwrap_or_else(|p| p.into_inner()).session.is_none() {
         crate::cast::release_server(cast_service);
     }
@@ -702,6 +730,10 @@ pub async fn disconnect(service: &Arc<DlnaService>, cast_service: &Arc<crate::ca
     // when a DLNA session ended: the token outliving its session is the one
     // thing this server promises not to do.
     crate::cast::release_server(cast_service);
+    // Every load still talking to the renderer is superseded, and the command it has on the wire is
+    // waited for: a `Play` from a load still retrying must not start the television after its Stop.
+    service.begin_load();
+    let _turn = service.loading.lock().await;
     let session = {
         let mut inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
         inner.session.take()

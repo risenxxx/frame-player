@@ -290,6 +290,10 @@ class Session {
   /// switch re-prepares. The *served* path may be a prepared copy; this is the
   /// original (for a torrent: its resolved file on disk).
   castSrcPath: string | null = null;
+  /// What the receiver was told the film is called (`receiverTitle`), read with the path when the
+  /// start admitted it: a reload inside the session (another sound track, a subtitle) says the same,
+  /// never the title of whatever the player has open by then. Null for a private source.
+  castTitle: string | null = null;
   /// The session's transport: null = progressive MP4, else the HLS segment
   /// format ('ts' | 'fmp4'). Fixed at cast start from the mode setting; the
   /// audio switch follows it.

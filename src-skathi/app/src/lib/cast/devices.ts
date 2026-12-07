@@ -103,6 +103,12 @@ export function dlnaRefusal(error: string): { phase: 'set_uri' | 'play'; mime: s
   return m ? { phase: m[1] as 'set_uri' | 'play', mime: m[2] } : null;
 }
 
+/// A load (DLNA or Cast) a newer one replaced before it reached the television: it sent nothing more,
+/// and the newer load — whoever asked for it — owns the television now. Not a failure of the session.
+export function loadSuperseded(error: string): boolean {
+  return error === 'superseded';
+}
+
 export function extensionOf(path: string): string {
   // The basename first, or a dotted *directory* becomes the extension.
   const name = path.split(/[?#]/)[0].split(/[/\\]/).pop() ?? '';

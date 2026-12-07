@@ -483,6 +483,7 @@ export const en = {
   'cast.disconnect': 'Disconnect and continue here',
   'cast.stopped': 'Casting stopped',
   'cast.ended': 'Playback on the TV finished',
+  'cast.follow_timeout': 'The next file did not open in time, so casting stopped',
   'cast.preparing': 'Preparing the file… {pct}%',
   'cast.prepare_failed': 'Could not prepare the file for the TV',
   'cast.state_preparing': 'preparing the file…',

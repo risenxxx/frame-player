@@ -272,7 +272,8 @@ export interface ConvertInfo {
   height: number;
   /** kbit/s of the picture. */
   bitrate: number;
-  audio: 'copy' | 'aac' | 'none';
+  /** The sound: copied, encoded (AAC; AC-3 for a DLNA stream begun part-way through an AC-3 or E-AC-3 source), or none. */
+  audio: 'copy' | 'aac' | 'ac3' | 'none';
 }
 export interface ConvertStatus {
   info: ConvertInfo | null;
