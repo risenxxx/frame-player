@@ -299,6 +299,19 @@ describe('a frame step', () => {
     expect(stepSaid(sock)).toBe(true);
   });
 
+  it('over a file with no hash and no size, is said for the same reference and not for another', async () => {
+    const unread = (title: string, duration = 100): ContentRef => ({ kind: 'file', title, duration, size: 0, hash: '' });
+    const same = await steppedOn(unread('a'));
+    from(same, unread('a'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stepSaid(same)).toBe(true);
+    w.leaveRoom();
+    const other = await steppedOn(unread('a'));
+    from(other, unread('b', 90));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stepSaid(other)).toBe(false);
+  });
+
   it('is not said once somebody else publishes over a hidden film', async () => {
     const sock = await steppedOn({ kind: 'hidden' });
     from(sock, { kind: 'hidden' });

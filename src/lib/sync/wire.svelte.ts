@@ -995,13 +995,20 @@ let stepFilm: ContentRef | null = null;
 /**
  * Whether a timeline arriving while a step waits is still the step's film.
  * Identity where there is one (`sameFilmCb`). A file without a hash has none,
- * so its size stands in — the one thing a re-statement does not change. A
+ * so its size stands in — the one thing a re-statement does not change — and
+ * without a size either, the reference itself, title and length unchanged. A
  * hidden film cannot be told from another hidden film by design, so any other
  * member's timeline over one counts as a change: their state is newer anyway.
  */
 function stepFilmStays(a: ContentRef | null, b: ContentRef | null): boolean {
   if (a?.kind === 'hidden' || b?.kind === 'hidden') return false;
-  if (a?.kind === 'file' && b?.kind === 'file' && !a.hash && !b.hash) return a.size > 0 && a.size === b.size;
+  if (a?.kind === 'file' && b?.kind === 'file' && !a.hash && !b.hash) {
+    if (a.size > 0 || b.size > 0) return a.size === b.size;
+    // Nothing read at all (no hash, no size): only the very same reference
+    // said again counts — a re-statement with a new title cancels, which
+    // costs one step at worst, never a pause landed on another film.
+    return a.title === b.title && a.duration === b.duration;
+  }
   return sameFilmCb(a, b);
 }
 
