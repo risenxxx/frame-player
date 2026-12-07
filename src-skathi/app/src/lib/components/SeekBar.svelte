@@ -15,7 +15,8 @@
   import { THICKNESS_PX, barIsPanel, hoverRest, previewShown, remainingSeconds, seekbarLook, timeReadout, toggleRemaining } from '$lib/seekbar.svelte';
   import { untrack } from 'svelte';
   import { chrome } from '$lib/chrome.svelte';
-  import { chapterTitle, player, positionNow, type Chapter } from '$lib/player.svelte';
+  import { chapterTitle, isNetworkSource, player, positionNow, type Chapter } from '$lib/player.svelte';
+  import { parseTorrentUrl } from '$lib/source';
   import { isIdeographic } from '$lib/ideographic';
   import { step } from '$lib/step-engine.svelte';
   import { onSeekCancel, onSeekDown, onSeekMove, onSeekUp, seek } from '$lib/seek.svelte';
@@ -197,8 +198,20 @@
     for (const cut of cuts) out[cut.piece].push(cut);
     return out;
   }
+  /// What the source has ahead of the playhead, as fractions of the bar: a
+  /// torrent's map of the pieces on disk, or for any other stream the one band
+  /// from the playhead to the end of mpv's cache (`demuxer-cache-time`). Both
+  /// answer the question the bar is read for — will a jump there land, or wait.
+  const streamBand = $derived.by((): [number, number][] => {
+    const end = player.cacheTime;
+    if (end === null || !(barDuration > 0)) return [];
+    if (!isNetworkSource(player.filePath) || parseTorrentUrl(player.filePath ?? '')) return [];
+    const to = Math.min(1, end / barDuration);
+    return to > played ? [[played, to]] : [];
+  });
+  const bands = $derived(torrent.buffered.length > 0 ? torrent.buffered : streamBand);
   const bufferedCuts = $derived(
-    byPiece(pieced ? torrent.buffered.flatMap(([from, to]) => cutSpan(edges, from, to)) : []),
+    byPiece(pieced ? bands.flatMap(([from, to]) => cutSpan(edges, from, to)) : []),
   );
   const abCuts = $derived(
     byPiece(pieced && abRegion ? cutSpan(edges, abRegion.left / 100, (abRegion.left + abRegion.width) / 100) : []),
@@ -361,9 +374,10 @@
         {/if}
       </div>
     {/if}
-    <!-- `ranged`: the source has a map of what is there (a torrent), for a
-         stylesheet that draws the track differently under one. -->
-    <div class="seektrack" class:ranged={torrent.buffered.length > 0} class:pieced bind:this={trackEl}>
+    <!-- `ranged`: the source has a map of what is there (a torrent's pieces, a
+         stream's cache), for a stylesheet that draws the track differently
+         under one. -->
+    <div class="seektrack" class:ranged={bands.length > 0} class:pieced bind:this={trackEl}>
       {#if pieced}
         <!-- A panel's track: one element per piece between two chapter
              boundaries, each carrying its own share of every layer, in the
@@ -397,7 +411,7 @@
         <!-- What is on disk, drawn UNDER the played fill: the bar's job here
              is to answer "will a jump there land, or wait", which is the one
              question a torrent's seekbar is really read for. -->
-        {#each torrent.buffered as [from, to] (from)}
+        {#each bands as [from, to] (from)}
           <div
             class="seekbuffered"
             style="left: {from * 100}%; width: {(to - from) * 100}%"
