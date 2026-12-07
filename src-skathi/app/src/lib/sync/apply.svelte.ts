@@ -843,20 +843,13 @@ export async function syncNoteFileLoaded() {
     sync.failed = false;
     sync.failedReason = '';
   }
-  // Not the room's until it is known to be: see `wire.identifying`. Only the
-  // newest load may end the window, or a slow read of an earlier file would
-  // open it for the file that replaced it.
-  const mark = ++identifyRun;
+  // Not the room's until it is known to be: see `wire.identifying`. Taken down
+  // by the identification that ends it (`shareWhatIsPlaying`), not here.
   const openAt = roomOpens;
   wire.identifying = true;
-  try {
-    await shareWhatIsPlaying(openAt);
-  } finally {
-    if (mark === identifyRun) wire.identifying = false;
-  }
+  await shareWhatIsPlaying(openAt);
 }
 
-let identifyRun = 0;
 let shareRun = 0;
 
 /// The length of a frame of what has just loaded, for `framedRev`. Read rather
@@ -958,7 +951,20 @@ async function shareWhatIsPlaying(openAt = roomOpens) {
   if (!wire.on) return;
   // Only the newest identification may act: A, then B, then A again before the
   // first read ended passes the path check below with the first A's answer.
+  // And only the newest ends `wire.identifying` — whoever started it, a load or
+  // a room with nothing on (`onRoom`) — unless it leaves the film isolated
+  // (`'yield'`): a slower, superseded read must not open the window while the
+  // newer one still reads.
   const mark = ++shareRun;
+  let held = false;
+  try {
+    held = (await identify(openAt, mark)) === 'yield';
+  } finally {
+    if (mark === shareRun && !held) wire.identifying = false;
+  }
+}
+
+async function identify(openAt: number, mark: number): Promise<'yield' | void> {
   const src = player.filePath;
   // Where the room's film was open here before this file replaced it — read
   // now, before this file's verdict overwrites it. Not while watching
@@ -993,7 +999,11 @@ async function shareWhatIsPlaying(openAt = roomOpens) {
   // being identified: that is newer than the viewer's choice, and it lands over
   // this film — nothing to cancel, ask or share. (Opened after the room's
   // request instead, the film is the newer choice: see below.)
-  if (sync.opening && roomOpens !== openAt) return;
+  // Kept out of the room until that film lands (its load starts a new
+  // identification) — a pause or a seek on this one would otherwise be
+  // published as a position in the room's film. Should the open fail, this
+  // film stays out of it.
+  if (sync.opening && roomOpens !== openAt) return 'yield';
   // The film already being watched alone, said again (the room changed around
   // it): the choice made about it stands. Only a person shares it now.
   if (wire.elsewhere && sync.own?.src === src) {
