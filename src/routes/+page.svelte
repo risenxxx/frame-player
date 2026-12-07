@@ -268,6 +268,7 @@
   async function onPortOffer() {
     const wasRoomFilm = wire.on && sync.canGoBack && sync.match === 'exact';
     const ref = await turnOnPortForward();
+    if (ref === 'overtaken') return;
     if (wasRoomFilm) backToRoom();
     else if (ref) await reopenTorrentFile(ref.infoHash, ref.index);
   }

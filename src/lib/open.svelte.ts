@@ -574,7 +574,17 @@ function settleOpening() {
 
 /// The torrent opens in flight. Begun by each one and by `abandonOpening`, so
 /// an open is stale once the viewer has left or has asked for something else.
-const opens = latest();
+const openAttempts = latest();
+/// How many opens have begun, readable without beginning one: a wait that must
+/// not overtake an open it did not start (`turnOnPortForward`) can still ask
+/// whether one began meanwhile.
+let openStarts = 0;
+const opens = {
+  begin(): Attempt {
+    openStarts += 1;
+    return openAttempts.begin();
+  },
+};
 
 /// How many times the viewer has left. Apart from `opens` because a step
 /// shared by several opens (`playTorrentFile`) must be able to ask "did they
@@ -775,14 +785,22 @@ export async function togglePortForward() {
  * watch history puts the position back.
  *
  * The reopening is the caller's (`reopenTorrentFile`), because a room reopens
- * its own film its own way; this returns which file was playing, if a torrent's.
+ * its own film its own way; this returns which file was playing, if a torrent's,
+ * or `'overtaken'` when the viewer moved on during the rebuild and nothing may be
+ * reopened at all.
  */
-export async function turnOnPortForward(): Promise<{ infoHash: string; index: number } | null> {
-  const ref = player.filePath ? parseTorrentUrl(player.filePath) : null;
+export async function turnOnPortForward(): Promise<{ infoHash: string; index: number } | 'overtaken' | null> {
+  const before = player.filePath;
+  const ref = before ? parseTorrentUrl(before) : null;
   const left = departures;
+  const started = openStarts;
   if (!torrentPrefs.portForward) await togglePortForward();
-  // Left during the rebuild: the setting is on, and there is nothing to reopen.
-  if (left !== departures) return null;
+  // The viewer left, began another open, or has another file on screen while
+  // the session was rebuilt: that is newer than the film this was about, and
+  // nothing — this torrent's reopen nor the room's — may be put over it. The
+  // stopped stream itself may leave no file (`null`), which is not a choice.
+  const now = player.filePath;
+  if (left !== departures || started !== openStarts || (now !== null && now !== before)) return 'overtaken';
   return ref ? { infoHash: ref.infoHash, index: ref.index } : null;
 }
 
