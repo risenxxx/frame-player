@@ -232,12 +232,16 @@ async function submit(request: Request, env: Env): Promise<Response> {
       stored = null
     }
     if (stored !== null) {
-      // The report is kept either way: a row left `pending` by a failed update is still listed
-      // and can be read and deleted, so the sender gets the id rather than an error to retry.
-      try {
-        await env.DB.prepare("UPDATE reports SET state = 'new' WHERE id = ? AND state = 'pending'").bind(id).run()
-      } catch {
-        // Stays `pending`.
+      // The report is kept either way, so the sender gets the id rather than an error to retry.
+      // The update is tried three times; a row still `pending` after that has its body, and
+      // `bun run feedback get` turns it `new` when it reads the body.
+      for (let tries = 0; tries < 3; tries++) {
+        try {
+          await env.DB.prepare("UPDATE reports SET state = 'new' WHERE id = ? AND state = 'pending'").bind(id).run()
+          break
+        } catch {
+          // Tried again, then left `pending`.
+        }
       }
       return Response.json({ id }, { status: 201 })
     }

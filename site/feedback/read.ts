@@ -48,9 +48,13 @@ switch (command) {
     console.table(sql(`SELECT id, kind, state, version, os, received, message_bytes, report_bytes, has_email FROM reports ORDER BY received DESC LIMIT ${n}`))
     break
   }
-  case 'get':
-    process.stdout.write(wrangler(['r2', 'object', 'get', `${BUCKET}/reports/${id(a)}.json`, '--remote', '--pipe']))
+  case 'get': {
+    const target = id(a)
+    process.stdout.write(wrangler(['r2', 'object', 'get', `${BUCKET}/reports/${target}.json`, '--remote', '--pipe']))
+    // The body is there, so a row the intake could not finalise is finished here.
+    sql(`UPDATE reports SET state = 'new' WHERE id = '${target}' AND state = 'pending'`)
     break
+  }
   case 'state': {
     if (!STATES.includes(b ?? '')) throw new Error(`state is one of ${STATES.join(', ')}`)
     const target = id(a)
