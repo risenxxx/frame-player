@@ -43,7 +43,16 @@ const ProtocolVersion = 1
 //   - "wait": the host may send `{t:"wait", id}` to keep waiting for a member.
 //   - "host": the host may send `{t:"host", to}` to hand the role over.
 //   - "member-app": `hello.app`/`hello.caps` come back in every `members` entry.
-var RelayCaps = []string{"ready-progress", "wait", "host", "member-app"}
+//   - "resume": `welcome.resume` is a token; a `hello` that carries it back
+//     within `ResumeWindow` of a lost connection gets the same member back —
+//     id, place in the join order, the host's role — and `members[].away`
+//     marks somebody whose connection was lost and who may still return.
+//     Only for a player whose `hello.caps` lists "resume": an older one
+//     reconnects as somebody new, so its seat is not held for it.
+//   - "recreate": `hello.recreate` with a code re-creates a room that no longer
+//     exists under that code (a relay restart forgets every room), instead of
+//     answering `no_room`.
+var RelayCaps = []string{"ready-progress", "wait", "host", "member-app", "resume", "recreate"}
 
 // Bounds. Every one of these is a refusal rather than a truncation: a message
 // that does not fit is a bug or an attack, and silently keeping half of it is
@@ -60,6 +69,9 @@ const (
 	MaxAppRunes = 32
 	MaxCaps     = 8
 	MaxCapRunes = 24
+	// A resume token as `NewToken` makes them, give or take — a bound on what
+	// is compared, not a parse.
+	MaxTokenBytes = 64
 	// mpv accepts far more, but a shared timeline running at 8x is nobody's
 	// idea of watching together, and an unbounded speed makes the projection
 	// meaningless.
@@ -121,6 +133,10 @@ type Member struct {
 	// False while this member is buffering or opening. A room with anyone not
 	// ready is frozen — see `room.reconcileReady`.
 	Ready bool `json:"ready"`
+	// Their connection was lost without a goodbye, and they may still come
+	// back as themselves (`resume`). Shown as "reconnecting" rather than as
+	// somebody who left; a member who is away does not hold the room up.
+	Away bool `json:"away,omitempty"`
 	// What they last said they were doing, passed through untouched.
 	//
 	// The relay does not interpret it — the vocabulary is the client's and a
@@ -167,6 +183,14 @@ type ClientMsg struct {
 	Name string   `json:"name,omitempty"`
 	App  string   `json:"app,omitempty"`
 	Caps []string `json:"caps,omitempty"`
+	// The token a previous `welcome` handed out, to come back as the same
+	// member after a lost connection. Unknown or expired is not an error: the
+	// client simply joins as somebody new.
+	Resume string `json:"resume,omitempty"`
+	// With a code: if no room by that code exists any more, make one. What a
+	// client sends when it was in that room a moment ago — the room was lost
+	// with a relay restart, and its members are coming back to the same code.
+	Recreate bool `json:"recreate,omitempty"`
 
 	// timeline
 	Timeline *Timeline `json:"timeline,omitempty"`
@@ -178,8 +202,9 @@ type ClientMsg struct {
 	// A counter that grows while a not-ready member is getting somewhere —
 	// bytes arrived, peers found, seconds buffered; what it counts is the
 	// client's business. The relay compares it only with the previous one: a
-	// larger number restarts the member's grace. Optional, and an older relay
-	// ignores it.
+	// different number restarts the member's grace — larger is growth, smaller
+	// is the client counting a new phase — and none (0) keeps the previous
+	// one. Optional, and an older relay ignores it.
 	Progress float64 `json:"progress,omitempty"`
 
 	// wait — the member the host keeps waiting for.
@@ -212,6 +237,11 @@ func (m *ClientMsg) Validate() error {
 		m.Name = sanitizeName(m.Name)
 		m.App = truncate(sanitizeName(m.App), MaxAppRunes)
 		m.Caps = sanitizeCaps(m.Caps)
+		// Too long to be ours is no token rather than a refusal: the member
+		// is worth keeping even when their way back is not.
+		if len(m.Resume) > MaxTokenBytes {
+			m.Resume = ""
+		}
 		// Normalised rather than merely checked: the code arrives as a person
 		// typed it, spacing, case, dashes and look-alike glyphs included, and
 		// `NormalizeCode` is the one place that knows what those mean. An empty
@@ -355,6 +385,10 @@ type Welcome struct {
 	// present, so a client can tell "a relay with no extras" from "an older
 	// relay" — the second sends no field at all.
 	Caps []string `json:"caps"`
+	// This member's way back after a lost connection — see `ClientMsg.Resume`.
+	// Opaque to the client, valid only in this room and only for this relay
+	// process's lifetime.
+	Resume string `json:"resume"`
 	// The relay's clock at the moment this was written, so a client has a
 	// usable offset before its first ping round trip completes.
 	Now int64 `json:"now"`

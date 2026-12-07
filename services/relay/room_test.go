@@ -9,9 +9,16 @@ import (
 )
 
 // A member with a deep outbox and no socket. `kill` is a no-op without a
-// cancel func, which is what lets a test overflow the outbox on purpose.
+// cancel func, which is what lets a test overflow the outbox on purpose. It
+// says it can resume, as the current player does; `legacyClient` does not.
 func testClient(h *hub, name string) *client {
-	return &client{id: wire.NewID(), hub: h, nameStr: name, out: make(chan []byte, 256)}
+	return &client{id: wire.NewID(), hub: h, nameStr: name, out: make(chan []byte, 256), caps: []string{"resume"}}
+}
+
+func legacyClient(h *hub, name string) *client {
+	c := testClient(h, name)
+	c.caps = nil
+	return c
 }
 
 func testHub() *hub { return newHub(defaultConfig()) }
@@ -282,7 +289,7 @@ func TestLeavingCanBeWhatUnfreezesTheRoom(t *testing.T) {
 	if !r.snapshot().Paused {
 		t.Fatal("not frozen")
 	}
-	r.leave(c.id, now)
+	r.leave(c, now)
 	if r.snapshot().Paused {
 		t.Fatal("the room stayed frozen for somebody who had left")
 	}
@@ -346,7 +353,7 @@ func TestHostSuccession(t *testing.T) {
 	if r.host != a.id {
 		t.Fatalf("host = %s, want the first to join", r.host)
 	}
-	r.leave(a.id, now)
+	r.leave(a, now)
 	if r.host != b.id {
 		t.Fatalf("host = %q after the host left, want %s", r.host, b.id)
 	}
@@ -618,6 +625,47 @@ func TestProgressKeepsTheRoomWaiting(t *testing.T) {
 	}
 }
 
+// A report without a counter keeps the last one: `100`, nothing, `100` is
+// not growth.
+func TestAnOmittedCounterKeepsTheBaseline(t *testing.T) {
+	now := time.Now()
+	r, _, _ := roomWithTwo(t, now)
+	c := testClient(testHub(), "c")
+	if _, err := r.join(c, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.setReady(c.id, false, "downloading", "", 100, now)
+	r.setReady(c.id, false, "downloading", "", 0, now.Add(20*time.Second))
+	r.setReady(c.id, false, "downloading", "", 100, now.Add(40*time.Second))
+	r.tick(now.Add(readyGrace + time.Second))
+	if r.snapshot().Paused {
+		t.Fatal("a counter that came back to the same number kept the room waiting")
+	}
+}
+
+// A new phase counts from zero again. Its first, smaller counter is progress:
+// compared with the old phase's larger one it would renew nothing, and a phase
+// that began just before the grace ran out would be let go while moving.
+func TestASmallerCounterIsANewPhase(t *testing.T) {
+	now := time.Now()
+	r, _, _ := roomWithTwo(t, now)
+	c := testClient(testHub(), "c")
+	if _, err := r.join(c, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.setReady(c.id, false, "downloading", "", 5000, now)
+	t1 := now.Add(readyGrace - time.Second)
+	r.setReady(c.id, false, "downloading", "", 3, t1)
+	r.tick(t1.Add(30 * time.Second))
+	if !r.snapshot().Paused {
+		t.Fatal("a new phase's first counter did not renew the grace")
+	}
+	r.tick(t1.Add(readyGrace + time.Second))
+	if r.snapshot().Paused {
+		t.Fatal("a member who stopped moving was waited for past the grace")
+	}
+}
+
 // Once the room has gone on without somebody, their progress does not stop it
 // again: a slow download would otherwise freeze and release the room every
 // time a few more bytes arrived.
@@ -796,7 +844,7 @@ func TestAHandedRoleReturnsWhenTheNewHostLeaves(t *testing.T) {
 	if err := r.transferHost(b.id, c.id, now); err != nil {
 		t.Fatal(err)
 	}
-	r.leave(c.id, now)
+	r.leave(c, now)
 	if r.host != b.id {
 		t.Fatalf("host = %s, want %s (who handed it over)", r.host, b.id)
 	}
