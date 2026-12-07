@@ -85,6 +85,10 @@ jobs:
   build:
     needs: check
     if: needs.check.outputs.release == 'true'
+    permissions:
+      contents: read
+      # The Windows step names the windows-libs-v2.yml run that publishes a missing set.
+      actions: read
     strategy:
       # Both are needed for a release; each reports its own failure.
       fail-fast: false
@@ -145,9 +149,9 @@ jobs:
       # --- the native libraries ---------------------------------------------------------------
       # Published once under the hash of what decides them, fetched here (scripts/libs-v2.mjs).
       # macOS: a set nobody published yet for these sources is built here and published, as
-      # version 1's release does; it is a long build, once. Windows: the set is built by
-      # windows-libs-v2.yml (hours, tested and measured there) and published by hand, so a missing
-      # one stops the release with the name to publish (docs/v2-beta-release.md, "The libraries").
+      # version 1's release does; it is a long build, once. Windows: the set is built, tested and
+      # published by windows-libs-v2.yml (hours), never here, so a missing one stops the release
+      # with the run that will publish it (docs/v2-beta-release.md, "The libraries").
       - name: Native libraries (macOS)
         if: runner.os == 'macOS'
         env:
@@ -181,8 +185,21 @@ jobs:
         if: runner.os == 'Windows'
         env:
           FP_LIBS_URL: ${{ vars.R2_PUBLIC_URL_LIBS }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          if ! node src-skathi/scripts/libs-v2.mjs exists windows; then
+            # Never built here: say which run of windows-libs-v2.yml publishes it, and stop.
+            name="$(node src-skathi/scripts/libs-v2.mjs key windows)"
+            run="$(gh run list -R "$GITHUB_REPOSITORY" -w windows-libs-v2.yml --commit "$GITHUB_SHA" -L 1 \
+              --json url,status,conclusion -q '.[0] | "\(.url) (\(.status) \(.conclusion))"' || true)"
+            if [ -n "$run" ]; then
+              echo "::error::the Windows set $name is not published; windows-libs-v2.yml publishes it when its run for this commit is green: $run. Re-run this release after it."
+            else
+              echo "::error::the Windows set $name is not published and windows-libs-v2.yml has no run for this commit. Start one: gh workflow run windows-libs-v2.yml --ref v2 (docs/v2-beta-release.md, \"The libraries\")."
+            fi
+            exit 1
+          fi
           node src-skathi/scripts/libs-v2.mjs fetch windows
           echo "libraries: \`$(node src-skathi/scripts/libs-v2.mjs key windows)\`" >> "$GITHUB_STEP_SUMMARY"
 

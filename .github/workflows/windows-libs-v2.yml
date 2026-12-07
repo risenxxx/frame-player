@@ -1,17 +1,26 @@
 # Version 2's Windows library set (src-skathi/patches/windows-libmpv.txt): built, tested, measured,
-# and left as an artifact. Publishing it to the libs bucket is a separate, deliberate step
-# (docs/v2-beta-release.md, "The libraries"): nothing here uploads anything but artifacts.
+# and published to the libs bucket once all of that is green (docs/v2-beta-release.md, "The libraries").
 #
-#   libs  builds the set with src-skathi/scripts/build-windows-libs.ps1 (mpv's own Windows CI recipe,
-#         FFmpeg as DLLs beside libmpv-2.dll), lists what its FFmpeg encodes, muxes and filters, runs
-#         ffmpeg.exe through what casting asks of it and libmpv through playback with no window and
-#         no sound, measures it against the set it replaces, and packs it as libs-v2.mjs names it.
-#         When patches/windows/libs.lock is empty (or `resolve` is asked for) the build takes the
-#         newest of every subproject the recipe does not pin and the artifact carries the lock it wrote,
-#         to be committed.
-#   app   the host against that set: clippy and the tests (the thumbnail decoder on a clip the set's
-#         ffmpeg.exe made, casting on loopback), then the release's own build and `vpk pack`, twice:
-#         with this set and with the one it replaces, so the package's size is measured, not added up.
+#   plan     the set's name for this commit (libs-v2.mjs key windows) and whether it is published. On
+#            `v2` a published set ends the run here: the branch that changed the set built, tested and
+#            published it before it was merged, so a push to v2 that only touches the host costs a
+#            minute, not hours. A set nobody published (its inputs changed on v2 itself) is built here.
+#   libs     builds the set with src-skathi/scripts/build-windows-libs.ps1 (mpv's own Windows CI recipe,
+#            FFmpeg as DLLs beside libmpv-2.dll), lists what its FFmpeg encodes, muxes and filters, runs
+#            ffmpeg.exe through what casting asks of it and libmpv through playback with no window and
+#            no sound, measures it against the set it replaces, and packs it as libs-v2.mjs names it.
+#            When patches/windows/libs.lock is empty (or `resolve` is asked for) the build takes the
+#            newest of every subproject the recipe does not pin and the artifact carries the lock it
+#            wrote, to be committed; such a set is never published (its name is not this commit's).
+#   app      the host against that set: clippy and the tests (the thumbnail decoder on a clip the set's
+#            ffmpeg.exe made, casting on loopback), then the release's own build and `vpk pack`, twice:
+#            with this set and with the one it replaces, so the package's size is measured, not added up.
+#   publish  after libs and app pass: the artifact's name must be this commit's key and its checksum
+#            must match, a set already published is left alone (names are content hashes: never
+#            overwritten), then the archive is uploaded first and the checksum second, as
+#            release-v2.yml's macOS step does. Only on a push to this repository's own branches or a
+#            manual run, never for a pull request. `publish_run_id` publishes an earlier green run's
+#            artifact without building again.
 #
 # What a GitHub runner cannot show: a GPU. The hardware H.264 encoders are checked to be listed and
 # tried once each; their result is reported, not required.
@@ -19,7 +28,7 @@ name: Windows libraries v2
 
 on:
   push:
-    branches: ['v2-win-ffmpeg', 'v2-win-ffmpeg-*', 'v2-win-libs-*']
+    branches: ['v2', 'v2-win-ffmpeg', 'v2-win-ffmpeg-*', 'v2-win-libs-*']
     paths:
       - 'src-skathi/patches/windows-libmpv.txt'
       - 'src-skathi/patches/windows/**'
@@ -40,6 +49,10 @@ on:
         description: 'Take the newest of every unpinned subproject and write a new lock'
         type: boolean
         default: false
+      publish_run_id:
+        description: 'Build nothing: publish the windows-libs-set artifact of this earlier green run of this workflow'
+        type: string
+        default: ''
 
 concurrency:
   group: windows-libs-v2-${{ github.ref }}
@@ -57,12 +70,60 @@ env:
   FP_LIBS_URL: ${{ vars.R2_PUBLIC_URL_LIBS || 'https://libs.frameplayer.app' }}
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      sha: ${{ steps.plan.outputs.sha }}
+      name: ${{ steps.plan.outputs.name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: What this run does
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.publish_run_id }}
+        run: |
+          set -euo pipefail
+          sha="$GITHUB_SHA"
+          if [ -n "$RUN_ID" ]; then
+            # Only a green run of this very workflow, built from this repository.
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID")"
+            path="$(jq -r .path <<< "$run")"; conclusion="$(jq -r .conclusion <<< "$run")"
+            from="$(jq -r .head_repository.full_name <<< "$run")"
+            [ "${path%@*}" = .github/workflows/windows-libs-v2.yml ] || { echo "::error::run $RUN_ID is $path, not this workflow"; exit 1; }
+            [ "$conclusion" = success ] || { echo "::error::run $RUN_ID concluded $conclusion"; exit 1; }
+            [ "$from" = "$GITHUB_REPOSITORY" ] || { echo "::error::run $RUN_ID was built from $from"; exit 1; }
+            sha="$(jq -r .head_sha <<< "$run")"
+            git fetch -q --depth=1 origin "$sha"
+            git checkout -q "$sha"
+          fi
+          name="$(node src-skathi/scripts/libs-v2.mjs key windows)"
+          build=true
+          if [ -n "$RUN_ID" ]; then
+            build=false
+            echo "publishing run $RUN_ID (commit $sha), set \`$name\`" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$GITHUB_REF" = refs/heads/v2 ] && node src-skathi/scripts/libs-v2.mjs exists windows; then
+            build=false
+            echo "\`$name\` is published: nothing to build on v2" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          { echo "build=$build"; echo "sha=$sha"; echo "name=$name"; } >> "$GITHUB_OUTPUT"
+
   libs:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: windows-2025
     timeout-minutes: 240
     outputs:
       # The name the set was packed under: a resolving run writes the lock, which is part of it.
       name: ${{ steps.pack.outputs.name }}
+      resolved: ${{ steps.key.outputs.resolve }}
     steps:
       # The patches are applied with `git apply` and hashed into the set's name: LF, as committed.
       - name: Line ends as committed
@@ -424,3 +485,89 @@ jobs:
             echo "| Setup.exe | $(mb "$(size feed-before/*-Setup.exe)") | $(mb "$(size feed-after/*-Setup.exe)") |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
           ls -l layout-after
+
+  publish:
+    needs: [plan, libs, app]
+    # A green build of this commit's set, or an earlier run's named by hand; a resolving build's set
+    # is named after a lock nobody committed yet. Never for a pull request: the bucket's keys reach
+    # only pushes to this repository's branches and manual runs.
+    if: >-
+      !cancelled()
+      && !github.event.repository.fork
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && needs.plan.result == 'success'
+      && ((needs.plan.outputs.build == 'true' && needs.libs.result == 'success' && needs.app.result == 'success'
+           && needs.libs.outputs.resolved != 'true')
+          || inputs.publish_run_id != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # One publish at a time across branches: two runs naming the same set must not interleave
+    # their archive and checksum.
+    concurrency:
+      group: windows-libs-v2-publish
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+    env:
+      NAME: ${{ needs.plan.outputs.name }}
+      FP_LIBS_URL: ${{ vars.R2_PUBLIC_URL_LIBS }}
+      AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+      AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+      R2_BUCKET: ${{ vars.R2_BUCKET_LIBS }}
+      R2_ENDPOINT: https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com
+      HAS_R2: ${{ secrets.R2_ACCESS_KEY_ID != '' && secrets.R2_SECRET_ACCESS_KEY != '' && secrets.R2_ACCOUNT_ID != '' }}
+    steps:
+      # The commit the set was built from, for its name and for the fetch that checks the upload.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - name: The set
+        uses: actions/download-artifact@v8
+        with:
+          name: windows-libs-set
+          path: ${{ runner.temp }}/set
+          run-id: ${{ inputs.publish_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Check it
+        id: check
+        run: |
+          set -euo pipefail
+          key="$(node src-skathi/scripts/libs-v2.mjs key windows)"
+          [ "$key" = "$NAME" ] || { echo "::error::this commit names the set $key, the plan said $NAME"; exit 1; }
+          cd "$RUNNER_TEMP/set"
+          ls -l
+          [ "$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | tr '\n' ' ')" = "$NAME.tar.gz $NAME.tar.gz.sha256 " ] \
+            || { echo "::error::the artifact is not $NAME.tar.gz and its .sha256"; exit 1; }
+          sha256sum -c "$NAME.tar.gz.sha256"
+          tar -tzf "$NAME.tar.gz" | grep -qx 'lib-win/libmpv-2.dll' || { echo "::error::$NAME.tar.gz has no lib-win/libmpv-2.dll"; exit 1; }
+          [ -n "$FP_LIBS_URL" ] && [ -n "$R2_BUCKET" ] && [ "$HAS_R2" = true ] \
+            || { echo "::error::the libs bucket is not configured (variables R2_PUBLIC_URL_LIBS, R2_BUCKET_LIBS; secrets R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY)"; exit 1; }
+          if node "$GITHUB_WORKSPACE/src-skathi/scripts/libs-v2.mjs" exists windows; then
+            echo "::notice::$NAME is published already: left as it is"
+            echo "\`$NAME\` was published already: nothing uploaded" >> "$GITHUB_STEP_SUMMARY"
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "upload=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish
+        if: steps.check.outputs.upload == 'true'
+        working-directory: ${{ runner.temp }}/set
+        run: |
+          set -euo pipefail
+          # The archive first, the checksum second: the fetch refuses an archive without one, and
+          # `exists` asks for the checksum, so a publish cut short reads as not published.
+          aws s3 cp "$NAME.tar.gz" "s3://$R2_BUCKET/$NAME.tar.gz" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          aws s3 cp "$NAME.tar.gz.sha256" "s3://$R2_BUCKET/$NAME.tar.gz.sha256" --endpoint-url "$R2_ENDPOINT" --only-show-errors
+          echo "published \`$NAME\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # What a release does with it: download, check the checksum, unpack.
+      - name: Fetch it back
+        run: node src-skathi/scripts/libs-v2.mjs fetch windows

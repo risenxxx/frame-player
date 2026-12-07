@@ -97,4 +97,6 @@ package (Windows)"). The notices cover both generations from the root: `bun run 
 The checks workflow does not build or check version 2: its JS packages are packed from a Rust checkout
 (`fetch-skathi.mjs`), which that workflow does not have. `release-v2.yml` builds it without clippy or
 tests; `windows-libs-v2.yml` builds the Windows library set (`scripts/build-windows-libs.ps1`) on a
-`v2-win-ffmpeg*` branch that changes it, and runs the host's clippy and tests on Windows against it.
+`v2-win-ffmpeg*` / `v2-win-libs-*` branch that changes it, runs the host's clippy and tests on Windows
+against it, and publishes it to the libs bucket when green (on `v2` it only builds a set nobody
+published); the release never builds it.

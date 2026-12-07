@@ -113,7 +113,7 @@ async function fetchSet(which) {
   if (!archive) {
     throw new Error(
       `${base}/${name}.tar.gz is not published. The name hashes this checkout's recipe, so this checkout ` +
-        `changed how the set is built: ${which === 'macos' ? 'release-v2.yml builds and publishes it' : 'windows-libs-v2.yml builds it; publish it (docs/v2-beta-release.md, "The libraries")'}.`,
+        `changed how the set is built: ${which === 'macos' ? 'release-v2.yml builds and publishes it' : 'windows-libs-v2.yml builds and publishes it once its run for this change is green (docs/v2-beta-release.md, "The libraries")'}.`,
     );
   }
   const sum = await get(`${base}/${name}.tar.gz.sha256`);
