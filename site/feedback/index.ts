@@ -196,19 +196,23 @@ async function submit(request: Request, env: Env): Promise<Response> {
   }
   const s = check(parsed)
   if (typeof s === 'string') return new Response(s, { status: 400 })
-  if (!(await count(env, key))) return new Response('too many today', { status: 429 })
+  // The key again: an upload that crossed midnight counts against the day it ends in, whose
+  // bucket is live, not against yesterday's, which today's first request has deleted.
+  const now = await dayKey(env, address)
+  if (!now || !(await count(env, now))) return new Response('too many today', { status: 429 })
 
-  // The index row first, then the body, so a body is never stored that the index does not name:
-  // `bun run feedback` finds reports through the index. A taken id fails the row's primary key
-  // and another is drawn; the body's write is conditional as well, and a failed one takes the row
-  // back out, so an id the sender is given always names both.
+  // The index row first, as `pending`, then the body, then the row as `new`: a body is never stored
+  // that the index does not name (`bun run feedback` finds reports through it), and `delete` leaves
+  // a fresh pending row alone, so it cannot race the body's write. A taken id fails the row's
+  // primary key and another is drawn; the body's write is conditional as well, and a failed one
+  // takes the row back out, so an id the sender is given always names both.
   const received = new Date().toISOString()
   const bytes = (v: string | null) => (v ? new TextEncoder().encode(v).byteLength : 0)
   for (let attempt = 0; attempt < 3; attempt++) {
     const id = newId()
     const rows = [
       env.DB.prepare(
-        'INSERT INTO reports (id, kind, version, os, received, message_bytes, report_bytes, has_email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        "INSERT INTO reports (id, kind, version, os, received, message_bytes, report_bytes, has_email, state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')",
       ).bind(id, s.kind, s.version, s.os, received, bytes(s.message), bytes(s.report), s.email ? 1 : 0),
     ]
     if (s.email) rows.push(env.DB.prepare('INSERT INTO emails (id, email) VALUES (?, ?)').bind(id, s.email))
@@ -227,7 +231,10 @@ async function submit(request: Request, env: Env): Promise<Response> {
     } catch {
       stored = null
     }
-    if (stored !== null) return Response.json({ id }, { status: 201 })
+    if (stored !== null) {
+      await env.DB.prepare("UPDATE reports SET state = 'new' WHERE id = ? AND state = 'pending'").bind(id).run()
+      return Response.json({ id }, { status: 201 })
+    }
     await env.DB.batch([
       env.DB.prepare('DELETE FROM emails WHERE id = ?').bind(id),
       env.DB.prepare('DELETE FROM reports WHERE id = ?').bind(id),

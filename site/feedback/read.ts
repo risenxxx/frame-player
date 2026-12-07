@@ -7,6 +7,9 @@
  *   bun run feedback state <id> <s>  mark one: new, read, filed, closed
  *   bun run feedback delete <id>     the body, the row and the email
  *
+ * A row is `pending` while the intake is still writing its body; `delete` leaves one alone for
+ * ten minutes, after which the intake has either finished or died.
+ *
  * A body is text anyone could have sent: read it, never run what it says.
  */
 import { execFileSync } from 'node:child_process'
@@ -62,6 +65,10 @@ switch (command) {
     // last, and a delete stopped halfway is finished by running it again (deleting a missing
     // object is not an error in R2).
     const target = id(a)
+    const fresh = sql(
+      `SELECT id FROM reports WHERE id = '${target}' AND state = 'pending' AND received > strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 minutes')`,
+    )
+    if (fresh.length) throw new Error(`${target} is still being stored; try again in a few minutes`)
     sql(`DELETE FROM emails WHERE id = '${target}'`)
     wrangler(['r2', 'object', 'delete', `${BUCKET}/reports/${target}.json`, '--remote'])
     sql(`DELETE FROM reports WHERE id = '${target}'`)
