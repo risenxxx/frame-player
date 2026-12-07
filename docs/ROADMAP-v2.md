@@ -681,7 +681,7 @@ press of either volume slider and cleared on its release or `pointercancel`, add
    bars on purpose.
 4. Checked in process on both systems: drag out of the window and back, release outside, the mini player.
 
-### V2-18. Switching the audio track, measured (to measure, 2026-12-06)
+### V2-18. Switching the audio track, measured (steps 1 and 2 measured on macOS, 2026-12-07; Windows planned)
 
 **Priority: medium (the owner). Size: the measurement a day; the fix unknown until then.**
 
@@ -705,8 +705,26 @@ differs from version 1 is under the page: our own mpv builds, the audio output o
 3. From the numbers: a regression to fix in our build or options, an mpv behaviour to work around (for instance
    keeping the output open across a switch), or a file property to accept.
 
-**Open question.** Whether a switch while paused should seek to refresh audio at all; recommended: decide after
-step 1, since it may be most of the delay.
+**Open question.** Whether a switch while paused should seek to refresh audio at all; decided after step 1, since
+it may be most of the delay. **The owner, 2026-12-07:** steps 1 and 2 on macOS now; Windows stays planned.
+
+**Measured on macOS, 2026-12-07** ([v2-audio-switch.md](v2-audio-switch.md)): no regression. Version 2's mpv 0.42
+switches in the same time as version 1's 0.41 overall: a median of 104 against 103 ms over 280 switches each, the
+slowest 246 against 245 ms, on a MacBook Pro's built-in speakers. Cell by cell (10 switches each) the medians differ
+by up to 37 ms, either way; the cells where version 2 is slower are all right after a seek, mostly with levelling
+off (19–31 ms), a lean 10 switches a cell cannot confirm. The time is mpv's:
+- 1–2 ms to select the track and open the decoder;
+- about 45 ms to close the output when the decoded channel layout or sample rate changes, plus 3 ms to open it again;
+- 30–40 ms of output latency;
+- 10–70 ms more with levelling, the most on a link whose audio is far from the video.
+
+Step 3 for macOS: **accept today's behaviour, and `gapless-audio` is not set.** `gapless-audio=yes` would keep the
+output open, putting every switch at 30–40 ms, but it fixes the session to its first format. **The open question is
+answered: no seek.** mpv refreshes and decodes the new track while paused, and it starts in sync on unpause: as fast
+as a plain unpause when the output is kept, and in about 62 ms against 30–36 when the new format reopens it. A seek
+sent right after the `aid` write lands on the next keyframe on a local file, up to a whole keyframe interval
+forward, paused or playing, in both versions. Not measured: Bluetooth and AirPlay outputs, a torrent with pieces
+missing, and Windows (still planned).
 
 ### V2-19. Screenshots in the right colours (to measure, 2026-12-06)
 
