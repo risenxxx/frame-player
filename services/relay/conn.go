@@ -39,6 +39,9 @@ type client struct {
 	// member joins a room, and only read under that room's lock afterwards.
 	app  string
 	caps []string
+	// When the member this connection resumed went away. Written by `join`
+	// under the room's lock, read by the same goroutine after it returns.
+	awaySince time.Time
 
 	out chan []byte
 	// Cancelling this is how anything — a full outbox, a protocol error, the
@@ -211,8 +214,10 @@ func (s *server) handshake(ctx context.Context, conn *websocket.Conn, c *client,
 		// A member who came back keeps the place they came back for; somebody
 		// new never got their token, so their seat — and a host's role, in a
 		// room they made — goes at once rather than at the end of the window.
+		// The window they came back inside goes on from when they first went
+		// away: a welcome that keeps failing must not keep a seat for ever.
 		if c.id != fresh {
-			room.drop(c, time.Now())
+			room.drop(c, time.Now(), c.awaySince)
 		} else {
 			room.leave(c, time.Now())
 		}
