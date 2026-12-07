@@ -365,6 +365,12 @@ let resume: { room: string; token: string } | null = null;
 /// The room this player has been in during this attempt to be in one — what
 /// makes a `hello` a return rather than a first join (`recreate`, `room_gone`).
 let beenIn = '';
+/// The `hello` on this socket asked for the room to be made again, and
+/// whether that has already been retried once since the last `welcome`. A room
+/// the relay's sweeper closes during the handshake answers `no_room` even to
+/// `recreate` (it was found, then closed); the next `hello` makes it.
+let sentRecreate = false;
+let recreateRetried = false;
 /// What the last `welcome` said the relay understands, kept across a drop:
 /// a `hello` is sent before the next one says it again.
 let relayCaps: string[] = [];
@@ -533,6 +539,7 @@ function open(url: string) {
     // its code. Never on a first join — a code typed wrong must still be "no
     // such room", not a new one.
     const back = room !== '' && room === beenIn;
+    sentRecreate = back && relayCaps.includes('recreate');
     send({
       t: 'hello',
       ver: PROTOCOL_VERSION,
@@ -540,9 +547,13 @@ function open(url: string) {
       name: displayName(),
       // Fields an older relay ignores, which is why they need no announcement.
       ...(clientApp ? { app: clientApp } : {}),
-      ...(clientApp ? { caps: [...clientCaps()] } : {}),
+      // `resume` beside what it can open: the relay holds a dropped member's
+      // seat only for a player that says it will come back with the token.
+      // Inside the same guard, because a list without the open words would
+      // read to the others as a player that can open nothing (`cannotOpen`).
+      ...(clientApp ? { caps: [...clientCaps(), 'resume'] } : {}),
       ...(back && resume?.room === room ? { resume: resume.token } : {}),
-      ...(back && relayCaps.includes('recreate') ? { recreate: true } : {}),
+      ...(sentRecreate ? { recreate: true } : {}),
     });
   };
 
@@ -667,6 +678,7 @@ function handle(msg: ServerMsg) {
       // another room.
       wantRoom = msg.room;
       beenIn = msg.room;
+      recreateRetried = false;
       wire.me = msg.me;
       wire.host = msg.host;
       wire.caps = Array.isArray(msg.caps) ? msg.caps : [];
@@ -737,6 +749,11 @@ function handle(msg: ServerMsg) {
       // Going back to a room that is no longer there, on a relay that could not
       // make it again: it restarted and forgot every room. Said as it is,
       // rather than "no such room" about a code that was fine a minute ago.
+      if (!wire.on && code === 'no_room' && sentRecreate && !recreateRetried) {
+        recreateRetried = true;
+        reconnectNow('the room closed during the handshake');
+        break;
+      }
       if (!wire.on && code === 'no_room' && beenIn !== '' && beenIn === wantRoom) code = 'room_gone';
       // Always logged, with whatever the relay said. This is the one class of
       // failure a viewer cannot diagnose and a developer cannot reproduce from
