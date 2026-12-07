@@ -241,7 +241,9 @@ export const playback = new Playback();
  * publishing it tells the room the film is further back than it is.
  */
 function share(next: { paused?: boolean; position?: number; speed?: number }) {
-  if (!wire.on) return;
+  // Not while this viewer watches something else: it would move the room's
+  // film to a position in theirs.
+  if (!wire.shared) return;
   publishState(
     next.paused ?? playback.paused,
     clampPosition(next.position ?? (cast.remote ? playback.position : positionNow())),
@@ -454,7 +456,7 @@ export function showTime() {
 /// for the same reason `share` publishes it: mpv's own may be mid-correction,
 /// and a step taken from 1.04 must land on 1.25, not on the rung after.
 export function stepSpeed(dir: 1 | -1) {
-  setSpeed(nextSpeed(wire.on ? wire.timeline.speed || 1 : player.speed, dir));
+  setSpeed(nextSpeed(wire.shared ? wire.timeline.speed || 1 : player.speed, dir));
 }
 
 // ---- Hotkeys while a television owns playback -------------------------------
@@ -663,7 +665,7 @@ export function refusedBySession(id: ActionId): boolean {
     showOsd(t('cast.not_while_casting'));
     return true;
   }
-  if (wire.on && SYNC_BEHAVIOR[id] === 'solo') {
+  if (wire.shared && SYNC_BEHAVIOR[id] === 'solo') {
     showOsd(t('sync.not_in_room'));
     return true;
   }
@@ -679,7 +681,10 @@ export function refusedBySession(id: ActionId): boolean {
  * ends up somewhere else in the film with nothing on screen to say why.
  */
 export function refusedByRoom(): boolean {
-  if (!wire.on || wire.mayDrive) return false;
+  // **A guest's own film is theirs.** Host-only is a rule about the room's
+  // film; a guest who opened another one used to be refused pause and seek on
+  // it, as though the room owned whatever they watched.
+  if (!wire.shared || wire.mayDrive) return false;
   showOsd(t('sync.host_only'));
   return true;
 }

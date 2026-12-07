@@ -11,7 +11,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { isBusy, readinessOf, type Readiness } from './ready';
+import { isBusy, progressOf, readinessOf, swarmReason, type Readiness } from './ready';
 
 /// A guest in a room that is watching something, with their own copy playing.
 function guest(over: Partial<Readiness> = {}): Readiness {
@@ -20,9 +20,12 @@ function guest(over: Partial<Readiness> = {}): Readiness {
     playing: true,
     stalled: false,
     opening: false,
+    resolving: false,
     failed: false,
     unopenable: false,
     roomHasContent: true,
+    elsewhere: false,
+    swarm: null,
     ...over,
   };
 }
@@ -113,5 +116,62 @@ describe('what the room is told', () => {
     // What the room needs from them now is a position, not an excuse.
     expect(reason({ failed: true })).toBe('');
     expect(reason({ unopenable: true })).toBe('');
+  });
+});
+
+describe('why a torrent is slow', () => {
+  const swarm = { peers: 0, seen: 0, downBps: 0, needBps: 0 };
+
+  it('names the swarm, not the player', () => {
+    expect(swarmReason(swarm)).toBe('no-peers');
+    // Addresses arriving and no connection made: the signature of a filter, or
+    // of a machine nobody can dial.
+    expect(swarmReason({ ...swarm, seen: 40 })).toBe('no-connect');
+    expect(swarmReason({ ...swarm, peers: 3, downBps: 200_000, needBps: 600_000 })).toBe('slow');
+    // Fast enough, or nothing to compare with: plain buffering.
+    expect(swarmReason({ ...swarm, peers: 3, downBps: 900_000, needBps: 600_000 })).toBeNull();
+    expect(swarmReason({ ...swarm, peers: 3, downBps: 10 })).toBeNull();
+  });
+
+  it('is what the room is told while buffering a torrent', () => {
+    const reason = (over: Partial<Readiness>) => readinessOf(guest(over)).reason;
+    expect(reason({ playing: false, swarm })).toBe('no-peers');
+    expect(reason({ stalled: true, swarm: { ...swarm, peers: 2, downBps: 1, needBps: 2 } })).toBe('slow');
+    // Playing, the swarm is nobody's business.
+    expect(reason({ swarm })).toBe('');
+  });
+});
+
+describe('watching something else', () => {
+  it('never holds the room, and says so', () => {
+    // Their own torrent buffering is not the room's wait.
+    expect(readinessOf(guest({ elsewhere: true, stalled: true }))).toEqual({ ready: true, reason: 'elsewhere' });
+    expect(readinessOf(guest({ elsewhere: true, hasFile: false, playing: false }))).toEqual({
+      ready: true,
+      reason: 'elsewhere',
+    });
+  });
+
+  it('gives way to the room\'s own open', () => {
+    // Pressing "back to the room's film" is an open like any other.
+    expect(readinessOf(guest({ elsewhere: true, opening: true }))).toEqual({ ready: false, reason: 'opening' });
+  });
+});
+
+describe('progress', () => {
+  it('counts bytes for a torrent and the cache otherwise', () => {
+    expect(progressOf({ resolvingMs: null, bytes: 1234.7, cachePct: 50 })).toBe(1234);
+    expect(progressOf({ resolvingMs: null, bytes: null, cachePct: 41.6 })).toBe(42);
+    expect(progressOf({ resolvingMs: null, bytes: null, cachePct: null })).toBe(0);
+  });
+
+  it('counts a resolve by its clock, so 90 s of it outlasts a 45 s grace', () => {
+    expect(progressOf({ resolvingMs: 14_999, bytes: null, cachePct: null })).toBe(0);
+    expect(progressOf({ resolvingMs: 15_000, bytes: 5, cachePct: null })).toBe(1);
+    expect(progressOf({ resolvingMs: 89_000, bytes: null, cachePct: null })).toBe(5);
+  });
+
+  it('tells a resolve from the rest of an open', () => {
+    expect(readinessOf(guest({ opening: true, resolving: true })).reason).toBe('resolving');
   });
 });

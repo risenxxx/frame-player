@@ -494,6 +494,58 @@ impl MpvModule {
         thumbs::thumb_get(path, pos, exact)
     }
 
+    /// V2-12: the exact frame at `pos`, from the preview core, onto `<sk-layer name="preview">`; the
+    /// frame's time when it is there. A rejection sends the page to `thumb_get`, except Auto's "off"
+    /// for the file's kind (preview_verdict.rs `AUTO_OFF`), which `always` ignores. `source`: what
+    /// playback opened (a torrent's loopback address where `path` is its file on disk), whose kind Auto
+    /// reads from playback.
+    #[task]
+    pub fn preview_frame(&self, path: String, source: String, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
+        self.core.preview_frame(&path, &source, pos, width, always, limit_ms)
+    }
+
+    /// V2-12 step 5: whether a hover over `path` shows its storyboard cell as a PQ picture on
+    /// `<sk-layer name="preview">` (`thumb_show`) rather than as the page's JPEG: an HDR file playing as
+    /// HDR. Two flags, no decoding: asked at every hover.
+    pub fn thumb_layered(&self, path: String) -> bool {
+        mpv::storyboard_hdr() && thumbs::has_pq_cells(&path)
+    }
+
+    /// V2-12: the page asks for a picture on `<sk-layer name="preview">`, its request `seq` (a cell, or
+    /// `exact` the frame under a resting cursor), before the request itself, so the layer keeps the
+    /// page's order: a late cell does not cover an exact frame asked after it, and the core's exact frame
+    /// stays off once the cursor has moved on to a cell.
+    pub fn preview_asked(&self, seq: f64, exact: bool) {
+        crate::preview_layer::asked(seq.max(0.0) as u64, exact)
+    }
+
+    /// V2-12 step 5: `thumb_get`'s frame as its PQ picture, onto `<sk-layer name="preview">`: the cell
+    /// at `pos`, or (`exact`) the frame there. `seq` orders the page's requests (an older answer that
+    /// comes later is not shown); `crop` is the part of the frame the popup's box shows, `[x, y, w, h]`
+    /// as fractions. The key `thumb_get` would answer, once the picture is on its way to the layer.
+    #[task]
+    pub fn thumb_show(&self, path: String, pos: f64, exact: bool, seq: f64, crop: Vec<f64>) -> Result<f64, String> {
+        if !mpv::storyboard_hdr() {
+            return Err("the picture is not shown as HDR".into());
+        }
+        let t0 = std::time::Instant::now();
+        let (key, jpeg) = thumbs::thumb_get_pq(&path, pos, exact)?;
+        let crop = [0, 1, 2, 3].map(|i| crop.get(i).copied().unwrap_or(if i < 2 { 0.0 } else { 1.0 }));
+        let (words, w, h) = thumbs::pq_cell_words(&jpeg, crop, true)?;
+        thumbs::dump_pq_cell(&jpeg, &format!("{}-{pos:.3}.jpg", if exact { "thumbs-exact" } else { "cell" }));
+        // An error when the picture did not go up: the page then shows its own JPEG.
+        crate::preview_layer::show_cell(words, (w, h), seq.max(0.0) as u64, exact)?;
+        if std::env::var_os("FPUI_PREVIEW_LOG").is_some() {
+            eprintln!(
+                "[fpui preview] t={:.0}ms {} {pos:.3}: key {key:.3}, PQ {w}x{h}, {:.1} ms",
+                crate::child::ms(),
+                if exact { "thumbs.rs exact frame" } else { "cell" },
+                t0.elapsed().as_secs_f64() * 1e3
+            );
+        }
+        Ok(key)
+    }
+
     pub fn set_private_paths(&self, paths: Vec<String>, all: bool) {
         thumbs::set_private_paths(paths, all)
     }
@@ -641,6 +693,10 @@ pub fn main() {
         });
         dir.unwrap_or_default().to_string_lossy().into_owned()
     });
+    // `frameplayer --preview-selftest OUT_DIR [switches] FILE…`: the preview core on real files, no window.
+    if args.get(1).map(String::as_str) == Some("--preview-selftest") {
+        std::process::exit(mpv::preview::selftest(&lib_dir, &args[2..]));
+    }
     let mute = std::env::var("FPUI_MUTE").is_ok_and(|v| v == "1");
     let files: Vec<String> = std::env::args()
         .skip(1)
@@ -703,6 +759,7 @@ pub fn main() {
             if child_route {
                 host.layer("video", || Box::new(child::VideoLayer));
                 host.layer("glass", || Box::new(crate::glass::GlassLayer::new()));
+                host.layer("preview", || Box::new(crate::preview_layer::PreviewLayer));
                 crate::glass::start_stats();
             }
             let _ = core.ui.set(host.handle());

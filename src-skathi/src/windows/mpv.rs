@@ -46,6 +46,19 @@
 //! immediate context for mpv and calls only `mpv_render_*`, mpv's event loop, and a control
 //! thread that keeps `target-peak` on the element's headroom and reads the video's size.
 
+/// The preview core: a second libmpv for the frame under a resting cursor (ROADMAP-v2 V2-12).
+#[path = "preview.rs"]
+pub mod preview;
+/// When there is a preview core, and on which file (V2-12).
+#[path = "preview_host.rs"]
+pub mod preview_host;
+/// The layer under `<sk-layer name="preview">` (V2-12).
+#[path = "preview_layer.rs"]
+pub mod preview_layer;
+/// The storyboard's HDR cells tone-mapped as mpv maps the picture (V2-12, step 5).
+#[path = "tonemap.rs"]
+pub mod tonemap;
+
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -602,6 +615,8 @@ struct Api {
     observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
     free: unsafe extern "C" fn(*mut c_void),
     command: unsafe extern "C" fn(Handle, *const *const c_char) -> c_int,
+    /// The preview core's seeks: their reply orders them among the events (preview.rs `seek`).
+    command_async: unsafe extern "C" fn(Handle, u64, *const *const c_char) -> c_int,
     // logs.rs: `expand-path`, whose answer is a node.
     command_ret: unsafe extern "C" fn(Handle, *const *const c_char, *mut Node) -> c_int,
     free_node_contents: unsafe extern "C" fn(*mut Node),
@@ -673,6 +688,7 @@ impl Api {
                 observe_property: sym!("mpv_observe_property"),
                 free: sym!("mpv_free"),
                 command: sym!("mpv_command"),
+                command_async: sym!("mpv_command_async"),
                 command_ret: sym!("mpv_command_ret"),
                 free_node_contents: sym!("mpv_free_node_contents"),
                 wait_event: sym!("mpv_wait_event"),
@@ -900,12 +916,17 @@ fn retry<T>(stop: &AtomicBool, what: &str, mut f: impl FnMut() -> Result<T, Surf
     }
 }
 
+/// The adapter Skathi renders on, once playback has made its device there: the preview core's device goes
+/// on it too (preview_host.rs).
+pub static SKATHI_ADAPTER: Mutex<Option<windows::Win32::Foundation::LUID>> = Mutex::new(None);
+
 /// A D3D11 device of our own on the adapter Skathi renders on: the shared textures are opened on
 /// its D3D12 device.
 unsafe fn own_device(stop: &AtomicBool, surface: &SurfaceHandle) -> Result<ID3D11Device, String> {
     let d12 = retry(stop, "d3d12_device", || surface.d3d12_device())?;
     let raw = d12.as_raw();
     let luid = ID3D12Device::from_raw_borrowed(&raw).ok_or("no D3D12 device")?.GetAdapterLuid();
+    *SKATHI_ADAPTER.lock().unwrap() = Some(luid);
     let factory: IDXGIFactory4 = CreateDXGIFactory1().map_err(|e| e.to_string())?;
     let adapter: IDXGIAdapter = factory.EnumAdapterByLuid(luid).map_err(|e| format!("EnumAdapterByLuid: {e}"))?;
     // Not D3D11_CREATE_DEVICE_SINGLETHREADED: with it d3d11va falls back to a copying decoder.
@@ -1982,6 +2003,7 @@ impl skathi::Layer for SkVideoLayer {
             s.visual = None;
             s.frame = None;
             s.clip = None;
+            preview_layer::VIDEO_COMPOSES.store(host.composition.is_some(), Ordering::Relaxed);
             let Some(c) = host.composition else {
                 s.no_composition = true;
                 s.device = None;
@@ -2117,6 +2139,16 @@ fn layer_hdr(display: &skathi::SurfaceDisplay, sdr: bool) -> Option<bool> {
         return display.known.then_some(false);
     }
     display.known.then_some(display.hdr)
+}
+
+/// The layer's target for a display (REPORT 45.9): HDR10 or 8-bit, the SDR white (Windows' "SDR content
+/// brightness") and the peak in nits (`FPUI_LAYER_PEAK` overrides it). `None` until the display is known.
+/// Playback's control thread sets its `target-*` from it, and the preview core draws for the same.
+fn layer_display(d: &skathi::SurfaceDisplay, sdr: bool) -> Option<preview::Display> {
+    let hdr = layer_hdr(d, sdr)?;
+    let white = d.sdr_white_nits.filter(|w| *w >= 40.0).unwrap_or(203.0).round();
+    let peak = std::env::var("FPUI_LAYER_PEAK").ok().and_then(|v| v.parse::<f32>().ok()).or(d.peak_nits).filter(|p| *p >= white).unwrap_or(1000.0).round();
+    Some(preview::Display { hdr, white: white as f64, peak: peak as f64 })
 }
 
 /// A window of ours directly under Skathi's, with a flip swap chain mpv renders into.
@@ -3354,11 +3386,13 @@ pub struct Core {
     pub display: Arc<Mutex<Option<skathi::SurfaceDisplay>>>,
     pub stats: Arc<Stats>,
     live: Mutex<Option<Live>>,
+    /// The second core, for the frame under a resting cursor (preview_host.rs).
+    preview: preview_host::Host,
 }
 
 impl Core {
     pub fn new(dll: String, mute: bool, route: Route) -> Self {
-        Self { dll, mute, route, ui: OnceLock::new(), surface: OnceLock::new(), overlay: OnceLock::new(), window: std::sync::atomic::AtomicIsize::new(0), sk_visual: Arc::default(), display: Arc::default(), stats: Arc::new(Stats::default()), live: Mutex::new(None) }
+        Self { dll, mute, route, ui: OnceLock::new(), surface: OnceLock::new(), overlay: OnceLock::new(), window: std::sync::atomic::AtomicIsize::new(0), sk_visual: Arc::default(), display: Arc::default(), stats: Arc::new(Stats::default()), live: Mutex::new(None), preview: preview_host::Host::default() }
     }
 
     fn handle(&self) -> Result<(Arc<Api>, Raw), String> {
@@ -3472,6 +3506,7 @@ impl Core {
         if std::env::var("FPUI_MPV_LOG").is_ok_and(|v| v == "1") {
             eprintln!("[frameplayer mpv] options: {all:?}");
         }
+        self.preview.options(&all, &sdr_trc);
         // The viewer's HDR output choice from the options as mpv takes them (the last line wins), before
         // any thread draws (hdr_choice.rs).
         crate::hdr_choice::start(all.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -3587,6 +3622,8 @@ impl Core {
                     let handle = handle;
                     let (mut peak_set, mut hz_set) = (203.0f64, 0.0f64);
                     let mut layer_set = (-1i64, 0i64, 0i64);
+                    // V2-12 step 5: what the storyboard's HDR cells are tone-mapped with, re-read every half second.
+                    let mut tone_tick = 0u32;
                     let int = |name: &str| -> i64 {
                         let n = cstr(name).unwrap();
                         let mut v: i64 = 0;
@@ -3679,9 +3716,7 @@ impl Core {
                                 },
                                 None => info.display,
                             };
-                            if let Some(hdr) = layer_hdr(&d, sdr) {
-                                let white = d.sdr_white_nits.filter(|w| *w >= 40.0).unwrap_or(203.0).round();
-                                let peak_nits = std::env::var("FPUI_LAYER_PEAK").ok().and_then(|v| v.parse::<f32>().ok()).or(d.peak_nits).filter(|p| *p >= white).unwrap_or(1000.0).round();
+                            if let Some(preview::Display { hdr, white, peak: peak_nits }) = layer_display(&d, sdr) {
                                 let key = if hdr { (1, white as i64, peak_nits as i64) } else { (0, 0, 0) };
                                 if key != layer_set {
                                     // A switch of kind on the sklayer route: mpv's target moves only once the render
@@ -3720,7 +3755,15 @@ impl Core {
                                     );
                                     layer_set = key;
                                     *TARGET_KIND.lock().unwrap() = (Some(hdr), Some(Instant::now()));
+                                    tone_tick = 0;
                                 }
+                                // The cells' tone map follows mpv's for the playing file (tonemap.rs): its metadata,
+                                // the target and the options, as mpv has them now; a change makes a new table.
+                                if tone_tick.is_multiple_of(10) {
+                                    let params = if hdr { tonemap::read_params(&text, &|k, or| dbl(k, or), &|k| flag(k, false), peak_nits) } else { None };
+                                    tonemap::set_params(text("path").unwrap_or_default(), params);
+                                }
+                                tone_tick = tone_tick.wrapping_add(1);
                             }
                         }
                         if !layer_route && (peak - peak_set).abs() > 0.005 * peak_set {
@@ -3739,6 +3782,8 @@ impl Core {
                 })
                 .unwrap()
         };
+        // Up for good (nothing below fails): the keeper may read playback's counters until `destroy`.
+        self.preview.start(api.clone(), handle);
         // Says when one render call runs long (a shader compiling): render_watch.rs.
         let mut threads = vec![events, control];
         threads.extend(crate::render_watch::spawn(self.ui.get().cloned(), stop.clone()));
@@ -3746,8 +3791,34 @@ impl Core {
         Ok(())
     }
 
+    /// Whether the storyboard's cells go to the preview layer as PQ pictures (ROADMAP-v2 V2-12, step 5):
+    /// the layer can be shown and draws for an HDR display, so the exact frame on it is HDR10 too, and a
+    /// cell of an HDR file written the same way hands over to it in the same light. Otherwise the page's
+    /// SDR JPEGs.
+    pub fn storyboard_hdr(&self) -> bool {
+        self.route == Route::SkLayer && preview_layer::ready() && self.display.lock().unwrap().as_ref().and_then(|d| layer_display(d, crate::hdr_choice::sdr())).is_some_and(|d| d.hdr)
+    }
+
+    /// The frame a click at `pos` of `path` would land on, drawn by the preview core onto the layer
+    /// under `<sk-layer name="preview">`: the frame's time once it is there. An error is the page's
+    /// word to ask `thumbs.rs` instead. The `sklayer` route only: the layer is a visual under the page.
+    pub fn preview_frame(&self, path: &str, source: &str, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
+        if self.route != Route::SkLayer {
+            return Err("the preview core is shown on the sklayer route only".into());
+        }
+        let (api, _) = self.handle()?;
+        let shown_on = (*self.display.lock().unwrap()).ok_or("the window's display is not known yet")?;
+        let display = layer_display(&shown_on, crate::hdr_choice::sdr()).ok_or("the window's display is not known yet")?;
+        let adapter = (*SKATHI_ADAPTER.lock().unwrap()).ok_or("playback has no device yet")?;
+        self.preview.frame(api, path, source, pos, width, display, adapter, always, limit_ms)
+    }
+
     pub fn command(&self, name: &str, args: &[Value]) -> Result<(), String> {
         let (api, handle) = self.handle()?;
+        // Another file: the preview core's decoder session is free before playback asks for one.
+        if matches!(name, "loadfile" | "loadlist" | "stop" | "playlist-next" | "playlist-prev" | "playlist-play-index") {
+            self.preview.close();
+        }
         // FPUI_MUTE: a toggle or a step of the volume must not undo it (the interface toggles
         // with `cycle`, never by writing the property).
         if self.mute && matches!(name, "cycle" | "cycle-values" | "add" | "multiply" | "set") {
@@ -3790,6 +3861,7 @@ impl Core {
         if e < 0 {
             return Err(format!("Failed to set property '{name}' to '{v}': {}", api.err(e)));
         }
+        self.preview.changed(name, &v);
         Ok(())
     }
 
@@ -3816,6 +3888,7 @@ impl Core {
     }
 
     pub fn destroy(&self) {
+        self.preview.detach();
         let Some(mut live) = self.live.lock().unwrap().take() else { return };
         live.stop.store(true, Ordering::Relaxed);
         // The render context goes before the handle it was made from.

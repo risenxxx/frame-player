@@ -41,6 +41,7 @@ mod color;
 mod crop;
 mod hdr_choice;
 mod power;
+mod preview_verdict;
 mod render_watch;
 
 #[cfg(target_os = "macos")]
@@ -55,6 +56,9 @@ mod app;
 #[cfg(target_os = "macos")]
 #[path = "macos/child.rs"]
 mod child;
+#[cfg(target_os = "macos")]
+#[path = "macos/preview_layer.rs"]
+mod preview_layer;
 #[cfg(target_os = "macos")]
 #[path = "macos/glass.rs"]
 mod glass;

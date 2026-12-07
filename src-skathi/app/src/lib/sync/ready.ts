@@ -27,6 +27,8 @@ export interface Readiness {
   stalled: boolean;
   /// Fetching whatever the room switched to.
   opening: boolean;
+  /// ...and that is a magnet resolve, the one wait with nothing to count.
+  resolving: boolean;
   /// That attempt failed and nothing will retry it by itself.
   failed: boolean;
   /// The room is watching something this player cannot open at all — a local
@@ -38,6 +40,69 @@ export interface Readiness {
   /// start screen announce "waiting for you" about a wait that did not exist
   /// and could not end.
   roomHasContent: boolean;
+  /// The viewer chose to watch something other than the room's film (`sync.own`).
+  /// Nothing they do is the room's, so nothing they wait for is either.
+  elsewhere: boolean;
+  /// The swarm feeding the room's torrent here, while it is what is being
+  /// waited on; null for anything else. What turns "buffering" into a reason
+  /// somebody can act on.
+  swarm: Swarm | null;
+}
+
+/** What the torrent poll knows, as much of it as a reason needs. */
+export interface Swarm {
+  /// Peers connected right now.
+  peers: number;
+  /// Addresses heard of — from the trackers, the DHT, other peers.
+  seen: number;
+  /// Bytes a second arriving.
+  downBps: number;
+  /// Bytes a second the film needs at the room's speed, or 0 when not known.
+  needBps: number;
+}
+
+/**
+ * Why a torrent is slow, from its counters, or null when they say nothing more
+ * than "buffering".
+ *
+ * The three answers are three different things to do. Nobody in the swarm is a
+ * release nobody seeds, or a network that lets no tracker and no DHT through;
+ * addresses arriving while no connection is made is the signature of
+ * BitTorrent being filtered (and of a machine nobody can dial — port
+ * forwarding); a swarm that delivers slower than the film plays will catch up
+ * with nothing, however long the room waits.
+ */
+export function swarmReason(s: Swarm): ReadyReason | null {
+  if (s.peers === 0) return s.seen > 0 ? 'no-connect' : 'no-peers';
+  if (s.needBps > 0 && s.downBps < s.needBps) return 'slow';
+  return null;
+}
+
+/// A resolve counts a step of progress this often. See `progressOf`.
+export const RESOLVE_STEP_MS = 15_000;
+
+/**
+ * The counter the relay watches while this player is not ready
+ * (`ready.progress`): a larger one restarts its grace, so a member who is
+ * getting somewhere is waited for and one who is stuck is let go.
+ *
+ * **What grows is what is getting somewhere**: bytes of the room's torrent on
+ * disk here, or mpv's cache fill for anything else. A swarm with nobody in it
+ * grows nothing, and the room lets that member go 45 s after they stopped
+ * moving — and says why.
+ *
+ * **A resolve counts its own clock, and it is the one exception.** There is
+ * nothing to count while a magnet resolves, and it is the wait the grace was too
+ * short for: 45 s against a resolve that may take 90. But it has a deadline of
+ * its own — it ends in a file or in a failure that stops holding the room by
+ * itself — so a step every `RESOLVE_STEP_MS` keeps the room waiting exactly as
+ * long as the resolve can last. The same rule as version 1's, word for word on
+ * the wire.
+ */
+export function progressOf(p: { resolvingMs: number | null; bytes: number | null; cachePct: number | null }): number {
+  if (p.resolvingMs !== null) return Math.max(0, Math.floor(p.resolvingMs / RESOLVE_STEP_MS));
+  if (p.bytes !== null) return Math.max(0, Math.floor(p.bytes));
+  return Math.max(0, Math.round(p.cachePct ?? 0));
 }
 
 /**
@@ -55,7 +120,11 @@ export function readinessOf(s: Readiness): { ready: boolean; reason: ReadyReason
   // Opening the room's content outranks everything: the film still on screen is
   // the previous one, and it is about to be replaced. It also outranks the
   // previous attempt's verdict, which is what `failed` and `unopenable` are.
-  if (s.opening) return { ready: false, reason: 'opening' };
+  if (s.opening) return { ready: false, reason: s.resolving ? 'resolving' : 'opening' };
+  // Watching something else by choice. Ready, because the room must not wait
+  // for a film this viewer is not watching — and said, because "ready" alone
+  // reads to the others as watching with them.
+  if (s.elsewhere) return { ready: true, reason: 'elsewhere' };
   if (!s.hasFile) {
     // Nothing open. Holding the room until we have what it is watching is the
     // whole point of readiness — but only while that wait can end. Three things
@@ -73,7 +142,7 @@ export function readinessOf(s: Readiness): { ready: boolean; reason: ReadyReason
   // stop coming for the network. Nothing is said about the room's own content
   // here even after a failure — this viewer is watching something, and what the
   // others need from them is a position, not an excuse.
-  if (!s.playing || s.stalled) return { ready: false, reason: 'buffering' };
+  if (!s.playing || s.stalled) return { ready: false, reason: (s.swarm && swarmReason(s.swarm)) ?? 'buffering' };
   return { ready: true, reason: '' };
 }
 

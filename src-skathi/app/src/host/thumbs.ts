@@ -1,7 +1,7 @@
 // Frames decoded outside playback (the host's FFmpeg service): the seekbar's previews, posters,
 // the black bars of a picture.
-import { call } from './calls';
-import { mpv } from './native';
+import { call, count } from './calls';
+import { mpv, optional } from './native';
 
 /** The bytes of a `Uint8Array` as an `ArrayBuffer` of their own, which is what the page decodes. */
 function arrayBuffer(u: Uint8Array): ArrayBuffer {
@@ -14,6 +14,60 @@ export interface PictureRect {
   y: number;
   w: number;
   h: number;
+}
+
+/** Whether this host has a second mpv core for the frame under a resting cursor (`previewFrame`). */
+export function hasPreviewCore(): boolean {
+  return typeof optional.previewFrame === 'function';
+}
+
+/**
+ * The exact frame at `pos`, drawn by the host onto `<sk-layer name="preview">`: resolves with the
+ * frame's time once it is there, and rejects when the host cannot show one (the caller then asks
+ * `thumbGet`), or with Auto's "off" for the file's kind (`AUTO_OFF` in `$lib/exact-mode`) unless
+ * `always`. `limitMs` is Auto's limit on the time to that frame. `source` is what playback opened, by
+ * which Auto knows the file's kind: `path` itself, or a torrent's loopback address where `path` is its
+ * file on disk.
+ */
+export function previewFrame(arg: { path: string; source: string; pos: number; width: number; always: boolean; limitMs: number }): Promise<number> {
+  return call('thumbs.previewFrame', () => {
+    const ask = optional.previewFrame;
+    if (!ask) return Promise.reject(new Error('this host has no preview core'));
+    return ask(String(arg.path ?? ''), String(arg.source ?? arg.path ?? ''), Number(arg.pos) || 0, Math.max(16, Math.round(Number(arg.width) || 0)), !!arg.always, Number(arg.limitMs) || 0);
+  });
+}
+
+/**
+ * Whether the hover's storyboard frames of `path` are drawn by the host on `<sk-layer name="preview">`
+ * as HDR pictures (`thumbShow`), in place of the page's JPEGs (`thumbGet`): an HDR file playing as HDR,
+ * where the exact frame on that layer is HDR too.
+ */
+export function thumbLayered(path: string): boolean {
+  count('thumbs.layered');
+  return optional.thumbLayered?.(String(path ?? '')) ?? false;
+}
+
+/**
+ * Request `seq` for a picture on `<sk-layer name="preview">` is about to go (`thumbShow`, or `exact`:
+ * `previewFrame` or `thumbShow` of an exact frame): the host keeps the page's order of requests, so a late
+ * answer is never drawn over a newer one.
+ */
+export function previewAsked(seq: number, exact: boolean): void {
+  count('thumbs.previewAsked');
+  optional.previewAsked?.(Math.max(0, Math.round(Number(seq) || 0)), !!exact);
+}
+
+/**
+ * The frame `thumbGet` would answer (the cell at `pos`, or the exact one), drawn by the host as an HDR
+ * picture onto `<sk-layer name="preview">`: resolves with the same key once it is on its way there.
+ * `seq` orders the requests; `crop` is the part of the frame the popup shows, as fractions.
+ */
+export function thumbShow(arg: { path: string; pos: number; exact: boolean; seq: number; crop: [number, number, number, number] }): Promise<number> {
+  return call('thumbs.show', () => {
+    const show = optional.thumbShow;
+    if (!show) return Promise.reject(new Error('this host draws no storyboard frame'));
+    return show(String(arg.path ?? ''), Number(arg.pos) || 0, !!arg.exact, Math.max(0, Math.round(Number(arg.seq) || 0)), arg.crop.map((v) => Number(v) || 0));
+  });
 }
 
 export function thumbStart(arg: { path: string; duration: number }): Promise<void> {

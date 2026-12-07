@@ -14,13 +14,13 @@ path = "src/main.rs"
 # The pin is read by scripts/fetch-skathi.mjs too, so the JS packages come from the same commit.
 # `prod`: the production runtime. `storages`: localStorage. `clipboard`: navigator.clipboard.
 # Devtools need a bundle a git dependency cannot build, so they are off unless asked for (README).
-skathi = { git = "https://github.com/argon-chat/skathi", rev = "6f14643a9b2b462be5396e3162e8e70a0cb28e5f", default-features = false, features = ["prod", "storages", "clipboard"] }
+skathi = { git = "https://github.com/argon-chat/skathi", rev = "5ae34bc52a3f9187d57d6f029b36fb5778b8afbd", default-features = false, features = ["prod", "storages", "clipboard"] }
 # Never named in the code: it is here for its features. Since Skathi's 6db0a254 the desktop services
 # are Cargo features of `sk-app` (on by default there), and the `skathi` crate neither forwards them
 # nor builds with `tray` off (it re-exports `sk_app::tray`). These are the services the host was
 # built with before that change, so the build is what it was. `badge` is left out on purpose: with it
 # `appWindow.setProgressBar` works, which the page already calls (README, "Skathi's own APIs").
-sk-app = { git = "https://github.com/argon-chat/skathi", rev = "6f14643a9b2b462be5396e3162e8e70a0cb28e5f", default-features = false, features = ["tray", "notifications", "dialogs", "share", "webauthn", "media-session", "capture", "network", "power"] }
+sk-app = { git = "https://github.com/argon-chat/skathi", rev = "5ae34bc52a3f9187d57d6f029b36fb5778b8afbd", default-features = false, features = ["tray", "notifications", "dialogs", "share", "webauthn", "media-session", "capture", "network", "power"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"
@@ -83,7 +83,7 @@ core-foundation = "0.10"
 ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
 
 [target.'cfg(windows)'.dependencies]
-skathi = { git = "https://github.com/argon-chat/skathi", rev = "6f14643a9b2b462be5396e3162e8e70a0cb28e5f", default-features = false, features = ["native-dx12"] }
+skathi = { git = "https://github.com/argon-chat/skathi", rev = "5ae34bc52a3f9187d57d6f029b36fb5778b8afbd", default-features = false, features = ["native-dx12"] }
 windows-numerics = "0.3"
 # The file types' registration (src/windows/shell.rs); the version Skathi already builds.
 windows-registry = "0.100"

@@ -18,7 +18,9 @@ import {
   isTorrentLink,
   magnetFor,
   parseTorrentUrl,
+  isPersonalTracker,
   proxyLooksValid,
+  shareableMagnet,
   sourceId,
   torrentId,
 } from './source';
@@ -213,5 +215,41 @@ describe('isLocalFile', () => {
     expect(isLocalFile('a.mkv')).toBe(false);
     expect(isLocalFile('')).toBe(false);
     expect(isLocalFile(null)).toBe(false);
+  });
+});
+
+describe('shareableMagnet', () => {
+  it('keeps the hash, the name and the public trackers', () => {
+    const m = magnetFor(HASH, 'S01', ['udp://tracker.test:451/announce', 'http://open.test/announce']);
+    expect(shareableMagnet(m)).toBe(m);
+  });
+
+  it('drops a tracker with a passkey in the path or the query', () => {
+    // A private tracker's announce URL is an account: whoever announces with it
+    // is counted as its owner.
+    const m = magnetFor(HASH, 'S01', [
+      'http://private.test/announce/0123456789abcdef0123456789abcdef',
+      'http://private.test/0123456789abcdef0123456789abcdef/announce',
+      'https://private.test/announce.php?passkey=abcdef',
+      'http://private.test/ann?uk=Z9x8Y7w6',
+      'udp://tracker.test:451/announce',
+    ]);
+    expect(shareableMagnet(m)).toBe(magnetFor(HASH, 'S01', ['udp://tracker.test:451/announce']));
+  });
+
+  it('drops every other URL a magnet can carry', () => {
+    const m = `magnet:?xt=urn:btih:${HASH}&dn=S01&xs=${encodeURIComponent('https://private.test/dl.php?id=1&passkey=x')}&ws=http%3A%2F%2Fw.test%2F`;
+    expect(shareableMagnet(m)).toBe(`magnet:?xt=urn:btih:${HASH}&dn=S01`);
+  });
+
+  it('tells a key from a name', () => {
+    expect(isPersonalTracker('udp://tracker.opentrackr.test:1337/announce')).toBe(false);
+    expect(isPersonalTracker('http://bt.test:2710/announce')).toBe(false);
+    expect(isPersonalTracker('http://user:pw@bt.test/announce')).toBe(true);
+    expect(isPersonalTracker('http://bt.test/a1b2c3d4e5f6a7b8c9d0/announce')).toBe(true);
+    expect(isPersonalTracker('not a url')).toBe(true);
+    // A key of letters alone.
+    expect(isPersonalTracker('http://bt.test/abcdefabcdefabcdefabcdefabcdefab/announce')).toBe(true);
+    expect(isPersonalTracker('http://tracker.test/announce.php')).toBe(false);
   });
 });

@@ -27,9 +27,12 @@
     /// Dim what is underneath: for a wait over a picture that has stopped,
     /// where the frame left on screen is stale and often stretched.
     shade?: boolean;
+    /// One thing the viewer can do about the wait, under the reason: the only
+    /// part of the plate that takes a click.
+    action?: { label: string; run: () => void } | null;
   }
 
-  let { label, sub, since = 0, progress = null, shade = false }: Props = $props();
+  let { label, sub, since = 0, progress = null, shade = false, action = null }: Props = $props();
 
   /// Seconds on screen. A timer rather than something derived, because while a
   /// magnet resolves **nothing else on this box changes** — no percentage, no
@@ -75,6 +78,9 @@
       {/if}
       {#if progress !== null}
         <span class="loading-bar"><span style="width: {Math.round(progress * 100)}%"></span></span>
+      {/if}
+      {#if action}
+        <span class="loading-act"><button class="btn-fill" onclick={action.run}>{action.label}</button></span>
       {/if}
     </span>
   </div>
@@ -174,6 +180,12 @@
   /* The state is the title ("waiting for data"); this is the evidence for it.
      Below rather than beside, because on one line the two read as a single
      sentence and stop being a state and its reason. */
+  /* The plate lets every click through to the picture except this one. */
+  .loading-act {
+    margin-top: 10px;
+    pointer-events: auto;
+  }
+
   .loading-sub {
     color: var(--fg3);
     font-size: 13px;

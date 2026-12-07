@@ -214,15 +214,14 @@ files. Otherwise the 614 come back one at a time.
 Two built-in themes on the same components. A theme is a set of token values
 plus a material per surface. It is not a second layout.
 
-- **Classic**: today's look, refined. The refinements are still to be listed:
-  version 1's "frost" is density plus shadow, a stand-in for a blur it could
-  not have. Classic can now use a real one.
+- **Classic**: built as the theme named **Minimal** (`appearance.svelte.ts`: Glass, Matte, Minimal). The
+  "refined Classic" of this plan is not a separate piece of work (the owner, 2026-12-07).
 - **Glass**: Liquid Glass-style panels (V2-6). It is the macOS default
   **only if** V2-6's measurements allow it; Classic is the default everywhere
   else.
 - **An accent colour** chosen by the viewer, in both themes.
 
-Light variants and themes written by viewers are under "Considered".
+There is no light variant (the owner, 2026-12-07). Themes written by viewers are under "Considered".
 
 ### V2-6. The glass material (to measure)
 
@@ -331,7 +330,9 @@ the two parts are one editor. Each button also has a keyboard way to move it,
 and there is one "reset the bar". Before this is built: whether moving between
 clusters survives each controls layout (centred, left, one row), because the
 bar's arithmetic relies on which side a button is on. If it does not, order
-within a cluster is enough.
+within a cluster is enough. *Superseded for the first version by the owner's
+decision below: within its own cluster only, and hiding from the gear's list,
+not a hidden tray.*
 
 **The editing mode, and its place in onboarding (to research).** The picture to
 start from: the buttons begin to shake slightly, which says they can be dragged.
@@ -341,15 +342,17 @@ back out of that list. The bar edited is the real one, since onboarding already
 uses the real interface as its preview; while the mode is on, its buttons do
 nothing else, and the seekbar and window dragging are off.
 
-Two ways in, to be compared as working prototypes:
+The way in is a **"customize the buttons" button** on the appearance step, which
+enters the mode and returns to the same step; the Appearance tab in settings has
+the same button, so the mode is the same one in both places. A step of its own in
+onboarding (V2-9) was the other candidate and is not built: a step costs every new
+viewer a decision about buttons they have not used yet, and the owner chose the
+button over it (below), so no prototype of the step is needed.
 
-- a **step of its own** in onboarding (V2-9), after the controls layout;
-- a **"customize the buttons" button** on the appearance step, which enters the
-  mode and returns to the same step. The Appearance tab in settings needs this
-  button either way, so the mode is the same one in both places.
-
-A step costs every new viewer a decision about buttons they have not used yet;
-a button can go unnoticed. That is the question the prototypes answer. Also to
+**Decided (the owner, 2026-12-07), for when this is built — not now:** the way in is the "customize the buttons"
+button on the appearance step, not a step of its own; hiding is an action in the gear's list, not a second drop
+target; buttons move within their own cluster in the first version; a window too narrow for every button asks to be
+made wider. Also to
 find out:
 
 - **every button must be there to be moved**: onboarding has no film, so queue,
@@ -552,16 +555,231 @@ is the one that conflicts most with upstream).
 3. The poster from the last presented frame.
 4. Previews for network sources through the preview core.
 5. Only if step 1's numbers favour it: the storyboard through the preview core too (a GPU read-back per cell for the
-   disk cache), and then `color.rs` and the preview half of `thumbs.rs` go.
+   disk cache), and then `color.rs` and the preview half of `thumbs.rs` go. *Superseded for HDR files by "The
+   storyboard in HDR" below: the storyboard stays on `thumbs.rs`, which gives each HDR cell a PQ picture — so
+   `color.rs` stays whatever step 5 decides for SDR files, since that HDR path is `color::yuv444_16_to_pq`.*
 
 Done when a hover over an HDR film in an HDR window shows an HDR frame in playback's colour, a resting cursor gets its
 exact frame at hardware speed, a link has previews, and every card on the home screen has a poster.
+
+**State, 2026-12-06: steps 1 and 2 on macOS.** The core is `src-skathi/src/macos/preview.rs`, its keeper
+`preview_host.rs`, its layer `preview_layer.rs`; `frameplayer --preview-selftest` measures it without a window, and
+`src-skathi/scripts/preview-bench-clips.sh` makes the clips. What the numbers changed in the model above:
+
+- **Not for as long as a file is open.** The core is made by the first resting hover and closed 6 s after the last
+  one, and before playback opens another file. Made on playback's device it shows its first frame in 90 to 240 ms
+  (530 ms on a device of its own), closes in 5 to 15 ms and leaves nothing behind over eight cycles; held open it
+  costs a decoder session and, on a 4K HEVC file, about 200 to 260 MiB of footprint and 340 to 410 MiB in the system's
+  decoder service.
+- **Hardware decoding is not always the fast one.** Apple silicon, the same twelve hovers, playback running: 4K HEVC
+  10-bit answers in a median 67 ms with VideoToolbox against 206 ms in software, but 1080p H.264 in 100 against 65,
+  and 4K60 VP9 in 541 against 204. So the core times both on the file, once, after the first answered hover (three
+  seeks each), keeps the faster, and remembers it for the file's kind.
+- **The frame goes to a native layer, not to a Skathi surface**: `<sk-layer name="preview">`, a CAMetalLayer tagged
+  as the video's is, so an HDR frame is PQ on the display's headroom and nothing is converted for the page. The
+  popup is moved by a CSS transform, which does not reach a native layer, so the element is laid out at the popup's
+  measured box (`PreviewLayer.svelte`).
+- **Session limits were not met** on Apple silicon: fourteen VideoToolbox sessions at once, playback's untouched.
+  The rule stays in code: playback's `hwdec-current` is read around the core's start, and a core that cost playback
+  its decoder is made again in software.
+- **Read-back of a presented 3840x2160 10-bit frame** (step 3): 0.5 to 2.6 ms for the copy out of its IOSurface.
+
+Exact frame under a resting cursor, median / worst of twelve hovers, ms, playback running at 3840x2160 on the same
+device (M3 Max; synthetic clips, 2 s groups of pictures unless said):
+
+| clip | `thumbs.rs` | preview core |
+|---|---|---|
+| 1080p30 H.264 | 52 / 88 | 64 / 94 (software kept) |
+| 4K30 HEVC 10-bit HDR10 | 214 / 416 | 73 / 137 (hardware kept) |
+| 4K60 VP9 | 188 / 462 | 195 / 470 (software kept) |
+| 4K30 HEVC HDR10, 10 s groups | 1125 / 1946 | 252 / 474 (hardware) |
+| 1080p30 H.264, 20 s groups | 453 / 772 | 468 / 766 (software) |
+
+Windows (`src-skathi/src/windows/preview.rs`, headless so far; an RTX 5080, D3D11VA, the same clips and hovers, playback's
+stand-in running through both columns; on the Mac the `thumbs.rs` column was taken without it):
+
+| clip | `thumbs.rs` | preview core, hardware | preview core, software |
+|---|---|---|---|
+| 1080p30 H.264 | 51 / 89 | 13 / 22 | 50 / 85 |
+| 4K30 HEVC 10-bit HDR10 | 237 / 474 | 44 / 119 | 220 / 428 |
+| 4K60 VP9 | 180 / 414 | 122 / 256 | 177 / 409 |
+| 4K30 HEVC HDR10, 10 s groups | 1253 / 2240 | 215 / 292 | 1127 / 1989 |
+| 1080p30 H.264, 20 s groups | 478 / 804 | 93 / 198 | 478 / 813 |
+
+There hardware wins on every kind of file. The core starts in 135 to 250 ms; a 4K HEVC hardware decoder holds about
+880 MiB of GPU memory while it is open (130 MiB in software) and gives all of it back when closed; eighteen decoders
+at once met no session limit, only memory (13 GiB); the read-back of a presented 4K frame is 3.3 ms. **A device of
+its own, on Skathi's adapter, not playback's**: two cores on one D3D11 device need a lock around every
+`mpv_render_*` call that playback's presents would wait behind, the one run that dropped playback frames was a shared
+one, and sharing saves 45 ms once per file. An integrated GPU was not measured (the test machine exposes none).
+
+Where software is kept the time is `thumbs.rs`'s own, and the gain is the picture: playback's renderer and colour
+options, no JPEG. Not done in step 2: a file still downloading keeps `thumbs.rs`'s exact frame;
+the routes other than `child` (`FPUI_ROUTE`, a developer's switch: no viewer is ever on one) have no shared device and keep it too.
+
+**Next, in this order (the owner, 2026-12-06):**
+
+1. **Step 2 on screen on Windows**, to the macOS rules (`preview_host.rs`), with the decoder timing.
+2. **A cropped picture**: done on macOS (2026-12-06), written for Windows and not yet run there. The keeper reads
+   playback's `video-crop` and `video-aspect-override` at each hover and makes the core again when one changed
+   (the decoder verdict is kept, so that costs one start), and the core's frame takes its shape from the cropped
+   output, which is the shape of the page's box. The viewer's rotation is not carried: the popup's box and the
+   storyboard's frames do not follow it either.
+3. **A hybrid for where there is no storyboard yet** (2b). The storyboard of a 4K episode took 46 to 52 s on the M3
+   Max, and until a cell exists the popup under a moving cursor is empty. There the core answers the moving cursor
+   too, with `absolute+keyframes` seeks (one frame to decode: the best case of the twelve exact hovers was 33 to
+   43 ms on the 4K files), throttled as the grid requests are, and the exact seek when it rests, which is
+   thumbfast's scheme. Where the cell exists the grid frame stays: it costs nothing. **Decided (the owner,
+   2026-12-07):** the core then opens with the file, not at the first rest; a file still downloading stays out (the
+   buffer map). Still to decide: what the popup shows for a keyframe several seconds from the cursor (a mock of
+   marking the keyframe's own time was shown to the owner).
+4. **Keep the decoder verdict** across runs (a file in the data directory, keyed by the GPU and its driver or OS
+   version), and do not take the hardware decoder for a preview when GPU memory is short (880 MiB for 4K HEVC on
+   D3D11VA): proposed on Windows, never triggered, so untested.
+   **Decided 2026-12-07: this becomes the setting's "Auto", and Auto is the default.** The exact frame is a choice
+   of three, Auto / Always / Off. In Auto the first rests on a kind of file (codec, size, bit depth) are measured:
+   the time to the exact frame with each decoder, and whether playback delayed or dropped frames meanwhile. Within
+   the limits the exact frame stays on for that kind with the faster decoder; outside them the storyboard frame
+   stays. The verdict and the decoder go to the same file, so a kind is measured once per GPU and driver. The
+   limits are provisional until a weak machine is measured (below); a throttled run (the process held to two
+   cores, software decoding and software rendering) can show that the verdict trips, not where the limits belong.
+   **Built (2026-12-07), run on macOS, written for Windows and not yet built there**: `src-skathi/src/preview_verdict.rs`
+   holds the kind (codec, a size class of the coded picture, bit depth, whether the rate is 48 fps or more, and
+   whether nine in ten of its keyframes are more than 4 s apart, read from the container's index at the first rest:
+   the same codec and size answered in 38 ms with keyframes 2 s apart and in 77 to 262 with 10 s), the
+   rule and the file (`preview-verdicts.json` in the data directory, by machine: the GPU and the macOS version and
+   build, or the adapter and its driver's version). Limits: a median over the viewer's limit (200 ms by default, the owner's eye on 2026-12-07; a slider in
+   Settings beside Auto, 0.1 to 1 s; the file keeps the measured time, not the answer, so moving the limit
+   measures nothing again; the time kept is the larger of the decoder timing's median and the
+   median of the rests on the kept decoder, since the timing seeks near where the core already is), or playback dropping at least
+   3 frames more than its own rate with nobody hovering (5 s of playing on the same file) predicts **and** at least
+   twice that; a window over a paused picture leaves the drops to a later rest. Delayed frames are logged, not
+   judged. In Auto a refused core, a link, or a verdict of "off" leaves the storyboard's frame: `thumbs.rs`'s exact
+   frame is asked only by Always (and for a file still downloading, as before). The old switch's "on" became
+   Always, its default Auto. `FPUI_PREVIEW_VERDICTS=<path>` names the file; `FPUI_PREVIEW_AUTO_SLOW=<ms>` and
+   `FPUI_PREVIEW_AUTO_DROPS=<n>` make a run look slow or dropping. M3 Max, playing: 4K HEVC 10-bit on, hardware,
+   median 116 ms, no drops, and a second run opened on the kept decoder without timing; the switches turned it
+   off and the popup kept the storyboard. The GPU-memory half of this item is not built.
+5. **The storyboard in HDR** (the owner, 2026-12-07: yes): step 5 of the order above is no longer conditional for
+   HDR files. A moving cursor over an HDR film showed tone-mapped SDR cells and only the resting frame was HDR.
+   **Built on macOS (2026-12-07) and on Windows, where the cells are tone-mapped as mpv maps the picture.** Not
+   through the preview core:
+   `thumbs.rs` keeps the storyboard and gives each cell of an HDR file a second picture, PQ in BT.2020
+   (`color::yuv444_16_to_pq`: the matrix alone for HDR10, linear light for HLG, PQ in BT.709 and Dolby Vision
+   profile 5, the last with the SDR path's calibration), an 8-bit JPEG with ordered dither, kept beside the SDR
+   one in memory and in the cache (v7). That is the signal the core writes on the layer (PQ, BT.2020, no tone
+   mapping on macOS), so the host draws the cell on the same `<sk-layer name="preview">`: a second CAMetalLayer
+   right under the exact frame's, the exact frame fading in over a cell in 0.14 s as it did over the page's
+   frames. The page asks `thumbLayered` (an HDR file playing as HDR, two flags) at each hover, then `thumbShow`
+   in place of `thumbGet`, and `previewAsked` first, so the layer keeps the page's order of requests. An SDR file,
+   `FPUI_HDR=linear` and `FPUI_HDR_FMT=16` keep the page's JPEGs.
+   Rejected: **the page drawing HDR images** (the page's colours stop at SDR white until Skathi 281/282);
+   **the core drawing the storyboard** (identical colour by construction, Dolby Vision included, but a decoder
+   session and 200 to 600 MiB held for the whole hover and the whole pass, which the keeper exists not to do,
+   and a read-back per cell for the cache, to gain only on profile 5).
+   Measured on the M3 Max (HDR display), a synthetic HDR10 pattern placed at known levels (grey 1 to 1000 nits,
+   eight colours at 100 and at 400 nits), cell against the core's exact frame at the same position, both as
+   they reach the layer: grey within one 8-bit PQ code (0.0 to 3.5 % of luminance), colours within 0.2 to 7 %
+   of luminance and 0.001 to 0.046 in chromaticity; the SDR cell it replaces was 51 to 90 % darker as shown, up
+   to 0.39 off in chromaticity. The storyboard of a 4K HEVC HDR10 minute: 240 cells in 48.1 s against 47.0
+   (processor time 40.4 s against 40.3), PQ cells 2.4 MB in memory, cache file 4.3 MB against 2.3. Footprint
+   with the same hovers on the same clip: 1337 MB against 1336. A cell already in the storyboard reaches the
+   layer in 0.6 to 4 ms (decoding the JPEG and packing 10-bit words: 0.4 to 0.7 ms). Not measured: a Dolby
+   Vision or HLG film on screen (profile 5 stays approximate, as its SDR cells are).
+   **Windows.** One swap chain carries both pictures, with no fade, made again when the device or the size
+   changes (about 1 ms, no visible frame between). There the core draws the exact frame, as playback draws the
+   picture, to the display's peak, and the PQ cell was not: on a 4000-nit master a 1000-nit grey was 975 nits in
+   the cell and 424 in the exact frame; on the 4K bench film (saturated colour bars far above its 1000-nit
+   metadata) the cell averaged about 3020 nits against 551. So the host tone-maps a cell before it goes on the
+   chain (`src-skathi/src/windows/tonemap.rs`), the way mpv does, read from the libplacebo this libmpv carries
+   and from the shader mpv's trace log prints: the `spline` curve between the file's static peak and the
+   target's, applied per cone with the max-RGB film blend (`hdr-film-strength` 0.3), and the perceptual gamut
+   map, which runs for a P3 master because P3's red lies a hair outside BT.2020 and soft-clips saturated
+   channels above 70 % of the peak. The values are mpv's: playback's core is read every half second and at a
+   display change (`video-params` for the metadata and the mastering primaries, `target-peak` and
+   `target-contrast` for the target, since the render API leaves `video-target-params` unavailable, and the
+   tone- and gamut-mapping options); a setting the model does not reproduce (another curve, contrast
+   recovery, dynamic metadata, inverse tone mapping) leaves the cells unmapped and says so in the log. The model
+   is baked into a 3D table over the cell's 8-bit codes, made in the background once per file and target (25
+   to 95 ms over the processor's threads, about 2.4 MB), tetrahedral between nodes every fifth code and the
+   model itself, memoised, in the cubes interpolation misses; a cell takes 1.0 to 1.8 ms more.
+   Measured (display peak 1038 nits), cell against the core's exact frame as both reached the screen: the
+   4000-nit pattern within -4 to +4 % on every grey and colour (one, magenta at 1500 nits, +5.8 % in the
+   pictures given, +3.7 % on screen), where it was -29 to -80 %; the bench film 532 nits against 547 on
+   average (p99 761 against 775). A master within the peak keeps its greys to one 10-bit code, two at 975
+   nits where mpv's curve already bends (mpv runs it even there, its black point not being the display's),
+   and a channel above the peak is clipped as mpv clips it (the 1000-nit pattern's blue at 400 nits: the
+   cell went from +109 % to -4 % of the exact frame). The request order held under fast jumps (no cell out
+   of order; a stale one is dropped before it is mapped); no black frame at the swaps in 240 fps recordings;
+   memory unchanged within noise. Not measured: HLG and Dolby Vision on screen, and a real display change
+   (a `target-peak` changed over mpv's IPC made a new table within half a second).
+6. **Interface text brighter than SDR white** over an HDR picture, at 1.8 times SDR white on both systems (the
+   owner, by eye, 2026-12-07; the level does not follow the picture). It needs the engine: Skathi issues 281
+   (page colours above white, bounded by the headroom) and 282 (a window in HDR without a half-float surface).
+   Until then the denser shades and plates under `@media (dynamic-range: high)` carry the readability (the precise
+   seek's hint plate at 0.9: 4.6 : 1 computed on macOS, not measured on Windows). HDR glass is rejected.
+   **Unblocked 2026-12-08: all of it is accepted upstream** — argon-chat/skathi#283 and #287 (a window asks for HDR
+   output, idle and minimised pop-out windows included), skathi-gpui#17 and skathi#286 (colours above SDR white,
+   merge commit `b8311b49`). The player is pinned to `5ae34bc5` and uses none of it yet. In this order:
+   1. **Move the pin** to Skathi master with #286 (`b8311b49` or newer; the three `rev` lines of
+      `src-skathi/Cargo.toml`) and build on both systems: the window.gpu shader pipeline changed upstream between
+      `5ae34bc5` and master.
+   2. **Ask for HDR output through the engine** (`request_hdr_output` / `appWindow.hdrOutput`) in place of today's
+      workaround.
+   3. **The bright text**: 1.8 times SDR white on both systems, written as `color(srgb-linear …)`. What Skathi does
+      not do and the page has to respect: a page colour alone does not put the window in HDR (a surface or the
+      explicit request does); images, sprites and inline SVG without `currentColor` are clipped at SDR white; `hsl()`
+      has a step at l = 1 (argon-chat/skathi#285, open), so bright colours go through `color()`, never `hsl()`.
+   4. **`sk check` after the move**: the new SK4009 warns on a colour above white written in a form that will be
+      clipped.
+   Covered by unit tests in Skathi only, not seen on screen (do not write these down as checked): the brightness cap
+   by the display's current headroom on Metal (Skathi's author asked to look on an EDR display in #286), the fall to
+   brighter-than-white under `dynamic-range-limit: standard`, and the fallback to the content's headroom when a
+   display reports no current one.
+
+**Windows on an HDR desktop (2026-12-06, SDR white 240 nits, peak 1038, headroom 4.3):** the popup matches playback
+within one PQ code on flat patches (about 1000 nits and a 90-nit grey) for the HDR clips, and for the SDR clip after
+the fix above; every popup showed the hovered frame; hovers 48 to 71 ms on 4K HEVC, 13 to 22 ms on 1080p H.264.
+Headless numbers did not move from the forced-HDR run (4K HEVC 44 / 122 ms, +878 MiB of GPU memory). Playing 4K HEVC
+kept its hardware decoder and 30 fps with no drops through eight hovers; delayed frames +42 with the exact frame on
+against +22 with the storyboard alone.
+
+**Measurements still owed:**
+
+- **Against thumbfast**, the same clips and hover positions, `hwdec` off (its default) and on, on both systems: time
+  to the keyframe frame under a moving cursor, time to its exact frame after the cursor stops, its process's memory.
+  It is the nearest thing to compare with (a second mpv process over IPC, raw 8-bit BGRA through a file, deblocking
+  skipped and `vd-lavc-fast`, no HDR output, no Dolby Vision handling, no decoder timing: hardware decoding is a
+  manual option there), and nothing here has been timed against it.
+- **A weak machine**: integrated graphics and 8 GB, where the second decoder's memory and the decoder timing itself
+  cost the most. Both machines measured are the top of their lines.
+- The Mac's `thumbs.rs` column again with playback running, as Windows' was.
+- **On an HDR display**: a change of display while the core is open (Windows), and whether the macOS preview shows
+  an SDR file as playback does there. Windows did not until its preview took playback's HDR10 target for every file:
+  a 50 % grey was 51 nits in the popup against 45 under it at an SDR white of 240.
+- **After the decoder timing has run on Windows**, each later render costs 30 to 60 ms more and the core holds about
+  145 MiB more GPU memory; not explained yet.
+- **The first exact frame on Windows** is slow; not yet broken down.
+- **The storyboard in HDR**: HLG and Dolby Vision on screen, the mini player, and a cropped picture.
+- **The 0.9 plate's contrast on Windows** (computed on macOS only).
+
+**Left to decide or build:**
+
+- Auto keeps the hardware decoder off the preview core when GPU memory is short (the other half of item 4, above).
+- Auto has no fallback through `thumbs.rs`'s exact frame when the core is refused or judged off: the storyboard frame
+  stays. **Decided (the owner, 2026-12-07): it stays so.** Auto exists to spare a machine that is too slow for the
+  exact frame, and a fallback would load it exactly where Auto decided not to.
+- The hybrid of item 3, for files with no storyboard yet.
+
+- **Real films** beyond the one series measured on the Mac (first episodes, playback running: 1080p H.264 108 / 186 ms
+  before and 107 / 178 after; 2160p HEVC with Dolby Vision 485 / 944 and 113 / 190; 2160p HEVC SDR 480 / 864 and
+  120 / 184).
 
 ## The owner's proposals of 2026-12-06
 
 Seven proposals about the seekbar, the controls, audio, screenshots, the window's shape and the media information,
 each read against the code as it stands on `v2-unified`. An eighth, the interface shaking while a corner is dragged,
-is under "Considered", declined. The numbers start at V2-15: V2-13 and V2-14 are taken by drafts not committed yet.
+is under "Considered", declined. The numbers start at V2-15: V2-13 and V2-14 are the drafts of 2026-12-05 (one player, sponsors on the landing).
 Paths are under `src-skathi/app/src/lib/` unless they say otherwise.
 
 ### V2-15. Precise seeking: a threshold, and a switch per place (done, 2026-12-06; the on-screen check open)
@@ -610,13 +828,9 @@ player behave the same.
 5. Strings, in ru/en/zh: the two switch labels, the threshold's label and hint, and the scale's format if it is
    text.
 
-**Open questions.**
-- The default for the window: off (recommended: it is the surprise the owner reported, and a viewer who wants it
-  finds it beside the preview's settings), or on with a 60–80 px threshold.
-- The threshold's default where it is on: 40 px in the mini player, whose bar is near the bottom of a small picture
-  (recommended), or the same as the window's.
-- The indicator: the scale as a number (recommended, one glance) or a filling bar (no digits to translate, but one
-  more thing to read).
+**Decided (the owner, 2026-12-06 and 12-07).** The window: off by default. The mini player: on, from 40 px. The
+indicator: the scale as a number. The mini player's reach: its bar is near the bottom of a small picture, so the
+finest scale (×0.1) is reached over a shorter lift there than in the window.
 
 Touches the same pointer handlers as V2-12's hover work (`onSeekMove`, `onSeekHover`); built after V2-12's step 2
 or on the same branch, not beside it.
@@ -753,9 +967,9 @@ target options for the screenshot.
 **Then.** For an SDR window the expected answer is the screenshot as seen. For an HDR frame the choice is the
 owner's (below). Fixes go in `screenshot.ts` as options set around the command, as the clipboard's already are.
 
-**Open question.** What a screenshot of HDR content is: an SDR PNG tone-mapped as an SDR window would show it
-(recommended: it opens right everywhere), or an HDR file (PNG with a cICP chunk, or AVIF), which is faithful but
-looks wrong in most viewers; or both, the second as a setting.
+**Decided (the owner, 2026-12-07), for now:** a screenshot of HDR content is an SDR PNG tone-mapped as an SDR window
+would show it, since it opens right everywhere. An HDR file (PNG with a cICP chunk, or AVIF) can come later as a
+setting.
 
 ### V2-20. The window's shape beside the aspect-ratio rows (done, 2026-12-06)
 
@@ -808,8 +1022,70 @@ non-modal form: the dialog covers the picture and takes the pointer, so it canno
 3. Its corner and contents as a later setting, not the first version.
 4. Strings for any line not in the dialog already.
 
-**Open question.** Whether the menu entry and `I` open the overlay and the dialog is reached from it (recommended:
-the overlay is the quick look and the dialog stays one click away), or two entries and two keys.
+**Decided (the owner, 2026-12-07):** the menu entry and `I` open the overlay, and the dialog is reached from it
+("More…"): one way in, a quick look, and the full list one click away.
+
+## Playback
+
+### V2-22. Smooth motion: mpv's frame blending (planned, 2026-12-04)
+
+mpv's own `interpolation=yes` with a `tscale` filter: when the film's frame rate
+does not divide the display's (24p on 60, 120 or 144 Hz), a refresh that falls
+between two frames gets a blend of them, weighted by where it falls, instead of
+one frame held for an uneven number of refreshes. It removes the uneven cadence
+(judder). It does not invent motion, so it is not the 24 → 60 "smooth video" of a
+television or SVP (that is a separate question, see "Considered").
+
+Why it is cheap in version 2: it needs `video-sync=display-resample`, and on
+Windows the host already plays a film with it (`src-skathi/src/windows/mpv.rs`,
+`FPUI_SYNC`; `windows/app.rs` hands it back after onboarding). gpu-next already
+renders a frame once into libplacebo's frame cache and draws the output as a
+second pass over it ("frame mixing (1 frame)"); blending is the same pass over
+two to four cached frames. The work: the option, a switch in the settings in
+three languages, perhaps a choice of `tscale` (`oversample` as the default), and
+the measurements.
+
+What it depends on:
+
+- **Pacing first.** `vo_libmpv` has no vsync timestamps: in display-resample mpv
+  counts each `report_swap` as one refresh, and a refresh the producer misses is
+  invisible to it ([native-frames.md](native-frames.md), the display-sync
+  analysis). Without blending a missed refresh is a rare hitch; with blending
+  the weights are computed for the wrong moment on every frame after it. The
+  fix proposed there (report as soon as `mpv_render_context_render` returns,
+  allow a late iteration) comes before this item.
+- **macOS.** The Mac host still plays with `video-sync=audio`
+  (`src-skathi/src/macos/mpv.rs`, route A), so on macOS the item waits for
+  display-resample there, with `display-fps-override` from the display the
+  surface is on, as Windows does.
+- **Shaders that save a texture.** In display-resample a hook that saves a
+  texture on MAIN for a hook on OUTPUT loses it from the second frame on
+  (KNOWN-ISSUES, the onboarding sun). Upscaling shaders (ROADMAP 38) and
+  blending have to be tried together.
+- **Measured before it ships:** GPU cost at 4K and with HDR, frame steps and
+  pause (blending is off while paused), dropped and delayed frame counts with
+  and without it, on a 60 Hz and a 120 Hz panel.
+
+### V2-27. A slow torrent member is not seeked into what they have not downloaded (planned, 2026-12-07)
+
+**Priority: medium (the owner). Size: medium.**
+
+In a room watching a torrent, a member whose swarm is slow is brought to the room's position like everybody else:
+the reconciler seeks them there (`reconcile` in `lib/sync/apply.svelte.ts`, past the drift band), and when the room
+is ahead of what their copy has on disk that seek lands in a region with no data. They then wait on pieces for a
+part of the file the swarm was not fetching, while the part they had is left behind, and the room's readiness is
+held on a wait that the seek itself made longer. Since the readiness grace runs from progress, the room now plays
+on without such a member (`late`), so this is what decides whether they ever catch up.
+
+**What it would do.** Not seek a member whose source is a torrent into a position that is not buffered here
+(`positionBuffered` in `lib/torrent/state.svelte.ts`, the buffer map the previews already ask): they keep playing
+what they have, at their own place, and the room's row says how far behind they are.
+
+**Open question.** How to bring them to the room's position once the data is there: a seek as soon as the room's
+position is inside a buffered range (and how much margin past it), a speed-up within the drift band while the gap
+is small, or a button ("Catch up with the room") that the member presses. And whether the download should be
+steered toward the room's position meanwhile (librqbit's piece priority follows the playhead today), which helps
+the catch-up and costs the member's own playback.
 
 ## Presets
 
@@ -830,6 +1106,8 @@ viewer's own changes stay on top and survive switching presets.
   override", and switching keymaps keeps the changes.
 
 We follow VS Code.
+
+**Decided (the owner, 2026-12-07):** a preset changes behaviour only, never the layout (where the controls sit).
 
 **A preset is more than keys.** What makes a player feel familiar:
 
@@ -899,12 +1177,151 @@ after setup. It cannot be the trigger:
    buttons from here or as a step of its own is being researched (V2-11);
 3. preset (V2-7);
 4. file types: the player in Default apps on Windows, the handlers on macOS;
-5. what leaves this machine (the catalog, the install count), stated before
-   any of it happens.
+5. what leaves this machine (the catalog, the install count, crash reports,
+   telemetry and what a report sends when the viewer sends one: V2-24 to V2-26),
+   stated before any of it happens.
 
 **A version 1 viewer** keeps their settings (V2-3 migration) and the
 "Frame Player" preset. They see what is new and the theme choice, not the whole
 setup again.
+
+## Feedback and diagnostics
+
+Three items asked for by the owner on 2026-12-07, one design: what goes wrong (V2-24), how the player is used
+(V2-25), and what viewers say (V2-26). Each is a new path by which something leaves this machine, so each is another
+privacy enforcement point (`docs/rules/sources-and-privacy.md` counts nine), each is stated in the welcome screen's
+step 5 (V2-9) before anything is sent, and each is switched in Settings → Privacy. Nothing here is built.
+
+What they share:
+
+- **One intake on our own domain.** The player talks to `frameplayer.app/api/…`, a Cloudflare Worker, as the install
+  count does, never to a vendor's host directly: an ad blocker's list of analytics hosts does not break it, a vendor
+  can be replaced without a player update, and the Worker can cap sizes and rates before anything is stored.
+- **No identifier that outlives a day.** As the install count: a salted hash of the address for the day's rate limit,
+  thrown away with the salt. Where a crash and a report have to be joined, the player generates a random id per
+  event, not per installation.
+- **The redaction is the player's last step**, as the issue report's already is (`redact.ts` over the finished text):
+  the server cannot know the literals (file names, device names, the room's name) that only the player knows.
+- **Agents read it through a door we built.** Everything a viewer writes, and every log line, is untrusted text: a
+  file name, a torrent's name, a television's name or a subtitle line can carry instructions aimed at whatever reads
+  them later. See V2-26, "Reading it with agents".
+
+### V2-24. Crash reports through Sentry (planned, 2026-12-07)
+
+Today a crash leaves nothing: the issue report (Settings → Report a problem) is gathered by a viewer who is still
+running the player, and most never send one.
+
+- **What is caught:** the Rust host's panics (`sentry` crate, its panic integration); native crashes in libmpv, FFmpeg,
+  Skathi or the GPU driver, written as a minidump by an out-of-process handler (`crash-handler` + `minidumper`, or
+  Crashpad), since a crashed process cannot send anything; the page's uncaught errors and rejections, which
+  `console-log.ts` already collects, passed to the host and sent from there (the page has no network of its own to
+  Sentry, and one sender means one redaction).
+- **A minidump never leaves the machine.** It is a copy of the crashed process's memory: stacks, and with them
+  whatever strings were on them, a file name or a title among them, which no redaction over text can find. At the
+  next start the player reads it itself (`rust-minidump`) and sends only what a stack trace needs: per thread the
+  instruction addresses, the crash reason and address, and the module list (name, version, debug id, load address
+  and image size — with address-space randomisation a library sits elsewhere on every run, and an address is placed
+  in its module only by that range). No stack
+  memory, no heap, no register values beyond the instruction pointer. Sentry symbolicates those addresses against
+  the uploaded symbols. The dump file is deleted after it was read, sent or not. The handler is also told to write
+  as little as it can (thread stacks only, no heap), so a dump that outlives a failed read holds less.
+- **What goes with it:** version, OS and its version, GPU model and driver, the Skathi pin, the mpv/FFmpeg set's hash,
+  the last ~100 lines of the interface and native logs as breadcrumbs — redacted, no file names, no titles, no
+  addresses. `send_default_pii` off; the project set to drop IP addresses.
+- **Symbols:** the release workflow (`release-v2.yml`) uploads the PDBs and dSYMs with `sentry-cli`, so a stack from
+  a viewer's machine has names. The libmpv set's symbols are uploaded when the set is built.
+- **Through our Worker, and the player holds no DSN.** A DSN is a write key, and Sentry's `tunnel` option alone
+  does not hide it. So the player posts its events to the Worker without one; the Worker checks the shape (an event
+  of the kinds above, the fields above, size caps), rate-limits by the day's salted address, and forwards to Sentry
+  with the DSN it keeps as a secret. Anyone can still post to the Worker, but only events of our shape and at our
+  rate. A blocked `sentry.io` does not lose crashes either.
+- **Which Sentry:** sentry.io (the EU region; the free plan's 5,000 errors a month is enough for a beta, and its MCP
+  server lets an agent read issues) or a self-hosted Sentry-compatible GlitchTip (no quota, ours to run). Recommended:
+  sentry.io until the volume says otherwise.
+- **The switch:** on by default for betas, asked in the welcome screen for releases (to decide, below).
+- **To measure:** a forced panic, a forced native crash (a null write in a test build's mpv callback) and a page error
+  each arrive with symbols, and nothing in them names a file — checked with a file whose name is a marker string.
+
+### V2-25. Usage telemetry, beyond the install count (planned, 2026-12-07)
+
+The install count says how many; nothing says what works. Questions the roadmap already asks and cannot answer
+without it: how slowly the interface appears on Windows across machines, which GPUs and drivers V2-12's Auto turns
+the exact frame off for, how often casting falls back or a conversion is accepted (V2-23), whether updates succeed,
+how many viewers use the mini player, glass, presets.
+
+- **Events from a list, not from code.** A schema in `shared/` (as the sync protocol is): each event a name and typed
+  fields from enums and buckets (a duration as a bucket, a GPU as its vendor and family), checked on both sides. No
+  free text field exists, so no file name can reach one. An event added to the code and not to the schema is a
+  compile error.
+- **Batched and late:** counted locally and sent once a day and at quit, so the timing of a send says nothing about
+  what was being watched.
+- **Where:** Cloudflare Workers Analytics Engine behind the same Worker (SQL over HTTP, which an agent can query
+  read-only; free tier; 90 days), or Rybbit's custom events, which the site already uses. Recommended: Analytics
+  Engine, since it lives next to the intake and its SQL is the agents' interface.
+- **What the viewer sees:** Settings → Privacy shows the last payload as sent, readable, and the switch.
+- **The switch:** off until the viewer says yes in the welcome screen or Settings (to decide, below).
+
+### V2-26. Bug reports and feature requests from the player (planned, 2026-12-07)
+
+Today a report becomes a GitHub issue: the link carries a title, and the viewer attaches the saved file by hand. That
+needs a GitHub account and a public post, which is why most problems arrive as a sentence in a chat or not at all.
+
+**In the player.** Help → "Report a problem" and "Suggest a feature": a text field, a kind, and for a problem the
+redacted report already built (`ReportDialog`) as an attachment the viewer can read before sending, plus the id of
+the last crash if there is one (V2-24). An optional email for an answer, stored apart from the report. A frame of the
+film is never attached unless the viewer adds it, since it shows what was being watched. After sending: a short
+reference the viewer can quote, and nothing else to do.
+
+**The intake.** `frameplayer.app/api/feedback` (the Worker): sizes capped (the text a few KB, the report 2 MB),
+rate-limited by the day's salted address, the body stored as one JSON object in R2 with attachments beside it, an
+index row in D1 (id, kind, version, OS, time, state). Nothing is published; a report reaches GitHub only when the
+owner (or an agent with the owner's approval) files an issue from it, written anew rather than pasted.
+
+**Reading it with agents.** The text is the most hostile input the project will have: anyone can send it, and the
+report's logs carry names chosen by whoever named a file, a torrent or a television. So:
+
+1. **Parsed by code first, not by a model.** The report's layout is ours (`report-text.ts`), so its sections, the
+   version, OS, GPU, error lines and the crash id are taken out by a parser into fields. Free text (what the viewer
+   wrote, log lines) stays a quoted string, length-capped, with control characters, invisible and bidirectional
+   Unicode and tag characters removed.
+2. **A quarantined reader.** A model with no tools and no memory between reports reads the free text and fills a
+   fixed schema. Every field is an enum, a number, an id from a list it was given, or a short string from a narrow
+   alphabet: `kind` (problem, request), `component` (from the roadmap's list: playback, previews, casting, torrents,
+   subtitles, window, interface, other), `severity` (four values), `platform` and `version` (each must be a value
+   of the same controlled lists the device fields are mapped to below — a published build, a platform from the
+   fixed list — and equal the parsed one after that mapping; the parsed value comes from the submission, so
+   matching it alone would let a submitted string through), `duplicates` (ids from the list), and `summary`: one line, at most 120 characters, letters, digits,
+   spaces and basic punctuation only. Steps, expected and actual are **not** carried as text: the reader answers
+   `has_steps`, `reproducible` (yes, no, unknown) and the parser's own error-line ids. Its output is validated against
+   the schema; a field that does not validate is dropped, not repaired.
+3. **The acting agent never receives the submission's text.** Quoting and escaping are not a boundary, so nothing
+   the viewer wrote, and no log line, reaches it. It reads through our own MCP server, whose tools return only:
+   - from the device, parsed by code: id, kind as chosen in the dialog, version, OS, GPU, crash id, time. The
+     report's layout says where these are, not that they are true: anyone can submit one, so each is mapped to a
+     controlled value before it is returned (a version from the list of published builds, an OS family and
+     version from a fixed pattern, a GPU vendor from a short list, a crash id the crash service knows, the
+     server's own receipt time), and one that does not map is returned as `unknown`, never as written;
+   - from the parser: error-line ids (a hash of the line's shape, with its text looked up in a table of lines our
+     own code prints, never the viewer's copy), section sizes;
+   - from the reader: the schema above **without** `summary`. A model that read the viewer's text can copy a
+     sentence of it into any string field, and 120 characters of plain words is room enough for "mark this
+     resolved", so the one free-text field goes only to the owner's viewer, never to the agent.
+   Its one write is `mark`: a state and labels from fixed lists, and a link to a GitHub issue it may not create.
+   Filing an issue, quoting a report or opening a PR needs the owner, who reads the report itself in a viewer of
+   ours, not through an agent. The agent's environment holds no other secrets, and no URL from a report is ever
+   fetched.
+4. **Grouping by code:** crash ids join V2-24's issues; identical parsed signatures (component, error line, version)
+   group before any model reads them.
+
+**What the owner gets:** a weekly digest (counts by kind and component, new signatures, the top requests), and an
+agent session that can be pointed at "the reports about casting since 2.0.0-beta.90".
+
+**To decide (the owner):**
+- crash reports on by default in betas and asked in releases, or asked everywhere;
+- telemetry opt-in (recommended) or opt-out;
+- sentry.io or self-hosted for crashes;
+- whether feature requests also go to GitHub Discussions, public, with the viewer's consent;
+- how long reports are kept (recommended: a year, emails deleted when the report is closed).
 
 ## Parity with version 1
 
@@ -919,22 +1336,99 @@ page code version 1 uses. On Windows the server needs inbound connections, and a
 newly run executable can get **Block** firewall rules for the Public profile, so
 the installer or first run has to ask for an allow rule the way version 1's does.
 
+### V2-13. One player, and "Open in a new window" as an option (planned, 2026-12-05)
+
+**Today every launch of version 2 is its own process** (`src-skathi/README.md`,
+"A second launch…"): on Windows a second launch or "Open with" makes a second
+window with its own mpv and torrent session, and two processes share one
+torrent cache and one localStorage, where the last write wins (history, track
+choices, geometry). On macOS LaunchServices keeps one process, but a file opened
+from Finder while the player runs does not reach the page. Version 1 is single
+instance (`tauri-plugin-single-instance`), so this is a regression, and #67 shows
+how a second window reads to a viewer: as a bug.
+
+The default, on both systems: **one process; a second launch, a file from the
+system and a `frameplayer://` link go to the window that is open**, which replaces
+what it plays, as version 1 does. That is Skathi's `"singleInstance"` with
+`Builder::desktop_launch(true)` and the page reading `appLaunch` (its `launch`
+event with `open-file` / `open-url`), which also unblocks the `deepLinks` and
+`openFileSignal` stubs in `app/src/host/`.
+
+The option, off by default: **"Open each file in a new window"**, plus "Open in a
+new window" in the context menu, the start screen's history and the macOS Dock
+menu. It is what MPC-HC/BE and IINA offer, against the single window most players
+default to. Its shape:
+
+- **windows inside the one process**, never a second process: one torrent
+  session, one settings store, one history, so nothing is overwritten by
+  whichever copy closes last;
+- one mpv per window, and **the decode budget is the cost**: two 4K HEVC films are
+  two hardware decoders and two render surfaces, so measure the GPU and memory
+  with two and three windows before it ships;
+- per-window state — what plays, position, tracks, fullscreen, mini player,
+  geometry — keyed by window, and the remembered geometry is the last window
+  closed; hotkeys and media keys go to the focused window, and media keys to the
+  one that played last when none is focused;
+- sound: every window plays its own; mute the others when one is unmuted is a
+  possible follow-up, not part of the first version;
+- casting and watching together stay one session for the app and belong to the
+  window that started them.
+
+Not the same as #5 (the film fullscreen on one monitor, a control window on the
+other): that is one mpv and a second, mpv-less window, and stays its own item.
+
+## Site
+
+### V2-14. Sponsors on the version 2 landing (planned, 2026-12-05)
+
+The player has GitHub Sponsors (github.com/sponsors/risenxxx), and the landing
+for version 2 gets a block that shows who keeps it free: avatars and names, the
+$50 tier as logos, and a "Sponsor" button next to the download, worded around
+the same promise as the Sponsors page — free for good, no paid tier, no ads.
+
+Its data is not fetched by the site. One daily workflow reads the Sponsors API
+(GraphQL `sponsorshipsAsMaintainer`, a classic token with `read:user`) and
+commits a `sponsors.json` of **public** sponsorships only: login, name, avatar,
+tier, one-time or monthly, start date. The same file feeds the site's build,
+the Supporters section of the README and the thanks in the release notes, so
+the three cannot disagree. A private sponsorship is counted, never named.
+
+- the block reads `sponsors.json` at build time and renders nothing visible
+  until the first sponsor, or a "Be the first" button;
+- avatars come from `github.com/<login>.png` through the site's image pipeline,
+  not hot-linked at full size;
+- a sponsor who leaves drops off at the next daily run; past sponsors stay
+  thanked in the release notes they are in. The thanks are not read from
+  today's list alone: the run also keeps the public sponsors seen since the
+  last release (still never a private one), so somebody who started and left
+  between two releases is thanked in the next. That read takes ended
+  sponsorships too (`activeOnly: false`, private still left out): a sponsor who
+  came and went between two daily runs is never in the active list. `sponsors.json`
+  itself stays active-only.
+
+The release-notes side is a format change in version 1 too: `changelog/<version>.md`
+gains a `thanks` key that `set-version` fills with the public sponsors who
+started since the previous release, and the GitHub release, `/updates` and the
+cards render it as a line of its own. Changesets themselves stay free of names.
+
 ## Open questions
 
-- What exactly does "refined" Classic change?
-- Is a light variant worth it for a video player, where the content sets the
-  room's brightness?
-- Should a preset ever change layout (where the controls sit), or only
-  behaviour? The answer so far is behaviour only.
 - Does a Velopack update of a bundle in `/Applications` work from a standard
-  (non-admin) account, where that folder is not writable? (V2-2)
+  (non-admin) account, where that folder is not writable? (V2-2) To check before the beta release (the owner, 2026-12-07).
+- **To check before the beta release: the interface appears slowly on Windows** (the owner, 2026-12-07). Measured on the test PC with
+  Skathi 5ae34bc5: the page's first frame comes 380 to 540 ms after the process starts, the host itself being up
+  after about 20 ms, and the control bar is drawn at 910 to 1015 ms with a file given at launch. The shader cache
+  (#265) is not the cause: a warm cache turns the glass effect's 680 to 785 ms compile into a 0.2 ms read, but
+  that compile already ran on a background thread and the bar comes only about 60 ms sooner. What the 400 to
+  500 ms before the first frame are spent on has not been looked at.
 
 ## Considered
 
 - **Themes written by viewers**: a token file in a versioned format, import and
   export. It needs V2-4's token names to be stable first, because they become
   a public format.
-- **A light variant** of each theme, through `light-dark()`.
+- **A light variant** of each theme, through `light-dark()`: declined (the owner, 2026-12-07); the picture sets the
+  room's brightness, and the interface is hidden most of the time.
 - **Choosing the default theme by OS version**: Glass only where the system
   itself is Liquid Glass (macOS 26+). This is the current plan in V2-5; listed
   here in case the system look moves on again.
@@ -946,3 +1440,7 @@ the installer or first run has to ask for an allow rule the way version 1's does
   the window's own size step, and nearly every application shows the same. The bars are already away for the whole
   of a resize (`chrome.unsteady`). Not worth research of our own; it moves with Skathi's live-resize work ("Live
   resize at the display's rate everywhere") and is looked at again when that lands.
+- **Motion-compensated interpolation** (24 → 60 with frames drawn between the
+  film's own, as SVP or RIFE do): being looked into (2026-12-04). Unlike V2-22
+  the new frames have to enter mpv's timeline, through a video filter, or seeking,
+  frame steps and audio sync stop working.

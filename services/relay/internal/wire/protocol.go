@@ -1,9 +1,9 @@
 // The wire, and the whole of what the relay understands.
 //
 // Mirrored by `src/lib/sync/protocol.ts`. The two are kept honest by
-// `shared/sync-protocol.jsonl`: canonical messages that both this package's
-// tests and vitest decode and assert on, so a field renamed on one side turns
-// the other side red. That is the same device as `shared/path-under.txt`, and
+// `shared/sync-protocol.txt`: the field names of every message, which both
+// this package's tests and vitest assert on, so a field renamed on one side
+// turns the other side red. That is the same device as `shared/path-under.txt`, and
 // it exists for the same reason — a rename here costs no error anywhere, it
 // costs a room where nothing happens.
 //
@@ -26,6 +26,34 @@ import (
 // refuses a client that speaks a different major.
 const ProtocolVersion = 1
 
+// What this relay understands beyond version 1 as it first shipped, announced
+// in `welcome.caps`.
+//
+// **A feature is announced rather than versioned**, because the two ways of
+// adding one fail differently. A new *field* costs nothing: an older relay
+// ignores it. A new *message type* is answered by an older relay with
+// `bad_message`, which a client would show for the rest of the session — so a
+// client sends one only when the relay it is talking to listed it here, and a
+// room whose relay has not been redeployed simply lacks the button. Bumping
+// `ProtocolVersion` instead would have locked every installed player out of
+// the new relay, which is the opposite of what an additive change should do.
+//
+//   - "ready-progress": `ready.progress` restarts a member's grace (see
+//     `room.setReady`) and `members[].late` says who the room stopped waiting for.
+//   - "wait": the host may send `{t:"wait", id}` to keep waiting for a member.
+//   - "host": the host may send `{t:"host", to}` to hand the role over.
+//   - "member-app": `hello.app`/`hello.caps` come back in every `members` entry.
+//   - "resume": `welcome.resume` is a token; a `hello` that carries it back
+//     within `ResumeWindow` of a lost connection gets the same member back —
+//     id, place in the join order, the host's role — and `members[].away`
+//     marks somebody whose connection was lost and who may still return.
+//     Only for a player whose `hello.caps` lists "resume": an older one
+//     reconnects as somebody new, so its seat is not held for it.
+//   - "recreate": `hello.recreate` with a code re-creates a room that no longer
+//     exists under that code (a relay restart forgets every room), instead of
+//     answering `no_room`.
+var RelayCaps = []string{"ready-progress", "wait", "host", "member-app", "resume", "recreate"}
+
 // Bounds. Every one of these is a refusal rather than a truncation: a message
 // that does not fit is a bug or an attack, and silently keeping half of it is
 // how the second becomes the first.
@@ -35,6 +63,15 @@ const (
 	MaxFrameBytes = 8 << 10
 	MaxContent    = 4 << 10
 	MaxNameRunes  = 32
+	// What a member says about their own build (`app`, `caps`): shown to the
+	// others and read by their players, never by this relay. Bounded so the
+	// member list stays a few hundred bytes however many people are in it.
+	MaxAppRunes = 32
+	MaxCaps     = 8
+	MaxCapRunes = 24
+	// A resume token as `NewToken` makes them, give or take — a bound on what
+	// is compared, not a parse.
+	MaxTokenBytes = 64
 	// mpv accepts far more, but a shared timeline running at 8x is nobody's
 	// idea of watching together, and an unbounded speed makes the projection
 	// meaningless.
@@ -96,6 +133,10 @@ type Member struct {
 	// False while this member is buffering or opening. A room with anyone not
 	// ready is frozen — see `room.reconcileReady`.
 	Ready bool `json:"ready"`
+	// Their connection was lost without a goodbye, and they may still come
+	// back as themselves (`resume`). Shown as "reconnecting" rather than as
+	// somebody who left; a member who is away does not hold the room up.
+	Away bool `json:"away,omitempty"`
 	// What they last said they were doing, passed through untouched.
 	//
 	// The relay does not interpret it — the vocabulary is the client's and a
@@ -111,6 +152,18 @@ type Member struct {
 	// member knows whether their *playback* is keeping up, and that is half of
 	// what the word says.
 	Link string `json:"link,omitempty"`
+	// Not ready by their own report, and no longer waited for: they made no
+	// progress for `readyGrace`. Ready and late are both true at once on
+	// purpose — "ready" is the relay's answer to "does the room wait", and
+	// "late" is what lets everybody else say *playing without them* rather
+	// than showing a member who silently stopped mattering.
+	Late bool `json:"late,omitempty"`
+	// Which player and version they run (`fp1/1.53.0`) and what it can do
+	// (`torrent`, `url`, …), exactly as their `hello` said. Opaque here, like
+	// `Reason`: a viewer's player reads them to warn before publishing
+	// something a member cannot open, and the vocabulary is the clients'.
+	App  string   `json:"app,omitempty"`
+	Caps []string `json:"caps,omitempty"`
 }
 
 // ---- client → relay ---------------------------------------------------------
@@ -125,9 +178,19 @@ type ClientMsg struct {
 	T string `json:"t"`
 
 	// hello
-	Ver  int    `json:"ver,omitempty"`
-	Room string `json:"room,omitempty"`
-	Name string `json:"name,omitempty"`
+	Ver  int      `json:"ver,omitempty"`
+	Room string   `json:"room,omitempty"`
+	Name string   `json:"name,omitempty"`
+	App  string   `json:"app,omitempty"`
+	Caps []string `json:"caps,omitempty"`
+	// The token a previous `welcome` handed out, to come back as the same
+	// member after a lost connection. Unknown or expired is not an error: the
+	// client simply joins as somebody new.
+	Resume string `json:"resume,omitempty"`
+	// With a code: if no room by that code exists any more, make one. What a
+	// client sends when it was in that room a moment ago — the room was lost
+	// with a relay restart, and its members are coming back to the same code.
+	Recreate bool `json:"recreate,omitempty"`
 
 	// timeline
 	Timeline *Timeline `json:"timeline,omitempty"`
@@ -136,6 +199,18 @@ type ClientMsg struct {
 	Ready  *bool  `json:"ready,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	Link   string `json:"link,omitempty"`
+	// A counter that grows while a not-ready member is getting somewhere —
+	// bytes arrived, peers found, seconds buffered; what it counts is the
+	// client's business. The relay compares it only with the previous one: a
+	// different number restarts the member's grace — larger is growth, smaller
+	// is the client counting a new phase — and none (0) keeps the previous
+	// one. Optional, and an older relay ignores it.
+	Progress float64 `json:"progress,omitempty"`
+
+	// wait — the member the host keeps waiting for.
+	ID string `json:"id,omitempty"`
+	// host — the member the host hands the role to.
+	To string `json:"to,omitempty"`
 
 	// mode — the room's own rules, each present only when it is being changed.
 	HostOnly   *bool `json:"hostOnly,omitempty"`
@@ -160,6 +235,13 @@ func (m *ClientMsg) Validate() error {
 			return ErrBadVersion
 		}
 		m.Name = sanitizeName(m.Name)
+		m.App = truncate(sanitizeName(m.App), MaxAppRunes)
+		m.Caps = sanitizeCaps(m.Caps)
+		// Too long to be ours is no token rather than a refusal: the member
+		// is worth keeping even when their way back is not.
+		if len(m.Resume) > MaxTokenBytes {
+			m.Resume = ""
+		}
 		// Normalised rather than merely checked: the code arrives as a person
 		// typed it, spacing, case, dashes and look-alike glyphs included, and
 		// `NormalizeCode` is the one place that knows what those mean. An empty
@@ -182,6 +264,20 @@ func (m *ClientMsg) Validate() error {
 		}
 		m.Reason = truncate(sanitizeName(m.Reason), 24)
 		m.Link = truncate(sanitizeName(m.Link), 16)
+		// A negative or non-finite counter is no progress rather than an
+		// error: refusing the whole report would lose the readiness answer
+		// beside it, which matters more.
+		if math.IsNaN(m.Progress) || math.IsInf(m.Progress, 0) || m.Progress < 0 {
+			m.Progress = 0
+		}
+	case "wait":
+		if !plausibleID(m.ID) {
+			return ErrBadMessage
+		}
+	case "host":
+		if !plausibleID(m.To) {
+			return ErrBadMessage
+		}
 	case "mode":
 		// At least one rule, or the message asks for nothing.
 		if m.HostOnly == nil && m.ShareAudio == nil && m.ShareSubs == nil {
@@ -216,6 +312,28 @@ func (t *Timeline) validate() error {
 		return ErrBadMessage
 	}
 	return nil
+}
+
+// A member id as `NewID` makes them, give or take: only compared, never shown,
+// so the check is a bound on what is stored rather than a parse.
+func plausibleID(id string) bool {
+	return id != "" && len(id) <= 2*IDLen
+}
+
+// Capabilities are short words, at most `MaxCaps` of them; anything else is
+// cut rather than refused, for the reason a long name is — the rest of the
+// `hello` is worth keeping.
+func sanitizeCaps(in []string) []string {
+	var out []string
+	for _, c := range in {
+		if len(out) == MaxCaps {
+			break
+		}
+		if c = truncate(sanitizeName(c), MaxCapRunes); c != "" {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func isJSONNull(raw json.RawMessage) bool {
@@ -263,6 +381,14 @@ type Welcome struct {
 	Members    []Member `json:"members"`
 	Timeline   Timeline `json:"timeline"`
 	Waiting    []string `json:"waiting"`
+	// `RelayCaps`: what this relay accepts beyond the first version. Always
+	// present, so a client can tell "a relay with no extras" from "an older
+	// relay" — the second sends no field at all.
+	Caps []string `json:"caps"`
+	// This member's way back after a lost connection — see `ClientMsg.Resume`.
+	// Opaque to the client, valid only in this room and only for this relay
+	// process's lifetime.
+	Resume string `json:"resume"`
 	// The relay's clock at the moment this was written, so a client has a
 	// usable offset before its first ping round trip completes.
 	Now int64 `json:"now"`
