@@ -30,13 +30,22 @@ var (
 	errNotAllowed = errors.New("not_allowed")
 )
 
-// How long a member may hold the room frozen before it gives up on them.
+// How long a member may hold the room frozen *without getting anywhere* before
+// it gives up on them.
 //
 // Without this one stuck client — a player that died mid-buffer, a laptop shut
 // while the socket stayed open — pauses everybody else for good, and the room
-// has no way to say why. Past the grace they are simply counted as ready; if
-// they were genuinely still buffering, their own drift correction catches up
-// when they return.
+// has no way to say why. Past the grace they are counted as ready (and marked
+// `late`, so the others can say they are playing without them); if they were
+// genuinely still buffering, their own drift correction catches up when they
+// return.
+//
+// **It is counted from the last sign of progress, not from the join.** Counted
+// from the join it was shorter than the player's own magnet resolve timeout
+// (90 s), so a guest whose torrent was still finding peers was dropped from the
+// wait in silence while they were doing nothing wrong. Now a not-ready report
+// whose reason changed, or whose `progress` counter grew, restarts it — see
+// `setReady` — and the host can restart it by hand (`keepWaiting`).
 const readyGrace = 45 * time.Second
 
 type room struct {
@@ -75,6 +84,9 @@ type room struct {
 	// How well each member says they are keeping up. The same arrangement as
 	// `reason`: stored, never read, and only non-empty entries kept.
 	link map[string]string
+	// The last `progress` counter each not-ready member sent, so a larger one
+	// can be recognised as progress.
+	progress map[string]float64
 
 	// Zero while anyone is here; the moment the last member left otherwise.
 	// The hub sweeps on it.
@@ -100,6 +112,7 @@ func newRoom(code string, now time.Time) *room {
 		notReadySince: map[string]time.Time{},
 		reason:        map[string]string{},
 		link:          map[string]string{},
+		progress:      map[string]float64{},
 		emptySince:    now,
 		tl:            wire.Timeline{Speed: 1, At: now.UnixMilli()},
 	}
@@ -137,6 +150,7 @@ func (r *room) join(c *client, maxMembers int, now time.Time) (wire.Welcome, err
 		Members:    r.membersLocked(now),
 		Timeline:   r.tl,
 		Waiting:    r.waitingLocked(now),
+		Caps:       wire.RelayCaps,
 		Now:        now.UnixMilli(),
 	}
 	// Everyone else hears about the arrival, and about the freeze it caused.
@@ -156,6 +170,7 @@ func (r *room) leave(id string, now time.Time) bool {
 	delete(r.notReadySince, id)
 	delete(r.reason, id)
 	delete(r.link, id)
+	delete(r.progress, id)
 	for i, m := range r.order {
 		if m == id {
 			r.order = append(r.order[:i], r.order[i+1:]...)
@@ -166,6 +181,9 @@ func (r *room) leave(id string, now time.Time) bool {
 		// Succession by join order rather than by nothing: with `hostOnly` on,
 		// a room whose host left and whose host field stayed behind is a room
 		// where the controls belong to a member id that no longer exists.
+		// Clients notice the change by comparing `host` between broadcasts,
+		// which is how the handover reaches everybody as a notice: the same
+		// field changes whether the host left or gave the role away.
 		r.host = ""
 		if len(r.order) > 0 {
 			r.host = r.order[0]
@@ -194,6 +212,9 @@ func (r *room) membersLocked(now time.Time) []wire.Member {
 			Ready:  r.readyLocked(id, now),
 			Reason: r.reason[id],
 			Link:   r.link[id],
+			Late:   r.lateLocked(id, now),
+			App:    c.app,
+			Caps:   c.caps,
 		})
 	}
 	return out
@@ -204,6 +225,13 @@ func (r *room) membersLocked(now time.Time) []wire.Member {
 func (r *room) readyLocked(id string, now time.Time) bool {
 	since, notReady := r.notReadySince[id]
 	return !notReady || now.Sub(since) > readyGrace
+}
+
+// Not ready by their own report, and past the grace: the room plays on without
+// them, and says so.
+func (r *room) lateLocked(id string, now time.Time) bool {
+	since, notReady := r.notReadySince[id]
+	return notReady && now.Sub(since) > readyGrace
 }
 
 func (r *room) waitingLocked(now time.Time) []string {
@@ -253,19 +281,38 @@ func (r *room) setTimeline(from string, next wire.Timeline, now time.Time) error
 	return nil
 }
 
-func (r *room) setReady(id string, ready bool, reason, link string, now time.Time) {
+func (r *room) setReady(id string, ready bool, reason, link string, progress float64, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.members[id]; !ok {
 		return
 	}
-	was := r.readyLocked(id, now)
+	was, wasLate := r.readyLocked(id, now), r.lateLocked(id, now)
 	if ready {
 		delete(r.notReadySince, id)
-	} else if _, already := r.notReadySince[id]; !already {
+		delete(r.progress, id)
+	} else if since, already := r.notReadySince[id]; !already {
 		r.notReadySince[id] = now
+		r.progress[id] = progress
+	} else {
+		// **The grace runs from the last sign of progress.** A new reason
+		// (looking for peers → downloading) or a counter that grew restarts
+		// it, so a guest who is getting somewhere is waited for however long
+		// that takes, and one who is stuck is let go 45 s after they stopped
+		// moving rather than 45 s after they arrived.
+		//
+		// Only while they are still waited for: once the room has gone on
+		// without them, progress does not stop it again. A slow download
+		// would otherwise freeze and release the room over and over, every
+		// time a few more bytes arrived; bringing them back into the wait is
+		// a decision for a person — the host's `keepWaiting`.
+		moved := reason != r.reason[id] || progress > r.progress[id]
+		r.progress[id] = progress
+		if moved && now.Sub(since) <= readyGrace {
+			r.notReadySince[id] = now
+		}
 	}
-	changed := was != r.readyLocked(id, now)
+	changed := was != r.readyLocked(id, now) || wasLate != r.lateLocked(id, now)
 	// **What they are doing travels even when the answer to "are you ready"
 	// has not changed.** A guest goes from looking for the torrent to
 	// downloading it without ever becoming ready in between, and that is
@@ -288,6 +335,50 @@ func (r *room) setReady(id string, ready bool, reason, link string, now time.Tim
 	}
 	r.reconcileReadyLocked(now)
 	r.broadcastMembersLocked(now)
+}
+
+// keepWaiting is the host saying "wait for them": the member's grace starts
+// again from now, so the room freezes for them as it did when they arrived.
+//
+// Host-only for the reason `setMode` is — it pauses everybody — and a no-op
+// for a member who is not holding anything up (ready by their own report, or
+// gone): the button it answers may have been pressed a moment too late.
+func (r *room) keepWaiting(from, id string, now time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if from != r.host {
+		return errNotAllowed
+	}
+	if _, ok := r.members[id]; !ok {
+		return nil
+	}
+	if _, notReady := r.notReadySince[id]; !notReady {
+		return nil
+	}
+	r.notReadySince[id] = now
+	r.reconcileReadyLocked(now)
+	r.broadcastMembersLocked(now)
+	return nil
+}
+
+// transferHost hands the host's role to another member.
+//
+// Only the host can, for the same reason only the host changes the room's
+// rules: the role *is* those rules. A member who left in the meantime, or the
+// host naming themselves, is a no-op rather than an error — the member list
+// the button was drawn from may simply be a moment old.
+func (r *room) transferHost(from, to string, now time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if from != r.host {
+		return errNotAllowed
+	}
+	if _, ok := r.members[to]; !ok || to == r.host {
+		return nil
+	}
+	r.host = to
+	r.broadcastMembersLocked(now)
+	return nil
 }
 
 // setMode changes whichever of the room's rules the message names.

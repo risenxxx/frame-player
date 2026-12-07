@@ -190,7 +190,28 @@ export interface Member {
    * type error. `parseLink` is where it becomes a word.
    */
   link?: string;
+  /**
+   * Not ready by their own report, and no longer waited for: they made no
+   * progress for the relay's grace. `ready` is then true as well — it is the
+   * relay's answer to "does the room wait" — and this is what lets the others
+   * say *playing without them* instead of the member silently ceasing to matter.
+   * Sent only by a relay that announced `ready-progress`.
+   */
+  late?: boolean;
+  /** Their player and version (`fp1/1.53.0`), as their `hello` said. */
+  app?: string;
+  /** What their player can open (`CLIENT_CAPS`), as their `hello` said. */
+  caps?: string[];
 }
+
+/**
+ * What a relay understands beyond the first version of the protocol, announced
+ * in `welcome.caps`. A new *field* needs no announcement — an older relay
+ * ignores it — but a new *message type* is answered with `bad_message`, so
+ * `wait` and `host` are sent only to a relay that listed them. An older relay
+ * sends no `caps` at all, which reads as none of them.
+ */
+export type RelayCap = 'ready-progress' | 'wait' | 'host' | 'member-app';
 
 /**
  * Where the timeline says playback is at `nowMs` on the *relay's* clock.
@@ -247,10 +268,18 @@ export function emptyTimeline(): Timeline {
 // ---- messages ---------------------------------------------------------------
 
 export type ClientMsg =
-  | { t: 'hello'; ver: number; room: string; name: string }
+  | { t: 'hello'; ver: number; room: string; name: string; app?: string; caps?: string[] }
   | { t: 'timeline'; timeline: Timeline }
-  | { t: 'ready'; ready: boolean; reason: string; link: string }
+  /**
+   * `progress` is a counter that grows while a not-ready member gets somewhere
+   * (`progressOf` in ready.ts); a larger one restarts the relay's grace.
+   */
+  | { t: 'ready'; ready: boolean; reason: string; link: string; progress?: number }
   | ({ t: 'mode' } & RoomRules)
+  /** The host keeps waiting for a member the room stopped waiting for. */
+  | { t: 'wait'; id: string }
+  /** The host hands the role to another member. */
+  | { t: 'host'; to: string }
   | { t: 'ping'; c: number }
   | { t: 'bye' };
 
@@ -284,6 +313,9 @@ export interface Welcome {
   members: Member[];
   timeline: Timeline;
   waiting: string[];
+  /** What this relay understands beyond the first version — see `RelayCap`.
+   * Absent from an older relay. */
+  caps?: string[];
   /** The relay's clock, so there is a usable offset before the first ping. */
   now: number;
 }
@@ -359,11 +391,13 @@ type Complete<T, F extends readonly string[]> =
   Missing<T, F> extends never ? true : ['missing from the field list:', Missing<T, F>];
 
 const TIMELINE_FIELDS = ['content', 'tracks', 'paused', 'position', 'speed', 'at', 'rev', 'by'] as const;
-const MEMBER_FIELDS = ['id', 'name', 'ready', 'reason', 'link'] as const;
-const HELLO_FIELDS = ['t', 'ver', 'room', 'name'] as const;
+const MEMBER_FIELDS = ['id', 'name', 'ready', 'reason', 'link', 'late', 'app', 'caps'] as const;
+const HELLO_FIELDS = ['t', 'ver', 'room', 'name', 'app', 'caps'] as const;
 const CLIENT_TIMELINE_FIELDS = ['t', 'timeline'] as const;
-const READY_FIELDS = ['t', 'ready', 'reason', 'link'] as const;
+const READY_FIELDS = ['t', 'ready', 'reason', 'link', 'progress'] as const;
 const MODE_FIELDS = ['t', 'hostOnly', 'shareAudio', 'shareSubs'] as const;
+const WAIT_FIELDS = ['t', 'id'] as const;
+const HOST_FIELDS = ['t', 'to'] as const;
 const PING_FIELDS = ['t', 'c'] as const;
 const BYE_FIELDS = ['t'] as const;
 const WELCOME_FIELDS = [
@@ -378,6 +412,7 @@ const WELCOME_FIELDS = [
   'members',
   'timeline',
   'waiting',
+  'caps',
   'now',
 ] as const;
 const SERVER_TIMELINE_FIELDS = [
@@ -404,6 +439,8 @@ const _hello: Complete<ClientOf<'hello'>, typeof HELLO_FIELDS> = true;
 const _clientTimeline: Complete<ClientOf<'timeline'>, typeof CLIENT_TIMELINE_FIELDS> = true;
 const _ready: Complete<ClientOf<'ready'>, typeof READY_FIELDS> = true;
 const _mode: Complete<ClientOf<'mode'>, typeof MODE_FIELDS> = true;
+const _wait: Complete<ClientOf<'wait'>, typeof WAIT_FIELDS> = true;
+const _host: Complete<ClientOf<'host'>, typeof HOST_FIELDS> = true;
 const _ping: Complete<ClientOf<'ping'>, typeof PING_FIELDS> = true;
 const _bye: Complete<ClientOf<'bye'>, typeof BYE_FIELDS> = true;
 const _welcome: Complete<Welcome, typeof WELCOME_FIELDS> = true;
@@ -426,6 +463,8 @@ export const PROTOCOL_FIELDS: Readonly<Record<string, readonly string[]>> = {
   'client:timeline': CLIENT_TIMELINE_FIELDS,
   'client:ready': READY_FIELDS,
   'client:mode': MODE_FIELDS,
+  'client:wait': WAIT_FIELDS,
+  'client:host': HOST_FIELDS,
   'client:ping': PING_FIELDS,
   'client:bye': BYE_FIELDS,
   'server:welcome': WELCOME_FIELDS,
@@ -445,6 +484,8 @@ export const FIELD_CHECKS = [
   _clientTimeline,
   _ready,
   _mode,
+  _wait,
+  _host,
   _ping,
   _bye,
   _welcome,
