@@ -25,9 +25,9 @@ pub fn parse(hint: Option<&str>) -> Option<bool> {
     hint.filter(|h| !h.is_empty()).map(|h| h == "no")
 }
 
-/// Takes a choice read with `parse`; returns it when it changed, and logs it. A control thread moves
-/// mpv's target first and calls this after, so that the render thread changes its target's format
-/// once mpv draws for it (macOS does the same with its own flag).
+/// Takes a choice read with `parse`; returns it when it changed, and logs it. Windows stores it before
+/// it moves mpv's target, and shows the new chain only once that target has settled (`TARGET_KIND` in
+/// windows/mpv.rs); macOS moves the target first and then its own flag for the layer's format.
 pub fn store(sdr: bool) -> Option<bool> {
     if SDR.swap(sdr, Ordering::Relaxed) == sdr {
         return None;

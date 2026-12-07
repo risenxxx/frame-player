@@ -2114,6 +2114,9 @@ struct Layer {
     sk: Option<Arc<Mutex<SkVisual>>>,
     /// The swap chain's kind: `Some(true)` HDR10, `Some(false)` 8-bit sRGB.
     hdr: Option<bool>,
+    /// `sklayer`: since when a chain of the other kind waits for mpv's target (`TARGET_KIND`) before the
+    /// visual takes it.
+    kind_since: Option<Instant>,
     above: HWND,
     win: HWND,
     factory: IDXGIFactory2,
@@ -2121,6 +2124,18 @@ struct Layer {
     size: (u32, u32),
     rect: (i32, i32, i32, i32),
 }
+
+/// The kind of chain mpv's target was last set for (`Some(true)` HDR10) and when, by the control thread.
+static TARGET_KIND: Mutex<(Option<bool>, Option<Instant>)> = Mutex::new((None, None));
+/// How long a chain of the other kind is rendered into, unseen, after mpv's target was set for it, before
+/// the visual takes it. mpv applies a changed target a while after the property is set (render options
+/// reach the render API through its VO thread, and nothing says when: `video-target-params` is empty under
+/// the render API), and a frame drawn in between with the old target shows wrong colours (measured on the
+/// HDR output switch: 67-80 ms of a washed-out frame paused, flashes of up to 60 ms playing). Until then the
+/// visual keeps the old chain's last frame.
+const TARGET_SETTLE: Duration = Duration::from_millis(200);
+/// A chain of the other kind is shown after this however mpv's target stands, rather than never.
+const KIND_GIVE_UP: Duration = Duration::from_millis(1000);
 
 /// How long the element's box must keep its size before the `sklayer` swap chain is made that size.
 const SETTLE: Duration = Duration::from_millis(120);
@@ -2135,15 +2150,30 @@ impl Layer {
     /// (`target_visual`), the visual takes it as its content, with the stretch for its size, in one commit of
     /// ours: content and transform change together, after the chain's first frame was handed to the
     /// compositor (and `wait` more, a refresh, so that it is the frame composed). The old chain goes.
-    unsafe fn presented_size(&self, wait: Duration) {
-        let (Some(sk), Some(chain)) = (&self.sk, &self.chain) else { return };
-        if sk.lock().unwrap().chain.as_ref() == Some(chain) {
+    /// A chain of the other kind (`kind_since`) is taken only once mpv's target has been set for its kind
+    /// for `TARGET_SETTLE`; until then frames keep going to it unseen, a redraw asked for each (paused).
+    unsafe fn presented_size(&mut self, wait: Duration) {
+        let (Some(sk), Some(chain)) = (self.sk.clone(), self.chain.clone()) else { return };
+        if sk.lock().unwrap().chain.as_ref() == Some(&chain) {
             return;
+        }
+        if let Some(since) = self.kind_since {
+            let (kind, at) = *TARGET_KIND.lock().unwrap();
+            let ready = kind == self.hdr && at.is_some_and(|t| t.elapsed() >= TARGET_SETTLE);
+            if !ready && since.elapsed() < KIND_GIVE_UP {
+                let wake = SK_WAKE.load(Ordering::Relaxed);
+                if !wake.is_null() {
+                    (*wake).force.store(true, Ordering::Relaxed);
+                }
+                return;
+            }
+            eprintln!("[frameplayer mpv] sk-layer: chain of the other kind shown after {} ms{}", since.elapsed().as_millis(), if ready { "" } else { " (mpv's target not confirmed)" });
+            self.kind_since = None;
         }
         std::thread::sleep(wait);
         let mut s = sk.lock().unwrap();
         if let Some(v) = &s.visual {
-            let _ = v.SetContent(chain);
+            let _ = v.SetContent(&chain);
         }
         s.chain = Some(chain.clone());
         s.chain_size = self.size;
@@ -2170,12 +2200,12 @@ impl Layer {
         // An owned window is always above its owner: Skathi's window becomes ours.
         SetWindowLongPtrW(above, GWLP_HWNDPARENT, win.0 as isize);
         let factory: IDXGIFactory2 = dev.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetParent()).map_err(|e| format!("IDXGIFactory2: {e}"))?;
-        Ok(Self { sk: None, hdr: None, above, win, factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
+        Ok(Self { sk: None, hdr: None, kind_since: None, above, win, factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
     }
 
     unsafe fn new_visual(dev: &ID3D11Device, sk: Arc<Mutex<SkVisual>>) -> Result<Self, String> {
         let factory: IDXGIFactory2 = dev.cast::<IDXGIDevice>().and_then(|d| d.GetAdapter()).and_then(|a| a.GetParent()).map_err(|e| format!("IDXGIFactory2: {e}"))?;
-        Ok(Self { sk: Some(sk), hdr: None, above: HWND::default(), win: HWND::default(), factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
+        Ok(Self { sk: Some(sk), hdr: None, kind_since: None, above: HWND::default(), win: HWND::default(), factory, chain: None, size: (0, 0), rect: (0, 0, 0, 0) })
     }
 
     /// `sklayer`: the swap chain at the element's size (as `place` last gave it), made or resized here and
@@ -2217,12 +2247,15 @@ impl Layer {
         let uncovered = !s.fs_moving_picture() && laid_out().is_some_and(|(k, _)| size != (w as u32, h as u32) && !laid_covers(k, self.size, w as u32, h as u32));
         if self.chain.is_some() && self.hdr != Some(want_hdr) {
             // The other kind of chain (the display's mode, or the viewer's HDR output choice, changed): made at
-            // the size the visual shows and handed over as a resize's is, by `presented_size` after its first
-            // frame, so the visual keeps the old chain's last frame until then. Emptied first, the visual showed
-            // the black backstop for a frame at each switch of the choice (measured at 60 fps, one captured frame).
+            // the size the visual shows and handed over as a resize's is, by `presented_size`, once mpv's target
+            // is set for it (`TARGET_KIND`), so the visual keeps the old chain's last frame until then. Emptied
+            // first, the visual showed the black backstop for a frame at each switch of the choice (measured at
+            // 60 fps, one captured frame); handed over at its first frame, it showed frames drawn with the old
+            // target.
             let size = s.chain_size;
             self.chain = Some(self.make_chain(dev, size, want_hdr)?);
             self.hdr = Some(want_hdr);
+            self.kind_since = Some(Instant::now());
             self.size = size;
             let wake = SK_WAKE.load(Ordering::Relaxed);
             if !wake.is_null() {
@@ -3573,9 +3606,12 @@ impl Core {
                             };
                             *PIC_LAYOUT.lock().unwrap() = layout;
                         }
-                        // The viewer's HDR output choice (hdr_choice.rs): mpv's target moves here first, and the
-                        // render thread, which reads the stored choice, makes the 8-bit chain after (`store` below).
+                        // The viewer's HDR output choice (hdr_choice.rs), stored first: from here the render thread
+                        // draws into a chain of the kind it calls for, which the visual takes only once mpv's target
+                        // below has been set for that kind (`TARGET_KIND`), so the old chain keeps its last frame and
+                        // no frame drawn with the other target is shown.
                         let sdr = crate::hdr_choice::parse(text("target-colorspace-hint").as_deref()).unwrap_or_else(crate::hdr_choice::sdr);
+                        crate::hdr_choice::store(sdr);
                         let info = surface.info();
                         // SDR output chosen: an HDR file is tone-mapped to SDR white on the other routes too.
                         let peak = if sdr { 203.0 } else { (203.0 * info.content_headroom() as f64).max(203.0) };
@@ -3615,11 +3651,10 @@ impl Core {
                                         if told.is_some() { "; display from on_display_change" } else { "" }
                                     );
                                     layer_set = key;
+                                    *TARGET_KIND.lock().unwrap() = (Some(hdr), Some(Instant::now()));
                                 }
                             }
                         }
-                        // After mpv's target: from here the render thread makes the chain the choice calls for.
-                        crate::hdr_choice::store(sdr);
                         if !layer_route && (peak - peak_set).abs() > 0.005 * peak_set {
                             // An integer option: "203.0" is refused.
                             set("target-peak", &format!("{peak:.0}"));
