@@ -84,6 +84,8 @@
   }
 
   async function toggleVerbose() {
+    // Busy from the press, not from the collection after it, so Send cannot start in between.
+    busy = true;
     await setDebugLog(!debugLog.on);
     // The report says whether the verbose log is on, so it is collected again
     // rather than left contradicting the switch above it.
