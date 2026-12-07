@@ -29,3 +29,5 @@ Each line is the rule; the chapter it links to is the whole of it.
 ## Rules
 
 - **Watching together is one shared timeline and nothing else, and the shape of the wire is the whole design.** What travels is a **snapshot of the state after a change** — `{content, paused, position, speed, at, rev, by}` — never … → [sync](../../docs/rules/sync.md)
+- **The readiness grace runs from progress, not from the join, and letting a member go is said out loud.** `readyGrace` (45 s) was counted from the join and was shorter than the 90 s magnet resolve, so a guest still finding peers was dropped in silence; a … → [sync](../../docs/rules/sync.md)
+- **The protocol grows by announcement, not by version, because a new field and a new message type fail differently.** An older relay ignores an unknown field but answers an unknown message type with `bad_message`, so `wait`/`host` are sent only when `welcome.caps` lists them; … → [sync](../../docs/rules/sync.md)

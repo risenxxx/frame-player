@@ -32,6 +32,7 @@ import {
   type ContentRef,
   type ErrorCode,
   type Member,
+  type RelayCap,
   type RoomRules,
   type ServerMsg,
   type SharedTracks,
@@ -103,8 +104,15 @@ export type SyncError = ErrorCode | 'unreachable' | 'no_relay';
 export type Phase = 'off' | 'connecting' | 'joined';
 
 export interface RoomEvent {
-  kind: 'joined' | 'left' | 'host';
+  /// `late`: the room stopped waiting for somebody (`Member.late`).
+  kind: 'joined' | 'left' | 'host' | 'late';
   name: string;
+  /// `host` after somebody left: the member who has it now. `host` on its own:
+  /// whether that is this viewer.
+  host?: string;
+  me?: boolean;
+  /// `late`: what they were doing when the room went on without them.
+  reason?: string;
   /// `performance.now()` when it happened — the chip fades it out on age.
   at: number;
 }
@@ -146,6 +154,26 @@ class Wire {
    * time it happened rather than a flag somebody has to clear.
    */
   event = $state<RoomEvent | null>(null);
+  /// What the relay said it understands beyond the first version
+  /// (`welcome.caps`). Empty for an older relay, which sends no list at all —
+  /// and a message type it does not know is answered with an error for the
+  /// rest of the session, so `can` is asked before sending one.
+  caps = $state<string[]>([]);
+  /**
+   * This viewer is watching something other than the room's film, by choice
+   * (`sync.own` in apply.svelte.ts says what).
+   *
+   * Here rather than there because the verbs read it, and they may only reach
+   * this leaf: while it is true nothing this viewer does is the room's — a
+   * pause pauses their own film, and publishing it would move the room's film
+   * to a position in another one — and nothing the room does is theirs.
+   */
+  elsewhere = $state(false);
+  /// A file has just loaded here and is not known yet to be the room's film
+  /// (`syncNoteFileLoaded` reads its identity, which takes a moment). Until it
+  /// is, nothing done to it is published: a pause in that window would move the
+  /// room's film to a position in another one.
+  identifying = $state(false);
 
   /// In a room at all — what every publisher checks before doing anything.
   get on(): boolean {
@@ -155,6 +183,16 @@ class Wire {
   /// Somebody is holding the room up.
   get waitingFor(): Member[] {
     return this.members.filter((m) => this.waiting.includes(m.id));
+  }
+
+  /// What this viewer does to playback is the room's: in a room, and on its film.
+  get shared(): boolean {
+    return this.on && !this.elsewhere && !this.identifying;
+  }
+
+  /// The relay listed this among what it understands.
+  can(cap: RelayCap): boolean {
+    return this.on && this.caps.includes(cap);
   }
 
   /// This viewer may move the timeline.
@@ -170,6 +208,7 @@ class Wire {
   /// published when made here, and taken when made elsewhere. One answer, so
   /// two members cannot disagree about what the room does.
   shares(kind: TrackKind): boolean {
+    if (this.elsewhere || this.identifying) return false;
     return kind === 'audio' ? this.shareAudio : this.shareSubs;
   }
 }
@@ -305,6 +344,14 @@ let publishedUntil = 0;
 let lastReady = false;
 let lastReason = '';
 let lastLink = '';
+/// The last `progress` counter sent, and when: see `reportReady`.
+let lastProgress = 0;
+let progressSentAt = 0;
+/// What the counter counts (`reportReady`'s `phase`).
+let progressPhase = '';
+/// What this player says about itself in `hello` (`setClientInfo`).
+let clientApp = '';
+let clientCaps: () => readonly string[] = () => [];
 let lastPublished: Timeline | null = null;
 
 /// The relay's clock, as well as we can tell. Whole milliseconds — see
@@ -383,9 +430,15 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   wire.net = null;
   wire.link = null;
   wire.event = null;
+  wire.caps = [];
+  wire.elsewhere = false;
+  wire.identifying = false;
   samples = [];
   pings = [];
   lastLink = '';
+  lastProgress = 0;
+  progressSentAt = 0;
+  progressPhase = '';
   offset = 0;
   publishedUntil = 0;
   lastPublished = null;
@@ -410,6 +463,9 @@ function open(url: string) {
       ver: PROTOCOL_VERSION,
       room: wantRoom ?? '',
       name: displayName(),
+      // Fields an older relay ignores, which is why they need no announcement.
+      ...(clientApp ? { app: clientApp } : {}),
+      ...(clientApp ? { caps: [...clientCaps()] } : {}),
     });
   };
 
@@ -481,6 +537,7 @@ function handle(msg: ServerMsg) {
       wire.room = msg.room;
       wire.me = msg.me;
       wire.host = msg.host;
+      wire.caps = Array.isArray(msg.caps) ? msg.caps : [];
       applyRules(msg);
       wire.members = msg.members;
       wire.waiting = msg.waiting;
@@ -583,23 +640,33 @@ function noteMembership(next: Member[], host: string) {
   if (before.length === 0) return;
   const had = new Set(before.map((m) => m.id));
   const has = new Set(next.map((m) => m.id));
+  const at = performance.now();
+  // **Every change of host is said, whoever caused it.** A handover by the host
+  // and the relay's succession when the host leaves are the same field
+  // changing, and the second used to be announced only as somebody leaving —
+  // in a host-only room, the moment the controls moved to somebody else.
+  const newHost = host && wire.host && host !== wire.host ? next.find((m) => m.id === host) : undefined;
 
   const arrived = next.find((m) => !had.has(m.id) && m.id !== wire.me);
   if (arrived) {
-    wire.event = { kind: 'joined', name: arrived.name, at: performance.now() };
+    wire.event = { kind: 'joined', name: arrived.name, at };
     return;
   }
   const gone = before.find((m) => !has.has(m.id));
   if (gone) {
-    wire.event = { kind: 'left', name: gone.name, at: performance.now() };
+    wire.event = newHost
+      ? { kind: 'left', name: gone.name, host: newHost.name, me: newHost.id === wire.me, at }
+      : { kind: 'left', name: gone.name, at };
     return;
   }
-  // Nobody came or went, so a changed host is a handover — which matters
-  // enough to say when only the host may drive.
-  if (host !== wire.host && host && wire.host) {
-    const who = next.find((m) => m.id === host);
-    if (who) wire.event = { kind: 'host', name: who.name, at: performance.now() };
+  if (newHost) {
+    wire.event = { kind: 'host', name: newHost.name, me: newHost.id === wire.me, at };
+    return;
   }
+  // The room stopped waiting for somebody. Said once, when it happens; the
+  // panel and the member's row keep saying it for as long as it is true.
+  const late = next.find((m) => m.late && m.id !== wire.me && !before.find((b) => b.id === m.id)?.late);
+  if (late) wire.event = { kind: 'late', name: late.name, reason: late.reason ?? '', at };
 }
 
 function applyTimeline(next: Timeline, authoritative = false) {
@@ -656,6 +723,8 @@ export function publish(patch: TimelinePatch) {
  * so every pause would quietly undo somebody's track choice.
  */
 export function publishState(paused: boolean, position: number, speed: number) {
+  // Their own film's state is not the room's.
+  if (wire.elsewhere || wire.identifying) return;
   publish({ content: wire.timeline.content, tracks: wire.timeline.tracks, paused, position, speed });
 }
 
@@ -687,7 +756,7 @@ export function publishContent(content: ContentRef | null, position: number, pau
  * publish it as though it were a seek.
  */
 export function publishTrack(kind: TrackKind, wish: SharedTracks['audio']) {
-  if (!wire.on) return;
+  if (!wire.shared) return;
   const tl = wire.timeline;
   const tracks: SharedTracks = {
     audio: tl.tracks?.audio ?? null,
@@ -710,11 +779,69 @@ export function publishTrack(kind: TrackKind, wish: SharedTracks['audio']) {
  * member who is buffering or still opening a file holds everyone, which is the
  * behaviour that makes a room usable over a torrent at all.
  */
-export function reportReady(ready: boolean, reason = '') {
-  if (lastReady === ready && lastReason === reason) return;
+export function reportReady(ready: boolean, reason = '', progress = 0, phase = '') {
+  const now = performance.now();
+  // **A counter of another thing starts from nothing.** A resolve's clock after
+  // a stalled torrent's bytes, or a new torrent after an old one, counts up
+  // from a smaller number, and measured against the old baseline it would not
+  // grow — so the relay would let a member go who is getting somewhere.
+  if (phase !== progressPhase) {
+    progressPhase = phase;
+    lastProgress = 0;
+    progressSentAt = 0;
+  }
+  // The counter is sent only while it is worth something to the relay — not
+  // ready, and grown — and at most every `PROGRESS_EVERY_MS`: it restarts a
+  // 45-second grace, so a report a second would be traffic and nothing more.
+  const grew = !ready && progress > lastProgress && now - progressSentAt >= PROGRESS_EVERY_MS;
+  if (lastReady === ready && lastReason === reason && !grew) return;
   lastReady = ready;
   lastReason = reason;
+  if (ready) lastProgress = 0;
+  else if (progress > lastProgress) {
+    lastProgress = progress;
+    progressSentAt = now;
+  }
   sendReady();
+}
+
+/// What this player last told the room about itself, for the issue report.
+export function reportedReadiness(): { ready: boolean; reason: string; progress: number } {
+  return { ready: lastReady, reason: lastReason, progress: lastProgress };
+}
+
+/// See `reportReady`. A quarter of the relay's grace.
+const PROGRESS_EVERY_MS = 10_000;
+
+/**
+ * What this player says about itself when it joins: which build (`fp2/2.0.0`),
+ * and what it can open — asked at each join, since that can change (`caps.ts`).
+ * The others' players read the second to warn before publishing a film
+ * somebody cannot open; the relay reads neither.
+ */
+export function setClientInfo(app: string, caps: () => readonly string[]) {
+  clientApp = app;
+  clientCaps = caps;
+}
+
+/**
+ * The host keeps the room waiting for a member it has stopped waiting for
+ * (`Member.late`): their grace starts again, and the room freezes for them as
+ * it did when they arrived. Only to a relay that knows the message.
+ */
+export function keepWaiting(id: string) {
+  if (!wire.isHost || !wire.can('wait')) return;
+  send({ t: 'wait', id });
+}
+
+/**
+ * Hand the host's role to another member. Nothing optimistic: the new host
+ * arrives in the `members` broadcast, to everybody at once, and that is also
+ * what announces it (`noteMembership`).
+ */
+export function makeHost(id: string) {
+  if (!wire.isHost || !wire.can('host') || id === wire.me) return;
+  send({ t: 'host', to: id });
 }
 
 /**
@@ -737,7 +864,14 @@ export function reportLink(word: LinkWord | null) {
 /// What we are, all three answers at once — the relay takes the message as the
 /// whole of it, so sending one without the others would clear them.
 function sendReady() {
-  if (wire.on) send({ t: 'ready', ready: lastReady, reason: lastReason, link: lastLink });
+  if (!wire.on) return;
+  send({
+    t: 'ready',
+    ready: lastReady,
+    reason: lastReason,
+    link: lastLink,
+    ...(lastProgress > 0 ? { progress: lastProgress } : {}),
+  });
 }
 
 /// The network half of the quality verdict, from the pings the clock loop was

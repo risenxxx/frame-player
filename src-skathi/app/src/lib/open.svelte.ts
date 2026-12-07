@@ -318,6 +318,16 @@ class Opening {
   });
 
   /**
+   * The advice is that peers are known and none will connect, and the one
+   * switch that can change that is off: offered beside the advice as a button
+   * (`turnOnPortForwarding`). Off by default, and only ever turned on by a
+   * person — it opens a port on their router.
+   */
+  portFix = $derived(
+    this.swarmAdvice !== null && (torrent.status?.peers_seen ?? 0) > 0 && !torrentPrefs.portForward,
+  );
+
+  /**
    * The second line, when a torrent is what is slow.
    *
    * mpv's own answer to "why is nothing happening" over a torrent is
@@ -778,6 +788,49 @@ export async function togglePortForward() {
     showOsd(t('torrent.port_restarted'));
   }
   await refreshPortStatus();
+}
+
+/**
+ * The waiting plate's one-click answer to "peers are seen, none connect": turn
+ * port forwarding on and carry on with the same film.
+ *
+ * The setting is baked into the session, so turning it on ends the stream —
+ * which is why this reopens the torrent it was playing. From what is in memory,
+ * not from the history: a room guest's torrent, or anybody's with history off,
+ * has no record to be re-derived from. It is an open like any other (`opens`),
+ * so going back to the start screen or opening something else meanwhile wins.
+ */
+export async function turnOnPortForwarding() {
+  if (torrentPrefs.portForward) return;
+  const src = player.filePath;
+  const open = src ? parseTorrentUrl(src) : null;
+  const info = torrent.info;
+  const magnet =
+    open && info?.info_hash.toLowerCase() === open.infoHash.toLowerCase()
+      ? magnetFor(info.info_hash, info.name, info.trackers)
+      : null;
+  const run = opens.begin();
+  const stopped = await setPortForward(true);
+  // Only the stopped torrent's state: a newer open may already have filled it
+  // in while the session was being rebuilt.
+  if (stopped && torrent.info === info) {
+    torrent.info = null;
+    torrent.status = null;
+  }
+  showOsd(t('torrent.port_turned_on'));
+  void refreshPortStatus();
+  // Another file on screen meanwhile is newer too, although a local one does
+  // not go through `opens`; the stopped stream itself may leave none (`null`).
+  const replaced = () => player.filePath !== null && player.filePath !== src;
+  if (!stopped || !open || !magnet || run.stale || replaced()) return;
+  try {
+    const fresh = await addTorrent(magnet);
+    if (overtaken(run) || replaced()) return;
+    const file = fresh.files.find((f) => f.index === open.index);
+    if (file) await playTorrentFile(fresh, file);
+  } catch (e) {
+    if (!run.stale) showOsd(t('torrent.error'), { sub: torrentFailureText(e) });
+  }
 }
 
 /**

@@ -67,20 +67,28 @@ type Config struct {
 
 func defaultConfig() Config {
 	return Config{
-		Addr:             env("RELAY_ADDR", ":8080"),
-		PublicURL:        strings.TrimRight(env("RELAY_PUBLIC_URL", ""), "/"),
-		OriginPatterns:   splitList(env("RELAY_ORIGINS", "*")),
-		TrustProxy:       env("RELAY_TRUST_PROXY", "") != "",
-		DownloadWin:      env("RELAY_DOWNLOAD_WIN", ""),
-		DownloadMac:      env("RELAY_DOWNLOAD_MAC", ""),
-		DownloadPage:     env("RELAY_DOWNLOAD_PAGE", defaultDownloadPage),
-		MaxRooms:         envInt("RELAY_MAX_ROOMS", 5000),
-		MaxMembers:       envInt("RELAY_MAX_MEMBERS", 16),
-		RoomTTL:          envDur("RELAY_ROOM_TTL", 5*time.Minute),
-		PingInterval:     envDur("RELAY_PING", 20*time.Second),
+		Addr:           env("RELAY_ADDR", ":8080"),
+		PublicURL:      strings.TrimRight(env("RELAY_PUBLIC_URL", ""), "/"),
+		OriginPatterns: splitList(env("RELAY_ORIGINS", "*")),
+		TrustProxy:     env("RELAY_TRUST_PROXY", "") != "",
+		DownloadWin:    env("RELAY_DOWNLOAD_WIN", ""),
+		DownloadMac:    env("RELAY_DOWNLOAD_MAC", ""),
+		DownloadPage:   env("RELAY_DOWNLOAD_PAGE", defaultDownloadPage),
+		MaxRooms:       envInt("RELAY_MAX_ROOMS", 5000),
+		MaxMembers:     envInt("RELAY_MAX_MEMBERS", 16),
+		RoomTTL:        envDur("RELAY_ROOM_TTL", 5*time.Minute),
+		// The relay's own liveness check, and so how long a dead connection
+		// goes unnoticed: up to one interval plus `WriteTimeout`. Ten seconds
+		// rather than twenty, because a member whose connection died is
+		// shown as "reconnecting" only once the relay knows.
+		PingInterval:     envDur("RELAY_PING", 10*time.Second),
 		WriteTimeout:     envDur("RELAY_WRITE_TIMEOUT", 10*time.Second),
 		HandshakeTimeout: envDur("RELAY_HANDSHAKE_TIMEOUT", 10*time.Second),
-		SweepInterval:    envDur("RELAY_SWEEP", 15*time.Second),
+		// Once a second, because the sweep is also what lets a stuck member
+		// go (`readyGrace`) and a lost one expire (`ResumeWindow`): at
+		// fifteen seconds "45 s" really meant anything from 45 to 60. A pass
+		// is a lock and a comparison per room, microseconds each.
+		SweepInterval: envDur("RELAY_SWEEP", time.Second),
 		// Ten joins to start with and one every six seconds after: ample for a
 		// person mistyping a code, useless for walking the code space.
 		JoinPerSecond: 1.0 / 6.0,

@@ -34,7 +34,19 @@ import { playlist } from './playlist.svelte';
 import { redact, type Literal, type LiteralKind } from './redact';
 import { assemble, redactedLine, settingsLines, splitCompat, utc, type ReportParts } from './report-text';
 import { isLocalFile, parseTorrentUrl } from './source';
-import { displayName as roomName } from './sync/wire.svelte';
+import { displayName as roomName, wire } from './sync/wire.svelte';
+import { torrent } from './torrent/state.svelte';
+import { fmtSize, fmtSpeed } from './units';
+
+/**
+ * The room's half of the report, supplied by `sync/apply.svelte.ts` — which sits
+ * above everything and may be imported by nothing but the page, so it hands this
+ * module a function rather than being reached for.
+ */
+let roomRows: () => Array<[string, string]> | null = () => null;
+export function provideRoomRows(rows: () => Array<[string, string]> | null) {
+  roomRows = rows;
+}
 
 class DebugLog {
   on = $state(false);
@@ -155,6 +167,18 @@ async function playbackRows(): Promise<Array<[string, string]>> {
   }
   if (audio) rows.push(['Audio', audio]);
   rows.push(['Decoding', hwdec && hwdec !== 'no' ? `hardware (${hwdec})` : 'software']);
+  // The swarm, in numbers: a torrent that never started is the report people
+  // send most, and "nothing happens" is all it says without these.
+  // Read again: the file may have closed while the properties were read.
+  const path = player.filePath;
+  const s = path && parseTorrentUrl(path) ? torrent.status : null;
+  if (s) {
+    rows.push([
+      'Torrent',
+      `${s.state}${s.error ? ` (${s.error})` : ''}, ${s.peers} peers connected of ${s.peers_seen} seen, ` +
+        `down ${fmtSpeed(s.down_bps)}, ${fmtSize(s.file_done)} of ${fmtSize(s.file_size)} of this file`,
+    ]);
+  }
   rows.push([
     'Position',
     `${player.paused ? 'paused' : 'playing'} at ${formatTime(player.timePos)} of ${formatTime(player.duration)}` +
@@ -208,6 +232,9 @@ function literals(collected: HostReport): Literal[] {
     // A broken store is a missing literal, and the shapes still apply.
   }
   add('user', roomName());
+  // The room's other members, by the names they chose — the report names them
+  // by number.
+  for (const m of wire.members) add('user', m.name);
   // The sound output's name, as the system gives it — a Bluetooth device is
   // named by its owner — and every one with an offset remembered.
   add('device', output.name);
@@ -289,6 +316,7 @@ export async function buildReport(): Promise<Report> {
     summary,
     playback: await playbackRows(),
     casting: castingRows(),
+    room: roomRows(),
     settings: storedSettings(),
     frontend: { lines: frontend.lines, dropped: frontendLog.dropped },
     native: collected.native,
