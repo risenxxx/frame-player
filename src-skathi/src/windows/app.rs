@@ -141,13 +141,13 @@ impl MpvModule {
     }
 
     /// Whether the window's display can show HDR and whether Windows has it on now (sys.rs `hdr_status`):
-    /// `{ supported, enabled }`, both false when the system does not say. A task: the DisplayConfig query
+    /// `{ supported, enabled }`, null when the system does not say. A task: the DisplayConfig query
     /// is not free, and the settings ask every few seconds while they are open.
     #[task]
     pub fn hdr_status(&self) -> Value {
         let hwnd = self.core.window.load(std::sync::atomic::Ordering::Relaxed);
-        let (supported, enabled) = sys::hdr_status(hwnd).unwrap_or_default();
-        serde_json::json!({ "supported": supported, "enabled": enabled })
+        // Null when the system does not say: not knowing is not a display that switched to SDR.
+        sys::hdr_status(hwnd).map_or(Value::Null, |(supported, enabled)| serde_json::json!({ "supported": supported, "enabled": enabled }))
     }
 
     pub fn double_click_time(&self) -> u32 {

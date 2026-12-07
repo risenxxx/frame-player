@@ -44,7 +44,7 @@ export async function hdrStatus(): Promise<{ supported: boolean; enabled: boolea
   count('system.hdrStatus');
   try {
     const st = await mpv.hdrStatus();
-    return { supported: !!st?.supported, enabled: !!st?.enabled };
+    return st ? { supported: !!st.supported, enabled: !!st.enabled } : null;
   } catch {
     return null;
   }

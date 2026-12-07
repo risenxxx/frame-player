@@ -31,7 +31,8 @@ declare module 'native:mpv' {
    * screen can have) and whether it is on now (Windows HDR switched on; headroom above SDR now). Windows answers
    * from a task, macOS at once.
    */
-  export function hdrStatus(): { supported: boolean; enabled: boolean } | Promise<{ supported: boolean; enabled: boolean }>;
+  /** Null when the system does not say. */
+  export function hdrStatus(): { supported: boolean; enabled: boolean } | null | Promise<{ supported: boolean; enabled: boolean } | null>;
   export function debugLogState(): { verbose: boolean; since: number | null; from_env: boolean };
   export function debugLogSet(on: boolean): { verbose: boolean; since: number | null; from_env: boolean };
   /** logs.rs: mpv's `log-file` for this session (cache folder `logs/mpv.log`; last session's kept as `mpv.prev.log`). */

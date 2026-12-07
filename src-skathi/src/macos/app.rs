@@ -200,11 +200,11 @@ impl MpvModule {
     }
 
     /// Whether the window's screen has EDR headroom at all and whether it has some now (sys.rs
-    /// `edr_headroom`): `{ supported, enabled }`, both false when there is no screen. The page's thread,
+    /// `edr_headroom`): `{ supported, enabled }`, null when there is no screen. The page's thread,
     /// which is the main one AppKit wants.
     pub fn hdr_status(&self) -> Value {
-        let (supported, enabled) = sys::edr_headroom().unwrap_or_default();
-        serde_json::json!({ "supported": supported, "enabled": enabled })
+        // Null when the system does not say: not knowing is not a display that switched to SDR.
+        sys::edr_headroom().map_or(Value::Null, |(supported, enabled)| serde_json::json!({ "supported": supported, "enabled": enabled }))
     }
 
     /// FPUI_PTR_TEST=1 (ptrtest.m): a pointer event at that point of the window (CSS px), handed to

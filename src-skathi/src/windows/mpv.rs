@@ -2173,7 +2173,12 @@ impl Layer {
         std::thread::sleep(wait);
         let mut s = sk.lock().unwrap();
         if let Some(v) = &s.visual {
-            let _ = v.SetContent(&chain);
+            // Refused, the visual keeps what it had and nothing is recorded: the next present tries again,
+            // rather than a chain counted as shown while the old one stays on screen.
+            if let Err(e) = v.SetContent(&chain) {
+                eprintln!("[frameplayer mpv] sk-layer: the visual refused the new chain: {e}");
+                return;
+            }
         }
         s.chain = Some(chain.clone());
         s.chain_size = self.size;
@@ -2848,7 +2853,10 @@ fn render_thread(
                         }
                     }
                 }
-                if let (Some(bp), true) = (backdrop_pass.as_mut(), e >= 0) {
+                // A chain of the other kind still settling (`presented_size`) is not shown, and neither is its frame
+                // as the glass's picture: the backdrop keeps the last one handed over, and nothing waits for it.
+                let settling = layer.kind_since.is_some();
+                if let (Some(bp), true, false) = (backdrop_pass.as_mut(), e >= 0, settling) {
                     let bounds = sk_visual.lock().unwrap().bounds;
                     if let Some(b) = bounds {
                         let format = if layer.hdr == Some(true) { DXGI_FORMAT_R10G10B10A2_UNORM } else { DXGI_FORMAT_B8G8R8A8_UNORM };
@@ -2864,7 +2872,7 @@ fn render_thread(
                 }
                 // The hold is not part of the turn the pacing plans for (it shifts the present, not the render).
                 let held = Instant::now();
-                if let Some(bp) = backdrop_pass.as_ref() {
+                if let (Some(bp), false) = (backdrop_pass.as_ref(), settling) {
                     bp.wait_presented();
                 }
                 let held = held.elapsed();
