@@ -341,7 +341,7 @@ function roomReport(): Array<[string, string]> | null {
     ['Room', `${wire.phase}, ${ms.length} member${ms.length === 1 ? '' : 's'}, this player ${no(wire.me)} (${wire.isHost ? 'host' : 'guest'})`],
     ['Rules', `${wire.hostOnly ? 'host only' : 'everybody drives'}, audio ${wire.shareAudio ? 'shared' : 'own'}, subtitles ${wire.shareSubs ? 'shared' : 'own'}`],
     ['Relay understands', wire.caps.length ? wire.caps.join(', ') : 'nothing beyond version 1'],
-    ['Room\'s film', c ? `${c.kind}, ${wire.timeline.paused ? 'paused' : 'playing'} at ${formatTime(wire.timeline.position)}, speed ${wire.timeline.speed}, rev ${wire.timeline.rev}` : 'none'],
+    ['Room\'s film', c ? `${c.kind}, ${wire.timeline.paused ? 'paused' : 'playing'} at ${formatTime(targetPosition())}, speed ${wire.timeline.speed}, rev ${wire.timeline.rev}` : 'none'],
     ['Here', `${mine.length ? mine.join(', ') : 'with the room'}; match ${sync.match}; reported ${me.ready ? 'ready' : 'not ready'}${me.reason ? ` (${me.reason})` : ''}${me.progress ? `, progress ${me.progress}` : ''}`],
     ['Waiting for', wire.waitingFor.length ? wire.waitingFor.map((m) => `${no(m.id)} ${m.reason || 'no reason'}`).join(', ') : 'nobody'],
   ];
@@ -426,7 +426,12 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   // Not while this viewer watches something else by choice: the room changing
   // film is not a reason to take theirs away. The chip names the room's new
   // film, and "back to the room's film" opens it.
-  if (!wire.elsewhere && !sameContent(next.content, openedFor) && !restated(next.content, openedFor)) {
+  if (wire.elsewhere && next.content && compareLocal(next.content, currentLocal()) === 'exact') {
+    // The room moved to the very film this viewer kept to themselves: it is the
+    // room's film now, so they are back in the room without opening anything.
+    openedFor = next.content;
+    endElsewhere();
+  } else if (!wire.elsewhere && !sameContent(next.content, openedFor) && !restated(next.content, openedFor)) {
     void openContent(next.content);
   }
   if (fromSelf) return;
