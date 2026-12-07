@@ -1841,10 +1841,17 @@ impl Core {
                                     let pq = hdr_pq();
                                     let trc = if !hdr { back.as_str() } else if pq { "pq" } else { "linear" };
                                     let prim = if hdr && pq { "bt.2020" } else { "bt.709" };
-                                    for (n, v) in [("target-prim", prim), ("target-trc", trc)] {
+                                    // The peak with the rest of the target, before the layer's format: set after it, a
+                                    // frame on the new layer was tone-mapped for the old peak (10000 on an 8-bit layer,
+                                    // 203 on a PQ one).
+                                    let room = if route == Route::Child { crate::child::headroom() } else { surface.info().content_headroom() as f64 };
+                                    let peak = if !hdr { 203.0 } else if hdr_pq() { 10000.0 } else { (203.0 * room).max(203.0) };
+                                    let peak_text = format!("{peak:.0}");
+                                    for (n, v) in [("target-prim", prim), ("target-trc", trc), ("target-peak", peak_text.as_str())] {
                                         let (n, v) = (cstr(n).unwrap(), cstr(v).unwrap());
                                         unsafe { (api.set_property_string)(handle.0, n.as_ptr(), v.as_ptr()) };
                                     }
+                                    set = peak;
                                     geo.hdr.store(hdr, Ordering::Relaxed);
                                     eprintln!("[fpui mpv] section 21: gamma {g}: {}", if hdr { "HDR" } else if g == "pq" || g == "hlg" { "SDR (chosen: tone-mapped)" } else { "SDR" });
                                 }

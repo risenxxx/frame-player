@@ -2149,6 +2149,9 @@ static TARGET_KIND: Mutex<(Option<bool>, Option<Instant>)> = Mutex::new((None, N
 const TARGET_SETTLE: Duration = Duration::from_millis(200);
 /// A chain of the other kind is shown after this however mpv's target stands, rather than never.
 const KIND_GIVE_UP: Duration = Duration::from_millis(1000);
+/// How long a refused hand-over or a failed present of a chain of the other kind asks for more turns while
+/// nothing else would (paused). After that the next frame mpv sends tries again, as for any other chain.
+const KIND_RETRY_FOR: Duration = Duration::from_millis(3000);
 
 /// How long the element's box must keep its size before the `sklayer` swap chain is made that size.
 const SETTLE: Duration = Duration::from_millis(120);
@@ -2165,14 +2168,16 @@ impl Layer {
     /// compositor (and `wait` more, a refresh, so that it is the frame composed). The old chain goes.
     /// A chain of the other kind (`kind_since`) is taken only once mpv's target has been set for its kind
     /// for `TARGET_SETTLE`; until then frames keep going to it unseen, a redraw asked for each (paused).
-    unsafe fn presented_size(&mut self, wait: Duration) {
+    /// `began`: when the turn that rendered the presented frame began. A confirmed hand-over needs a frame
+    /// whose render began once mpv's target had settled for the chain's kind, not only a settled target.
+    unsafe fn presented_size(&mut self, wait: Duration, began: Instant) {
         let (Some(sk), Some(chain)) = (self.sk.clone(), self.chain.clone()) else { return };
         if sk.lock().unwrap().chain.as_ref() == Some(&chain) {
             return;
         }
         if let Some(since) = self.kind_since {
             let (kind, at) = *TARGET_KIND.lock().unwrap();
-            let ready = kind == self.hdr && at.is_some_and(|t| t.elapsed() >= TARGET_SETTLE);
+            let ready = kind == self.hdr && at.is_some_and(|t| began >= t + TARGET_SETTLE);
             if !ready && since.elapsed() < KIND_GIVE_UP {
                 kick_sk_forced();
                 return;
@@ -2188,8 +2193,10 @@ impl Layer {
         if let Some(e) = refused {
             eprintln!("[frameplayer mpv] sk-layer: the visual refused the new chain: {e}");
             drop(s);
-            std::thread::sleep(wait.max(Duration::from_millis(8)));
-            kick_sk_forced();
+            if self.kind_since.is_some_and(|t| t.elapsed() < KIND_RETRY_FOR) {
+                std::thread::sleep(wait.max(Duration::from_millis(8)));
+                kick_sk_forced();
+            }
             return;
         }
         // A chain of the other kind is now the one shown: one more turn hands its frame to the glass backdrop,
@@ -2797,7 +2804,10 @@ fn render_thread(
                 }
                 // A backdrop reads the video and has no frame of it that matches the screen (the glass appeared over
                 // a paused picture, or over one paused or resized while the bar was hidden).
-                let wants_backdrop = backdrop_pass.as_mut().is_some_and(|b| {
+                // Not while a chain of the other kind settles: asked with the new chain's format, the backdrop would
+                // drop the picture it holds, and nothing would replace it until the hand-over.
+                let kind_settling = layer.kind_since.is_some() || (layer.sk.is_some() && layer.shown_hdr != layer.hdr);
+                let wants_backdrop = !kind_settling && backdrop_pass.as_mut().is_some_and(|b| {
                     let bounds = sk_visual.lock().unwrap().bounds;
                     let format = if layer.hdr == Some(true) { DXGI_FORMAT_R10G10B10A2_UNORM } else { DXGI_FORMAT_B8G8R8A8_UNORM };
                     b.wants_frame(bounds.map(|b| (layer.size, b, format)))
@@ -2923,7 +2933,7 @@ fn render_thread(
                             ));
                         }
                         last_present = Instant::now();
-                        layer.presented_size(info.display.refresh_period.unwrap_or(last_period));
+                        layer.presented_size(info.display.refresh_period.unwrap_or(last_period), began);
                         stats.presented.fetch_add(1, Ordering::Relaxed);
                         stats.ring_w.store(layer.size.0, Ordering::Relaxed);
                         stats.ring_h.store(layer.size.1, Ordering::Relaxed);
@@ -2935,7 +2945,7 @@ fn render_thread(
                             eprintln!("[frameplayer mpv] layer present: {e}");
                         }
                         // A chain of the other kind waits for a present to be shown: paused, nothing else asks.
-                        if layer.kind_since.is_some() || (layer.sk.is_some() && layer.shown_hdr != layer.hdr) {
+                        if layer.kind_since.is_some_and(|t| t.elapsed() < KIND_RETRY_FOR) {
                             std::thread::sleep(Duration::from_millis(8));
                             kick_sk_forced();
                         }
