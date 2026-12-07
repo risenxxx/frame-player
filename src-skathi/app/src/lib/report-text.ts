@@ -13,6 +13,8 @@ export interface ReportParts {
   summary: Array<[string, string]>;
   playback: Array<[string, string]>;
   casting: Array<[string, string]> | null;
+  /// Watching together, while in a room or trying to get back to one.
+  room?: Array<[string, string]> | null;
   settings: string[];
   frontend: { lines: string[]; dropped: number };
   /// Null where the host collects none.
@@ -131,6 +133,7 @@ export function assemble(p: ReportParts): string {
     ...table(p.playback),
   ];
   if (p.casting) out.push('', '## Casting', ...table(p.casting));
+  if (p.room) out.push('', '## Watching together', ...table(p.room));
   out.push('', '## Settings', ...(p.settings.length ? p.settings : ['(defaults)']));
 
   const dropped = (n: number) => (n ? `, ${n} older dropped` : '');

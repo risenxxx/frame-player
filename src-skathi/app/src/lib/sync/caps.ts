@@ -1,0 +1,50 @@
+/**
+ * What a player can open, as its `hello` tells the room (`Member.caps`).
+ *
+ * A leaf, for the reason `protocol.ts` is one: the panel reads it to warn a
+ * publisher, and the wire's setup sends it.
+ *
+ * The words are the clients' vocabulary, not the relay's — it stores them
+ * unread, the `reason` rule — so a new one is a frontend change. A member whose
+ * list lacks a word cannot open that kind of source; a member with no list at
+ * all ran a player that did not say, and is never warned about.
+ *
+ * - `torrent`: a magnet, fetched by the player itself.
+ * - `url`: a web page's video, resolved through yt-dlp.
+ * - `file`: a local file, by opening one's own copy. Said for version 1's
+ *   sake, which lists it; nothing here is warned about on it.
+ *
+ * Version 1 lists `ready-progress` and `host-transfer` too; they are not read.
+ */
+import type { ContentRef } from './protocol';
+
+export type ClientCap = 'torrent' | 'url' | 'file';
+
+/**
+ * What this build can open right now. A web page's video needs yt-dlp, which
+ * version 2 does not install yet (`ytdlp` in host/unavailable.ts) — so it is
+ * on the list only when one was found.
+ */
+export function clientCaps(ytdlp: boolean): ClientCap[] {
+  return ytdlp ? ['torrent', 'url', 'file'] : ['torrent', 'file'];
+}
+
+/// A link straight to a media file or a stream's playlist: mpv opens it with
+/// no yt-dlp, so every player can.
+const DIRECT = /\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|m3u8|mpd|mp3|m4a|aac|flac|ogg|oga|opus|wav)$/i;
+
+/** The word a member needs to open this, or null when everybody can. */
+export function capFor(ref: ContentRef | null): ClientCap | null {
+  if (!ref) return null;
+  if (ref.kind === 'torrent') return 'torrent';
+  if (ref.kind === 'url') return isDirect(ref.url) ? null : 'url';
+  return null;
+}
+
+function isDirect(url: string): boolean {
+  try {
+    return DIRECT.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
+}

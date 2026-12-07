@@ -139,7 +139,7 @@
   /// see without touching the keyboard — which is precisely when a room goes
   /// quiet, somebody leaves, or a torrent runs dry.
   const alert = $derived(
-    wire.waiting.length > 0 || sync.opening || sync.failed || shownEvent !== null,
+    wire.waiting.length > 0 || sync.opening || sync.failed || sync.asking || shownEvent !== null,
   );
 
   /// Off the page once faded, not only transparent — `faded` says why.
@@ -150,8 +150,13 @@
   function eventText(e: RoomEvent): string {
     const name = e.name || t('sync.anon');
     if (e.kind === 'joined') return t('sync.ev_joined', { name });
-    if (e.kind === 'left') return t('sync.ev_left', { name });
-    return t('sync.ev_host', { name });
+    if (e.kind === 'left') {
+      if (e.me) return t('sync.ev_left_host_you', { name });
+      if (e.host !== undefined) return t('sync.ev_left_host', { name, host: e.host || t('sync.anon') });
+      return t('sync.ev_left', { name });
+    }
+    if (e.kind === 'late') return t('sync.ev_late', { name });
+    return e.me ? t('sync.ev_host_you') : t('sync.ev_host', { name });
   }
 
 </script>
@@ -402,6 +407,10 @@
         <span>{t('sync.waiting_many', { count: wire.waiting.length })}</span>
       {:else if shownEvent}
         <span class="roomchip-event">{eventText(shownEvent)}</span>
+      {:else if sync.own}
+        <!-- Their own film: said for as long as it is true, in place of the
+             roster, and the panel behind the chip has the way back. -->
+        <span>{t('sync.elsewhere_chip')}</span>
       {:else}
         <!-- The roster. A dot per member: everybody listed is connected, since
              the relay drops a member the moment their socket goes — so the dot
