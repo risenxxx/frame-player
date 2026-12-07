@@ -145,6 +145,10 @@ describe('who could not open it', () => {
     const ms = [member({ id: 'a', caps: ['url'] }), member({ id: 'b', caps: ['torrent'] }), member({ id: 'c' }), member({ id: 'me', caps: [] })];
     expect(cannotOpen(torrentRef, ms, 'me').map((m) => m.id)).toEqual(['a']);
     expect(cannotOpen({ kind: 'hidden' }, ms, 'me')).toEqual([]);
+    // A page needs yt-dlp; a file on a server does not.
+    const url = (u: string) => ({ kind: 'url' as const, url: u, title: 'T', duration: 1 });
+    expect(cannotOpen(url('https://video.test/watch?v=1'), ms, 'me').map((m) => m.id)).toEqual(['b']);
+    expect(cannotOpen(url('https://cdn.test/film.mp4?sig=1'), ms, 'me')).toEqual([]);
     expect(cannotOpen(null, ms, 'me')).toEqual([]);
   });
 

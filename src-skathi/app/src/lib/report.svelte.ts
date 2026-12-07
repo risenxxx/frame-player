@@ -169,7 +169,9 @@ async function playbackRows(): Promise<Array<[string, string]>> {
   rows.push(['Decoding', hwdec && hwdec !== 'no' ? `hardware (${hwdec})` : 'software']);
   // The swarm, in numbers: a torrent that never started is the report people
   // send most, and "nothing happens" is all it says without these.
-  const s = parseTorrentUrl(player.filePath) ? torrent.status : null;
+  // Read again: the file may have closed while the properties were read.
+  const path = player.filePath;
+  const s = path && parseTorrentUrl(path) ? torrent.status : null;
   if (s) {
     rows.push([
       'Torrent',

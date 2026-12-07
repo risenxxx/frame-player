@@ -169,6 +169,11 @@ class Wire {
    * to a position in another one — and nothing the room does is theirs.
    */
   elsewhere = $state(false);
+  /// A file has just loaded here and is not known yet to be the room's film
+  /// (`syncNoteFileLoaded` reads its identity, which takes a moment). Until it
+  /// is, nothing done to it is published: a pause in that window would move the
+  /// room's film to a position in another one.
+  identifying = $state(false);
 
   /// In a room at all — what every publisher checks before doing anything.
   get on(): boolean {
@@ -182,7 +187,7 @@ class Wire {
 
   /// What this viewer does to playback is the room's: in a room, and on its film.
   get shared(): boolean {
-    return this.on && !this.elsewhere;
+    return this.on && !this.elsewhere && !this.identifying;
   }
 
   /// The relay listed this among what it understands.
@@ -203,7 +208,7 @@ class Wire {
   /// published when made here, and taken when made elsewhere. One answer, so
   /// two members cannot disagree about what the room does.
   shares(kind: TrackKind): boolean {
-    if (this.elsewhere) return false;
+    if (this.elsewhere || this.identifying) return false;
     return kind === 'audio' ? this.shareAudio : this.shareSubs;
   }
 }
@@ -342,6 +347,8 @@ let lastLink = '';
 /// The last `progress` counter sent, and when: see `reportReady`.
 let lastProgress = 0;
 let progressSentAt = 0;
+/// What the counter counts (`reportReady`'s `phase`).
+let progressPhase = '';
 /// What this player says about itself in `hello` (`setClientInfo`).
 let clientApp = '';
 let clientCaps: () => readonly string[] = () => [];
@@ -425,11 +432,13 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   wire.event = null;
   wire.caps = [];
   wire.elsewhere = false;
+  wire.identifying = false;
   samples = [];
   pings = [];
   lastLink = '';
   lastProgress = 0;
   progressSentAt = 0;
+  progressPhase = '';
   offset = 0;
   publishedUntil = 0;
   lastPublished = null;
@@ -715,7 +724,7 @@ export function publish(patch: TimelinePatch) {
  */
 export function publishState(paused: boolean, position: number, speed: number) {
   // Their own film's state is not the room's.
-  if (wire.elsewhere) return;
+  if (wire.elsewhere || wire.identifying) return;
   publish({ content: wire.timeline.content, tracks: wire.timeline.tracks, paused, position, speed });
 }
 
@@ -770,8 +779,17 @@ export function publishTrack(kind: TrackKind, wish: SharedTracks['audio']) {
  * member who is buffering or still opening a file holds everyone, which is the
  * behaviour that makes a room usable over a torrent at all.
  */
-export function reportReady(ready: boolean, reason = '', progress = 0) {
+export function reportReady(ready: boolean, reason = '', progress = 0, phase = '') {
   const now = performance.now();
+  // **A counter of another thing starts from nothing.** A resolve's clock after
+  // a stalled torrent's bytes, or a new torrent after an old one, counts up
+  // from a smaller number, and measured against the old baseline it would not
+  // grow — so the relay would let a member go who is getting somewhere.
+  if (phase !== progressPhase) {
+    progressPhase = phase;
+    lastProgress = 0;
+    progressSentAt = 0;
+  }
   // The counter is sent only while it is worth something to the relay — not
   // ready, and grown — and at most every `PROGRESS_EVERY_MS`: it restarts a
   // 45-second grace, so a report a second would be traffic and nothing more.

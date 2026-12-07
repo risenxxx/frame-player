@@ -776,15 +776,21 @@ export async function togglePortForward() {
  * port forwarding on and carry on with the same film.
  *
  * The setting is baked into the session, so turning it on ends the stream —
- * which is why this reopens the torrent it was playing (`openTorrentById`, with
- * the season queued and the position remembered as for any reopen) instead of
- * leaving the viewer on a stopped one.
+ * which is why this reopens the torrent it was playing. From what is in memory,
+ * not from the history: a room guest's torrent, or anybody's with history off,
+ * has no record to be re-derived from. It is an open like any other (`opens`),
+ * so going back to the start screen or opening something else meanwhile wins.
  */
 export async function turnOnPortForwarding() {
   if (torrentPrefs.portForward) return;
   const src = player.filePath;
   const open = src ? parseTorrentUrl(src) : null;
-  const id = open ? torrentId(open.infoHash, open.index) : null;
+  const info = torrent.info;
+  const magnet =
+    open && info?.info_hash.toLowerCase() === open.infoHash.toLowerCase()
+      ? magnetFor(info.info_hash, info.name, info.trackers)
+      : null;
+  const run = opens.begin();
   const stopped = await setPortForward(true);
   if (stopped) {
     torrent.info = null;
@@ -792,7 +798,15 @@ export async function turnOnPortForwarding() {
   }
   showOsd(t('torrent.port_turned_on'));
   void refreshPortStatus();
-  if (stopped && id) await openTorrentById(id);
+  if (!stopped || !open || !magnet || run.stale) return;
+  try {
+    const fresh = await addTorrent(magnet);
+    if (overtaken(run)) return;
+    const file = fresh.files.find((f) => f.index === open.index);
+    if (file) await playTorrentFile(fresh, file);
+  } catch (e) {
+    if (!run.stale) showOsd(t('torrent.error'), { sub: torrentFailureText(e) });
+  }
 }
 
 /**

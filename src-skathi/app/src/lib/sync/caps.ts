@@ -29,10 +29,22 @@ export function clientCaps(ytdlp: boolean): ClientCap[] {
   return ytdlp ? ['torrent', 'url', 'file'] : ['torrent', 'file'];
 }
 
+/// A link straight to a media file or a stream's playlist: mpv opens it with
+/// no yt-dlp, so every player can.
+const DIRECT = /\.(mp4|m4v|mkv|webm|mov|avi|ts|m2ts|m3u8|mpd|mp3|m4a|aac|flac|ogg|oga|opus|wav)$/i;
+
 /** The word a member needs to open this, or null when everybody can. */
 export function capFor(ref: ContentRef | null): ClientCap | null {
   if (!ref) return null;
   if (ref.kind === 'torrent') return 'torrent';
-  if (ref.kind === 'url') return 'url';
+  if (ref.kind === 'url') return isDirect(ref.url) ? null : 'url';
   return null;
+}
+
+function isDirect(url: string): boolean {
+  try {
+    return DIRECT.test(new URL(url).pathname);
+  } catch {
+    return false;
+  }
 }

@@ -262,6 +262,8 @@ export function initSync() {
         bytes: swarm && s ? s.total_done : null,
         cachePct: player.cacheBuffering,
       }),
+      // What the counter counts, so one of another thing starts afresh.
+      resolving ? 'resolve' : swarm && s ? `bytes:${player.filePath}` : `cache:${player.filePath ?? ''}`,
     );
   });
 
@@ -445,7 +447,7 @@ function onRoom() {
   //
   // Only when the room has nothing: if it is already watching something, that
   // is what this player should be opening, not overwriting.
-  if (wire.on && !wire.timeline.content && player.hasFile) void shareWhatIsPlaying();
+  if (wire.on && !wire.timeline.content && player.hasFile && !wire.elsewhere) void shareWhatIsPlaying();
   if (!wire.on) {
     // Leaving a room must not leave the film running at a corrected speed.
     restoreSpeed();
@@ -713,8 +715,20 @@ export function syncNotePlaybackRestart() {
  */
 export async function syncNoteFileLoaded() {
   loadedAt = performance.now();
-  await shareWhatIsPlaying();
+  if (!wire.on) return;
+  // Not the room's until it is known to be: see `wire.identifying`. Only the
+  // newest load may end the window, or a slow read of an earlier file would
+  // open it for the file that replaced it.
+  const mark = ++identifyRun;
+  wire.identifying = true;
+  try {
+    await shareWhatIsPlaying();
+  } finally {
+    if (mark === identifyRun) wire.identifying = false;
+  }
 }
+
+let identifyRun = 0;
 
 /**
  * Wait for the length of a local file, which is not there yet when the file is loaded (its event comes
@@ -764,6 +778,12 @@ async function shareWhatIsPlaying() {
     return;
   }
   if (!ref || !src) return;
+  // The film already being watched alone, said again (the room changed around
+  // it): the choice made about it stands. Only a person shares it now.
+  if (wire.elsewhere && sync.own?.src === src) {
+    sync.own = { ref, src };
+    return;
+  }
   // **Another film, and whose it is now is a question.** Nothing to ask in a
   // room watching nothing, or with nobody else in it, or for the next episode
   // of the room's own torrent (a season watched together advances like that).
@@ -778,6 +798,12 @@ async function shareWhatIsPlaying() {
   const already = wire.elsewhere;
   sync.own = { ref, src };
   wire.elsewhere = true;
+  // A room's film still being fetched must not land on top of this one: the
+  // open is made stale and its flag taken down (`backToRoom` starts a new one).
+  if (sync.opening) {
+    opens.begin();
+    sync.opening = false;
+  }
   if (wire.mayDrive) {
     // Asked once per excursion: the next file of their own queue is still
     // theirs, and the chip goes on offering to show it.
@@ -821,6 +847,14 @@ export function showOwnToRoom() {
   const own = sync.own;
   if (!own || !wire.mayDrive || player.filePath !== own.src) {
     sync.asking = false;
+    return;
+  }
+  // From the standing line rather than the question: somebody may have joined
+  // since who cannot open it, and they are named before it is shown.
+  const blocked = cannotOpen(own.ref, wire.members, wire.me).map((m) => m.name || t('sync.anon'));
+  if (!sync.asking && blocked.length) {
+    sync.cannotOpen = blocked;
+    sync.asking = true;
     return;
   }
   shareOwn(own.ref, own.src);

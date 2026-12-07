@@ -248,5 +248,8 @@ describe('shareableMagnet', () => {
     expect(isPersonalTracker('http://user:pw@bt.test/announce')).toBe(true);
     expect(isPersonalTracker('http://bt.test/a1b2c3d4e5f6a7b8c9d0/announce')).toBe(true);
     expect(isPersonalTracker('not a url')).toBe(true);
+    // A key of letters alone.
+    expect(isPersonalTracker('http://bt.test/abcdefabcdefabcdefabcdefabcdefab/announce')).toBe(true);
+    expect(isPersonalTracker('http://tracker.test/announce.php')).toBe(false);
   });
 });

@@ -139,7 +139,11 @@ export function isPersonalTracker(url: string): boolean {
   }
   // A long run of letters and digits as a path segment is a key, not a name:
   // public trackers announce at `/announce`, never at `/<32 characters>/announce`.
-  return u.pathname.split('/').some((seg) => /^[A-Za-z0-9_-]{16,}$/.test(seg) && /\d/.test(seg));
+  // Sixteen with a digit in it, or twenty-four of anything: a key of letters
+  // alone is as much a key, and no tracker's name runs that long.
+  return u.pathname
+    .split('/')
+    .some((seg) => /^[A-Za-z0-9_-]{24,}$/.test(seg) || (/^[A-Za-z0-9_-]{16,}$/.test(seg) && /\d/.test(seg)));
 }
 
 /**
