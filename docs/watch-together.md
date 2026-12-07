@@ -259,7 +259,11 @@ controls had moved to somebody else because one person's Wi-Fi blinked.
   role if they had it, and whether the room was waiting for them — and closes a
   connection of theirs that is still open: one member, one socket, and the
   newest is the one that can still hear. An unknown or expired token is not an
-  error; the player simply joins as somebody new.
+  error; the player simply joins as somebody new. **Only a player that lists
+  `resume` in `hello.caps` is held for**: an older one reconnects as somebody
+  new anyway, so keeping its seat would only fill a slot in a full room — and,
+  in a host-only room, hold the controls — for a member who never returns. The
+  window is enforced when the token is presented, not only by the sweep.
 - **A goodbye and a lost connection are different events.** `bye` is a person
   deciding to go, and the others see them leave. Anything else — the network,
   the outbox overflowing, the player's own watchdog closing a socket it stopped
@@ -272,8 +276,17 @@ controls had moved to somebody else because one person's Wi-Fi blinked.
   *kept* across the gap rather than reset to "just joined": the film was playing
   on their screen a moment ago, and resetting it would freeze everybody each
   time one connection blinked.
-- **The role goes to somebody who is here.** If an away host never comes back,
-  succession skips other away members.
+- **The role goes to somebody who is here.** If the host leaves, succession
+  skips away members; with nobody connected the role waits, and the first
+  member back — resumed or new — has it. A transfer to a member whose
+  connection has dropped is a no-op. While the host *themselves* is away the
+  role stays theirs for the window: that is what resuming is for, and in a
+  host-only room it costs the others the controls for at most two minutes.
+- **One member, one socket, also for what was in flight.** A message the
+  replaced connection had already read is dropped (`owns`) rather than applied
+  as the member; a welcome that fails to reach somebody *new* removes them at
+  once (they never got a token), while one that fails to reach a returning
+  member leaves them away.
 
 **When the last connected member goes, a playing film is paused** where it had
 reached, as a person's pause rather than the relay's, so nothing resumes it but
@@ -285,9 +298,13 @@ stopped the clock.
 **A relay restart forgets every room**, and the player used to answer it with
 "No such room, check the code" — to a viewer who had typed nothing. Now a
 `hello` with **`recreate`** and a code makes a room under that code if none
-exists; the first member back is its host, and the player republishes the
-timeline it last published (a `welcome` at revision 0 is a room that starts from
-nothing). A code is not worth guarding against being *created*: a room made
+exists; the first member back is its host, and a player that sends it (the
+player from this round on; an older one never does) republishes the timeline
+it last published (a `welcome` at revision 0 is a room that starts from
+nothing). A room the sweeper closes is marked so under its own lock, so a
+handshake that found it a moment earlier is told `no_room` (and, with
+`recreate`, makes it again) instead of joining a room nobody else can reach.
+A code is not worth guarding against being *created*: a room made
 under a code nobody else knows is a room for one. A relay that does not know
 `recreate` still answers `no_room`, and the player says what happened — the room
 closed because the server restarted — instead of blaming the code.

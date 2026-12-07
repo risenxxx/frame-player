@@ -119,8 +119,12 @@ func (h *hub) sweep(now time.Time) {
 	for code, r := range h.rooms {
 		r.mu.Lock()
 		empty := r.emptySince
+		expired := !empty.IsZero() && now.Sub(empty) > h.cfg.RoomTTL
+		if expired {
+			r.closed = true
+		}
 		r.mu.Unlock()
-		if !empty.IsZero() && now.Sub(empty) > h.cfg.RoomTTL {
+		if expired {
 			delete(h.rooms, code)
 			continue
 		}

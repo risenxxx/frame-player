@@ -46,7 +46,9 @@ member	id,name,ready,reason,link,late,away,app,caps
 # no such care — an older relay ignores a field it does not know.
 # `hello.resume` is the token a previous `welcome.resume` handed out;
 # `hello.recreate` asks for a room that no longer exists to be made again under
-# its code. Both are fields, so an older relay ignores them.
+# its code. Both are fields, so an older relay ignores them. A player that can
+# resume says so with "resume" in `hello.caps`; without it a lost connection is
+# leaving, as before.
 client:hello	t,ver,room,name,app,caps,resume,recreate
 client:timeline	t,timeline
 client:ready	t,ready,reason,link,progress

@@ -47,6 +47,8 @@ const ProtocolVersion = 1
 //     within `ResumeWindow` of a lost connection gets the same member back —
 //     id, place in the join order, the host's role — and `members[].away`
 //     marks somebody whose connection was lost and who may still return.
+//     Only for a player whose `hello.caps` lists "resume": an older one
+//     reconnects as somebody new, so its seat is not held for it.
 //   - "recreate": `hello.recreate` with a code re-creates a room that no longer
 //     exists under that code (a relay restart forgets every room), instead of
 //     answering `no_room`.
