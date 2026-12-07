@@ -913,12 +913,29 @@ function applyTimeline(next: Timeline, authoritative = false) {
     stepTimer !== undefined &&
     (!stepFilmStays(stepFilm, next.content) ||
       next.paused !== wire.timeline.paused ||
-      next.position !== wire.timeline.position ||
+      movedFrom(wire.timeline, next) ||
       next.speed !== wire.timeline.speed)
   )
     cancelStepPublish();
   wire.timeline = next;
   onTimelineCb(next, fromSelf);
+}
+
+/// How far a playing room's restated position may sit from the previous
+/// snapshot's projection and still be the same playback, not a seek: the
+/// publisher read its clock offset and the relay stamped the arrival, so the
+/// two never agree to the millisecond.
+const RESTATE_SLACK_S = 0.25;
+
+/**
+ * Whether `next` puts the playhead somewhere other than where `prev` was
+ * heading. A paused room has to be at the very same position; a playing one is
+ * compared by projection, so a restatement — another member's track change
+ * sends the position projected to now — is not read as a seek.
+ */
+function movedFrom(prev: Timeline, next: Timeline): boolean {
+  if (prev.paused || next.paused) return next.position !== prev.position;
+  return Math.abs(positionAt(prev, next.at) - next.position) > RESTATE_SLACK_S;
 }
 
 // ---- saying things ----------------------------------------------------------

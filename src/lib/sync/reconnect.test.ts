@@ -330,6 +330,33 @@ describe('a frame step', () => {
     expect(stepSaid(sock)).toBe(false);
   });
 
+  // A playing room: another member's track change restates the position
+  // projected to its own moment, which is not a seek.
+  const playing = (sock: FakeSocket, position: number, at: number, tracks: unknown = null) =>
+    sock.receive({ t: 'timeline', content: url('a'), tracks, paused: false, position, speed: 1, at, rev: ++rev, by: 'm2' });
+
+  it('in a playing room, is still said after another member changes a track', async () => {
+    const sock = await joined();
+    w.initWire({ sameFilm: byUrl });
+    const t0 = Date.now();
+    playing(sock, 30, t0);
+    w.publishStep(() => 12);
+    playing(sock, 30.2, t0 + 200, { audio: { lang: 'en', title: '', codec: '', ord: 1 }, sub: null });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stepSaid(sock)).toBe(true);
+  });
+
+  it('in a playing room, is not said after another member seeks', async () => {
+    const sock = await joined();
+    w.initWire({ sameFilm: byUrl });
+    const t0 = Date.now();
+    playing(sock, 30, t0);
+    w.publishStep(() => 12);
+    playing(sock, 75, t0 + 200);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stepSaid(sock)).toBe(false);
+  });
+
   it('is not said once somebody else publishes over a hidden film', async () => {
     const sock = await steppedOn({ kind: 'hidden' });
     from(sock, { kind: 'hidden' });

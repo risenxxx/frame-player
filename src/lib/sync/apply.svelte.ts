@@ -47,7 +47,7 @@ import { compareLocal, contentOf, localOpen, sameContent, type MatchVerdict } fr
 import { correctionFor, deadbandFor, speedChanged } from './drift';
 import { progressOf, readinessOf, type Swarm } from './ready';
 import { UNSETTLED, combine, netLevel, playLevel, pruneDisruptions, settle } from './quality';
-import type { ContentRef, Member, Timeline, TrackKind } from './protocol';
+import { positionAt, type ContentRef, type Member, type Timeline, type TrackKind } from './protocol';
 
 /// Both kinds, in one place, so a loop over them cannot forget one.
 const TRACK_KINDS: readonly TrackKind[] = ['audio', 'sub'];
@@ -95,6 +95,13 @@ const END_EXACT_S = 0.05;
 /// reconciler's own tolerance for a paused room (a quarter of a second) would
 /// leave the step unfollowed. Below any frame, above float noise.
 const STEP_ALIGN_S = 0.004;
+/// A playing room paused somewhere other than where it was heading, by more
+/// than this per unit of speed, was stepped rather than merely paused: a step
+/// is published a third of a second after it happened (`STEP_PUBLISH_MS` in
+/// wire), while a plain pause lands within the network's jitter of the
+/// projection. Half that delay. Below 1× a step can sit inside the paused
+/// tolerance and would otherwise never be followed.
+const PAUSE_STEPPED_S = 0.175;
 
 class Sync {
   /// What the room is watching that this player cannot open by itself: a local
@@ -496,12 +503,19 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   const sameFilm =
     prev !== null &&
     (sameContent(prev.content, next.content) || JSON.stringify(prev.content) === JSON.stringify(next.content));
-  alignPending =
-    !fromSelf &&
+  // A move of a paused room, or a playing room that paused off its own
+  // projection (a step made while it played). Kept across a restatement that
+  // moves nothing — another member's track change while the move still waits
+  // for the reconciler's guards — and dropped by anything that is not the
+  // same film standing still.
+  const moved =
+    prev !== null &&
     sameFilm &&
-    prev.paused &&
     next.paused &&
-    Math.abs(prev.position - next.position) > 1e-3;
+    (prev.paused
+      ? Math.abs(prev.position - next.position) > 1e-3
+      : Math.abs(positionAt(prev, next.at) - next.position) > PAUSE_STEPPED_S * (prev.speed || 1));
+  alignPending = !fromSelf && sameFilm && next.paused && (moved || alignPending);
   if (fromSelf) return;
   // Everything else goes through the ordinary path, so there is one place that
   // decides whether this player may be touched at all.
@@ -899,10 +913,15 @@ export function syncNoteReachedEnd() {
  */
 export function syncNoteLoadFailed() {
   const attempt = roomLoad;
-  if (!wire.on || !attempt) return;
+  // `present`, not `on`: a lost connection is not leaving the room. The
+  // failure is said here all the same, and the readiness it turns into goes
+  // out with the welcome that brings the connection back (`sendReady`) — a
+  // failure dropped here would leave the room waiting on an "opening" that
+  // nothing retries.
+  if (!wire.present || !attempt) return;
   clearTimeout(loadFailTimer);
   loadFailTimer = setTimeout(() => {
-    if (!wire.on || roomLoad !== attempt) return;
+    if (!wire.present || roomLoad !== attempt) return;
     if (startedSrc === attempt.src && player.filePath === attempt.src) return;
     if (player.hasFile && player.filePath === attempt.src) return;
     roomLoad = null;
