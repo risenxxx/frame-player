@@ -58,6 +58,10 @@ switch (command) {
   case 'state': {
     if (!STATES.includes(b ?? '')) throw new Error(`state is one of ${STATES.join(', ')}`)
     const target = id(a)
+    // A pending row belongs to the intake until its body is written; only `get` finishes one.
+    if (sql(`SELECT id FROM reports WHERE id = '${target}' AND state = 'pending'`).length) {
+      throw new Error(`${target} is still pending; read it with get first`)
+    }
     // A closed report has been answered or will not be: its address goes, in the same command,
     // so "closed" is never stored while the address still is.
     const erase = b === 'closed' ? `DELETE FROM emails WHERE id = '${target}'; ` : ''
