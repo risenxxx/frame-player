@@ -476,7 +476,8 @@ Where it differs from "CI" above:
   `R2_PUBLIC_URL_LIBS`; secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`), and only on a
   push to this repository's own branches (`v2-win-ffmpeg*`, `v2-win-libs-*`, `v2`) or a manual run, never
   for a pull request. So a branch that changes the set has it published before it is merged, and the
-  release finds it. On `v2` the workflow runs too, but a first job asks whether this commit's set is
+  release finds it. Its `publish` asks the bucket itself whether the checksum is there and stops on any
+  answer but yes or not found, and writes the checksum only where none is. On `v2` the workflow runs too, but a first job asks whether this commit's set is
   published and ends the run when it is: a push to `v2` that touches only the host costs a minute, and
   only a set whose inputs changed on `v2` itself is built (hours) and published there. A release whose
   Windows set is missing stops, never builds it, and names the `windows-libs-v2.yml` run for its commit
@@ -484,7 +485,8 @@ Where it differs from "CI" above:
   run's `windows-libs-set` artifact without building again (the same checks; a workflow listed only on a
   branch other than the default one may not offer a manual run, in which case a push is the way).
   **By hand**, as the fallback when the workflow cannot publish (the bucket's keys are not in the
-  repository's secrets): download the green run's `windows-libs-set` artifact (`v2-win-x64-<hash>.tar.gz`
+  repository's secrets, and its `publish` job fails for want of them): download the `windows-libs-set`
+  artifact of a run whose `libs` and `app` jobs passed (`v2-win-x64-<hash>.tar.gz`
   and `.sha256`, the name `libs-v2.mjs key windows` prints for that commit), check it with
   `sha256sum -c`, and upload the archive first and the checksum second:
   `aws s3 cp v2-win-x64-<hash>.tar.gz s3://$R2_BUCKET_LIBS/` and the same for `.tar.gz.sha256`, with

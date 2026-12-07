@@ -192,7 +192,7 @@ jobs:
             # Never built here: say which run of windows-libs-v2.yml publishes it, and stop.
             name="$(node src-skathi/scripts/libs-v2.mjs key windows)"
             run="$(gh run list -R "$GITHUB_REPOSITORY" -w windows-libs-v2.yml --commit "$GITHUB_SHA" -L 1 \
-              --json url,status,conclusion -q '.[0] | "\(.url) (\(.status) \(.conclusion))"' || true)"
+              --json url,status,conclusion -q '.[0] | select(. != null) | "\(.url) (\(.status) \(.conclusion))"' || true)"
             if [ -n "$run" ]; then
               echo "::error::the Windows set $name is not published; windows-libs-v2.yml publishes it when its run for this commit is green: $run. Re-run this release after it."
             else
