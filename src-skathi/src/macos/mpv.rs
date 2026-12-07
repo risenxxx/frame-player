@@ -1875,6 +1875,10 @@ impl Core {
                                     }
                                     set = peak;
                                     geo.hdr.store(hdr, Ordering::Relaxed);
+                                    // The render thread reads `geo.hdr` only on a turn: mpv's redraw for the target can
+                                    // come (and be taken, on the old format) before the store, and paused nothing else
+                                    // follows. A forced turn changes the layer and draws on it.
+                                    crate::child::kick();
                                     eprintln!("[fpui mpv] section 21: gamma {g}: {}", if hdr { "HDR" } else if g == "pq" || g == "hlg" { "SDR (chosen: tone-mapped)" } else { "SDR" });
                                 }
                             }

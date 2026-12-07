@@ -2172,7 +2172,8 @@ struct Layer {
     rect: (i32, i32, i32, i32),
 }
 
-/// The kind of chain mpv's target was last set for (`Some(true)` HDR10) and when, by the control thread.
+/// The kind of chain mpv's target was last set for (`Some(true)` HDR10) and when, by the control thread;
+/// `(None, None)` while it writes a new target.
 static TARGET_KIND: Mutex<(Option<bool>, Option<Instant>)> = Mutex::new((None, None));
 /// How long a chain of the other kind is rendered into, unseen, after mpv's target was set for it, before
 /// the visual takes it. mpv applies a changed target a while after the property is set (render options
@@ -2211,6 +2212,8 @@ impl Layer {
         if sk.lock().unwrap().chain.as_ref() == Some(&chain) {
             return;
         }
+        // The target a confirmed hand-over was judged on, checked again just before the visual takes the chain.
+        let mut judged = None;
         if let Some(since) = self.kind_since {
             let (kind, at) = *TARGET_KIND.lock().unwrap();
             let ready = rendered && kind == self.hdr && at.is_some_and(|t| began >= t + TARGET_SETTLE);
@@ -2218,10 +2221,24 @@ impl Layer {
                 kick_sk_forced();
                 return;
             }
+            if ready {
+                judged = Some((kind, at));
+            }
             eprintln!("[frameplayer mpv] sk-layer: chain of the other kind shown after {} ms{}", since.elapsed().as_millis(), if ready { "" } else { " (mpv's target not confirmed)" });
         }
         std::thread::sleep(wait);
         let mut s = sk.lock().unwrap();
+        // The control thread empties `TARGET_KIND` before it writes mpv's target and stamps it after, so a target
+        // that began to move during the wait shows here as a change: the frame is no longer known to be right, and
+        // the chain waits for one rendered after the new target settled (the one-second fallback stays as it was).
+        if let (Some(was), Some(since)) = (judged, self.kind_since) {
+            if *TARGET_KIND.lock().unwrap() != was && since.elapsed() < KIND_GIVE_UP {
+                drop(s);
+                eprintln!("[frameplayer mpv] sk-layer: mpv's target moved before the hand-over; the chain waits");
+                kick_sk_forced();
+                return;
+            }
+        }
         // Refused, the visual keeps what it had and nothing is recorded: the next present tries again, rather
         // than a chain counted as shown while the old one stays on screen. A redraw is asked for, a refresh
         // later (paused, nothing else would come).
@@ -3742,6 +3759,9 @@ impl Core {
                                     };
                                     // Every value written, or the target is not counted as set: the next tick tries again,
                                     // and a chain of the other kind waits (`TARGET_KIND`) rather than taking a half target.
+                                    // Emptied before the first write, so that a hand-over judged on the old stamp sees the
+                                    // target move (`presented_size` reads it again just before the visual takes the chain).
+                                    *TARGET_KIND.lock().unwrap() = (None, None);
                                     let refused: Vec<&str> = target.iter().filter(|(k, v)| !set(k, v)).map(|(k, _)| *k).collect();
                                     if !refused.is_empty() {
                                         eprintln!("[frameplayer mpv] layer target: mpv refused {refused:?}; tried again");
