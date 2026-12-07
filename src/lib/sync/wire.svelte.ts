@@ -649,6 +649,10 @@ function fail(code: SyncError) {
   // panel goes back to "create or join", and the reason is said rather than
   // left to a code nobody typed.
   if (wire.reconnecting) {
+    // Too many joins from here for the moment: a refusal of the attempt, not of
+    // the seat, which the relay still holds. The socket closes after it and the
+    // backoff tries again, with the token.
+    if (code === 'rate_limited') return;
     // Refused: there is no seat left to release.
     resumeToken = '';
     leaveRoom({ quiet: true });
@@ -900,8 +904,19 @@ function applyTimeline(next: Timeline, authoritative = false) {
   // Our own change coming back is what ends the settling window: from here the
   // authoritative timeline and this viewer's player agree.
   if (fromSelf) publishedUntil = 0;
-  // Somebody else moved the room to another film while a step of ours waited.
-  if (!fromSelf && stepTimer !== undefined && !stepFilmStays(stepFilm, next.content)) cancelStepPublish();
+  // Somebody else moved the room to another film, or played or moved it, while
+  // a step of ours waited: publishing the step now would pause it again over
+  // their change. A restatement that changes neither (tracks, a late echo)
+  // leaves the step alone.
+  if (
+    !fromSelf &&
+    stepTimer !== undefined &&
+    (!stepFilmStays(stepFilm, next.content) ||
+      next.paused !== wire.timeline.paused ||
+      next.position !== wire.timeline.position ||
+      next.speed !== wire.timeline.speed)
+  )
+    cancelStepPublish();
   wire.timeline = next;
   onTimelineCb(next, fromSelf);
 }

@@ -122,6 +122,22 @@ describe('a lost connection', () => {
     expect(w.wire.present).toBe(false);
   });
 
+  it('a join refused as too many is tried again, with the token', async () => {
+    const first = await joined();
+    first.drop();
+    await vi.advanceTimersByTimeAsync(600);
+    const second = FakeSocket.all.at(-1)!;
+    await second.open();
+    second.receive({ t: 'error', code: 'rate_limited', message: '' });
+    second.drop();
+    expect(w.wire.present).toBe(true);
+    await vi.advanceTimersByTimeAsync(5000);
+    const third = FakeSocket.all.at(-1)!;
+    expect(third).not.toBe(second);
+    await third.open();
+    expect(third.last('hello')).toMatchObject({ room: 'ABC123', resume: 'TOKEN' });
+  });
+
   it('a created room is asked for by its code on the way back', async () => {
     w.joinRoom(null);
     const first = FakeSocket.all.at(-1)!;
@@ -281,6 +297,13 @@ describe('a frame step', () => {
     const sock = await steppedOn(url('a'));
     from(sock, url('b'));
     from(sock, url('a'));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stepSaid(sock)).toBe(false);
+  });
+
+  it('is not said after another member pressed Play within the delay', async () => {
+    const sock = await steppedOn(url('a'));
+    sock.receive({ t: 'timeline', content: url('a'), tracks: null, paused: false, position: 30, speed: 1, at: Date.now(), rev: ++rev, by: 'm2' });
     await vi.advanceTimersByTimeAsync(1000);
     expect(stepSaid(sock)).toBe(false);
   });
