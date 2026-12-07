@@ -1,0 +1,24 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "frame-player-feedback",
+  "compatibility_date": "2026-09-01",
+  /*
+    Reports and requests sent from the player (index.ts). As the installation
+    counter: no route and no workers.dev address, the site's worker is the only
+    way in (its `FEEDBACK` service binding). Deployed before the site by
+    site.yml, after its migrations, since a binding to a worker that does not
+    exist yet fails the site's deploy.
+  */
+  "main": "index.ts",
+  "workers_dev": false,
+  "preview_urls": false,
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "frame-player-feedback",
+      "database_id": "b2d80a89-e658-41c4-a0cc-b8c0eab421ef",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "r2_buckets": [{ "binding": "BODIES", "bucket_name": "frame-player-feedback" }]
+}
