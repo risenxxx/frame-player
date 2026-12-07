@@ -1,5 +1,5 @@
-// What the page asks of the system around the player: its accent colour, and what is not ported (the
-// shell registration, a portable copy, the display's HDR state, the default audio device, yt-dlp, the
+// What the page asks of the system around the player: its accent colour, whether its display is in HDR,
+// and what is not ported (the shell registration, a portable copy, the default audio device, yt-dlp, the
 // macOS menu).
 import { count } from './calls';
 import { signal } from './events';
@@ -35,9 +35,19 @@ export function portableState<R>(): Promise<R> {
   return notYet('portable', 'system.portableState', { portable: false });
 }
 
-/** Feature `hdrStatus`: a display that cannot do HDR. */
-export function hdrStatus<R = { supported: boolean; enabled: boolean }>(): Promise<R> {
-  return notYet('hdrStatus', 'system.hdrStatus', { supported: false, enabled: false });
+/**
+ * Whether the display under the window can show HDR and whether it does now (Windows: DisplayConfig's colour mode;
+ * macOS: the screen's EDR headroom). Null when the call failed or the host lacks it: not knowing is not a display
+ * that switched to SDR, which the settings would announce.
+ */
+export async function hdrStatus(): Promise<{ supported: boolean; enabled: boolean } | null> {
+  count('system.hdrStatus');
+  try {
+    const st = await mpv.hdrStatus();
+    return st ? { supported: !!st.supported, enabled: !!st.enabled } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Feature `audioOutput`. */

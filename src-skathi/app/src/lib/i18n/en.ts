@@ -949,14 +949,14 @@ export const en = {
   'set.pinch_zoom': 'Picture zoom',
   'set.pinch_hint':
     'The window scales around its own center. In fullscreen and in the mini player a pinch always zooms the picture; ⌥ + pinch zooms whatever the setting.',
-  'set.hdr_unsupported': 'This display has no HDR — always tone-mapped to SDR',
+  'set.hdr_unsupported': 'This display has no HDR — HDR video is tone-mapped to SDR',
   'set.hdr_off_mac':
-    'No brightness headroom (EDR) right now — tone-mapping to SDR; lower SDR brightness or enable HDR in Displays',
-  'set.hdr_off_win': 'Windows HDR is currently off — tone-mapping to SDR',
-  'set.hdr_forced_mac': 'EDR headroom is available, but tone-mapping is forced',
-  'set.hdr_forced_win': 'Windows HDR is on, but tone-mapping is forced',
-  'set.hdr_on_mac': 'EDR headroom is available — HDR output is active',
-  'set.hdr_on_win': 'Windows HDR is on — HDR output is active',
+    'No brightness headroom (EDR) right now — HDR video is tone-mapped to SDR; lower SDR brightness or enable HDR in Displays',
+  'set.hdr_off_win': 'Windows HDR is currently off — HDR video is tone-mapped to SDR',
+  'set.hdr_sdr_mac': 'SDR is chosen — HDR video is tone-mapped to SDR, without the display’s extra brightness (EDR)',
+  'set.hdr_sdr_win': 'SDR is chosen — HDR video is tone-mapped to SDR, also while Windows HDR is on',
+  'set.hdr_on_mac': 'EDR headroom is available — HDR video plays as HDR',
+  'set.hdr_on_win': 'Windows HDR is on — HDR video plays as HDR',
   'set.hwdec_foot': 'Decoding for the current file: {value}',
   'set.hwdec_sw':
     'software (hardware decoding is unavailable for this codec — exact seeking will be slower)',

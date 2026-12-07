@@ -40,6 +40,7 @@ mod upnp;
 
 mod color;
 mod crop;
+mod hdr_choice;
 mod power;
 mod preview_verdict;
 mod render_watch;
