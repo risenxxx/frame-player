@@ -167,6 +167,10 @@ let toldAlone = false;
 /// different rip of the room's film reads `rip`, not `mismatch`, and would
 /// otherwise go on being moved and published as the room's.
 let privateSrc = $state<string | null>(null);
+/// The release hash of the local file open here, once it has been read: without
+/// it the verdict could only compare lengths, and the host's own file read as
+/// "a different rip" of itself.
+let openedHash = $state<{ src: string; hash: string } | null>(null);
 let loadedAt = 0;
 /// The source mpv last actually started producing frames for.
 ///
@@ -344,11 +348,17 @@ function swarmNow(): Swarm | null {
   const s = torrent.status;
   if (!s || s.state !== 'live' || !player.filePath || !parseTorrentUrl(player.filePath)) return null;
   if (s.file_size > 0 && s.file_done >= s.file_size) return null;
+  // What the film needs: its size over its length, at the room's speed. Before
+  // mpv knows the length — the very wait this is about — the room's own
+  // reference says it, as version 2 reads it; without that a stalled start
+  // read "loading" here and "downloading slowly" there.
+  const room = wire.timeline.content;
+  const length = player.duration > 0 ? player.duration : room?.kind === 'torrent' ? room.duration : 0;
   return {
     peers: s.peers,
     peersSeen: s.peers_seen,
     downBps: s.down_bps,
-    needBps: player.duration > 0 && s.file_size > 0 ? s.file_size / player.duration : 0,
+    needBps: s.file_size > 0 && length > 0 ? (s.file_size / length) * (wire.timeline.speed || 1) : 0,
   };
 }
 
@@ -380,7 +390,8 @@ function assessLink() {
 
 function currentLocal() {
   if (!player.hasFile || !player.filePath) return null;
-  return { src: player.filePath, duration: player.duration };
+  const hash = openedHash?.src === player.filePath ? openedHash.hash : undefined;
+  return { src: player.filePath, duration: player.duration, hash };
 }
 
 // ---- what arrives -----------------------------------------------------------
@@ -406,8 +417,11 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   // tells us the open we started is the one the room settled on.
   if (!sameContent(next.content, openedFor)) {
     if (compareLocal(next.content, currentLocal()) === 'exact') {
-      // The room moved to the very film open here — nothing to open.
+      // The room moved to the very film open here — nothing to open, and a
+      // "Just me" said about this film no longer holds: it is the room's now.
       openedFor = next.content;
+      privateSrc = null;
+      sync.ask = null;
     } else if (!wire.elsewhere) {
       void openContent(next.content);
     }
@@ -774,6 +788,7 @@ async function shareWhatIsPlaying() {
   });
   // The file changed again while the hash was being read.
   if (!wire.on || !src || player.filePath !== src) return;
+  openedHash = ref?.kind === 'file' && ref.hash ? { src, hash: ref.hash } : null;
   const room = wire.timeline.content;
   if (sameContent(ref, room)) {
     openedFor = ref;
