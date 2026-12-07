@@ -28,6 +28,16 @@ declare module 'native:mpv' {
   export function systemAccent(): string | null;
   export function debugLogState(): { verbose: boolean; since: number | null; from_env: boolean };
   export function debugLogSet(on: boolean): { verbose: boolean; since: number | null; from_env: boolean };
+  /** logs.rs: mpv's `log-file` for this session (cache folder `logs/mpv.log`; last session's kept as `mpv.prev.log`). */
+  export function mpvLogPath(): Promise<string>;
+  /** logs.rs: the tail of the log file mpv was started with (ours, or a `log-file` of the viewer's mpv.conf), recorded by the host at mpv's start; null without one. */
+  export function diagMpvTail(): Promise<{ source: 'player' | 'mpv.conf'; tail: string; total: number; shown: number } | null>;
+  /** logs.rs: the tail of the host's own log (`frameplayer.log`), or no lines and why. */
+  export function diagNativeTail(): Promise<{ lines: string[]; dropped: number; capture: string }>;
+  /** logs.rs: the file "Open log folder" shows in its folder; null when there is none yet. */
+  export function diagLogFile(): Promise<string | null>;
+  /** logs.rs: whether this copy is installed, and the FFmpeg the previews decode with. */
+  export function diagBuild(): { installed: boolean; ffmpeg: string };
   export function zoomPan(z: number, x: number, y: number): void;
   export function mpvShaderCacheDir(): string;
   /** Now Playing (now_playing.rs): handlers once, then the listing; commands arrive on `remote`. */

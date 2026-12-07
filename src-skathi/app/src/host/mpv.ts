@@ -141,9 +141,12 @@ export function mpvShaderCacheDir(): Promise<string> {
   return call('mpv.shaderCacheDir', () => mpv.mpvShaderCacheDir());
 }
 
-/** Feature `mpvLogFile`: no path, so mpv is not pointed at a file in a folder that does not exist. */
-export function mpvLogPath<R = string | null>(): Promise<R> {
-  return notYet('mpvLogFile', 'mpv.logPath');
+/**
+ * mpv's `log-file` for this session: `logs/mpv.log` in the cache folder, created, with last
+ * session's file kept beside it as `mpv.prev.log`. The issue report reads its tail.
+ */
+export function mpvLogPath(): Promise<string> {
+  return call('mpv.logPath', () => mpv.mpvLogPath());
 }
 
 /** Feature `nativeVideoWindow`: there is no window handle to give mpv. */

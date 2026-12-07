@@ -28,7 +28,7 @@ export interface Secret {
   value: string;
 }
 
-/** The host's part of an issue report, as far as it is ported; what it does not collect is null. */
+/** The host's part of an issue report. */
 export interface HostReport {
   os: string;
   arch: string;
@@ -36,15 +36,23 @@ export interface HostReport {
   translated: boolean;
   secrets: Secret[];
   state: LogState;
-  /** Feature `report`: the host's own log, mpv's, the FFmpeg of the previews, how this copy was installed. */
+  /**
+   * The tail of the host's own log (`frameplayer.log`, where an installed copy sends stderr):
+   * 256 KiB, 1 MiB while the verbose log is on. A run whose stderr is a terminal has no lines, and
+   * `capture` says why.
+   */
   native: { lines: string[]; dropped: number; capture: string } | null;
+  /** The tail of the log file mpv was started with (the player's, or the one the viewer's mpv.conf named then); null without one. */
   mpvLog: { source: 'player' | 'mpv.conf'; tail: string; total: number; shown: number } | null;
+  /** The FFmpeg the previews decode with, which is not mpv's. */
   ffmpeg: string | null;
   copy: { installed: boolean; portable: boolean } | null;
+  /** The file "Open log folder" shows selected in its folder; null when there is none yet. */
+  logFile: string | null;
 }
 
-export function diagCollect(_arg: { confRefused: boolean }): Promise<HostReport> {
-  return call('diagnostics.collect', () => {
+export function diagCollect(): Promise<HostReport> {
+  return call('diagnostics.collect', async () => {
     const user = os.homedir.split(/[\\/]/).filter(Boolean).pop() ?? '';
     const secrets: Secret[] = [
       { kind: 'home', value: os.homedir },
@@ -55,16 +63,20 @@ export function diagCollect(_arg: { confRefused: boolean }): Promise<HostReport>
       ...(cast?.castSecrets() ?? []),
     ];
     const system = os.platform === 'darwin' ? 'macOS' : os.platform === 'win32' ? 'Windows' : 'Linux';
+    const [native, mpvLog, logFile] = await Promise.all([mpv.diagNativeTail(), mpv.diagMpvTail(), mpv.diagLogFile()]);
+    const build = mpv.diagBuild();
     return {
       os: `${system} ${os.release}`,
       arch: os.arch,
       translated: os.arch !== os.machineArch,
       secrets: secrets.filter((s) => s.value.length > 1),
       state: mpv.debugLogState(),
-      native: null,
-      mpvLog: null,
-      ffmpeg: null,
-      copy: null,
+      native,
+      mpvLog,
+      ffmpeg: build.ffmpeg || null,
+      // Version 2 has no portable copy.
+      copy: { installed: build.installed, portable: false },
+      logFile,
     };
   });
 }

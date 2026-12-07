@@ -8,9 +8,12 @@
   /// Saving is offered only where the host can write the file.
   ///
   /// The verbose switch serves a sequence: turn it on, close this, reproduce
-  /// the problem, open this again.
+  /// the problem, open this again. "Open folder" shows the log files
+  /// themselves (the host's and mpv's), for the rare report that needs more
+  /// than their tails; it is a row of its own, since a fourth button does not
+  /// fit the bottom row.
   /// Opening the dialog *is* collecting, so the second visit has the detail.
-  import { openUrl } from '$host/app';
+  import { openUrl, revealItemInDir } from '$host/app';
   import { save } from '$host/dialogs';
   import { canSaveReport, diagSave } from '$host/diagnostics';
 
@@ -98,6 +101,11 @@
     void openUrl(issueUrl(report)).catch((e) => console.warn('open issue failed:', e));
   }
 
+  function openLogs() {
+    if (!report?.logFile) return;
+    void revealItemInDir(report.logFile).catch((e) => console.warn('open log folder failed:', e));
+  }
+
   const sinceLabel = $derived(
     debugLog.since
       ? new Date(debugLog.since).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -144,6 +152,15 @@
       <span class="switch-knob"></span>
     </button>
   </div>
+  {#if report?.logFile}
+    <div class="row-toggle report-logs">
+      <div class="row-text">
+        <div class="setting-label">{t('report.logs')}</div>
+        <div class="setting-hint">{t('report.logs_hint')}</div>
+      </div>
+      <button class="btn-outline btn-sm" onclick={openLogs}>{t('report.open_logs')}</button>
+    </div>
+  {/if}
   {#if savedAs}
     <p class="report-note">{t('report.attach', { file: savedAs })}</p>
   {/if}
@@ -216,7 +233,8 @@
     color: var(--fg3);
   }
 
-  .report-verbose {
+  .report-verbose,
+  .report-logs {
     margin-top: 14px;
   }
 </style>
