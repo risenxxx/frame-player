@@ -238,3 +238,31 @@ describe('what the chip announces', () => {
     expect(w.wire.event).toMatchObject({ kind: 'late', name: 'b' });
   });
 });
+
+describe('a frame step', () => {
+  const timelines = (sock: FakeSocket) => sock.sent.filter((m) => m.t === 'timeline');
+
+  it('is said, paused, once the stepping stops', async () => {
+    const sock = await joined();
+    w.publishStep(() => 12);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(sock.last('timeline')).toMatchObject({ timeline: { paused: true, position: 12 } });
+  });
+
+  it('is not said after Play pressed within the delay', async () => {
+    const sock = await joined();
+    w.publishStep(() => 12);
+    w.publishState(false, 12, 1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(timelines(sock)).toHaveLength(1);
+    expect(sock.last('timeline')).toMatchObject({ timeline: { paused: false } });
+  });
+
+  it('is not said once the room changed film, even back to the same one', async () => {
+    const sock = await joined();
+    w.publishStep(() => 12);
+    w.cancelStepPublish();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(timelines(sock)).toHaveLength(0);
+  });
+});

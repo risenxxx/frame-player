@@ -941,6 +941,9 @@ export function publish(patch: TimelinePatch) {
  * so every pause would quietly undo somebody's track choice.
  */
 export function publishState(paused: boolean, position: number, speed: number) {
+  // A later state supersedes a step still waiting to be said: Play pressed
+  // within the delay would otherwise be followed by the step's pause.
+  cancelStepPublish();
   if (wire.elsewhere) return;
   publish({ content: wire.timeline.content, tracks: wire.timeline.tracks, paused, position, speed });
 }
@@ -961,15 +964,20 @@ export function publishStep(position: () => number) {
   if (!wire.on || wire.elsewhere || !wire.mayDrive) return;
   publishedUntil = performance.now() + PUBLISH_SETTLE_MS + STEP_PUBLISH_MS;
   clearTimeout(stepTimer);
-  // The film the step was on. Compared by its serialised form when the publish
-  // goes out: the room changing film within the delay must not have this
-  // pause land on the new one, at the old one's position.
-  const film = JSON.stringify(wire.timeline.content);
+  // The room changing film within the delay cancels it (`cancelStepPublish`,
+  // from the reconciler, which knows a film by its identity): this pause must
+  // not land on the new film at the old one's position — nor on the old film
+  // again after A → B → A, over what the room did on it meanwhile.
   stepTimer = setTimeout(() => {
     if (!wire.on || wire.elsewhere) return;
-    if (JSON.stringify(wire.timeline.content) !== film) return;
     publishState(true, position(), wire.timeline.speed || 1);
   }, STEP_PUBLISH_MS);
+}
+
+/** Drop a step publication still waiting: the film or the state it described has moved on. */
+export function cancelStepPublish() {
+  clearTimeout(stepTimer);
+  stepTimer = undefined;
 }
 
 /**
@@ -991,6 +999,7 @@ export function roomHoldsAdvance(): boolean {
 
 /** Announce what this viewer is playing, and start it from `position`. */
 export function publishContent(content: ContentRef | null, position: number, paused: boolean) {
+  cancelStepPublish();
   publish({
     content,
     // A new film is a new set of tracks: keeping the previous one would have the
