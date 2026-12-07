@@ -88,6 +88,28 @@ jobs:
           packageManager: bun
           command: deploy -c installs/wrangler.jsonc
 
+      # The same order for the feedback worker: its database's migrations
+      # first (a no-op when there is none new), then the worker, then the site.
+      - name: Migrate the feedback database
+        if: github.event_name != 'pull_request'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: site
+          packageManager: bun
+          command: d1 migrations apply frame-player-feedback --remote -c feedback/wrangler.jsonc
+
+      - name: Deploy the feedback worker
+        if: github.event_name != 'pull_request'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          workingDirectory: site
+          packageManager: bun
+          command: deploy -c feedback/wrangler.jsonc
+
       - name: Deploy
         if: github.event_name != 'pull_request'
         uses: cloudflare/wrangler-action@v4

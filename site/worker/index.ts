@@ -14,7 +14,9 @@
  * Its second job is `/s/*`, the page counter's own address (src/analytics.ts),
  * which it forwards to Rybbit — see {@link counter}. Its third is the
  * installation count: `/api/install` goes to the counter worker, and the home
- * page gets the current number written into it — see {@link installs}.
+ * page gets the current number written into it — see {@link installs}. Its
+ * fourth is `/api/feedback`, a report or a request sent from the player, which
+ * goes to the feedback worker — see {@link feedback}.
  */
 import { ANALYTICS_PREFIX, RYBBIT_UPSTREAM } from '../src/analytics.ts'
 import { INSTALLS_ATTR, installsLabel } from '../src/installs.ts'
@@ -23,6 +25,7 @@ import { basePath, localeOf } from '../src/i18n/locales.ts'
 interface Env {
   ASSETS: { fetch: (request: Request | string | URL) => Promise<Response> }
   INSTALLS: { fetch: (request: Request | string | URL, init?: RequestInit) => Promise<Response> }
+  FEEDBACK: { fetch: (request: Request | string | URL, init?: RequestInit) => Promise<Response> }
 }
 
 /** The part of the Workers runtime's `HTMLRewriter` used here; the DOM types do not know it. */
@@ -197,6 +200,30 @@ async function installs(request: Request, env: Env): Promise<Response> {
 }
 
 /**
+ * `POST /api/feedback`: a problem report or a feature request from the player
+ * (feedback/index.ts). As with the installation count, the feedback worker gets
+ * the sender's address in `x-client-ip` for the day's rate limit, and of the
+ * request only its body and the two headers that say how to read it.
+ */
+async function feedback(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'POST') {
+    return new Response('method not allowed', { status: 405, headers: { allow: 'POST' } })
+  }
+  const address = request.headers.get('cf-connecting-ip')
+  if (address === null) return new Response('no address', { status: 400 })
+  const headers: Record<string, string> = { 'content-type': 'application/json', 'x-client-ip': address }
+  const encoding = request.headers.get('content-encoding')
+  if (encoding) headers['content-encoding'] = encoding
+  const length = request.headers.get('content-length')
+  if (length) headers['content-length'] = length
+  const res = await env.FEEDBACK.fetch('https://feedback/submit', { method: 'POST', headers, body: request.body })
+  return new Response(res.body, {
+    status: res.status,
+    headers: { 'content-type': res.headers.get('content-type') ?? 'text/plain', 'cache-control': 'no-store' },
+  })
+}
+
+/**
  * Does this request want Markdown more than it wants a page?
  *
  * The header is a list with quality values, so the answer is a comparison and
@@ -242,6 +269,7 @@ export default {
     const url = new URL(request.url)
     if (url.pathname.startsWith(ANALYTICS_PREFIX)) return counter(request, url.pathname.slice(ANALYTICS_PREFIX.length))
     if (url.pathname === '/api/install') return installs(request, env)
+    if (url.pathname === '/api/feedback') return feedback(request, env)
 
     /* A twin at its own address is a second copy of the page as far as a search
        engine knows: it is linked from the page's head, so it gets crawled. The

@@ -11,7 +11,8 @@
     "og": "node tools/og.mjs",
     "deploy": "bun run build && wrangler deploy",
     "images": "node scripts/images.mjs",
-    "audit": "node tools/audit.mjs"
+    "audit": "node tools/audit.mjs",
+    "feedback": "bun feedback/read.ts"
   },
   "dependencies": {
     "@astrojs/mdx": "^4.3.14",
