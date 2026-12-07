@@ -985,7 +985,11 @@ report's logs carry names chosen by whoever named a file, a torrent or a televis
    the schema; a field that does not validate is dropped, not repaired.
 3. **The acting agent never receives the submission's text.** Quoting and escaping are not a boundary, so nothing
    the viewer wrote, and no log line, reaches it. It reads through our own MCP server, whose tools return only:
-   - from the device, parsed by code: id, kind as chosen in the dialog, version, OS, GPU, crash id, time;
+   - from the device, parsed by code: id, kind as chosen in the dialog, version, OS, GPU, crash id, time. The
+     report's layout says where these are, not that they are true: anyone can submit one, so each is mapped to a
+     controlled value before it is returned (a version from the list of published builds, an OS family and
+     version from a fixed pattern, a GPU vendor from a short list, a crash id the crash service knows, the
+     server's own receipt time), and one that does not map is returned as `unknown`, never as written;
    - from the parser: error-line ids (a hash of the line's shape, with its text looked up in a table of lines our
      own code prints, never the viewer's copy), section sizes;
    - from the reader: the schema above **without** `summary`. A model that read the viewer's text can copy a
