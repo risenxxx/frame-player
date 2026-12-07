@@ -32,6 +32,19 @@ pub struct Renderer {
     /// which seek modes it will honour — `Seek` answering OK is not the same
     /// as `Seek` being supported.
     pub avtransport_scpd: Option<String>,
+    /// Every `serviceType` the renderer's part of the description lists, in
+    /// order: what the device check reports when there is no AVTransport among
+    /// them, so the line says what the device *is* instead of nothing.
+    pub service_types: Vec<String>,
+}
+
+impl Renderer {
+    /// Why this description gives nothing to push to: the device type and the
+    /// services it does list (`(none)` for an empty list).
+    pub fn without_avtransport(&self) -> String {
+        let services = if self.service_types.is_empty() { "(none)".to_string() } else { self.service_types.join(", ") };
+        format!("{} · services: {services}", self.device_type)
+    }
 }
 
 /// Resolve a description's relative `controlURL` against its base — the
@@ -144,6 +157,7 @@ fn parse_description(location: &str, xml: &str) -> Renderer {
         let Some(service_type) = tag(chunk, "serviceType") else {
             continue;
         };
+        r.service_types.push(service_type.trim().to_string());
         let Some(control) = tag(chunk, "controlURL") else {
             continue;
         };
@@ -163,22 +177,54 @@ fn parse_description(location: &str, xml: &str) -> Renderer {
     r
 }
 
-/// Fetch and read a device description.
-pub(super) async fn describe(client: &reqwest::Client, location: &str) -> Option<Renderer> {
-    let xml = client
+/// Fetch and read a device description; the error says what went wrong in
+/// words a report can carry (the HTTP status, or the transport's own error).
+///
+/// **A status that is not 2xx is a failure, not a description.** An error page
+/// parsed as one gives a renderer named `?` with no services — which the device
+/// check used to report as a renderer found, at a URL that had never been the
+/// device's description.
+pub(super) async fn describe(client: &reqwest::Client, location: &str) -> Result<Renderer, String> {
+    let response = client
         .get(location)
         .timeout(Duration::from_secs(5))
         .send()
         .await
-        .ok()?
-        .text()
-        .await
-        .ok()?;
+        .map_err(|e| without_url(&e))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("HTTP {status}"));
+    }
+    let xml = response.text().await.map_err(|e| without_url(&e))?;
     let renderer = parse_description(location, &xml);
     // The name its owner gave it, whichever path read the description — the
     // picker, the device check, the recon probe. A report replaces it.
     crate::logs::remember("device", &renderer.friendly_name);
-    Some(renderer)
+    Ok(renderer)
+}
+
+/// reqwest's error with the URL taken out: the caller writes the location
+/// beside it already, and twice is noise.
+fn without_url(e: &reqwest::Error) -> String {
+    let kind = if e.is_timeout() {
+        "timed out"
+    } else if e.is_connect() {
+        "connection failed"
+    } else if e.is_decode() || e.is_body() {
+        "unreadable answer"
+    } else {
+        "request failed"
+    };
+    let mut source = std::error::Error::source(e);
+    let mut last = None;
+    while let Some(s) = source {
+        last = Some(s.to_string());
+        source = s.source();
+    }
+    match last {
+        Some(cause) if !cause.is_empty() => format!("{kind}: {cause}"),
+        _ => kind.to_string(),
+    }
 }
 
 #[cfg(test)]

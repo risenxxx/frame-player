@@ -18,6 +18,8 @@
     timeReadout,
     toggleRemaining,
   } from '$lib/seekbar.svelte';
+  import { PRECISE_START_MAX, PRECISE_START_STEP, type PrecisePlace } from '$lib/precise-seek';
+  import { precisePrefs, setPreciseOn, setPreciseStart } from '$lib/precise-prefs.svelte';
 
   interface Props {
     /// Page-owned: it closes this sheet and whatever is playing first.
@@ -26,6 +28,49 @@
 
   let { onOnboarding }: Props = $props();
 </script>
+
+<!-- Precise seeking, one switch per place the bar is held in (ROADMAP-v2 V2-15), and under a switch
+     that is on, where above the bar it begins: a threshold of each place's own, since the mini player's
+     bar sits near the bottom of a small picture and the window's does not. Not in onboarding. -->
+{#snippet preciseSwitch(place: PrecisePlace, label: string)}
+  <button
+    class="switch"
+    class:on={precisePrefs[place].on}
+    role="switch"
+    aria-checked={precisePrefs[place].on}
+    aria-label={label}
+    onclick={() => setPreciseOn(place, !precisePrefs[place].on)}
+  >
+    <span class="switch-knob"></span>
+  </button>
+{/snippet}
+
+{#snippet preciseStart(place: PrecisePlace)}
+  {@const start = precisePrefs[place].start}
+    <div class="precise-start">
+      <span class="precise-start-label">{t('set.precise_start')}</span>
+      <div class="slider-row">
+        <input
+          type="range"
+          class="set-slider"
+          min="0"
+          max={PRECISE_START_MAX}
+          step={PRECISE_START_STEP}
+          value={start}
+          aria-label={t('set.precise_start')}
+          aria-valuetext={t('set.precise_start_value', { value: start })}
+          style="--progress: {(start / PRECISE_START_MAX) * 100}%"
+          oninput={(e) => setPreciseStart(place, +e.currentTarget.value)}
+          onchange={(e) => e.currentTarget.blur()}
+        />
+        <span class="slider-value">{t('set.precise_start_value', { value: start })}</span>
+      </div>
+    </div>
+{/snippet}
+
+<!-- Handed to the row only while its switch is on: an empty `below` would still take a line. -->
+{#snippet startWindow()}{@render preciseStart('window')}{/snippet}
+{#snippet startMini()}{@render preciseStart('mini')}{/snippet}
 
 <!-- First on the tab: the same choices can be made on a live preview, and
      that is the easier way to make them. A compact row, text and one button
@@ -69,6 +114,12 @@
     on={timeReadout.remaining}
     onclick={toggleRemaining}
   />
+  <SettingRow id="set.precise_window" hint={t('set.precise_window_hint')} below={precisePrefs.window.on ? startWindow : undefined}>
+    {@render preciseSwitch('window', t('set.precise_window'))}
+  </SettingRow>
+  <SettingRow id="set.precise_mini" hint={t('set.precise_mini_hint')} below={precisePrefs.mini.on ? startMini : undefined}>
+    {@render preciseSwitch('mini', t('set.precise_mini'))}
+  </SettingRow>
 </div>
 
 <!-- The text's face, and whose digits stand in it: "auto" is the text face's own, as the other
@@ -106,5 +157,21 @@
 <style>
   .look-in {
     padding: 10px;
+  }
+
+  /* The threshold under its switch: the label on the left, the slider and its readout on the right. */
+  .precise-start {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    column-gap: 24px;
+    row-gap: 6px;
+  }
+
+  .precise-start-label {
+    color: var(--fg2);
+    font-size: 13px;
+    line-height: 17px;
   }
 </style>

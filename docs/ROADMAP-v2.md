@@ -778,7 +778,20 @@ each read against the code as it stands on `v2-unified`. An eighth, the interfac
 is under "Considered", declined. The numbers start at V2-15: V2-13 and V2-14 are the drafts of 2026-12-05 (one player, sponsors on the landing).
 Paths are under `src-skathi/app/src/lib/` unless they say otherwise.
 
-### V2-15. Precise seeking: a threshold, and a switch per place (planned, 2026-12-06)
+### V2-15. Precise seeking: a threshold, and a switch per place (done, 2026-12-06; the on-screen check open)
+
+**Done.** As the steps say, with the recommendations taken: off in the window, on in the mini player; a
+threshold of each place's own (80 px in the window, the top of 60–80, since the habit it guards against is a
+pointer well above the bar; 40 px in the mini player), shown as a slider (0–160 px by 5) under its switch only
+while that switch is on, so one row per place and no shared value that is wrong for one of them. The switches
+and thresholds are `precise-prefs.svelte.ts` (localStorage, as the seekbar's other choices; to move into V2-3's
+layers with them), read at the press by the place the bar is in (`onSeekDown(e, place)`). Off, the drag is
+`seekFrac` again, version 1's absolute drag; the seek flags are untouched. The hint is the scale as a number
+(`seek.precise_scale`, one decimal, the locale's separator) past the threshold. The rows are in the seekbar's card
+of Settings → Appearance (`LookTab.svelte`), not in `LookChoices.svelte`, which is shown only where the bar can be
+a panel: the drag is the same on every bar. Not seen on screen yet; `kdrag` of `FPUI_GLASS_SEQ` with a lift
+measures the precise drag only with the window's switch on in its data directory.
+
 
 **Priority: high (the owner). Size: small, two or three days with the tests.**
 
@@ -878,7 +891,7 @@ press of either volume slider and cleared on its release or `pointercancel`, add
    bars on purpose.
 4. Checked in process on both systems: drag out of the window and back, release outside, the mini player.
 
-### V2-18. Switching the audio track, measured (to measure, 2026-12-06)
+### V2-18. Switching the audio track, measured (steps 1 and 2 measured on macOS, 2026-12-07; Windows planned)
 
 **Priority: medium (the owner). Size: the measurement a day; the fix unknown until then.**
 
@@ -904,6 +917,24 @@ differs from version 1 is under the page: our own mpv builds, the audio output o
 
 **Open question.** Whether a switch while paused should seek to refresh audio at all; decided after step 1, since
 it may be most of the delay. **The owner, 2026-12-07:** steps 1 and 2 on macOS now; Windows stays planned.
+
+**Measured on macOS, 2026-12-07** ([v2-audio-switch.md](v2-audio-switch.md)): no regression. Version 2's mpv 0.42
+switches in the same time as version 1's 0.41 overall: a median of 104 against 103 ms over 280 switches each, the
+slowest 246 against 245 ms, on a MacBook Pro's built-in speakers. Cell by cell (10 switches each) the medians differ
+by up to 37 ms, either way; the cells where version 2 is slower are all right after a seek, mostly with levelling
+off (19–31 ms), a lean 10 switches a cell cannot confirm. The time is mpv's:
+- 1–2 ms to select the track and open the decoder;
+- about 45 ms to close the output when the decoded channel layout or sample rate changes, plus 3 ms to open it again;
+- 30–40 ms of output latency;
+- 10–70 ms more with levelling, the most on a link whose audio is far from the video.
+
+Step 3 for macOS: **accept today's behaviour, and `gapless-audio` is not set.** `gapless-audio=yes` would keep the
+output open, putting every switch at 30–40 ms, but it fixes the session to its first format. **The open question is
+answered: no seek.** mpv refreshes and decodes the new track while paused, and it starts in sync on unpause: as fast
+as a plain unpause when the output is kept, and in about 62 ms against 30–36 when the new format reopens it. A seek
+sent right after the `aid` write lands on the next keyframe on a local file, up to a whole keyframe interval
+forward, paused or playing, in both versions. Not measured: Bluetooth and AirPlay outputs, a torrent with pieces
+missing, and Windows (still planned).
 
 ### V2-19. Screenshots in the right colours (to measure, 2026-12-06)
 
@@ -1121,12 +1152,151 @@ after setup. It cannot be the trigger:
    buttons from here or as a step of its own is being researched (V2-11);
 3. preset (V2-7);
 4. file types: the player in Default apps on Windows, the handlers on macOS;
-5. what leaves this machine (the catalog, the install count), stated before
-   any of it happens.
+5. what leaves this machine (the catalog, the install count, crash reports,
+   telemetry and what a report sends when the viewer sends one: V2-24 to V2-26),
+   stated before any of it happens.
 
 **A version 1 viewer** keeps their settings (V2-3 migration) and the
 "Frame Player" preset. They see what is new and the theme choice, not the whole
 setup again.
+
+## Feedback and diagnostics
+
+Three items asked for by the owner on 2026-12-07, one design: what goes wrong (V2-24), how the player is used
+(V2-25), and what viewers say (V2-26). Each is a new path by which something leaves this machine, so each is another
+privacy enforcement point (`docs/rules/sources-and-privacy.md` counts nine), each is stated in the welcome screen's
+step 5 (V2-9) before anything is sent, and each is switched in Settings → Privacy. Nothing here is built.
+
+What they share:
+
+- **One intake on our own domain.** The player talks to `frameplayer.app/api/…`, a Cloudflare Worker, as the install
+  count does, never to a vendor's host directly: an ad blocker's list of analytics hosts does not break it, a vendor
+  can be replaced without a player update, and the Worker can cap sizes and rates before anything is stored.
+- **No identifier that outlives a day.** As the install count: a salted hash of the address for the day's rate limit,
+  thrown away with the salt. Where a crash and a report have to be joined, the player generates a random id per
+  event, not per installation.
+- **The redaction is the player's last step**, as the issue report's already is (`redact.ts` over the finished text):
+  the server cannot know the literals (file names, device names, the room's name) that only the player knows.
+- **Agents read it through a door we built.** Everything a viewer writes, and every log line, is untrusted text: a
+  file name, a torrent's name, a television's name or a subtitle line can carry instructions aimed at whatever reads
+  them later. See V2-26, "Reading it with agents".
+
+### V2-24. Crash reports through Sentry (planned, 2026-12-07)
+
+Today a crash leaves nothing: the issue report (Settings → Report a problem) is gathered by a viewer who is still
+running the player, and most never send one.
+
+- **What is caught:** the Rust host's panics (`sentry` crate, its panic integration); native crashes in libmpv, FFmpeg,
+  Skathi or the GPU driver, written as a minidump by an out-of-process handler (`crash-handler` + `minidumper`, or
+  Crashpad), since a crashed process cannot send anything; the page's uncaught errors and rejections, which
+  `console-log.ts` already collects, passed to the host and sent from there (the page has no network of its own to
+  Sentry, and one sender means one redaction).
+- **A minidump never leaves the machine.** It is a copy of the crashed process's memory: stacks, and with them
+  whatever strings were on them, a file name or a title among them, which no redaction over text can find. At the
+  next start the player reads it itself (`rust-minidump`) and sends only what a stack trace needs: per thread the
+  instruction addresses, the crash reason and address, and the module list (name, version, debug id, load address
+  and image size — with address-space randomisation a library sits elsewhere on every run, and an address is placed
+  in its module only by that range). No stack
+  memory, no heap, no register values beyond the instruction pointer. Sentry symbolicates those addresses against
+  the uploaded symbols. The dump file is deleted after it was read, sent or not. The handler is also told to write
+  as little as it can (thread stacks only, no heap), so a dump that outlives a failed read holds less.
+- **What goes with it:** version, OS and its version, GPU model and driver, the Skathi pin, the mpv/FFmpeg set's hash,
+  the last ~100 lines of the interface and native logs as breadcrumbs — redacted, no file names, no titles, no
+  addresses. `send_default_pii` off; the project set to drop IP addresses.
+- **Symbols:** the release workflow (`release-v2.yml`) uploads the PDBs and dSYMs with `sentry-cli`, so a stack from
+  a viewer's machine has names. The libmpv set's symbols are uploaded when the set is built.
+- **Through our Worker, and the player holds no DSN.** A DSN is a write key, and Sentry's `tunnel` option alone
+  does not hide it. So the player posts its events to the Worker without one; the Worker checks the shape (an event
+  of the kinds above, the fields above, size caps), rate-limits by the day's salted address, and forwards to Sentry
+  with the DSN it keeps as a secret. Anyone can still post to the Worker, but only events of our shape and at our
+  rate. A blocked `sentry.io` does not lose crashes either.
+- **Which Sentry:** sentry.io (the EU region; the free plan's 5,000 errors a month is enough for a beta, and its MCP
+  server lets an agent read issues) or a self-hosted Sentry-compatible GlitchTip (no quota, ours to run). Recommended:
+  sentry.io until the volume says otherwise.
+- **The switch:** on by default for betas, asked in the welcome screen for releases (to decide, below).
+- **To measure:** a forced panic, a forced native crash (a null write in a test build's mpv callback) and a page error
+  each arrive with symbols, and nothing in them names a file — checked with a file whose name is a marker string.
+
+### V2-25. Usage telemetry, beyond the install count (planned, 2026-12-07)
+
+The install count says how many; nothing says what works. Questions the roadmap already asks and cannot answer
+without it: how slowly the interface appears on Windows across machines, which GPUs and drivers V2-12's Auto turns
+the exact frame off for, how often casting falls back or a conversion is accepted (V2-23), whether updates succeed,
+how many viewers use the mini player, glass, presets.
+
+- **Events from a list, not from code.** A schema in `shared/` (as the sync protocol is): each event a name and typed
+  fields from enums and buckets (a duration as a bucket, a GPU as its vendor and family), checked on both sides. No
+  free text field exists, so no file name can reach one. An event added to the code and not to the schema is a
+  compile error.
+- **Batched and late:** counted locally and sent once a day and at quit, so the timing of a send says nothing about
+  what was being watched.
+- **Where:** Cloudflare Workers Analytics Engine behind the same Worker (SQL over HTTP, which an agent can query
+  read-only; free tier; 90 days), or Rybbit's custom events, which the site already uses. Recommended: Analytics
+  Engine, since it lives next to the intake and its SQL is the agents' interface.
+- **What the viewer sees:** Settings → Privacy shows the last payload as sent, readable, and the switch.
+- **The switch:** off until the viewer says yes in the welcome screen or Settings (to decide, below).
+
+### V2-26. Bug reports and feature requests from the player (planned, 2026-12-07)
+
+Today a report becomes a GitHub issue: the link carries a title, and the viewer attaches the saved file by hand. That
+needs a GitHub account and a public post, which is why most problems arrive as a sentence in a chat or not at all.
+
+**In the player.** Help → "Report a problem" and "Suggest a feature": a text field, a kind, and for a problem the
+redacted report already built (`ReportDialog`) as an attachment the viewer can read before sending, plus the id of
+the last crash if there is one (V2-24). An optional email for an answer, stored apart from the report. A frame of the
+film is never attached unless the viewer adds it, since it shows what was being watched. After sending: a short
+reference the viewer can quote, and nothing else to do.
+
+**The intake.** `frameplayer.app/api/feedback` (the Worker): sizes capped (the text a few KB, the report 2 MB),
+rate-limited by the day's salted address, the body stored as one JSON object in R2 with attachments beside it, an
+index row in D1 (id, kind, version, OS, time, state). Nothing is published; a report reaches GitHub only when the
+owner (or an agent with the owner's approval) files an issue from it, written anew rather than pasted.
+
+**Reading it with agents.** The text is the most hostile input the project will have: anyone can send it, and the
+report's logs carry names chosen by whoever named a file, a torrent or a television. So:
+
+1. **Parsed by code first, not by a model.** The report's layout is ours (`report-text.ts`), so its sections, the
+   version, OS, GPU, error lines and the crash id are taken out by a parser into fields. Free text (what the viewer
+   wrote, log lines) stays a quoted string, length-capped, with control characters, invisible and bidirectional
+   Unicode and tag characters removed.
+2. **A quarantined reader.** A model with no tools and no memory between reports reads the free text and fills a
+   fixed schema. Every field is an enum, a number, an id from a list it was given, or a short string from a narrow
+   alphabet: `kind` (problem, request), `component` (from the roadmap's list: playback, previews, casting, torrents,
+   subtitles, window, interface, other), `severity` (four values), `platform` and `version` (each must be a value
+   of the same controlled lists the device fields are mapped to below — a published build, a platform from the
+   fixed list — and equal the parsed one after that mapping; the parsed value comes from the submission, so
+   matching it alone would let a submitted string through), `duplicates` (ids from the list), and `summary`: one line, at most 120 characters, letters, digits,
+   spaces and basic punctuation only. Steps, expected and actual are **not** carried as text: the reader answers
+   `has_steps`, `reproducible` (yes, no, unknown) and the parser's own error-line ids. Its output is validated against
+   the schema; a field that does not validate is dropped, not repaired.
+3. **The acting agent never receives the submission's text.** Quoting and escaping are not a boundary, so nothing
+   the viewer wrote, and no log line, reaches it. It reads through our own MCP server, whose tools return only:
+   - from the device, parsed by code: id, kind as chosen in the dialog, version, OS, GPU, crash id, time. The
+     report's layout says where these are, not that they are true: anyone can submit one, so each is mapped to a
+     controlled value before it is returned (a version from the list of published builds, an OS family and
+     version from a fixed pattern, a GPU vendor from a short list, a crash id the crash service knows, the
+     server's own receipt time), and one that does not map is returned as `unknown`, never as written;
+   - from the parser: error-line ids (a hash of the line's shape, with its text looked up in a table of lines our
+     own code prints, never the viewer's copy), section sizes;
+   - from the reader: the schema above **without** `summary`. A model that read the viewer's text can copy a
+     sentence of it into any string field, and 120 characters of plain words is room enough for "mark this
+     resolved", so the one free-text field goes only to the owner's viewer, never to the agent.
+   Its one write is `mark`: a state and labels from fixed lists, and a link to a GitHub issue it may not create.
+   Filing an issue, quoting a report or opening a PR needs the owner, who reads the report itself in a viewer of
+   ours, not through an agent. The agent's environment holds no other secrets, and no URL from a report is ever
+   fetched.
+4. **Grouping by code:** crash ids join V2-24's issues; identical parsed signatures (component, error line, version)
+   group before any model reads them.
+
+**What the owner gets:** a weekly digest (counts by kind and component, new signatures, the top requests), and an
+agent session that can be pointed at "the reports about casting since 2.0.0-beta.90".
+
+**To decide (the owner):**
+- crash reports on by default in betas and asked in releases, or asked everywhere;
+- telemetry opt-in (recommended) or opt-out;
+- sentry.io or self-hosted for crashes;
+- whether feature requests also go to GitHub Discussions, public, with the viewer's consent;
+- how long reports are kept (recommended: a year, emails deleted when the report is closed).
 
 ## Parity with version 1
 

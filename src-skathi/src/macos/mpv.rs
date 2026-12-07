@@ -205,6 +205,9 @@ struct Api {
     free: unsafe extern "C" fn(*mut c_void),
     command: unsafe extern "C" fn(Handle, *const *const c_char) -> c_int,
     command_async: unsafe extern "C" fn(Handle, u64, *const *const c_char) -> c_int,
+    // logs.rs: `expand-path`, whose answer is a node.
+    command_ret: unsafe extern "C" fn(Handle, *const *const c_char, *mut Node) -> c_int,
+    free_node_contents: unsafe extern "C" fn(*mut Node),
     wait_event: unsafe extern "C" fn(Handle, f64) -> *mut MpvEvent,
     wakeup: unsafe extern "C" fn(Handle),
     error_string: unsafe extern "C" fn(c_int) -> *const c_char,
@@ -221,6 +224,40 @@ struct Api {
 
 unsafe impl Send for Api {}
 unsafe impl Sync for Api {}
+
+/// `mpv_node`: the value union (a pointer wide) and its format. Read here for one string only.
+#[repr(C)]
+struct Node {
+    u: *mut c_void,
+    format: c_int,
+}
+
+/// mpv's `log-file` as mpv opened it: the option's value through mpv's own `expand-path`, so `~~/`
+/// is mpv's config folder and `~/` the home folder exactly as mpv resolves them. `Some("")`: no log
+/// file; `None`: mpv did not answer. Called once, right after `mpv_initialize` (logs.rs).
+fn log_file_expanded(api: &Api, handle: Raw) -> Option<String> {
+    unsafe {
+        let mut p: *mut c_char = std::ptr::null_mut();
+        let e = (api.get_property)(handle.0, c"log-file".as_ptr(), FORMAT_STRING, (&raw mut p).cast());
+        if e < 0 || p.is_null() {
+            return None;
+        }
+        let raw = CStr::from_ptr(p).to_string_lossy().into_owned();
+        (api.free)(p.cast());
+        if raw.is_empty() {
+            return Some(raw);
+        }
+        let arg = CString::new(raw).ok()?;
+        let args = [c"expand-path".as_ptr(), arg.as_ptr(), std::ptr::null()];
+        let mut node = Node { u: std::ptr::null_mut(), format: FORMAT_NONE };
+        if (api.command_ret)(handle.0, args.as_ptr(), &raw mut node) < 0 {
+            return None;
+        }
+        let out = (node.format == FORMAT_STRING && !node.u.is_null()).then(|| CStr::from_ptr(node.u.cast()).to_string_lossy().into_owned());
+        (api.free_node_contents)(&raw mut node);
+        out
+    }
+}
 
 impl Api {
     fn load(dir: &str) -> Result<Self, String> {
@@ -242,6 +279,8 @@ impl Api {
                 free: sym!("mpv_free"),
                 command: sym!("mpv_command"),
                 command_async: sym!("mpv_command_async"),
+                command_ret: sym!("mpv_command_ret"),
+                free_node_contents: sym!("mpv_free_node_contents"),
                 wait_event: sym!("mpv_wait_event"),
                 wakeup: sym!("mpv_wakeup"),
                 error_string: sym!("mpv_error_string"),
@@ -613,7 +652,10 @@ fn render_thread(api: Arc<Api>, mpv: Raw, surface: SurfaceHandle, stop: Arc<Atom
                 RenderParam { kind: PARAM_BLOCK_FOR_TARGET_TIME, data: (&mut block as *mut c_int).cast() },
                 RenderParam { kind: PARAM_END, data: std::ptr::null_mut() },
             ];
-            let e = (api.render_render)(ctx, params.as_mut_ptr());
+            let e = {
+                let _busy = crate::render_watch::busy();
+                (api.render_render)(ctx, params.as_mut_ptr())
+            };
             if e != 0 {
                 eprintln!("[fpui mpv] render: {}", api.err(e));
             }
@@ -1073,7 +1115,10 @@ fn render_thread_vk(
             params.push(RenderParam { kind: PARAM_END, data: std::ptr::null_mut() });
             let bench_target = if bench::on() { bench::target(&api, mpv, ctx) } else { 0 };
             let t0 = Instant::now();
-            let e = (api.render_render)(ctx, params.as_mut_ptr());
+            let e = {
+                let _busy = crate::render_watch::busy();
+                (api.render_render)(ctx, params.as_mut_ptr())
+            };
             if stats_on {
                 let dt = t0.elapsed();
                 st_rendered += 1;
@@ -1486,7 +1531,10 @@ fn render_thread_child(api: Arc<Api>, mpv: Raw, stop: Arc<AtomicBool>, state: Ar
                 RenderParam { kind: PARAM_END, data: std::ptr::null_mut() },
             ];
             let t0 = Instant::now();
-            let e = (api.render_render)(ctx, params.as_mut_ptr());
+            let e = {
+                let _busy = crate::render_watch::busy();
+                (api.render_render)(ctx, params.as_mut_ptr())
+            };
             let dt = t0.elapsed();
             st_rendered += 1;
             st_rt_sum += dt;
@@ -1674,6 +1722,8 @@ impl Core {
             destroy(&api);
             return Err(format!("mpv_initialize: {}", api.err(e)));
         }
+        // The log file this mpv was started with, for the report (logs.rs): not re-read from mpv.conf later.
+        crate::logs::mpv_log_opened(log_file_expanded(&api, handle));
         for (i, (name, format)) in observed.iter().enumerate() {
             let n = cstr(name)?;
             let e = unsafe { (api.observe_property)(handle.0, i as u64 + 1, n.as_ptr(), format_code(format)) };
@@ -1836,7 +1886,10 @@ impl Core {
         };
         // Up for good (nothing below fails): the keeper may read playback's counters until `destroy`.
         self.preview.start(api.clone(), handle);
-        *live = Some(Live { api, handle, stop, threads: vec![events, control], render: Some(render) });
+        // Says when one render call runs long (a shader compiling): render_watch.rs.
+        let mut threads = vec![events, control];
+        threads.extend(crate::render_watch::spawn(self.ui.get().cloned(), stop.clone()));
+        *live = Some(Live { api, handle, stop, threads, render: Some(render) });
         Ok(())
     }
 

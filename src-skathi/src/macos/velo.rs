@@ -4,10 +4,12 @@
 //! - [`startup`] is the first thing `main` does. On macOS the crate calls only `on_first_run` and
 //!   `on_restarted` (its install / update / uninstall hooks are `cfg(windows)`); both write a line to
 //!   `velopack.log` in the data folder ([`commands::data_dir`]), as does Velopack's own logging
-//!   (the `log` crate, its targets only).
+//!   (the `log` crate, its targets only;
+//!   every other target goes to stderr, `logs::install_logger`).
 //! - An installed copy (an app bundle with the payload in `Contents/Resources`,
 //!   [`commands::installed`]) started from Finder, the Dock or Spotlight has its stderr on
-//!   `/dev/null`; then stdout and stderr go to `frameplayer.log` in the data folder.
+//!   `/dev/null`; then stdout and stderr go to `frameplayer.log` in the data folder;
+//!   its tail is the issue report's native log ([`log_file`]).
 //! - The update itself is `update.rs`: the page checks, downloads and asks for the restart through
 //!   `native:mpv` (`updateCheck`, `updateDownload`, `updateState`, `updateApply`); [`close_for_update`]
 //!   is the end of the apply. `FPUI_UPDATE_FEED` names another feed; with `FPUI_UPDATE_DELAY` set
@@ -24,7 +26,7 @@ use objc2::runtime::AnyObject;
 use velopack::sources::FileSource;
 use velopack::{UpdateManager, VelopackApp};
 
-use crate::{commands, sys, update};
+use crate::{commands, logs, sys, update};
 
 /// One line in `velopack.log`: seconds since the epoch, the process, the event.
 pub fn log(event: &str) {
@@ -36,19 +38,13 @@ pub fn log(event: &str) {
     }
 }
 
-struct VeloLog;
-impl log::Log for VeloLog {
-    fn enabled(&self, m: &log::Metadata) -> bool {
-        m.target().starts_with("velopack")
-    }
-    fn log(&self, r: &log::Record) {
-        if self.enabled(r.metadata()) {
-            log(&format!("velopack {} {}", r.level(), r.args()));
-        }
-    }
-    fn flush(&self) {}
+static LOG_FILE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// `frameplayer.log` when this process sent its stderr there; `None` when stderr was left where it
+/// was (a terminal, a pipe, a file a test run chose), which the issue report then says.
+pub fn log_file() -> Option<&'static std::path::Path> {
+    LOG_FILE.get().map(|p| p.as_path())
 }
-static LOGGER: VeloLog = VeloLog;
 
 fn version() -> String {
     UpdateManager::new(FileSource::new("."), None, None)
@@ -82,16 +78,15 @@ fn log_to_file() {
         libc::dup2(fd, 2);
         libc::close(fd);
     }
+    let _ = LOG_FILE.set(dir.join("frameplayer.log"));
 }
 
 pub fn startup() {
     let installed = commands::installed();
     if installed {
         log_to_file();
-        if log::set_logger(&LOGGER).is_ok() {
-            log::set_max_level(log::LevelFilter::Debug);
-        }
     }
+    logs::install_logger(installed);
     VelopackApp::build()
         .on_first_run(|v| log(&format!("first run {v}")))
         .on_restarted(|v| log(&format!("restarted after update {v}")))

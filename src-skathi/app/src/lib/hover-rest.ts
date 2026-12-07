@@ -9,8 +9,19 @@
  * forth never waits twice. A press is never delayed: it opens the gate at once, and the gate stays open
  * after the release while the pointer is still on the bar.
  *
- * Only the popup and the storyboard request wait for it; the bar's own time readout does not.
+ * Only the popup, the storyboard request and the end screen's cards wait for it; the bar's own time
+ * readout does not.
  */
+
+/**
+ * The hover counts as one a viewer means: it has rested (the gate is open) or the bar is pressed. What
+ * opens the preview, and what makes the end screen's cards step aside for it, so a pointer passing over
+ * the bar moves neither.
+ */
+export function hoverEngaged(hovering: boolean, rested: boolean, pressed: boolean): boolean {
+  return hovering && (rested || pressed);
+}
+
 export class HoverRest {
   /// The popup may be drawn.
   open = false;

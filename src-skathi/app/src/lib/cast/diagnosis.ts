@@ -4,7 +4,7 @@ import { castDiagnose } from '$host/cast';
 
 import { t } from '../i18n.svelte';
 import { plainLine } from '../parts';
-import type { DlnaDevice, TvDevice } from './state.svelte';
+import type { TvDevice } from './state.svelte';
 
 export interface CheckLine {
   /// A stable name for the check; the label and the explanation are this
@@ -39,20 +39,22 @@ export function checkNote(line: CheckLine): string {
  * makes; here their answers are written down instead of consumed.
  */
 export async function diagnoseDevice(device: TvDevice): Promise<CheckLine[]> {
+  // The description URL as discovery found it (SSDP `LOCATION`), never one
+  // worked out from the control URL: the command re-reads the whole
+  // description, which is where the model, the services and their own
+  // descriptions come from.
+  const location = device.dlna?.location || null;
   const lines = await castDiagnose({
     ip: device.ip,
     castPort: device.cast?.port ?? null,
-    // The description URL, not the control URL: the command re-reads the whole
-    // description, which is where the model, the services and their own
-    // descriptions come from.
-    dlnaLocation: device.dlna ? dlnaDescriptionUrl(device.dlna) : null,
+    dlnaLocation: location,
   }).catch((e) => [{ id: 'diagnosis', state: 'fail' as const, detail: String(e) }]);
+  // A DLNA row with no LOCATION has a renderer the check cannot read; the host,
+  // given none, would say there is no DLNA at all.
+  if (device.dlna && !location) {
+    return lines.map((l) => (l.id === 'dlna_absent' ? { id: 'dlna_description', state: 'fail', detail: 'no SSDP LOCATION' } : l));
+  }
   return lines;
-}
-
-function dlnaDescriptionUrl(d: DlnaDevice): string {
-  const [origin] = d.control_url.split('/AVTransport/');
-  return origin ? `${origin}/` : d.control_url;
 }
 
 /// The report as one block of text — what actually reaches a bug report.

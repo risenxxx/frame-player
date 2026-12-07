@@ -112,6 +112,8 @@ export const ROWS: readonly RowDef[] = [
   ...card('look', 'sec.look_seekbar', [
     ['set.seekbar_thickness', ['set.seekbar_thickness_hint']],
     ['set.time_left', ['set.time_left_hint']],
+    ['set.precise_window', ['set.precise_window_hint', 'set.precise_start']],
+    ['set.precise_mini', ['set.precise_mini_hint', 'set.precise_start']],
   ]),
   ...card('look', 'sec.look_type', [
     ['set.font', ['set.font_hint']],
