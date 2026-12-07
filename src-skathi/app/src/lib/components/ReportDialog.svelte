@@ -63,7 +63,7 @@
   /// A problem is sent with its report, and may be the report alone; an idea is its words and
   /// needs no report.
   const canSend = $derived(
-    !sending && !sentId && (problem ? !!report && !busy : message.trim() !== ''),
+    !sending && sentId === null && (problem ? !!report && !busy : message.trim() !== ''),
   );
 
   $effect(() => {
