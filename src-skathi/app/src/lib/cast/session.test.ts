@@ -63,10 +63,12 @@ vi.mock('$host/cast', async (orig) => ({
 }));
 
 import * as hostCast from '$host/cast';
+import * as mpv from '$host/mpv';
 
-import { setLocale } from '../i18n.svelte';
+import { setLocale, t } from '../i18n.svelte';
 import { osd } from '../osd.svelte';
 import { player, type Track } from '../player.svelte';
+import { selectTrack } from '../tracks.svelte';
 import { dlnaRefusal } from './devices';
 import { lastCastSession } from './record';
 import { castSeek, castTogglePause } from './controls';
@@ -393,6 +395,18 @@ describe('tracks while the picture is converted', () => {
     castSeek(200);
     await settle();
     expect(host.convertStart.at(-1)!.arg).toMatchObject({ position: 200, audioIndex: 0 });
+  });
+
+  it('a dub picked from the menu is switched to locally, and the refusal is what stays on screen', async () => {
+    await converting(renderer, 'ts');
+    session.castSrcPath = '/f/film.avi';
+    const dub = { ...track(2, 'Dub'), external: true } as unknown as Track;
+    player.audioTracks = [track(1, 'English'), dub];
+    selectTrack('audio', dub);
+    await settle();
+    expect(mpv.command).toHaveBeenCalledWith('set', ['aid', '2']);
+    expect(osd()?.text).toBe(t('cast.convert_external_audio'));
+    expect(host.convertStart).toHaveLength(1);
   });
 
   it('a pause pressed again while the first is on its way leaves it playing', async () => {

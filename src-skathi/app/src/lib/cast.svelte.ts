@@ -79,4 +79,4 @@ export {
   castOverAirPlay,
   declineConversion,
 } from './cast/session';
-export { castSwitchAudio, castSwitchSub } from './cast/tracks';
+export { castRefusesAudio, castSwitchAudio, castSwitchSub } from './cast/tracks';

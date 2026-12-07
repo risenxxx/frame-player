@@ -26,7 +26,7 @@
 
 import { command, getProperty, setProperty } from '$host/mpv';
 
-import { cast, castSwitchAudio, castSwitchSub } from './cast.svelte';
+import { cast, castRefusesAudio, castSwitchAudio, castSwitchSub } from './cast.svelte';
 import { publishTrack, wire } from './sync/wire.svelte';
 import { withFileDialog } from './chrome.svelte';
 import {
@@ -258,6 +258,9 @@ export function initTracks() {
  */
 export function selectTrack(kind: 'audio' | 'sub', track: Track | null) {
   pending = null;
+  // The local switch still happens (the handback and the folder go by it), but when the television
+  // refuses the track the refusal is what stays on screen, not the label mpv's switch would show.
+  const quiet = kind === 'audio' && track !== null && castRefusesAudio(track);
   // A pick of one audio track ends a mix: mpv ignores `aid` for as long as a
   // graph is set (measured — the write succeeds and nothing changes).
   if (kind === 'audio' && mixing()) {
@@ -266,10 +269,10 @@ export function selectTrack(kind: 'audio' | 'sub', track: Track | null) {
     graphIds = [];
     void (async () => {
       await clearMixGraph();
-      await mpvSelectTrack(kind, track);
+      await mpvSelectTrack(kind, track, { osd: !quiet });
     })();
   } else {
-    void mpvSelectTrack(kind, track);
+    void mpvSelectTrack(kind, track, { osd: !quiet });
   }
   const wish: TrackWish | null = player.filePath
     ? track

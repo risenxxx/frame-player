@@ -580,6 +580,7 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
   try {
     if (keep) {
       await airplayReplace({ path: castPath, position: player.timePos, hidden });
+      if (!live(mine)) return false;
       session.loadStartedAt = Date.now();
     } else {
       // Up until the television takes over — replaced by "playing on" from
@@ -587,13 +588,18 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
       showOsd(t('cast.airplay_pick'), { sticky: true });
       await airplayOpen({ path: castPath, position: player.timePos, hidden, anchor });
     }
+    if (!live(mine)) return false;
     if (session.airplayHls) await airplaySelect(airplaySelection());
   } catch (e) {
+    // A load that belongs to a session already replaced (or ended) says nothing and ends nothing:
+    // the newer one owns the player and the route now.
+    if (!live(mine)) return false;
     console.warn('airplay open failed:', e);
     const key = String(e) === 'picker_unavailable' ? 'cast.airplay_unavailable' : 'cast.err_load';
     await endCast({ osd: t(key), resumeLocal: true });
     return false;
   }
+  if (!live(mine) || !cast.active) return false;
   startPoll();
   return true;
 }

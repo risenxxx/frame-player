@@ -17,6 +17,12 @@ import { noteMime, noteRefusal } from './record';
 import { restartConversion } from './session';
 import { cast, session } from './state.svelte';
 
+/// Whether the television refuses this sound track (`castSwitchAudio` says so): a converted stream
+/// carries only the film's own tracks, never a dub from a separate file.
+export function castRefusesAudio(track: Track): boolean {
+  return cast.remote && !!session.conversion && convertAudioIndex(player.audioTracks, track) === null;
+}
+
 /**
  * Switch the TV to another audio track mid-session.
  *
@@ -35,6 +41,7 @@ export async function castSwitchAudio(track: Track): Promise<void> {
   // prepare, which copies the picture the television could not decode in the first place.
   if (session.conversion) {
     const index = convertAudioIndex(player.audioTracks, track);
+    // The local switch to it stays quiet (`castRefusesAudio`), so this is what is left on screen.
     if (index === null) {
       showOsd(t('cast.convert_external_audio'));
       return;
