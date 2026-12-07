@@ -9,9 +9,16 @@ import (
 )
 
 // A member with a deep outbox and no socket. `kill` is a no-op without a
-// cancel func, which is what lets a test overflow the outbox on purpose.
+// cancel func, which is what lets a test overflow the outbox on purpose. It
+// says it can resume, as the current player does; `legacyClient` does not.
 func testClient(h *hub, name string) *client {
-	return &client{id: wire.NewID(), hub: h, nameStr: name, out: make(chan []byte, 256)}
+	return &client{id: wire.NewID(), hub: h, nameStr: name, out: make(chan []byte, 256), caps: []string{"resume"}}
+}
+
+func legacyClient(h *hub, name string) *client {
+	c := testClient(h, name)
+	c.caps = nil
+	return c
 }
 
 func testHub() *hub { return newHub(defaultConfig()) }

@@ -12,8 +12,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +45,11 @@ type client struct {
 	// server shutting down — ends the connection from any goroutine.
 	cancel context.CancelFunc
 	once   sync.Once
+}
+
+// canResume: their `hello.caps` said they can come back with a resume token.
+func (c *client) canResume() bool {
+	return slices.Contains(c.caps, "resume")
 }
 
 func (c *client) name() string {
@@ -172,18 +179,27 @@ func (s *server) handshake(ctx context.Context, conn *websocket.Conn, c *client,
 
 	now := time.Now()
 	var room *room
-	switch {
-	case msg.Room == "":
-		room, err = s.hub.create(now)
-	case msg.Recreate:
-		room, err = s.hub.getOrCreate(msg.Room, now)
-	default:
-		room, err = s.hub.get(msg.Room)
+	fresh := c.id
+	var welcome wire.Welcome
+	// Twice at most: a room the sweeper closed between finding it and joining
+	// it answers `no_room`, and with `recreate` that means "make it again".
+	for range 2 {
+		switch {
+		case msg.Room == "":
+			room, err = s.hub.create(now)
+		case msg.Recreate:
+			room, err = s.hub.getOrCreate(msg.Room, now)
+		default:
+			room, err = s.hub.get(msg.Room)
+		}
+		if err != nil {
+			return nil, err
+		}
+		welcome, err = room.join(c, s.cfg.MaxMembers, now, msg.Resume)
+		if !errors.Is(err, errNoRoom) || !msg.Recreate {
+			break
+		}
 	}
-	if err != nil {
-		return nil, err
-	}
-	welcome, err := room.join(c, s.cfg.MaxMembers, now, msg.Resume)
 	if err != nil {
 		return nil, err
 	}
@@ -192,9 +208,14 @@ func (s *server) handshake(ctx context.Context, conn *websocket.Conn, c *client,
 	// be the first thing the client sees, and the outbox already holds the
 	// members broadcast that `join` produced.
 	if err := writeJSON(ctx, conn, s.cfg.WriteTimeout, welcome); err != nil {
-		// Away rather than gone: a welcome that did not reach a resuming
-		// member must not cost them the place they came back for.
-		room.drop(c, time.Now())
+		// A member who came back keeps the place they came back for; somebody
+		// new never got their token, so their seat — and a host's role, in a
+		// room they made — goes at once rather than at the end of the window.
+		if c.id != fresh {
+			room.drop(c, time.Now())
+		} else {
+			room.leave(c, time.Now())
+		}
 		return nil, wire.ErrBadMessage
 	}
 	return room, nil
@@ -214,6 +235,11 @@ func (c *client) readLoop(ctx context.Context, conn *websocket.Conn, room *room)
 		now := time.Now()
 		if !allow(limiter, now, c.hub.cfg.MsgPerSecond, c.hub.cfg.MsgBurst) {
 			c.sendError("rate_limited", nil)
+			return false
+		}
+		// Replaced by the same member's newer connection: nothing this one
+		// still had in hand may act as the member.
+		if !room.owns(c) {
 			return false
 		}
 		var msg wire.ClientMsg

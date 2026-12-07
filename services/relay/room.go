@@ -145,6 +145,10 @@ type room struct {
 	// room's own order of events.
 	latest time.Time
 
+	// Taken out of the hub's registry by the sweeper. Set under `mu`, so a
+	// handshake that found the room just before cannot join it after.
+	closed bool
+
 	// Zero while anyone is here; the moment the last member left otherwise.
 	// The hub sweeps on it.
 	emptySince time.Time
@@ -198,9 +202,22 @@ func (r *room) join(c *client, maxMembers int, now time.Time, resume ...string) 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now = r.clockLocked(now)
+	// The sweeper took this room out of the registry between the handshake
+	// finding it and getting here: joining it would be joining a room nobody
+	// else can reach — and, with `recreate`, a second room under one code.
+	if r.closed {
+		return wire.Welcome{}, errNoRoom
+	}
 	if len(resume) > 0 && resume[0] != "" {
 		if id, ok := r.byToken[resume[0]]; ok {
-			return r.resumeLocked(c, id, now), nil
+			// The window is enforced here, not only by the sweep that
+			// removes the member: a token is good for `ResumeWindow`, however
+			// late the sweep runs.
+			if since, away := r.away[id]; away && now.Sub(since) > ResumeWindow {
+				r.removeLocked(id, now)
+			} else {
+				return r.resumeLocked(c, id, now), nil
+			}
 		}
 	}
 	// Somebody away still holds their place: they are in the room, and the
@@ -250,6 +267,11 @@ func (r *room) resumeLocked(c *client, id string, now time.Time) wire.Welcome {
 	r.members[id] = c
 	delete(r.away, id)
 	r.emptySince = time.Time{}
+	// The role went nowhere while everybody was away (`removeLocked`): the
+	// first one back has it.
+	if r.host == "" {
+		r.host = id
+	}
 	if old != nil && old != c {
 		old.kill()
 	}
@@ -310,6 +332,14 @@ func (r *room) drop(c *client, now time.Time) {
 	if _, already := r.away[c.id]; already {
 		return
 	}
+	// Only a player that said it can come back is kept for it. An older one
+	// reconnects as somebody new, so keeping its seat would only hold a slot
+	// in a full room — and, in a host-only one, the controls — for a member
+	// who will never return.
+	if !c.canResume() {
+		r.removeLocked(c.id, now)
+		return
+	}
 	r.away[c.id] = now
 	if r.connectedLocked() == 0 {
 		r.pauseEmptyLocked(now)
@@ -318,6 +348,15 @@ func (r *room) drop(c *client, now time.Time) {
 	// not waited for.
 	r.reconcileReadyLocked(now)
 	r.broadcastMembersLocked(now)
+}
+
+// owns reports whether `c` is still the connection of its member — false once a
+// resumed connection has replaced it. Checked before a message is applied, so
+// a command the displaced socket had already read does not act as the member.
+func (r *room) owns(c *client) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.members[c.id] == c
 }
 
 // connectedLocked counts members with a live connection.
@@ -381,14 +420,14 @@ func (r *room) removeLocked(id string, now time.Time) bool {
 		if _, ok := r.members[r.handedBy]; ok && !r.isAway(r.handedBy) {
 			r.host = r.handedBy
 		} else {
+			// Nobody connected: the role waits for whoever comes back or
+			// arrives first (`join`, `resumeLocked`) rather than going to a
+			// dropped connection that would then keep it from them.
 			for _, m := range r.order {
 				if !r.isAway(m) {
 					r.host = m
 					break
 				}
-			}
-			if r.host == "" && len(r.order) > 0 {
-				r.host = r.order[0]
 			}
 		}
 		r.handedBy = ""
@@ -508,8 +547,19 @@ func (r *room) setTimeline(from string, next wire.Timeline, now time.Time) error
 	// Compared as bytes because the relay does not read content: a film
 	// re-stated with a title that arrived late counts as a change here, which
 	// costs at most one more wait for somebody who was behind.
-	forgiven := !bytes.Equal(next.Content, r.tl.Content) && len(r.released) > 0
-	if forgiven {
+	//
+	// And a fresh start means a fresh wait: a member still not ready whose
+	// wait had run out (released or merely expired) has it restarted from
+	// now, or the expired clock would let them go again at once.
+	changed := !bytes.Equal(next.Content, r.tl.Content)
+	forgiven := changed && len(r.released) > 0
+	if changed {
+		for id := range r.notReadySince {
+			if r.released[id] || r.expiredLocked(id, now) {
+				r.notReadySince[id] = now
+				r.waitBegan[id] = now
+			}
+		}
 		clear(r.released)
 	}
 	r.stampLocked(next, from, now)
@@ -629,7 +679,9 @@ func (r *room) transferHost(from, to string, now time.Time) error {
 	if from != r.host {
 		return errNotAllowed
 	}
-	if _, ok := r.members[to]; !ok || to == r.host {
+	// Nor to somebody whose connection dropped since the list was drawn: a
+	// role handed to a dead socket is a room nobody can drive.
+	if _, ok := r.members[to]; !ok || to == r.host || r.isAway(to) {
 		return nil
 	}
 	r.handedBy, r.host = from, to
