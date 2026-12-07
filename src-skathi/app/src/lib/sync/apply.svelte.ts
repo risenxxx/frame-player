@@ -504,6 +504,9 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
     openedFor = next.content;
     opens.begin();
     sync.opening = false;
+    // A failure of the open it waited for is about a film the room left.
+    sync.failed = false;
+    sync.failedReason = '';
     wire.identifying = false;
   } else if (wire.elsewhere && next.content && compareLocal(next.content, currentLocal()) === 'exact') {
     // The room moved to the very film this viewer kept to themselves: it is the
