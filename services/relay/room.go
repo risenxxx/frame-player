@@ -100,6 +100,11 @@ type room struct {
 	// host's role if they had it, and do not hold the room up; `ResumeWindow`
 	// after this they are removed as if they had left.
 	away map[string]time.Time
+	// When a member being resumed first went away, kept until a welcome
+	// reaches them (`welcomed`). A resume removes the `away` entry at once, so
+	// without this a second resume overlapping the first would find no time
+	// to carry, and a failed welcome would start the window afresh.
+	resuming map[string]time.Time
 	// Each member's resume token, and the way back from a token to the member.
 	tokens  map[string]string // id → token
 	byToken map[string]string // token → id
@@ -176,6 +181,7 @@ func newRoom(code string, now time.Time) *room {
 		progress:      map[string]float64{},
 		waitBegan:     map[string]time.Time{},
 		away:          map[string]time.Time{},
+		resuming:      map[string]time.Time{},
 		tokens:        map[string]string{},
 		byToken:       map[string]string{},
 		released:      map[string]bool{},
@@ -265,7 +271,12 @@ func (r *room) resumeLocked(c *client, id string, now time.Time) wire.Welcome {
 	old := r.members[id]
 	c.id = id
 	r.members[id] = c
-	c.awaySince = r.away[id]
+	if t, ok := r.away[id]; ok {
+		if _, pending := r.resuming[id]; !pending {
+			r.resuming[id] = t
+		}
+	}
+	c.awaySince = r.resuming[id]
 	delete(r.away, id)
 	r.emptySince = time.Time{}
 	// The role went nowhere while everybody was away (`removeLocked`): the
@@ -357,6 +368,16 @@ func (r *room) drop(c *client, now time.Time, since ...time.Time) {
 	r.broadcastMembersLocked(now)
 }
 
+// welcomed: the welcome reached `c`, so a later drop of this member is a new
+// absence with a window of its own.
+func (r *room) welcomed(c *client) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.members[c.id] == c {
+		delete(r.resuming, c.id)
+	}
+}
+
 // replacedLocked: the message came from a connection (`conn`, when the caller
 // passes one) that is no longer the member's — a resumed connection replaced
 // it. Checked under the same lock as the change it guards, so a command the
@@ -400,6 +421,7 @@ func (r *room) removeLocked(id string, now time.Time) bool {
 		delete(r.tokens, id)
 	}
 	delete(r.away, id)
+	delete(r.resuming, id)
 	delete(r.released, id)
 	delete(r.members, id)
 	delete(r.notReadySince, id)
