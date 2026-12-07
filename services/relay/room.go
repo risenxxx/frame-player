@@ -350,13 +350,13 @@ func (r *room) drop(c *client, now time.Time) {
 	r.broadcastMembersLocked(now)
 }
 
-// owns reports whether `c` is still the connection of its member — false once a
-// resumed connection has replaced it. Checked before a message is applied, so
-// a command the displaced socket had already read does not act as the member.
-func (r *room) owns(c *client) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.members[c.id] == c
+// replacedLocked: the message came from a connection (`conn`, when the caller
+// passes one) that is no longer the member's — a resumed connection replaced
+// it. Checked under the same lock as the change it guards, so a command the
+// displaced socket had already read cannot act as the member, not even between
+// a check and the change. Tests that drive a room by member id pass none.
+func (r *room) replacedLocked(id string, conn []*client) bool {
+	return len(conn) > 0 && r.members[id] != conn[0]
 }
 
 // connectedLocked counts members with a live connection.
@@ -524,10 +524,13 @@ func (r *room) stampLocked(next wire.Timeline, by string, now time.Time) {
 	r.sendAllLocked(wire.NewTimelineMsg(r.tl))
 }
 
-func (r *room) setTimeline(from string, next wire.Timeline, now time.Time) error {
+func (r *room) setTimeline(from string, next wire.Timeline, now time.Time, conn ...*client) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now = r.clockLocked(now)
+	if r.replacedLocked(from, conn) {
+		return nil
+	}
 	if r.hostOnly && from != r.host {
 		// Refused, and then corrected: the guest changed their own player
 		// optimistically before sending, so leaving them on their own value
@@ -570,10 +573,13 @@ func (r *room) setTimeline(from string, next wire.Timeline, now time.Time) error
 	return nil
 }
 
-func (r *room) setReady(id string, ready bool, reason, link string, progress float64, now time.Time) {
+func (r *room) setReady(id string, ready bool, reason, link string, progress float64, now time.Time, conn ...*client) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now = r.clockLocked(now)
+	if r.replacedLocked(id, conn) {
+		return
+	}
 	if _, ok := r.members[id]; !ok {
 		return
 	}
@@ -639,10 +645,13 @@ func (r *room) setReady(id string, ready bool, reason, link string, progress flo
 // Host-only for the reason `setMode` is — it pauses everybody — and a no-op
 // for a member who is not holding anything up (ready by their own report, or
 // gone): the button it answers may have been pressed a moment too late.
-func (r *room) keepWaiting(from, id string, now time.Time) error {
+func (r *room) keepWaiting(from, id string, now time.Time, conn ...*client) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now = r.clockLocked(now)
+	if r.replacedLocked(from, conn) {
+		return nil
+	}
 	if from != r.host {
 		return errNotAllowed
 	}
@@ -672,10 +681,13 @@ func (r *room) keepWaiting(from, id string, now time.Time) error {
 // rules: the role *is* those rules. A member who left in the meantime, or the
 // host naming themselves, is a no-op rather than an error — the member list
 // the button was drawn from may simply be a moment old.
-func (r *room) transferHost(from, to string, now time.Time) error {
+func (r *room) transferHost(from, to string, now time.Time, conn ...*client) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now = r.clockLocked(now)
+	if r.replacedLocked(from, conn) {
+		return nil
+	}
 	if from != r.host {
 		return errNotAllowed
 	}
@@ -696,10 +708,13 @@ func (r *room) transferHost(from, to string, now time.Time) error {
 // person. Only the host: a guest able to hand control away could lock everyone
 // out, the host included, and a panel where the switches obey different people
 // is a panel nobody can predict.
-func (r *room) setMode(from string, msg *wire.ClientMsg, now time.Time) error {
+func (r *room) setMode(from string, msg *wire.ClientMsg, now time.Time, conn ...*client) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now = r.clockLocked(now)
+	if r.replacedLocked(from, conn) {
+		return nil
+	}
 	if from != r.host {
 		return errNotAllowed
 	}

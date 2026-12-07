@@ -237,11 +237,6 @@ func (c *client) readLoop(ctx context.Context, conn *websocket.Conn, room *room)
 			c.sendError("rate_limited", nil)
 			return false
 		}
-		// Replaced by the same member's newer connection: nothing this one
-		// still had in hand may act as the member.
-		if !room.owns(c) {
-			return false
-		}
 		var msg wire.ClientMsg
 		if err := json.Unmarshal(raw, &msg); err != nil {
 			c.sendError("bad_message", nil)
@@ -253,21 +248,21 @@ func (c *client) readLoop(ctx context.Context, conn *websocket.Conn, room *room)
 		}
 		switch msg.T {
 		case "timeline":
-			if err := room.setTimeline(c.id, *msg.Timeline, now); err != nil {
+			if err := room.setTimeline(c.id, *msg.Timeline, now, c); err != nil {
 				c.sendError(err.Error(), nil)
 			}
 		case "ready":
-			room.setReady(c.id, *msg.Ready, msg.Reason, msg.Link, msg.Progress, now)
+			room.setReady(c.id, *msg.Ready, msg.Reason, msg.Link, msg.Progress, now, c)
 		case "wait":
-			if err := room.keepWaiting(c.id, msg.ID, now); err != nil {
+			if err := room.keepWaiting(c.id, msg.ID, now, c); err != nil {
 				c.sendError(err.Error(), nil)
 			}
 		case "host":
-			if err := room.transferHost(c.id, msg.To, now); err != nil {
+			if err := room.transferHost(c.id, msg.To, now, c); err != nil {
 				c.sendError(err.Error(), nil)
 			}
 		case "mode":
-			if err := room.setMode(c.id, &msg, now); err != nil {
+			if err := room.setMode(c.id, &msg, now, c); err != nil {
 				c.sendError(err.Error(), nil)
 			}
 		case "ping":
