@@ -304,7 +304,11 @@ $ff = @(
   # No liblzma: FFmpeg reads it only for LZMA-compressed TIFF, and WrapDB's xz builds its `xz` tool,
   # which does not compile here (unistd.h).
   '-Dffmpeg:lzma=disabled',
-  '-Dffmpeg:ffnvcodec=enabled', '-Dffmpeg:cuda=enabled', '-Dffmpeg:nvenc=enabled',
+  # Off in the port by default, and with it CommandLineToArgvW: ffmpeg.exe would read its arguments
+  # in the ANSI code page, and a film whose name is not in it would not open.
+  '-Dffmpeg:shell32=enabled',
+  # NVDEC is off in the port by default: mpv's hwdec=auto-safe tries it after d3d11va and dxva2.
+  '-Dffmpeg:ffnvcodec=enabled', '-Dffmpeg:cuda=enabled', '-Dffmpeg:nvenc=enabled', '-Dffmpeg:nvdec=enabled',
   '-Dffmpeg:ff_cuda_llvm=disabled', '-Dffmpeg:ff_cuda_nvcc=disabled', '-Dffmpeg:ff_cuda_sdk=disabled',
   '-Dffmpeg:amf=enabled', '-Dffmpeg:libvpl=enabled', '-Dffmpeg:mediafoundation=enabled',
   '-Dffmpeg:avdevice=enabled', '-Dffmpeg:indevs=disabled', '-Dffmpeg:outdevs=disabled', '-Dffmpeg:lavfi_indev=enabled',
