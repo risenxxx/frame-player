@@ -268,6 +268,8 @@ declare module 'native:catalog' {
   export function catalogSearch(job: Job, proxy: string, query: string, locale: string): void;
   /** `kind`: `movie` or `tv`; `id`: TMDB's. */
   export function catalogDetails(job: Job, proxy: string, kind: string, id: number, locale: string): void;
+  /** A report or a request, as JSON, to the player's own intake (feedback.rs); answers `{id}`. */
+  export function feedbackSend(job: Job, body: string): void;
   export function catalogReleases(job: Job, query: ReleaseQuery): void;
   /** Answers a newer release of the one on disk, or null. */
   export function catalogFindUpdate(job: Job, query: ReleaseQuery, known: { url: string | null; hash: string; name: string | null; quality: number | null }): void;

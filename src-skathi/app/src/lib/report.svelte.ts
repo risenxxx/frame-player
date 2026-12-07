@@ -20,6 +20,7 @@
  */
 
 import { getVersion } from '$host/app';
+import { feedbackSend } from '$host/catalog';
 import { debugLogSet, debugLogState, canSaveReport, diagCollect, type HostReport, type LogState } from '$host/diagnostics';
 import { getProperty } from '$host/mpv';
 
@@ -32,7 +33,7 @@ import { REPO_URL } from './links';
 import { isNetworkSource, player, userConfOptionNames } from './player.svelte';
 import { playlist } from './playlist.svelte';
 import { redact, type Literal, type LiteralKind } from './redact';
-import { assemble, redactedLine, settingsLines, splitCompat, utc, type ReportParts } from './report-text';
+import { assemble, feedbackBody, redactedLine, settingsLines, splitCompat, utc, type FeedbackKind, type ReportParts } from './report-text';
 import { isLocalFile, parseTorrentUrl } from './source';
 import { displayName as roomName, wire } from './sync/wire.svelte';
 import { torrent } from './torrent/state.svelte';
@@ -345,6 +346,33 @@ export function issueUrl(report: Report): string {
   const title = t('report.issue_title', { version: report.version });
   const body = t(canSaveReport ? 'report.issue_body' : 'report.issue_body_paste', { version: report.version, os: report.os });
   return `${REPO_URL}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+}
+
+/// "Send": the viewer's words, their email if they gave one, and for a
+/// problem the report as the dialog shows it, to the player's own intake. The
+/// answer is the short id they can quote; a failure is the host's word for it
+/// (`too_many`, `too_large`, `refused`, `unreachable`).
+export async function sendFeedback(p: {
+  kind: FeedbackKind;
+  message: string;
+  email: string;
+  report: Report;
+}): Promise<string> {
+  const body = feedbackBody({
+    kind: p.kind,
+    message: p.message,
+    email: p.email,
+    report: p.report.text,
+    version: p.report.version,
+    os: p.report.os,
+  });
+  const { id } = await feedbackSend({ body });
+  return id;
+}
+
+/// The id as the viewer reads it: two groups of four.
+export function readableId(id: string): string {
+  return id.length === 8 ? `${id.slice(0, 4)}-${id.slice(4)}` : id;
 }
 
 export function reportFileName(now = new Date()): string {

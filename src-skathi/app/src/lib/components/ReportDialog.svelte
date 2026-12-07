@@ -1,10 +1,13 @@
 <script lang="ts">
-  /// The issue report, shown before anything can be done with it.
+  /// The issue report, shown before anything can be done with it, and a
+  /// problem or an idea sent from here (ROADMAP-v2 V2-26).
   ///
   /// The text in the box is the text the buttons act on — the same
   /// string, already redacted — so what the viewer reads is exactly what is
-  /// copied, saved or attached. The issue button sends none of it: it opens a
-  /// new issue with the version and the OS and asks for the report.
+  /// sent, copied, saved or attached. Send posts it, with the viewer's words
+  /// and an optional email, to the player's own intake and shows the id that
+  /// comes back; an idea carries no report. The GitHub row sends none of it:
+  /// it opens a new issue with the version and the OS and asks for the report.
   /// Saving is offered only where the host can write the file.
   ///
   /// The verbose switch serves a sequence: turn it on, close this, reproduce
@@ -25,10 +28,13 @@
     buildReport,
     debugLog,
     issueUrl,
+    readableId,
     reportFileName,
+    sendFeedback,
     setDebugLog,
     type Report,
   } from '$lib/report.svelte';
+  import type { FeedbackKind } from '$lib/report-text';
 
   interface Props {
     onclose: () => void;
@@ -43,6 +49,19 @@
   /// Set once a file has been written, so the issue button can say which one
   /// to attach.
   let savedAs = $state<string | null>(null);
+
+  let kind = $state<FeedbackKind>('problem');
+  let message = $state('');
+  let email = $state('');
+  let sending = $state(false);
+  /// The intake's id once it answered; a second Send is not offered for the same words.
+  let sentId = $state<string | null>(null);
+  /// The host's word for a failure, kept until the next try.
+  let sendError = $state<string | null>(null);
+
+  const problem = $derived(kind === 'problem');
+  /// A problem may be the report alone; an idea is its words.
+  const canSend = $derived(!!report && !busy && !sending && !sentId && (problem || message.trim() !== ''));
 
   $effect(() => {
     void collect();
@@ -96,6 +115,36 @@
     }
   }
 
+  async function send() {
+    if (!report || !canSend) return;
+    sending = true;
+    sendError = null;
+    try {
+      sentId = readableId(await sendFeedback({ kind, message, email, report }));
+      showOsd(t('report.sent', { id: sentId }));
+    } catch (e) {
+      console.warn('report send failed:', e);
+      sendError = String(e);
+    } finally {
+      sending = false;
+    }
+  }
+
+  /// Typing goes to the field, not to the player's hotkeys; Escape still closes.
+  function fieldKeys(e: KeyboardEvent) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      onclose();
+    }
+    e.stopPropagation();
+  }
+
+  function setKind(next: FeedbackKind) {
+    kind = next;
+    sentId = null;
+    sendError = null;
+  }
+
   function openIssue() {
     if (!report) return;
     void openUrl(issueUrl(report)).catch((e) => console.warn('open issue failed:', e));
@@ -113,7 +162,53 @@
   );
 </script>
 
-<Dialog title={t('report.title')} scrollable {onclose}>
+<Dialog title={t(problem ? 'report.title' : 'report.title_request')} scrollable {onclose}>
+  <div class="segmented report-kind" role="radiogroup">
+    {#each [['problem', t('report.kind_problem')], ['request', t('report.kind_request')]] as [value, label] (value)}
+      <button
+        class="segopt"
+        class:sel={kind === value}
+        role="radio"
+        aria-checked={kind === value}
+        onclick={() => setKind(value as FeedbackKind)}
+      >
+        {label}
+      </button>
+    {/each}
+  </div>
+
+  <textarea
+    class="link-input report-message"
+    spellcheck="true"
+    maxlength="10000"
+    placeholder={t(problem ? 'report.message_problem' : 'report.message_request')}
+    bind:value={message}
+    oninput={() => (sentId = null)}
+    onkeydown={fieldKeys}
+  ></textarea>
+  <input
+    class="link-input report-email"
+    type="text"
+    spellcheck="false"
+    autocapitalize="off"
+    autocorrect="off"
+    maxlength="254"
+    placeholder={t('report.email')}
+    bind:value={email}
+    onkeydown={fieldKeys}
+  />
+
+  {#if sentId}
+    <div class="note ok report-part" role="status">
+      <Glyph name="check" />{t('report.sent', { id: sentId })} {t('report.sent_hint')}
+    </div>
+  {:else if sendError}
+    <div class="note bad report-part" role="alert">
+      <Glyph name="warn" />{t(sendError === 'too_many' ? 'report.send_too_many' : 'report.send_failed')}
+    </div>
+  {/if}
+
+  {#if problem}
   <p class="report-intro">{t('report.intro')}</p>
 
   {#if report}
@@ -128,6 +223,10 @@
   {/if}
 
   <p class="report-note">{t('report.privacy')}</p>
+  {/if}
+  <p class="report-note">{t('report.send_note')}</p>
+
+  {#if problem}
 
   <div class="row-toggle report-verbose">
     <div class="row-text">
@@ -161,11 +260,20 @@
       <button class="btn-outline btn-sm" onclick={openLogs}>{t('report.open_logs')}</button>
     </div>
   {/if}
+  {/if}
+  <div class="row-toggle report-logs">
+    <div class="row-text">
+      <div class="setting-label">{t('report.github')}</div>
+      <div class="setting-hint">{t('report.github_hint')}</div>
+    </div>
+    <button class="btn-outline btn-sm" disabled={!report || busy} onclick={openIssue}>{t('report.issue')}</button>
+  </div>
   {#if savedAs}
     <p class="report-note">{t('report.attach', { file: savedAs })}</p>
   {/if}
 
   {#snippet footer()}
+    {#if problem}
     <button
       class="iconbtn"
       data-tip={t('report.refresh')}
@@ -175,17 +283,20 @@
     >
       <Glyph name="refresh" size={17} />
     </button>
-    <span class="dlg-space"></span>
-    <button class="btn-outline" disabled={!report || busy} onclick={() => void copy()}>
-      {t('report.copy')}
-    </button>
-    {#if canSaveReport}
-      <button class="btn-outline" disabled={!report || busy} onclick={() => void saveFile()}>
-        {t('report.save')}
-      </button>
     {/if}
-    <button class="primary" disabled={!report || busy} onclick={openIssue}>
-      {t('report.issue')}
+    <span class="dlg-space"></span>
+    {#if problem}
+      <button class="btn-outline" disabled={!report || busy} onclick={() => void copy()}>
+        {t('report.copy')}
+      </button>
+      {#if canSaveReport}
+        <button class="btn-outline" disabled={!report || busy} onclick={() => void saveFile()}>
+          {t('report.save')}
+        </button>
+      {/if}
+    {/if}
+    <button class="primary" disabled={!canSend} onclick={() => void send()}>
+      {t(sending ? 'report.sending' : 'report.send')}
     </button>
   {/snippet}
 </Dialog>
@@ -200,6 +311,24 @@
 
   .report-part {
     margin-bottom: 10px;
+  }
+
+  .report-kind {
+    margin-bottom: 12px;
+  }
+
+  .report-message {
+    display: block;
+    height: 96px;
+    margin-top: 0;
+    resize: none;
+    line-height: 1.45;
+  }
+
+  .report-email {
+    display: block;
+    margin-top: 0;
+    margin-bottom: 12px;
   }
 
   /* The licenses' text box, for the same reasons: selectable (the page turns
