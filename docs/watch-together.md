@@ -169,7 +169,9 @@ Three rules make it usable rather than annoying:
   again, and lifts it at the right moment.
 - **A member who stops getting anywhere is counted as ready after 45 seconds.**
   Without it, one player that died mid-buffer holds an evening with nothing on
-  screen able to explain it.
+  screen able to explain it. Forty-five seconds rather than "somewhere between
+  45 and 60": the relay's sweep, which is what notices a clock reaching a
+  number, ran every fifteen seconds and now runs every second.
 
 Joining a room also counts as not-ready, which is correct: the newcomer has a
 file to open, and the others should wait for the person who just arrived.
@@ -199,6 +201,20 @@ Two decisions sit next to that:
   of the evening. Bringing them back into the wait is a person's decision —
   **the host's `wait` message**, "keep waiting for X", which restarts that
   member's grace and freezes the room as their arrival did.
+- **Progress extends one wait for five minutes at most.** The counter is the
+  member's own report, and a counter is cheap to grow; without a ceiling one
+  guest could keep a room paused for as long as they liked. A wait that long is
+  better decided by a person, so past it the room goes on and the host's `wait`
+  is how it waits on.
+- **Letting someone go lasts until the film changes.** Measured with two probes
+  and a throttled one: the member let go is behind, and the moment they are
+  briefly ready their reconciler seeks them to where the room is — into data
+  they do not have — so they stall, report not-ready, and the room froze for
+  another 45 seconds; then again, every few minutes, all evening. So `released`
+  is sticky: being ready clears `late` on the wire (they are watching), but a
+  later stall is not a new wait. A different film (`content` bytes change — the
+  relay does not read them, so a re-stated title also counts, at the cost of
+  one more wait) or the host's `wait` ends it.
 - **Letting someone go is said out loud.** The member entry carries **`late`**:
   not ready by their own report, and no longer waited for. `ready` stays true —
   it is the relay's answer to "does the room wait" — and `late` is what lets the
@@ -214,7 +230,7 @@ ignores a field it does not know. **A new message type does cost something**:
 the relay answers an unknown `t` with `bad_message`, which a player shows for the
 rest of the session. So the relay **announces** what it understands beyond the
 first version in `welcome.caps` (`ready-progress`, `wait`, `host`,
-`member-app`), and a player sends `wait` or `host` only to a relay that listed
+`member-app`, `resume`, `recreate`), and a player sends `wait` or `host` only to a relay that listed
 them — against an older relay the button is simply not there. Bumping `ver`
 instead would have locked every installed player out of a new relay, which is
 the opposite of what an additive change should do.
@@ -225,6 +241,56 @@ player and its version, `fp1/1.53.0`) and **`caps`** (what it can open:
 back in every `members` entry. That is what lets a room show which build each
 member runs, and lets a player warn before publishing something another
 member's player says it cannot open.
+
+## A lost connection is not leaving
+
+A laptop lid, a tunnel, a router restarting. The relay notices a dead socket
+only at its next ping — it was up to thirty seconds and is now up to twenty —
+and the player reconnects as soon as the network is back. But it came back as a
+**new member**: a new id, at the end of the join order, and without the host's
+role it had a minute earlier, which in a host-only room meant the evening's
+controls had moved to somebody else because one person's Wi-Fi blinked.
+
+- **`welcome.resume` is a token** (26 characters of the code alphabet, the one
+  value the relay hands out that works as a credential). The player keeps it in
+  memory for the room it is in and sends it back in `hello.resume`. Within
+  **two minutes** of a drop the relay puts the new connection in the old
+  member's place — the same id, the same place in the join order, the host's
+  role if they had it, and whether the room was waiting for them — and closes a
+  connection of theirs that is still open: one member, one socket, and the
+  newest is the one that can still hear. An unknown or expired token is not an
+  error; the player simply joins as somebody new.
+- **A goodbye and a lost connection are different events.** `bye` is a person
+  deciding to go, and the others see them leave. Anything else — the network,
+  the outbox overflowing, the player's own watchdog closing a socket it stopped
+  trusting — leaves the member in the room, **`away`**, and the others read
+  "reconnecting". The close frame is deliberately not read as a goodbye: a
+  watchdog closes a socket that may in fact be alive, and that must not cost
+  the member their place.
+- **An away member holds nobody up.** They cannot say they are ready until they
+  are back, and their player restates it in its first message. Readiness is
+  *kept* across the gap rather than reset to "just joined": the film was playing
+  on their screen a moment ago, and resetting it would freeze everybody each
+  time one connection blinked.
+- **The role goes to somebody who is here.** If an away host never comes back,
+  succession skips other away members.
+
+**When the last connected member goes, a playing film is paused** where it had
+reached, as a person's pause rather than the relay's, so nothing resumes it but
+somebody pressing play. An empty room used to go on "playing" for its five
+minutes, and whoever came back first landed minutes past where everybody had
+stopped — the timeline's position is a projection from `at`, and nobody had
+stopped the clock.
+
+**A relay restart forgets every room**, and the player used to answer it with
+"No such room, check the code" — to a viewer who had typed nothing. Now a
+`hello` with **`recreate`** and a code makes a room under that code if none
+exists; the first member back is its host, and the player republishes the
+timeline it last published (a `welcome` at revision 0 is a room that starts from
+nothing). A code is not worth guarding against being *created*: a room made
+under a code nobody else knows is a room for one. A relay that does not know
+`recreate` still answers `no_room`, and the player says what happened — the room
+closed because the server restarted — instead of blaming the code.
 
 ## The host can hand the role over
 

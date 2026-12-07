@@ -16,6 +16,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -58,6 +59,17 @@ const readyGrace = 45 * time.Second
 // how it waits on.
 const readyHoldMax = 5 * time.Minute
 
+// How long a member whose connection was lost stays in the room as themselves,
+// waiting to come back with their `resume` token.
+//
+// A laptop lid, a train tunnel, a router restarting: the relay notices a dead
+// socket only at its next ping, and the player reconnects the moment the
+// network is back — but it used to come back as a *new* member, with a new id,
+// at the end of the join order and without the host's role it had a minute
+// before. Two minutes covers every blip worth covering; a member gone for
+// longer has, as far as anybody in the room can tell, left.
+const ResumeWindow = 2 * time.Minute
+
 type room struct {
 	code string
 
@@ -83,6 +95,25 @@ type room struct {
 	// The current pause is the relay's own (somebody is buffering), so it may
 	// be lifted by the relay. A pause a person asked for never is.
 	autoPaused bool
+	// Members whose connection was lost without a `bye`, and since when. They
+	// stay in `members` (with the dead connection) and in `order`, keep the
+	// host's role if they had it, and do not hold the room up; `ResumeWindow`
+	// after this they are removed as if they had left.
+	away map[string]time.Time
+	// Each member's resume token, and the way back from a token to the member.
+	tokens  map[string]string // id → token
+	byToken map[string]string // token → id
+	// Members the room has gone on without — their wait expired — and who stay
+	// that way until the film changes or the host says to wait for them again.
+	//
+	// **Sticky, because the alternative was measured to stop a room all
+	// evening.** A member let go is behind; the moment they are briefly ready
+	// their reconciler moves them to where the room is, which is data they do
+	// not have yet, so they stall and report not-ready again — and if that
+	// counted as a new wait, the room froze for another 45 s, every few
+	// minutes, for as long as the film lasted. Being ready clears `late` on the
+	// wire (they are watching), not this.
+	released map[string]bool
 	// When each member stopped being ready, for `readyGrace`.
 	notReadySince map[string]time.Time
 	// What each member last said they were doing, for the others to read.
@@ -140,6 +171,10 @@ func newRoom(code string, now time.Time) *room {
 		link:          map[string]string{},
 		progress:      map[string]float64{},
 		waitBegan:     map[string]time.Time{},
+		away:          map[string]time.Time{},
+		tokens:        map[string]string{},
+		byToken:       map[string]string{},
+		released:      map[string]bool{},
 		emptySince:    now,
 		tl:            wire.Timeline{Speed: 1, At: now.UnixMilli()},
 	}
@@ -157,10 +192,19 @@ func (r *room) clockLocked(now time.Time) time.Time {
 
 // ---- membership -------------------------------------------------------------
 
-func (r *room) join(c *client, maxMembers int, now time.Time) (wire.Welcome, error) {
+// join adds `c` to the room — or, when `resume` is the token of somebody
+// already in it, makes `c` that member again (see `resumeLocked`).
+func (r *room) join(c *client, maxMembers int, now time.Time, resume ...string) (wire.Welcome, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now = r.clockLocked(now)
+	if len(resume) > 0 && resume[0] != "" {
+		if id, ok := r.byToken[resume[0]]; ok {
+			return r.resumeLocked(c, id, now), nil
+		}
+	}
+	// Somebody away still holds their place: they are in the room, and the
+	// slot is theirs to come back to.
 	if len(r.members) >= maxMembers {
 		return wire.Welcome{}, errRoomFull
 	}
@@ -170,6 +214,8 @@ func (r *room) join(c *client, maxMembers int, now time.Time) (wire.Welcome, err
 	if r.host == "" {
 		r.host = c.id
 	}
+	token := wire.NewToken()
+	r.tokens[c.id], r.byToken[token] = token, c.id
 	// A member is not ready until they say so: they have a file to open before
 	// they can be. Joining therefore freezes the room, which is the correct
 	// behaviour — the others should wait for the person who just arrived — and
@@ -177,11 +223,48 @@ func (r *room) join(c *client, maxMembers int, now time.Time) (wire.Welcome, err
 	r.notReadySince[c.id] = now
 	r.waitBegan[c.id] = now
 
-	w := wire.Welcome{
+	w := r.welcomeLocked(c.id, now)
+	// Everyone else hears about the arrival, and about the freeze it caused.
+	r.reconcileReadyLocked(now)
+	r.broadcastMembersLocked(now)
+	return w, nil
+}
+
+// resumeLocked puts a new connection in the place of member `id`.
+//
+// Everything that made them *them* stays: the id, the place in the join order,
+// the host's role, whether the room was waiting for them. A connection of
+// theirs that is somehow still alive — the relay had not noticed it die, or
+// the same player opened a second one — is closed: one member, one socket, and
+// the newest is the one that can still hear. Its own clean-up then finds a
+// different connection in its place and leaves the member alone (`leave` and
+// `drop` compare the connection, not the id).
+//
+// Readiness is kept rather than reset to "just joined": the film was playing
+// on their screen a moment ago, and resetting it would freeze the room for
+// everybody every time one person's Wi-Fi blinked. Their player restates it in
+// its first message anyway.
+func (r *room) resumeLocked(c *client, id string, now time.Time) wire.Welcome {
+	old := r.members[id]
+	c.id = id
+	r.members[id] = c
+	delete(r.away, id)
+	r.emptySince = time.Time{}
+	if old != nil && old != c {
+		old.kill()
+	}
+	w := r.welcomeLocked(id, now)
+	r.reconcileReadyLocked(now)
+	r.broadcastMembersLocked(now)
+	return w
+}
+
+func (r *room) welcomeLocked(id string, now time.Time) wire.Welcome {
+	return wire.Welcome{
 		T:          "welcome",
 		Ver:        wire.ProtocolVersion,
 		Room:       r.code,
-		Me:         c.id,
+		Me:         id,
 		Host:       r.host,
 		HostOnly:   r.hostOnly,
 		ShareAudio: r.shareAudio,
@@ -190,22 +273,88 @@ func (r *room) join(c *client, maxMembers int, now time.Time) (wire.Welcome, err
 		Timeline:   r.tl,
 		Waiting:    r.waitingLocked(now),
 		Caps:       wire.RelayCaps,
+		Resume:     r.tokens[id],
 		Now:        now.UnixMilli(),
 	}
-	// Everyone else hears about the arrival, and about the freeze it caused.
-	r.reconcileReadyLocked(now)
-	r.broadcastMembersLocked(now)
-	return w, nil
 }
 
-// leave removes a member and reports whether the room is now empty.
-func (r *room) leave(id string, now time.Time) bool {
+// leave removes a member who said goodbye, and reports whether the room is now
+// empty.
+//
+// `c` is the connection that is leaving, and it must still be the member's: a
+// connection replaced by a resumed one is not the member any more, and its
+// goodbye — or its clean-up — must not take the member who replaced it along.
+func (r *room) leave(c *client, now time.Time) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now = r.clockLocked(now)
-	if _, ok := r.members[id]; !ok {
+	if r.members[c.id] != c {
 		return len(r.members) == 0
 	}
+	return r.removeLocked(c.id, now)
+}
+
+// drop is a connection lost without a goodbye: the member stays, `away`, for
+// `ResumeWindow`, so the player that reconnects comes back as the same member.
+//
+// The difference from `leave` is the whole of the resume feature: a `bye` is a
+// person deciding to go, and the others see them leave; a dead socket is a
+// network, and the others see "reconnecting" — the host still the host.
+func (r *room) drop(c *client, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now = r.clockLocked(now)
+	if r.members[c.id] != c {
+		return
+	}
+	if _, already := r.away[c.id]; already {
+		return
+	}
+	r.away[c.id] = now
+	if r.connectedLocked() == 0 {
+		r.pauseEmptyLocked(now)
+	}
+	// Their absence may be exactly what unfreezes the room: an away member is
+	// not waited for.
+	r.reconcileReadyLocked(now)
+	r.broadcastMembersLocked(now)
+}
+
+// connectedLocked counts members with a live connection.
+func (r *room) connectedLocked() int {
+	return len(r.members) - len(r.away)
+}
+
+// pauseEmptyLocked stops the film when nobody is left to watch it.
+//
+// An empty room used to go on "playing" for its five minutes: the timeline's
+// position kept advancing with nobody in front of it, and whoever came back
+// first landed minutes past where everybody had stopped. So the last person
+// out stops it, where it had reached — and as a *person's* pause, not the
+// relay's (`autoPaused` stays false), because nothing should resume it but
+// somebody pressing play.
+func (r *room) pauseEmptyLocked(now time.Time) {
+	// A freeze that was the relay's becomes nobody's: with nobody connected,
+	// "nobody is waited for any more" must not be read as "play".
+	r.autoPaused = false
+	if r.tl.Content == nil || r.tl.Paused {
+		return
+	}
+	next := r.tl
+	next.Position = r.tl.PositionAt(now.UnixMilli())
+	next.Paused = true
+	r.autoPaused = false
+	r.stampLocked(next, "", now)
+}
+
+// removeLocked takes a member out of the room for good.
+func (r *room) removeLocked(id string, now time.Time) bool {
+	if tok, ok := r.tokens[id]; ok {
+		delete(r.byToken, tok)
+		delete(r.tokens, id)
+	}
+	delete(r.away, id)
+	delete(r.released, id)
 	delete(r.members, id)
 	delete(r.notReadySince, id)
 	delete(r.reason, id)
@@ -225,17 +374,32 @@ func (r *room) leave(id string, now time.Time) bool {
 		// Clients notice the change by comparing `host` between broadcasts,
 		// which is how the handover reaches everybody as a notice: the same
 		// field changes whether the host left or gave the role away.
+		//
+		// Somebody who is here before somebody who is `away`: a role handed to
+		// a dropped connection is a room nobody can drive until it comes back.
 		r.host = ""
-		if _, ok := r.members[r.handedBy]; ok {
+		if _, ok := r.members[r.handedBy]; ok && !r.isAway(r.handedBy) {
 			r.host = r.handedBy
-		} else if len(r.order) > 0 {
-			r.host = r.order[0]
+		} else {
+			for _, m := range r.order {
+				if !r.isAway(m) {
+					r.host = m
+					break
+				}
+			}
+			if r.host == "" && len(r.order) > 0 {
+				r.host = r.order[0]
+			}
 		}
 		r.handedBy = ""
 	}
 	if len(r.members) == 0 {
 		r.emptySince = now
+		r.pauseEmptyLocked(now)
 		return true
+	}
+	if r.connectedLocked() == 0 {
+		r.pauseEmptyLocked(now)
 	}
 	// Their leaving may be exactly what unfreezes the room.
 	r.reconcileReadyLocked(now)
@@ -254,6 +418,7 @@ func (r *room) membersLocked(now time.Time) []wire.Member {
 			ID:     id,
 			Name:   c.name(),
 			Ready:  r.readyLocked(id, now),
+			Away:   r.isAway(id),
 			Reason: r.reason[id],
 			Link:   r.link[id],
 			Late:   r.lateLocked(id, now),
@@ -264,11 +429,18 @@ func (r *room) membersLocked(now time.Time) []wire.Member {
 	return out
 }
 
-// A member counts as ready when they said so, or when they have held the room
-// up for longer than anyone should have to wait.
+func (r *room) isAway(id string) bool {
+	_, ok := r.away[id]
+	return ok
+}
+
+// A member counts as ready when they said so, when they have held the room up
+// for longer than anyone should have to wait (and stay let go, `released`), or
+// while their connection is lost — a room does not wait for somebody who
+// cannot tell it they are ready.
 func (r *room) readyLocked(id string, now time.Time) bool {
 	_, notReady := r.notReadySince[id]
-	return !notReady || r.expiredLocked(id, now)
+	return !notReady || r.released[id] || r.isAway(id) || r.expiredLocked(id, now)
 }
 
 // expiredLocked: a not-ready member's wait is over — no progress for
@@ -284,7 +456,7 @@ func (r *room) expiredLocked(id string, now time.Time) bool {
 // them, and says so.
 func (r *room) lateLocked(id string, now time.Time) bool {
 	_, notReady := r.notReadySince[id]
-	return notReady && r.expiredLocked(id, now)
+	return notReady && !r.isAway(id) && (r.released[id] || r.expiredLocked(id, now))
 }
 
 func (r *room) waitingLocked(now time.Time) []string {
@@ -330,8 +502,21 @@ func (r *room) setTimeline(from string, next wire.Timeline, now time.Time) error
 	// freezes it again and marks *that* pause as the relay's — so "resume while
 	// a guest is loading" correctly means "resume when they are done".
 	r.autoPaused = false
+	// A different film is a fresh start for everybody the room had gone on
+	// without: what they were behind on is not what is playing now.
+	//
+	// Compared as bytes because the relay does not read content: a film
+	// re-stated with a title that arrived late counts as a change here, which
+	// costs at most one more wait for somebody who was behind.
+	forgiven := !bytes.Equal(next.Content, r.tl.Content) && len(r.released) > 0
+	if forgiven {
+		clear(r.released)
+	}
 	r.stampLocked(next, from, now)
 	r.reconcileReadyLocked(now)
+	if forgiven {
+		r.broadcastMembersLocked(now)
+	}
 	return nil
 }
 
@@ -369,7 +554,7 @@ func (r *room) setReady(id string, ready bool, reason, link string, progress flo
 		// for ever.
 		moved := reason != r.reason[id] || progress > r.progress[id]
 		r.progress[id] = progress
-		if moved && !r.expiredLocked(id, now) {
+		if moved && !r.released[id] && !r.expiredLocked(id, now) {
 			r.notReadySince[id] = now
 		}
 	}
@@ -414,7 +599,14 @@ func (r *room) keepWaiting(from, id string, now time.Time) error {
 	if _, ok := r.members[id]; !ok {
 		return nil
 	}
+	// Waiting for them again is the end of `released`, whether or not they are
+	// holding anything up at this moment — the next stall is waited for.
+	wasReleased := r.released[id]
+	delete(r.released, id)
 	if _, notReady := r.notReadySince[id]; !notReady {
+		if wasReleased {
+			r.broadcastMembersLocked(now)
+		}
 		return nil
 	}
 	r.notReadySince[id] = now
@@ -485,6 +677,13 @@ func (r *room) setMode(from string, msg *wire.ClientMsg, now time.Time) error {
 // viewer who joins mid-wait sees the same state as everyone else, and drift
 // correction keeps working through it.
 func (r *room) reconcileReadyLocked(now time.Time) {
+	// A wait that has run out is over for this film, not only for this stall.
+	// See `released`.
+	for id := range r.notReadySince {
+		if !r.released[id] && !r.isAway(id) && r.expiredLocked(id, now) {
+			r.released[id] = true
+		}
+	}
 	// Nothing is playing: there is no timeline to hold still.
 	if r.tl.Content == nil {
 		return
@@ -497,7 +696,7 @@ func (r *room) reconcileReadyLocked(now time.Time) {
 		next.Paused = true
 		r.stampLocked(next, "", now)
 		r.autoPaused = true
-	case !waiting && r.autoPaused && r.tl.Paused:
+	case !waiting && r.autoPaused && r.tl.Paused && r.connectedLocked() > 0:
 		next := r.tl
 		next.Paused = false
 		r.stampLocked(next, "", now)
@@ -512,13 +711,23 @@ func (r *room) tick(now time.Time) {
 	defer r.mu.Unlock()
 	now = r.clockLocked(now)
 	before := r.rev
+	gone := false
+	for id, since := range r.away {
+		if now.Sub(since) > ResumeWindow {
+			r.removeLocked(id, now)
+			gone = true
+		}
+	}
+	if len(r.members) == 0 {
+		return
+	}
 	// Idempotent, so there is nothing to check first: it changes the room only
 	// when somebody has just aged past the grace.
 	r.reconcileReadyLocked(now)
 	// Compared against what was last *said*, not against what the timeline did.
 	// A room with nothing playing has no timeline to change, and that is exactly
 	// where the stale badge never went away.
-	if r.rev != before || waitingKey(r.waitingLocked(now)) != r.lastWaiting {
+	if gone || r.rev != before || waitingKey(r.waitingLocked(now)) != r.lastWaiting {
 		r.broadcastMembersLocked(now)
 	}
 }
