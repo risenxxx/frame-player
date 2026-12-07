@@ -172,6 +172,17 @@ export function cancelAdvance() {
   endOfFile.advancing = false;
 }
 
+/// The end, judged again: a dropped connection came back while this player sat
+/// at the end of its film, and what `roomHoldsAdvance` said then — every
+/// reconnecting member looks like one who may not drive — may no longer hold.
+/// Nothing if the film is not at its end, a countdown already runs or the
+/// viewer put the end screen away.
+export function reachedEndAgain() {
+  if (!player.eofReached || endOfFile.advancing || endOfFile.dismissed) return;
+  endHandled = false;
+  onReachedEnd();
+}
+
 /// Put the end screen away and leave the last frame in view. A countdown would
 /// take the frame away again in a few seconds, so it goes too.
 export function dismissEnd() {

@@ -921,20 +921,26 @@ function applyTimeline(next: Timeline, authoritative = false) {
   onTimelineCb(next, fromSelf);
 }
 
-/// How far a playing room's restated position may sit from the previous
-/// snapshot's projection and still be the same playback, not a seek: the
-/// publisher read its clock offset and the relay stamped the arrival, so the
-/// two never agree to the millisecond.
+/// How far a restated position of a playing room may sit from the previous
+/// snapshot's projection and still be the same playback: the publisher read
+/// its clock offset and the relay stamped the arrival, so the two never agree
+/// to the millisecond.
 const RESTATE_SLACK_S = 0.25;
 
 /**
  * Whether `next` puts the playhead somewhere other than where `prev` was
- * heading. A paused room has to be at the very same position; a playing one is
- * compared by projection, so a restatement — another member's track change
- * sends the position projected to now — is not read as a seek.
+ * heading. A paused room has to be at the very same position. A playing one
+ * gets the projection's slack only when the snapshot is a restatement of
+ * something else — its tracks or its film's description changed (another
+ * member's track choice re-sends the position projected to now). A snapshot
+ * that changes nothing but the position is somebody's seek, however small.
  */
 function movedFrom(prev: Timeline, next: Timeline): boolean {
   if (prev.paused || next.paused) return next.position !== prev.position;
+  const restates =
+    JSON.stringify(next.tracks) !== JSON.stringify(prev.tracks) ||
+    JSON.stringify(next.content) !== JSON.stringify(prev.content);
+  if (!restates) return true;
   return Math.abs(positionAt(prev, next.at) - next.position) > RESTATE_SLACK_S;
 }
 

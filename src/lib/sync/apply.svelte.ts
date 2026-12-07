@@ -34,6 +34,7 @@
 import { setProperty } from 'tauri-plugin-libmpv-api';
 import { untrack } from 'svelte';
 
+import { reachedEndAgain } from '../endscreen.svelte';
 import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
@@ -47,7 +48,7 @@ import { compareLocal, contentOf, localOpen, sameContent, type MatchVerdict } fr
 import { correctionFor, deadbandFor, speedChanged } from './drift';
 import { progressOf, readinessOf, type Swarm } from './ready';
 import { UNSETTLED, combine, netLevel, playLevel, pruneDisruptions, settle } from './quality';
-import { positionAt, type ContentRef, type Member, type Timeline, type TrackKind } from './protocol';
+import type { ContentRef, Member, Timeline, TrackKind } from './protocol';
 
 /// Both kinds, in one place, so a loop over them cannot forget one.
 const TRACK_KINDS: readonly TrackKind[] = ['audio', 'sub'];
@@ -95,13 +96,6 @@ const END_EXACT_S = 0.05;
 /// reconciler's own tolerance for a paused room (a quarter of a second) would
 /// leave the step unfollowed. Below any frame, above float noise.
 const STEP_ALIGN_S = 0.004;
-/// A playing room paused somewhere other than where it was heading, by more
-/// than this per unit of speed, was stepped rather than merely paused: a step
-/// is published a third of a second after it happened (`STEP_PUBLISH_MS` in
-/// wire), while a plain pause lands within the network's jitter of the
-/// projection. Half that delay. Below 1× a step can sit inside the paused
-/// tolerance and would otherwise never be followed.
-const PAUSE_STEPPED_S = 0.175;
 
 class Sync {
   /// What the room is watching that this player cannot open by itself: a local
@@ -217,8 +211,10 @@ let startedSrc = $state<string | null>(null);
 /// failed load of *that* from any other (`syncNoteLoadFailed`).
 let roomLoad: { src: string; at: number } | null = null;
 let loadFailTimer: ReturnType<typeof setTimeout> | undefined;
-/// The timeline before the one that just arrived, for telling a paused room
-/// that *moved* (`STEP_ALIGN_S`) from one that only paused.
+/// The film ended here while the connection was down (`syncNoteReachedEnd`).
+let endWhileAway = false;
+/// The timeline before the one that just arrived, for telling a room that
+/// paused, or a paused room that *moved* (`STEP_ALIGN_S`), from a restatement.
 let previousTl: Timeline | null = null;
 /// That move has not been applied yet: kept until the reconciler gets past its
 /// guards (a file still settling, a stall), not only for the one arrival.
@@ -503,18 +499,16 @@ function onTimeline(next: Timeline, fromSelf: boolean) {
   const sameFilm =
     prev !== null &&
     (sameContent(prev.content, next.content) || JSON.stringify(prev.content) === JSON.stringify(next.content));
-  // A move of a paused room, or a playing room that paused off its own
-  // projection (a step made while it played). Kept across a restatement that
-  // moves nothing — another member's track change while the move still waits
-  // for the reconciler's guards — and dropped by anything that is not the
-  // same film standing still.
+  // A move of a paused room, or a playing room that paused: the paused frame
+  // is followed to the frame, once. A pause is where a frame step made while
+  // the room played lands too — published a third of a second after it, while
+  // the others played on — and below 1× a short run of steps can sit inside
+  // the paused tolerance, telling it from a plain pause by distance would miss
+  // it. Kept across a restatement that moves nothing — another member's track
+  // change while the move still waits for the reconciler's guards — and
+  // dropped by anything that is not the same film standing still.
   const moved =
-    prev !== null &&
-    sameFilm &&
-    next.paused &&
-    (prev.paused
-      ? Math.abs(prev.position - next.position) > 1e-3
-      : Math.abs(positionAt(prev, next.at) - next.position) > PAUSE_STEPPED_S * (prev.speed || 1));
+    prev !== null && sameFilm && next.paused && (!prev.paused || Math.abs(prev.position - next.position) > 1e-3);
   alignPending = !fromSelf && sameFilm && next.paused && (moved || alignPending);
   if (fromSelf) return;
   // Everything else goes through the ordinary path, so there is one place that
@@ -538,7 +532,18 @@ function onRoom() {
   // broadcast lands here, and each would read the release hash again and ask
   // the question afresh.
   if (wire.on && !wire.timeline.content && player.hasFile && !sync.ask) void shareWhatIsPlaying();
+  // Back in the room after the film ended here meanwhile: on the same film
+  // (a room that moved on has loaded another, which is not at its end), the
+  // end is said and the end screen's advance judged now.
+  if (wire.on && endWhileAway) {
+    endWhileAway = false;
+    if (player.eofReached) {
+      syncNoteReachedEnd();
+      reachedEndAgain();
+    }
+  }
   if (!wire.on) {
+    endWhileAway = false;
     // Leaving a room must not leave the film running at a corrected speed.
     restoreSpeed();
     forgetRoomLoad();
@@ -843,8 +848,8 @@ function reconcile() {
   // milliseconds, and accepting fifteen times that was the room "holding to
   // about a tenth of a second and then not trying".
   let plan = correctionFor(drift, tl.speed, tl.paused, deadbandFor(wire.uncertainty));
-  // A paused room that moved — somebody stepped a frame — is followed to the
-  // frame, once, on the first pass that gets this far after it arrived. The
+  // A room that paused, or a paused room that moved — somebody stepped a
+  // frame — is followed to the frame, once, on the first pass that gets this far after it arrived. The
   // ordinary once-a-second pass keeps the ordinary tolerance, so two copies a
   // few milliseconds apart are not seeked forever.
   const align = alignPending;
@@ -892,6 +897,14 @@ function atEnd(): boolean {
  * who may drive it — the others follow the room (`roomHoldsAdvance`).
  */
 export function syncNoteReachedEnd() {
+  // Reached while the connection is down: kept, and judged again once it is
+  // back (`onRoom`) — whether this viewer may drive is not known until then,
+  // and nothing else would retry it: the film sits at its end, and the
+  // reconciler stands still there (`atEnd`).
+  if (!wire.on && wire.present) {
+    endWhileAway = true;
+    return;
+  }
   if (!wire.on || wire.elsewhere || !wire.mayDrive || !wire.timeline.content) return;
   // Only about the film the room is on. A film of the viewer's own that the
   // room cannot vouch for (`unknown`: a hidden one, a local copy of no known

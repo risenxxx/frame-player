@@ -357,6 +357,19 @@ describe('a frame step', () => {
     expect(stepSaid(sock)).toBe(false);
   });
 
+  it('in a playing room, is not said after another member seeks by a fraction of a second', async () => {
+    const sock = await joined();
+    w.initWire({ sameFilm: byUrl });
+    const t0 = Date.now();
+    playing(sock, 30, t0);
+    w.publishStep(() => 12);
+    // Projected 30.2: a seek to 30.4 is inside the restatement slack, but
+    // nothing else changed, so it is a seek.
+    playing(sock, 30.4, t0 + 200);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stepSaid(sock)).toBe(false);
+  });
+
   it('is not said once somebody else publishes over a hidden film', async () => {
     const sock = await steppedOn({ kind: 'hidden' });
     from(sock, { kind: 'hidden' });
