@@ -11,6 +11,12 @@ describe('capFor', () => {
     expect(capFor(url('https://cdn.example/live/index.m3u8'))).toBeNull();
   });
 
+  it('opens every media file the player opens without yt-dlp', () => {
+    for (const ext of ['mpeg', 'mpg', 'wmv', 'flv', 'MPEG', 'wma'])
+      expect(capFor(url(`https://media.example/film.${ext}`))).toBeNull();
+    expect(capFor(url('https://media.example/watch.html'))).toBe('url');
+  });
+
   it('opens a protocol mpv speaks itself without yt-dlp', () => {
     // No extension, and no page either: refusing these "for want of yt-dlp"
     // was wrong at once.

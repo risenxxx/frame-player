@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { DEFAULT_RELAY, missedInARow, relayUrl, setRelayUrl, socketUrl } from './wire.svelte';
+import { DEFAULT_RELAY, missedInARow, movesRoom, relayUrl, setRelayUrl, socketUrl } from './wire.svelte';
+import type { Timeline } from './protocol';
 
 // `socketUrl` turns a setting a person typed into the address a socket opens,
 // and it is worth a test for the reason the rest of this suite exists: both ways
@@ -101,5 +102,39 @@ describe('the watchdog', () => {
 
   it('skips the youngest ping rather than letting it end the run', () => {
     expect(missedInARow([ping(0), ping(2_000), ping(4_000), ping(5_900)], 6_000)).toBe(3);
+  });
+});
+
+describe('another member moving the room', () => {
+  // What cancels a frame step waiting to be published (`stepFrame`): a seek,
+  // Play or Pause, a speed, another film — and not a restatement, which
+  // re-sends a playing room's position projected to its own moment.
+  const tl = (over: Partial<Timeline> = {}): Timeline => ({
+    content: { kind: 'url', url: 'a', title: 'a', duration: 100 },
+    tracks: null,
+    paused: false,
+    position: 30,
+    speed: 1,
+    at: 1_000_000,
+    rev: 1,
+    by: 'm2',
+    ...over,
+  });
+
+  it('is not a track change in a playing room, whose position only advanced', () => {
+    const tracks = { audio: 'no' as const, sub: null };
+    expect(movesRoom(tl(), tl({ position: 30.2, at: 1_000_200, tracks, rev: 2 }))).toBe(false);
+  });
+
+  it('is a seek, a pause, a speed or another film', () => {
+    expect(movesRoom(tl(), tl({ position: 75, at: 1_000_200 }))).toBe(true);
+    expect(movesRoom(tl(), tl({ paused: true, position: 30.2, at: 1_000_200 }))).toBe(true);
+    expect(movesRoom(tl(), tl({ speed: 1.5, position: 30.2, at: 1_000_200 }))).toBe(true);
+    expect(movesRoom(tl(), tl({ content: { kind: 'url', url: 'b', title: 'b', duration: 100 } }))).toBe(true);
+  });
+
+  it('in a paused room, is any change of position', () => {
+    expect(movesRoom(tl({ paused: true }), tl({ paused: true, at: 1_000_500 }))).toBe(false);
+    expect(movesRoom(tl({ paused: true }), tl({ paused: true, position: 30.04 }))).toBe(true);
   });
 });

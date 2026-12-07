@@ -63,7 +63,7 @@ import {
   castToggleMute,
   castTogglePause,
 } from './cast.svelte';
-import { holdDuring, holdFor, publishCount, publishState, wire } from './sync/wire.svelte';
+import { holdDuring, holdFor, publishCount, publishState, roomMoveCount, wire } from './sync/wire.svelte';
 import { raiseCurtain } from './curtain.svelte';
 import { formatTime } from './format';
 import { nextSpeed } from './speed';
@@ -372,6 +372,16 @@ const STEP_SHARE_MS = 250;
 /// has heard of it.
 const STEP_HOLD_MS = 1000;
 let stepShareTimer: ReturnType<typeof setTimeout> | undefined;
+/// Which step a scheduled publication belongs to: the latest one that was
+/// accepted. A publication of an earlier step — its timer, or its read of the
+/// position still in flight — must not land after a newer step and send the
+/// room a frame it has already left.
+let stepGen = 0;
+/// Steps pressed and not yet finished (or turned away). While one runs, a
+/// pending publication waits for it rather than sending the frame it is about
+/// to leave; if it turns out to have been turned away (a step still busy),
+/// the earlier publication goes out after all.
+let stepsInFlight = 0;
 
 /**
  * A frame forward or back, and in a room the room's: the frame a member stepped
@@ -383,28 +393,48 @@ let stepShareTimer: ReturnType<typeof setTimeout> | undefined;
  */
 export async function stepFrame(delta: number) {
   if (refusedByRoom()) return;
+  if (!wire.shared) {
+    await stepBy(delta);
+    return;
+  }
   // Held for the whole step (the stepper may wait seconds for mpv), then for
   // `STEP_HOLD_MS` after it.
-  if (wire.shared) await holdDuring(stepBy(delta));
-  else await stepBy(delta);
-  if (!wire.shared) return;
-  holdFor(STEP_HOLD_MS);
+  stepsInFlight += 1;
+  let accepted = false;
+  try {
+    accepted = await holdDuring(stepBy(delta));
+  } finally {
+    stepsInFlight -= 1;
+  }
+  // Turned away: the step that is running publishes when it ends.
+  if (!accepted || !wire.shared) return;
+  const gen = ++stepGen;
   clearTimeout(stepShareTimer);
+  holdFor(STEP_HOLD_MS);
   // A play, a seek or anything else published after the step supersedes its
-  // pause — within `STEP_SHARE_MS` or while the position is being read.
+  // pause — within `STEP_SHARE_MS` or while the position is being read — and
+  // so does another member's seek, Play, Pause or film (`roomMoveCount`).
   const since = publishCount();
+  const moves = roomMoveCount();
   // And the film it was on: the room changing film within the delay must not
   // have this pause land on the new one, at the old one's position.
   const film = JSON.stringify(wire.timeline.content);
-  stepShareTimer = setTimeout(() => {
+  const later = () => (stepShareTimer = setTimeout(share, STEP_SHARE_MS));
+  const share = () => {
+    if (gen !== stepGen) return;
+    if (stepsInFlight > 0) return void later();
     void (async () => {
       // Read, not the mirror: it can lag a step.
       const pos = await getProperty('time-pos', 'double').catch(() => null);
-      if (!wire.shared || publishCount() !== since || !playback.paused) return;
+      if (gen !== stepGen) return;
+      if (stepsInFlight > 0) return void later();
+      if (!wire.shared || !playback.paused) return;
+      if (publishCount() !== since || roomMoveCount() !== moves) return;
       if (JSON.stringify(wire.timeline.content) !== film) return;
       publishState(true, clampPosition(typeof pos === 'number' ? pos : player.timePos), wire.timeline.speed || 1);
     })();
-  }, STEP_SHARE_MS);
+  };
+  later();
 }
 
 export function openEntry(entry: PlaylistEntry) {

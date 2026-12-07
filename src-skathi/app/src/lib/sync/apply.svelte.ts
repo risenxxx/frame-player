@@ -539,6 +539,8 @@ function onRoom(welcome: boolean) {
   //
   // Only when the room has nothing: if it is already watching something, that
   // is what this player should be opening, not overwriting.
+  // Once a recreated room's wait for its restore ends with nothing restored,
+  // the film held out of it meanwhile is identified again — and may be shared.
   if (wire.on && !wire.timeline.content && player.hasFile && !wire.elsewhere) void shareWhatIsPlaying();
   if (welcome) restateAlone();
   if (!wire.on) {
@@ -574,10 +576,20 @@ function onRoom(welcome: boolean) {
 function restateAlone() {
   const tl = wire.timeline;
   if (wire.members.length > 1 || !wire.shared || !wire.mayDrive || !tl.content || !player.hasFile) return;
-  if (sync.match !== 'exact' && sync.match !== 'rip') return;
+  // Judged here, not read from `sync.match`: the effect that keeps that fresh
+  // has not run yet when the welcome lands, and if the room moved to a film
+  // this player could not open while it was away, the verdict still describes
+  // the film open here — whose position would be published as the new one's.
+  const match = compareLocal(tl.content, currentLocal());
+  if (match !== 'exact' && match !== 'rip') return;
   const here = positionNow();
-  if (player.paused === tl.paused && Math.abs(here - targetPosition()) < 1) return;
-  publishState(player.paused, here, tl.speed || 1);
+  // The speed this player runs at, unless it is drift correction's
+  // (`correctedSpeed`), which goes back to the room's by itself. A speed the
+  // viewer chose while the connection was down never reached the room: said
+  // now, or the room's record would not describe what plays.
+  const speed = correctedSpeed ? tl.speed || 1 : player.speed || 1;
+  if (player.paused === tl.paused && Math.abs(here - targetPosition()) < 1 && !speedChanged(speed, tl.speed || 1)) return;
+  publishState(player.paused, here, speed);
 }
 
 /**
@@ -1035,6 +1047,14 @@ async function identify(openAt: number, mark: number): Promise<'yield' | void> {
   // published as a position in the room's film. Should the open fail, this
   // film stays out of it.
   if (sync.opening && roomOpens !== openAt) return 'yield';
+  // A recreated room whose host is still putting back its film
+  // (`wire.awaitingRestore`): this one is not offered to it. Held out the
+  // same way, until the restore lands (`onTimeline` adopts it when it is the
+  // same film) or the wait ends (`onRoom` identifies it again).
+  if (!room && wire.awaitingRestore) {
+    wire.identifying = true;
+    return 'yield';
+  }
   // The film already being watched alone, said again (the room changed around
   // it): the choice made about it stands. Only a person shares it now.
   if (wire.elsewhere && sync.own?.src === src) {

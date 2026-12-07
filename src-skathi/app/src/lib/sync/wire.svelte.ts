@@ -207,6 +207,13 @@ class Wire {
   /// room's film to a position in another one.
   identifying = $state(false);
 
+  /// Back in a room the relay forgot and made again, as a guest: the member
+  /// who is its host now is putting back what it was watching (`restore`).
+  /// Until that lands — or the room turns out to have nobody else in it, or
+  /// `RESTORE_WAIT_MS` passes — a film of this player's own is not published
+  /// into it: arriving after the restore, it would replace the room's film.
+  awaitingRestore = $state(false);
+
   /// In a room at all — what every publisher checks before doing anything.
   get on(): boolean {
     return this.phase === 'joined';
@@ -400,6 +407,40 @@ let publishes = 0;
 export function publishCount(): number {
   return publishes;
 }
+/// How many times another member moved the room — a seek, Play or Pause, a
+/// speed, another film — for a deferred publish to tell that its state is no
+/// longer the newest (`stepFrame`). A restatement that moves nothing (another
+/// member's track change, which re-sends a playing room's projected position)
+/// is not counted.
+let roomMoves = 0;
+export function roomMoveCount(): number {
+  return roomMoves;
+}
+
+/// How far a playing room's restated position may sit from the previous
+/// snapshot's projection and still be the same playback, not a seek: the
+/// publisher read its clock offset and the relay stamped the arrival, so the
+/// two never agree to the millisecond.
+const RESTATE_SLACK_S = 0.25;
+
+/// How long a guest back in a recreated room waits for its host's restore
+/// before a film of its own may be said (`awaitingRestore`): the host's
+/// restore follows its own welcome, so a room still empty after this has
+/// nobody putting it back.
+const RESTORE_WAIT_MS = 5000;
+let restoreWaitTimer: ReturnType<typeof setTimeout> | undefined;
+function endRestoreWait() {
+  clearTimeout(restoreWaitTimer);
+  wire.awaitingRestore = false;
+}
+
+/** Whether `next` is a change of the room's state rather than a restatement of `prev`. */
+export function movesRoom(prev: Timeline, next: Timeline): boolean {
+  if (next.paused !== prev.paused || next.speed !== prev.speed) return true;
+  if (JSON.stringify(next.content) !== JSON.stringify(prev.content)) return true;
+  if (prev.paused) return next.position !== prev.position;
+  return Math.abs(positionAt(prev, next.at) - next.position) > RESTATE_SLACK_S;
+}
 
 /// What we last told the relay about ourselves, so a reconnect can restate it
 /// without waiting for the next thing to change.
@@ -537,6 +578,7 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   wire.caps = [];
   wire.elsewhere = false;
   wire.identifying = false;
+  endRestoreWait();
   samples = [];
   pings = [];
   lastLink = '';
@@ -806,6 +848,16 @@ function handle(msg: ServerMsg) {
         setRoomRules(heldRules);
       }
       if (restoring) restore(held, heldAt);
+      // A guest back in a recreated room with others in it: the host restores.
+      endRestoreWait();
+      if (returning && !resumed && msg.timeline.rev === 0 && !msg.timeline.content && !wire.isHost && wire.members.length > 1) {
+        wire.awaitingRestore = true;
+        restoreWaitTimer = setTimeout(() => {
+          if (!wire.awaitingRestore) return;
+          wire.awaitingRestore = false;
+          onRoomCb(false);
+        }, RESTORE_WAIT_MS);
+      }
       onRoomCb(true);
       break;
     }
@@ -827,6 +879,8 @@ function handle(msg: ServerMsg) {
       wire.host = msg.host;
       applyRules(msg);
       wire.waiting = msg.waiting;
+      // Nobody else left to restore the room: what plays here may be said.
+      if (wire.members.length < 2) endRestoreWait();
       onRoomCb(false);
       break;
     case 'pong': {
@@ -936,6 +990,8 @@ function applyTimeline(next: Timeline, authoritative = false) {
   // Our own change coming back is what ends the settling window: from here the
   // authoritative timeline and this viewer's player agree.
   if (fromSelf) publishedUntil = 0;
+  if (next.content) endRestoreWait();
+  if (!fromSelf && movesRoom(wire.timeline, next)) roomMoves++;
   wire.timeline = next;
   onTimelineCb(next, fromSelf);
 }
