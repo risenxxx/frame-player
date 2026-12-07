@@ -856,7 +856,7 @@
     :global(html[data-hdr-text] .topbar .title),
     :global(html[data-hdr-text] .brand .appname),
     :global(html[data-hdr-text] .osc .seekrow .time),
-    :global(html[data-hdr-text] .osc .controls button:not(.active):not(.cast-on)) {
+    :global(html[data-hdr-text] .osc .controls button:not(.active):not(.cast-on):not(.sel)) {
       color: var(--hdr-text) !important;
     }
     :global(html[data-hdr-text][data-glass][data-bar^='v1'] .osc .seekrow .time),
@@ -915,5 +915,9 @@
   :global(html[data-hdr-window][data-theme='glass'] .speedplate),
   :global(html[data-hdr-window][data-bar-style='matte'] .osc) {
     background: rgba(20, 20, 26, 0.874);
+  }
+  :global(html[data-hdr-window][data-theme='matte'] .volplate),
+  :global(html[data-hdr-window][data-theme='matte'] .speedplate) {
+    background: rgba(24, 24, 30, 0.958);
   }
 </style>
