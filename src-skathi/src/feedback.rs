@@ -90,7 +90,9 @@ pub async fn send(body: String) -> Result<Sent, String> {
         eprintln!("[feedback] sent, but the answer was unreadable: {e}");
         Sent { id: String::new() }
     });
-    eprintln!("[feedback] sent as {}", sent.id);
+    // The reference stays out of the log: the log goes into the next report, and the id is the
+    // viewer's to quote or not.
+    eprintln!("[feedback] sent");
     Ok(sent)
 }
 
