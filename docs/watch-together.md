@@ -376,7 +376,13 @@ closed because the server restarted — instead of blaming the code.
   drop. Whoever is host of the remade room — the first back, host before or
   not — restates the rules it held, before the film, when they differ from the
   relay's defaults: a host-only room would otherwise come back open to
-  everybody. As version 1 does.
+  everybody. Only that host restates the film: everybody's welcome may say
+  revision zero if they raced in, and a second restatement would put the room
+  back on what that member last saw. As version 1 does.
+- **Leaving while reconnecting gives the seat back.** There is no socket to
+  say goodbye on, and the relay would hold the seat — and a host's controls —
+  for the whole resume window; the player opens a socket of its own, resumes
+  with the token and says `bye` at once.
 - **Alone on the room's film, the player is the room.** The relay pauses a film
   when its last member drops, but the film went on playing here; with nobody
   else in the room the reconciler stands down, so the room would have gone on

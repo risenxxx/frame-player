@@ -481,6 +481,11 @@ export function joinRoom(code: string | null) {
 }
 
 export function leaveRoom(opts: { quiet?: boolean } = {}) {
+  // Leaving while the connection is down: there is no socket to say goodbye
+  // on, and the relay would keep the seat — and a host's controls — for the
+  // whole resume window. Come back on a socket of its own just to say it.
+  const live = socket !== null && socket.readyState === WebSocket.OPEN && wire.on;
+  if (!live && resume && wantUrl && wantRoom === resume.room) releaseSeat(wantUrl, resume.room, resume.token);
   wantJoin = false;
   wantRoom = null;
   resume = null;
@@ -658,6 +663,50 @@ function stopWatch() {
   wakeTimer = undefined;
 }
 
+/// How long a seat release may take before its socket is simply closed.
+const RELEASE_MS = 5000;
+
+/**
+ * Take back the seat a dropped connection left, after the viewer chose to
+ * leave: resume it and say `bye` at once. Nothing on this socket reaches the
+ * room's state — the viewer has already left as far as the player is
+ * concerned — and any failure only means the relay lets the seat go when its
+ * window runs out, as it would have anyway. As version 1.
+ */
+function releaseSeat(url: string, room: string, token: string) {
+  let sock: WebSocket;
+  try {
+    sock = new WebSocket(url);
+  } catch {
+    return;
+  }
+  const give = setTimeout(() => sock.close(), RELEASE_MS);
+  sock.onopen = () => {
+    sock.send(
+      JSON.stringify({
+        t: 'hello',
+        ver: PROTOCOL_VERSION,
+        room,
+        name: displayName(),
+        ...(clientApp ? { app: clientApp, caps: [...clientCaps(), 'resume'] } : {}),
+        resume: token,
+      } satisfies ClientMsg),
+    );
+  };
+  sock.onmessage = (ev) => {
+    try {
+      if ((JSON.parse(String(ev.data)) as ServerMsg).t === 'welcome') {
+        sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
+      }
+    } catch {
+      // closed below regardless
+    }
+    clearTimeout(give);
+    sock.close();
+  };
+  sock.onclose = () => clearTimeout(give);
+}
+
 function send(msg: ClientMsg) {
   const sock = socket;
   if (!sock || sock.readyState !== WebSocket.OPEN) return;
@@ -707,10 +756,12 @@ function handle(msg: ServerMsg) {
       wire.net = null;
       pingsSent = 0;
       schedulePing();
-      // A room the relay forgot and made again, which this player can put
-      // back as it was (`restore`).
+      // A room the relay forgot and made again, which this player puts back as
+      // it was (`restore`) — the host only, the first one back. Everybody's
+      // welcome may say revision zero if they raced in, and a second
+      // restatement would put the room back on whatever *that* member last saw.
       const restoring =
-        returning && !resumed && msg.timeline.rev === 0 && !msg.timeline.content && !!held.content && wire.mayDrive;
+        returning && !resumed && msg.timeline.rev === 0 && !msg.timeline.content && !!held.content && wire.isHost;
       // Authoritative: a handshake describes the room as it is now, and a room
       // that has been created afresh counts revisions from zero again. Not
       // handed on when it is about to be restored: an empty room passing

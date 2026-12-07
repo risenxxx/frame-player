@@ -391,11 +391,15 @@ export async function stepFrame(delta: number) {
   // A play, a seek or anything else published after the step supersedes its
   // pause — within `STEP_SHARE_MS` or while the position is being read.
   const since = publishCount();
+  // And the film it was on: the room changing film within the delay must not
+  // have this pause land on the new one, at the old one's position.
+  const film = JSON.stringify(wire.timeline.content);
   stepShareTimer = setTimeout(() => {
     void (async () => {
       // Read, not the mirror: it can lag a step.
       const pos = await getProperty('time-pos', 'double').catch(() => null);
       if (!wire.shared || publishCount() !== since || !playback.paused) return;
+      if (JSON.stringify(wire.timeline.content) !== film) return;
       publishState(true, clampPosition(typeof pos === 'number' ? pos : player.timePos), wire.timeline.speed || 1);
     })();
   }, STEP_SHARE_MS);
