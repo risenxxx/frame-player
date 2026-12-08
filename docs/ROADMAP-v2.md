@@ -22,8 +22,11 @@ a viewer looks at for hours, not by being on another player's feature list.
 
 The interface moves from a transparent web view over a native video window
 ([architecture.md](architecture.md)) to [Skathi](https://github.com/argon-chat/skathi).
-Skathi draws the interface itself from TypeScript, HTML and CSS, and takes the
-video as a GPU texture through its `<sk-surface>` element.
+Skathi draws the interface itself from TypeScript, HTML and CSS, and places the
+video under the page through its `<sk-layer>` element: mpv draws at the window's
+size into a layer of its own, and the page's backdrop effects are handed copies
+of its frames. `<sk-surface>`, a GPU texture given to the page, was the first
+route and is kept only for measurements (`.claude/rules/v2-host.md`).
 
 The video then stops being a hole in the page and becomes part of the scene.
 Several limits of version 1 go away with that, including the one behind V2-5:
@@ -40,9 +43,9 @@ Windows, and a Vulkan render API of our own on macOS. The reasons, the
 measurements and the synchronisation rules are in
 [native-frames.md](native-frames.md), "Decided for version 2". This file does
 not repeat them. Decided there since: on macOS the window takes its drawables
-through `NextDrawable`. Whether the picture reaches the screen through
-`<sk-surface>` or Skathi's `<sk-layer>` is still open there, and so is the
-lighter mpv render set (recommended, not decided). How version 2 ships first,
+through `NextDrawable`. The picture reaches the screen through
+Skathi's `<sk-layer>` (decided 2026-12-08, `.claude/rules/v2-host.md`); the
+lighter mpv render set is still open there (recommended, not decided). How version 2 ships first,
 as a beta beside version 1, is [v2-beta-release.md](v2-beta-release.md).
 
 ### V2-2. Installing and updating through Velopack (decided)
@@ -239,9 +242,10 @@ What Skathi offers, read in its source (0.4.x, November 2026):
   described as "liquid glass": refraction at the rim, slight magnification in
   the middle, chromatic dispersion, a specular highlight. Skathi's devtools
   tune it live.
-- **The backdrop should include the video.** `<sk-surface>` is drawn into the
-  same frame, before the panels, and the backdrop is a snapshot of that frame.
-  This was read in the code and **has not been run**.
+- **The backdrop includes the video.** Under `<sk-layer>` the host hands
+  Skathi copies of mpv's frames while a backdrop reads them, and Skathi writes
+  them into the page before the panels (`src-skathi/KNOWN-ISSUES.md`, the glass
+  bar's black flash, has the mechanism and its first-frame catch).
 - **It is an imitation, not the system material.** Skathi has no
   `NSGlassEffectView`. Its only native window material on macOS is a
   behind-window `NSVisualEffectView`. How the glass behaves is ours to tune,
@@ -256,7 +260,7 @@ playback and the glass then costs nothing, so the expensive case is exactly
 the one a viewer is interacting with.
 
 **Before Glass can be a default, measure** on both platforms, with a panel using
-`lens.slang` over a playing `<sk-surface>`:
+`lens.slang` over a playing video:
 
 1. that the glass refracts the video at all;
 2. GPU time per frame, panels shown against hidden;

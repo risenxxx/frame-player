@@ -3999,8 +3999,9 @@ what the beta needs first.
    memory); real content on Windows through the prepared one-command
    script; then the decision, and with it the settings choice and its
    strings in all three languages.
-3. **Decide between `<sk-surface>` and `<sk-layer>`.** Before deciding:
-   the Windows resize re-measured after Skathi's commit-order change
+3. **`<sk-layer>` is the route** (decided 2026-12-08,
+   `.claude/rules/v2-host.md`; `<sk-surface>` stays only as a measurement
+   reference). Still to check on it: the Windows resize re-measured after Skathi's commit-order change
    (`beab4bb5`), without our own `Commit`; the context menu over the
    picture; the layer route as an AOT build; on Windows a real SDR desktop
    (switched by hand) and the SDR ↔ HDR switch while playing; on macOS the
@@ -4010,10 +4011,9 @@ what the beta needs first.
    HDR10 passed through like Media Player, MPC-HC and VLC, or mapped to a
    fixed target as mpv and today's player on Windows), with Frame Player's
    own macOS output read the same way, and the macOS layer's peak taken from
-   the potential headroom compared with the `<sk-surface>` route's.
+   the potential headroom.
 5. **The ports, continued**: the 8-bit SDR switches with HDR content and an
-   SDR → HDR file sequence on macOS; an 8-bit path for SDR files on the
-   Windows `<sk-surface>` route; pages without a framework mount through
+   SDR → HDR file sequence on macOS; pages without a framework mount through
    `mountDocument()` (#43, item 7); the console capture under AOT through
    `Runtime.isAot()` (#40); the remaining stubs and the macOS menu; the
    interface's per-second work, the one cost neither route touches.
