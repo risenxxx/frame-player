@@ -2,13 +2,15 @@ import { describe, expect, it } from 'vitest';
 
 import { IDLE, readState } from '$host/updater';
 
-import { shown } from './updater.svelte';
+import { quietDownload, shown } from './updater.svelte';
 
 describe("the host's update state", () => {
   it('is read as sent', () => {
     expect(
       readState({ phase: 'downloading', version: '2.0.0-beta.82', notes: '', percent: 41.6, error: null, blocked: null }),
-    ).toEqual({ phase: 'downloading', version: '2.0.0-beta.82', notes: null, percent: 42, error: null, blocked: null });
+    ).toEqual({ phase: 'downloading', version: '2.0.0-beta.82', notes: null, percent: 42, error: null, blocked: null, portable: false });
+    expect(readState({ phase: 'available', portable: true }).portable).toBe(true);
+    expect(readState({ phase: 'available', portable: 'yes' }).portable).toBe(false);
   });
 
   it('falls back to idle for anything an older or broken host sends', () => {
@@ -53,5 +55,20 @@ describe('the title bar button', () => {
 
   it('shows nothing when nothing is newer', () => {
     expect(shown(readState({ phase: 'idle' }), { version: '2.0.0-beta.81' }).available).toBeNull();
+  });
+});
+
+describe('the background download', () => {
+  const ok = { auto: true, blocked: false, portable: false, costly: false };
+
+  it('runs by default', () => {
+    expect(quietDownload(ok)).toBe(true);
+  });
+
+  it('waits for a press when turned off, on a costly connection, or on a copy not updated in place', () => {
+    expect(quietDownload({ ...ok, auto: false })).toBe(false);
+    expect(quietDownload({ ...ok, costly: true })).toBe(false);
+    expect(quietDownload({ ...ok, portable: true })).toBe(false);
+    expect(quietDownload({ ...ok, blocked: true })).toBe(false);
   });
 });

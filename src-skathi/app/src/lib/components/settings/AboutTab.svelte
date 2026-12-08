@@ -7,6 +7,7 @@
   import { REPO_URL, SITE_URL } from '$lib/links';
   import { t } from '$lib/i18n.svelte';
   import { debugLog, setDebugLog } from '$lib/report.svelte';
+  import { setAutoDownload, updater } from '$lib/updater.svelte';
   import SettingRow from '$lib/components/settings/SettingRow.svelte';
   import SwitchRow from '$lib/components/settings/SwitchRow.svelte';
 
@@ -78,6 +79,12 @@
       </a>
     </div>
   </div>
+  <SwitchRow
+    id="set.update_auto"
+    hint={t('set.update_auto_hint')}
+    on={updater.auto}
+    onclick={() => setAutoDownload(!updater.auto)}
+  />
   <SettingRow id="lic.title" hint={t('set.licenses_foot')}>
     <button class="btn-outline btn-sm" onclick={onLicenses}>{t('set.licenses_open')}</button>
   </SettingRow>

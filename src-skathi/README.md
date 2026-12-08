@@ -138,6 +138,7 @@ Taken from Skathi (imported in `app/src/host/` only, from `skathi:*`):
 | For | Skathi's | In |
 |---|---|---|
 | Which system this is | `os.platform` of `skathi:os` | `host/platform.ts` (`IS_MAC`, `IS_WINDOWS`, `platform`); the page's `lib/platform.ts` re-exports it |
+| Whether the connection costs money, and when the network comes back (the update's background download) | `network.metered`, `roaming`, `overDataLimit` and the `online` / `change` events of `skathi:network` (the `network` feature) | `host/network.ts` (`costlyConnection`, `onConnectionBetter`) |
 | The version in the settings and the issue report | `app.getVersion()` of `skathi:app`: the version built into the payload, which is `FP_VERSION` of the build, or `"version"` of `sk.config.json` without it ("The version of a build" below) | `host/app.ts` `getVersion` |
 | "Interface: Skathi 0.10.0" in the settings | `runtime.version` of `skathi:runtime` | `host/app.ts` `webviewVersion` |
 | A link in the browser | `appShell.openExternal` | `host/app.ts` `openUrl` |

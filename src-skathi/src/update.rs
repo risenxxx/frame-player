@@ -287,6 +287,11 @@ struct State {
     phase: Phase,
     info: Option<UpdateInfo>,
     plan: Plan,
+    /// Velopack's updater has been started for the download (the restart, or the quit).
+    applied: bool,
+    /// Windows: a portable copy (Velopack's `Portable.zip`), which the page does not update in the
+    /// background. Velopack calls every macOS copy portable, so there it is always false.
+    portable: bool,
 }
 
 /// The bytes of the download under way, across its files: the deltas, then the full package if
@@ -368,7 +373,7 @@ fn set_phase(phase: Phase) {
     state().lock().unwrap().phase = phase;
 }
 
-/// The state as the page reads it: `{ phase, version, notes, percent, error }`.
+/// The state as the page reads it: `{ phase, version, notes, percent, error, portable }`.
 pub fn snapshot() -> Value {
     let s = state().lock().unwrap();
     let (version, notes) = match &s.info {
@@ -384,7 +389,7 @@ pub fn snapshot() -> Value {
         Phase::Ready => ("ready", Some(100), None),
         Phase::Failed(e) => ("failed", None, Some(e.clone())),
     };
-    json!({ "phase": phase, "version": version, "notes": notes, "percent": percent, "error": error })
+    json!({ "phase": phase, "version": version, "notes": notes, "percent": percent, "error": error, "portable": s.portable })
 }
 
 /// One check of the feed. A copy that has an update downloaded already reports it ready rather than
@@ -404,6 +409,7 @@ pub fn check(log: &dyn Fn(&str)) -> Value {
         let um = manager(&feed)?;
         let current = um.get_current_version_as_string();
         log(&format!("check {feed}: current {current}"));
+        state().lock().unwrap().portable = cfg!(windows) && um.get_is_portable();
         *last_feed().lock().unwrap() = None;
         match um.check_for_updates().map_err(|e| e.to_string())? {
             UpdateCheck::UpdateAvailable(info) => {
@@ -534,8 +540,40 @@ pub fn apply(log: &dyn Fn(&str)) -> Result<(), String> {
     let feed = this_feed().ok_or("no feed")?;
     let um = manager(&feed)?;
     um.wait_exit_then_apply_updates(&info.TargetFullRelease, true, true, Vec::<String>::new()).map_err(|e| e.to_string())?;
+    state().lock().unwrap().applied = true;
     log(&format!("updater started for {} (silent, restart)", info.TargetFullRelease.Version));
     Ok(())
+}
+
+/// The quit of a player with an update downloaded and not applied: Velopack's updater waits for this
+/// process to end and swaps the new version in without starting it, so the next start is the new
+/// version with nothing to wait for. Called from the quit paths (`{macos,windows}/app.rs`), after the
+/// windows are gone. `blocked` is why this copy cannot replace itself (macOS: the disk image), when it
+/// cannot; then nothing is applied. Without this, Velopack would apply the package at the next start
+/// instead, a restart the viewer sees.
+pub fn apply_on_quit(log: &dyn Fn(&str), blocked: Option<String>) {
+    let info = {
+        let s = state().lock().unwrap();
+        match (&s.phase, &s.info, s.applied) {
+            (Phase::Ready, Some(info), false) => info.clone(),
+            _ => return,
+        }
+    };
+    if let Some(why) = blocked {
+        log(&format!("update {} not applied at quit: {why}", info.TargetFullRelease.Version));
+        return;
+    }
+    let result = this_feed()
+        .ok_or_else(|| "no feed".to_string())
+        .and_then(|feed| manager(&feed))
+        .and_then(|um| um.wait_exit_then_apply_updates(&info.TargetFullRelease, true, false, Vec::<String>::new()).map_err(|e| e.to_string()));
+    match result {
+        Ok(()) => {
+            state().lock().unwrap().applied = true;
+            log(&format!("updater started for {} at quit (silent, no restart)", info.TargetFullRelease.Version));
+        }
+        Err(e) => log(&format!("apply at quit failed: {e}")),
+    }
 }
 
 /// The headless path of the earlier test builds, kept for the test scripts: with `FPUI_UPDATE_DELAY`

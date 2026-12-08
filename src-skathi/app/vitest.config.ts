@@ -27,6 +27,7 @@ export default defineConfig({
       'skathi:app': here('src/host/native-absent.ts'),
       'skathi:os': here('src/host/native-absent.ts'),
       'skathi:runtime': here('src/host/native-absent.ts'),
+      'skathi:network': here('src/host/native-absent.ts'),
     },
     // The browser build of svelte: `svelte/internal/client`, which is what a
     // compiled `.svelte.ts` imports. Without it node resolves the server build
