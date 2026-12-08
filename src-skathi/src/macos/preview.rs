@@ -1003,9 +1003,11 @@ fn control_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, settings: Settin
                                 // under this lock, and the callback retains what it keeps), and the render
                                 // must be of this ring: one made since has other surfaces of another size,
                                 // and may have one at the same address. A render of a ring gone is no
-                                // answer: the hover waits for the next one, drawn into the new ring.
+                                // answer: the hover waits for the next one, drawn into the new ring. So is
+                                // a render of the other output mode: the HDR output choice switched after it
+                                // was drawn and before the ring was replaced; the kick brings one of this mode.
                                 let surfaces = shared.surfaces.lock().unwrap();
-                                if shared.ring.load(Ordering::Acquire) != r.ring || !surfaces.contains(&r.surface) {
+                                if shared.ring.load(Ordering::Acquire) != r.ring || !surfaces.contains(&r.surface) || r.hdr != hdr {
                                     drop(surfaces);
                                     flight = held;
                                     continue;
