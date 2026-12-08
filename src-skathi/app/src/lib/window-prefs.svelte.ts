@@ -827,14 +827,19 @@ export async function restoreGeometry() {
   try {
     const win = mainWindow;
     const [outer, inner, at] = await Promise.all([win.outerSize(), win.innerSize(), win.outerPosition()]);
-    // Windows: the shell put the window at this frame before the page's first frame (shell/start.ts
-    // `placeAtStoredFrame`), so there is nothing left to do.
-    const near = (a: number, b: number) => Math.abs(a - b) <= 2;
-    if (near(outer.width, g.w) && near(outer.height, g.h) && near(at.x, g.x) && near(at.y, g.y)) return;
     // What is remembered is the outer size and what is set is the content's. On Windows the two differ
     // by the invisible border: without it taken off, the window came back 15x7px larger at every start.
     const w = g.w - Math.max(0, outer.width - inner.width);
     const h = g.h - Math.max(0, outer.height - inner.height);
+    // Windows: the shell put the window at this frame before the page's first frame (shell/start.ts
+    // `placeAtStoredFrame`), so nothing is written. The frame matching says nothing of the page's
+    // viewport, though, which may still be on its way to that size: that is still waited for, as after
+    // a write (it returns at once when the viewport is there).
+    const near = (a: number, b: number) => Math.abs(a - b) <= 2;
+    if (near(outer.width, g.w) && near(outer.height, g.h) && near(at.x, g.x) && near(at.y, g.y)) {
+      await settleLayout(w, h);
+      return;
+    }
     await win.setSize(new PhysicalSize(w, h));
     await win.setPosition(new PhysicalPosition(g.x, g.y));
     await settleLayout(w, h);
