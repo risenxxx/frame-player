@@ -452,7 +452,14 @@ An installed copy downloads each package from that release first (`RELEASES_BASE
 feed's file name) and from the bucket only when that fails, every attempt held to the signed feed's size
 and SHA-256: some networks cut long transfers from the bucket's host while the feed, a few kilobytes,
 gets through. The feed stays in the bucket — its address is compiled in, and file names in it may not
-be URLs (velopack#1135) — so a copy built before this change keeps downloading from the bucket. Nothing is
+be URLs (velopack#1135) — so a copy built before this change keeps downloading from the bucket. The
+GitHub attempt has a budget of a minute plus the package at 128 KiB/s (`release_timeout_ms`; Velopack
+1.2.161 offers one whole-request deadline and no stall timeout), so a transfer that hangs gives way to
+the bucket rather than holding the update. A release whose GitHub assets are missing or incomplete is
+not repaired by the workflow — the next push sees the tag and skips — and needs no repair to work: a
+missing or mismatched file is a failed first attempt, and the copy downloads from the bucket as it did
+before this change. To restore the faster path by hand, upload the bucket's packages for that version
+(the bytes the signed feed already names) with `gh release upload v<version> <files> --clobber`. Nothing is
 uploaded until both platforms built, so a failed platform leaves the bucket and the tags as they were.
 
 Where it differs from "CI" above:

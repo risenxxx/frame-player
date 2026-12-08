@@ -34,7 +34,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use velopack::bundle::Manifest;
 use velopack::sources::{FileSource, HttpSource, UpdateSource};
-use velopack::{Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed};
+use velopack::{Error, HttpOptions, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed};
 
 /// Where installed copies look, without the platform's folder. The bucket's public address
 /// (docs/v2-beta-release.md, "Hosting").
@@ -154,6 +154,19 @@ pub fn release_url(version: &str, file: &str) -> Option<String> {
     (tag_safe && safe_file_name(file)).then(|| format!("{RELEASES_BASE}/v{version}/{file}"))
 }
 
+/// How long the GitHub attempt at a package of `size` bytes may take before the bucket is tried:
+/// a minute to connect and start, plus the transfer at 128 KiB/s (about 1 Mbit/s). A package is
+/// tens of megabytes, so a valid one finishes well inside it on any connection an update is
+/// practical over (50 MB: under eight minutes), while a transfer that stalls — the failure this
+/// path exists for, on the other host — gives way to the bucket instead of hanging the update.
+/// The budget is the whole request's: Velopack 1.2.161 passes only `TimeoutMilliseconds` to its
+/// agent, which ureq applies as one deadline, and has no stall (idle-read) timeout to set.
+pub fn release_timeout_ms(size: u64) -> u64 {
+    const START_MS: u64 = 60_000;
+    const BYTES_PER_SECOND: u64 = 128 * 1024;
+    START_MS.saturating_add(size.saturating_mul(1000) / BYTES_PER_SECOND)
+}
+
 /// Whether the file at `path` is the one the feed describes: its size, and its SHA-256 when the
 /// feed carries one (Velopack's own check falls back to SHA-1, which it then does itself).
 pub fn matches_feed(path: &Path, asset: &VelopackAsset) -> bool {
@@ -226,7 +239,8 @@ impl UpdateSource for SignedHttpSource {
         if self.releases_first {
             if let Some(url) = release_url(&asset.Version, &asset.FileName) {
                 let base = &url[..url.len() - asset.FileName.len() - 1];
-                match HttpSource::new(base).download_release_entry(asset, local_file, progress.clone()) {
+                let options = HttpOptions { TimeoutMilliseconds: release_timeout_ms(asset.Size), ..Default::default() };
+                match HttpSource::new_with_options(base, options).download_release_entry(asset, local_file, progress.clone()) {
                     Ok(()) if matches_feed(local_file, asset) => return Ok(()),
                     Ok(()) => eprintln!("[update] {url}: not the file the feed describes; trying the feed's folder"),
                     Err(e) => eprintln!("[update] {url}: {e}; trying the feed's folder"),
@@ -540,6 +554,14 @@ mod tests {
         assert_eq!(release_url("", "a.nupkg"), None);
         assert_eq!(release_url("2.0/../x", "a.nupkg"), None);
         assert_eq!(release_url("2.0.0", "../a.nupkg"), None);
+    }
+
+    #[test]
+    fn the_release_attempt_is_bounded_by_the_package_size() {
+        assert_eq!(release_timeout_ms(0), 60_000);
+        // 50 MiB: a minute plus 400 s at 128 KiB/s.
+        assert_eq!(release_timeout_ms(50 << 20), 460_000);
+        assert!(release_timeout_ms(u64::MAX) > 0);
     }
 
     #[test]
