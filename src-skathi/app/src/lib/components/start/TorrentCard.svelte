@@ -95,7 +95,7 @@
       <span class="tcard-name">{name}</span>
       {#if opening}
         <!-- Resolving a magnet is a second at best, and the card answers the click at once. -->
-        <span class="tcard-line working"><span class="tcard-spin"></span>{t('torrent.resolving')}</span>
+        <span class="tcard-line working"><span class="tcard-spin"></span><span>{t('torrent.resolving')}</span></span>
       {:else}
         <span class="tcard-line">
           {#if row.known?.feed}<span class="tag" data-tip={t('start.torrent_feed_tip')}>{t('start.torrent_feed')}</span>{/if}
@@ -270,8 +270,17 @@
     text-overflow: ellipsis;
   }
 
+  /* Wraps: beside a 16:9 picture the words of some languages are longer than the line, and a status
+     cut short says nothing. Two lines under a two-line name still fit the card. */
   .tcard-line.working {
+    align-items: flex-start;
     color: var(--fg2);
+    white-space: normal;
+  }
+
+  .tcard-line.working > span:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .tcard-spin {
@@ -281,6 +290,7 @@
     border-radius: 50%;
     border: 1.5px solid var(--line-hi);
     border-top-color: var(--fg2);
+    margin-top: 3px;
     animation: spin 0.8s linear infinite;
   }
 
