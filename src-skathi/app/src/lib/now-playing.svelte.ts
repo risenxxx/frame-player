@@ -26,7 +26,7 @@ import { type RemoteCommand, nowPlayingSet, nowPlayingStart, onRemoteCommand } f
 
 import { APP_NAME } from './app-name';
 import { audioScreen } from './audio-screen.svelte';
-import { cast, session } from './cast/state.svelte';
+import { castPrivacy } from './cast.svelte';
 import { isPrivatePath } from './history.svelte';
 import { nowPlayingVeiled } from './now-playing-veil';
 import { advance, playback, seekFraction, togglePause } from './playback.svelte';
@@ -124,17 +124,19 @@ export function initNowPlaying() {
     const paused = playback.paused;
     // A private file on a television: no title, no tags, no cover (see
     // `now-playing-veil.ts`) — until the end of the session has let the
-    // television go (`cast.closing`), not merely stopped being a remote. The
-    // session's paths are not reactive; the position this effect reads brings
-    // them round again within a second, and they are cleared only after the
-    // disconnect.
+    // television go, not merely stopped being a remote. The session's paths
+    // are not reactive; the position this effect reads brings them round again
+    // within a second, and they are cleared only after the disconnect. What
+    // ends the veil on its own — the session letting go, the queue's last move
+    // ending — is (`castPrivacy`).
+    const privacy = castPrivacy();
     const veiled = nowPlayingVeiled(
-      cast.active || cast.closing > 0,
-      [player.filePath, session.castSrcPath, session.castDiskPath],
+      privacy.casting,
+      [player.filePath, ...privacy.paths],
       isPrivatePath,
-      // The queue moving on: the title this effect was woken by is the next file's, and the session
-      // does not know yet where that file lies (`castFollow`, counted: moves can overlap).
-      session.following > 0,
+      // The queue moving on (the title this effect was woken by is the next file's, and the
+      // session does not know yet where that file lies), or a torrent whose folder is unknown.
+      privacy.unknown,
     );
     const tags = audioScreen.on && !veiled;
     const info: Report = {

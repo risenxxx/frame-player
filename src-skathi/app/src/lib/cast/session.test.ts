@@ -67,6 +67,7 @@ vi.mock('$host/cast', async (orig) => ({
 vi.mock('$host/torrents', async (orig) => ({
   ...(await orig<typeof import('$host/torrents')>()),
   torrentLocalPath: vi.fn(async () => null),
+  torrentFolder: vi.fn(async () => null),
   torrentStatus: vi.fn(async () => ({ file_done: 100, file_size: 100 })),
 }));
 
@@ -85,7 +86,7 @@ import { lastCastSession } from './record';
 import { castSeek, castTogglePause } from './controls';
 import { endCast } from './handback';
 import { acceptConversion, castCurrentFile, castFollow, restartConversion } from './session';
-import { cast, session, type TvDevice } from './state.svelte';
+import { cast, castPrivacy, session, type TvDevice } from './state.svelte';
 import { castSwitchAudio, castSwitchSub } from './tracks';
 
 const info = (target: 'hls' | 'ts', start = 0) => ({
@@ -760,17 +761,34 @@ describe('the queue handing the next file to a live session', () => {
   it('counts overlapping moves, so the first one ending does not end what Now Playing waits for', async () => {
     await casting();
     const other = { index: 2, path: '/f/third.avi', title: 'Third' } as unknown as Parameters<typeof castFollow>[0];
-    vi.useFakeTimers();
-    const first = castFollow(entry);
-    await vi.advanceTimersByTimeAsync(100);
-    const second = castFollow(other);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(session.following).toBe(2);
-    // The first gives up on its file; the second is still waiting for its own.
-    await vi.advanceTimersByTimeAsync(9000);
-    await first;
-    await second;
-    expect(session.following).toBe(0);
+    // mpv takes its time switching to the second entry: that move is still opening it when the
+    // first one has finished.
+    const opening = host.held<void>();
+    vi.mocked(mpv.command).mockImplementation(async (name, args) =>
+      name === 'playlist-play-index' && String(args?.[0]) === '2' ? opening.promise : undefined,
+    );
+    try {
+      vi.useFakeTimers();
+      const first = castFollow(entry);
+      await vi.advanceTimersByTimeAsync(100);
+      const second = castFollow(other);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(cast.following).toBe(2);
+      // The first one's file arrives and is handed to the television; the second is still opening.
+      player.filePath = '/f/next.avi';
+      player.tracksOf = '/f/next.avi';
+      await vi.advanceTimersByTimeAsync(200);
+      expect(await first).toBe(true);
+      expect(cast.following).toBe(1);
+      expect(castPrivacy().unknown).toBe(true);
+      // The second gets its file opened — by then superseded by the first's start, it ends.
+      opening.resolve(undefined);
+      await second;
+      expect(cast.following).toBe(0);
+      expect(castPrivacy().unknown).toBe(false);
+    } finally {
+      vi.mocked(mpv.command).mockImplementation(async () => undefined);
+    }
   });
 
   it('a next file whose tracks never arrive is not handed over with the previous one\'s', async () => {
@@ -940,6 +958,43 @@ describe('a torrent still downloading, cast as a stream', () => {
     vi.mocked(hostTorrents.torrentLocalPath).mockResolvedValueOnce({ path: '/dl/film.mkv', complete: false });
     expect(await castCurrentFile(tv)).toBe(true);
     expect(hostCast.castServeTorrent).toHaveBeenCalledWith(expect.objectContaining({ hidden: false }));
+  });
+
+  // The file is not on disk yet (`torrentLocalPath` answers null), but where it will be written is
+  // known: the torrent's folder decides.
+  it('a file not on disk yet, in an excluded folder, is private', async () => {
+    history.prefs = { enabled: true, excluded: ['/private'] };
+    player.filePath = `http://127.0.0.1:3030/t/${hash}/0/film.mkv`;
+    vi.mocked(hostTorrents.torrentFolder).mockResolvedValueOnce(`/private/dl/${hash}`);
+    expect(await castCurrentFile(tv)).toBe(true);
+    expect(hostTorrents.torrentFolder).toHaveBeenCalledWith({ infoHash: hash });
+    expect(hostCast.castServeTorrent).toHaveBeenCalledWith(expect.objectContaining({ hidden: true }));
+    expect(hostCast.dlnaLoadUrl).toHaveBeenCalledWith(expect.objectContaining({ title: null }));
+    expect(session.castTitle).toBeNull();
+    expect(castPrivacy().paths).toContain(`/private/dl/${hash}`);
+  });
+
+  it('a file not on disk yet, in a public folder, keeps its title', async () => {
+    history.prefs = { enabled: true, excluded: ['/private'] };
+    player.filePath = `http://127.0.0.1:3030/t/${hash}/0/film.mkv`;
+    vi.mocked(hostTorrents.torrentFolder).mockResolvedValueOnce(`/dl/${hash}`);
+    expect(await castCurrentFile(tv)).toBe(true);
+    expect(hostCast.castServeTorrent).toHaveBeenCalledWith(expect.objectContaining({ hidden: false }));
+    expect(hostCast.dlnaLoadUrl).toHaveBeenCalledWith(expect.objectContaining({ title: expect.any(String) }));
+    expect(castPrivacy().unknown).toBe(false);
+  });
+
+  it('a folder that cannot be learned at all is private, and Now Playing names nothing', async () => {
+    history.prefs = { enabled: true, excluded: ['/private'] };
+    player.filePath = `http://127.0.0.1:3030/t/${hash}/0/film.mkv`;
+    vi.mocked(hostTorrents.torrentLocalPath).mockRejectedValueOnce('session gone');
+    vi.mocked(hostTorrents.torrentFolder).mockRejectedValueOnce('cannot read the roots');
+    expect(await castCurrentFile(tv)).toBe(true);
+    expect(hostCast.castServeTorrent).toHaveBeenCalledWith(expect.objectContaining({ hidden: true }));
+    expect(hostCast.dlnaLoadUrl).toHaveBeenCalledWith(expect.objectContaining({ title: null }));
+    expect(castPrivacy().unknown).toBe(true);
+    await endCast({ osd: '', resumeLocal: false });
+    expect(castPrivacy().unknown).toBe(false);
   });
 });
 

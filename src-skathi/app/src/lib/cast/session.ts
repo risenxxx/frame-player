@@ -204,6 +204,7 @@ export async function castCurrentFile(
   // reason (the page gates on it).
   session.castSrcPath = src;
   session.castDiskPath = null;
+  session.castFolderUnknown = false;
   const hidden = isPrivatePath(src);
   session.castTitle = hidden ? null : title;
   const mode = castMode();
@@ -349,8 +350,11 @@ async function castTorrentStream(
     session.resumeUnpaused = !player.paused;
   }
   // The file this start admitted, not whatever the player has open after the lead and the connect —
-  // and the folder its download lies in, which the loopback URL does not name.
-  const hidden = isPrivatePath(path) || (!!stream.diskPath && isPrivatePath(stream.diskPath));
+  // and the folder its download lies in, which the loopback URL does not name. A folder that could
+  // not be learned at all is private: a title missing from the television and Now Playing is the
+  // smaller harm than one that lies in an excluded folder reaching them (casting.md, privacy).
+  const folderUnknown = stream.diskPath === null;
+  const hidden = isPrivatePath(path) || folderUnknown || isPrivatePath(stream.diskPath!);
   let url: string;
   try {
     url = await castServeTorrent<string>({
@@ -377,6 +381,7 @@ async function castTorrentStream(
   sawPlayback = false;
   session.castSrcPath = null;
   session.castDiskPath = stream.diskPath;
+  session.castFolderUnknown = folderUnknown;
   session.castTitle = hidden ? null : title;
   session.sessionHls = null;
 
@@ -469,6 +474,7 @@ async function castOverDlna(device: TvDevice, src: string, keep: boolean, mine: 
   sawPlayback = false;
   session.castSrcPath = src;
   session.castDiskPath = null;
+  session.castFolderUnknown = false;
   session.sessionHls = null;
 
   await setProperty('pause', true).catch(() => {});
@@ -575,6 +581,7 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
   sawPlayback = false;
   session.castSrcPath = src;
   session.castDiskPath = null;
+  session.castFolderUnknown = false;
   session.sessionHls = null;
 
   const hidden = isPrivatePath(src);
@@ -814,7 +821,7 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
   // takes the next attempt number, and the television is not started again over it.
   const mine = session.attempt;
   session.advancing = true;
-  session.following++;
+  cast.following++;
   try {
     await playEntry(entry);
     if (!live(mine)) return false;
@@ -855,7 +862,7 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
     return ok;
   } finally {
     session.advancing = false;
-    session.following = Math.max(0, session.following - 1);
+    cast.following = Math.max(0, cast.following - 1);
   }
 }
 
@@ -1161,6 +1168,7 @@ async function castConverted(
   sawPlayback = false;
   session.castSrcPath = src;
   session.castDiskPath = null;
+  session.castFolderUnknown = false;
   session.sessionHls = null;
   // DLNA cannot seek a stream that is being made: a seek begins it again at the target. Set before
   // the first wait and kept through a restart, so a second seek while one is starting begins yet

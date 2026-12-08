@@ -188,6 +188,28 @@ pub fn torrent_dir() -> Result<(String, bool), String> {
     Ok((dirs.root.to_string_lossy().into_owned(), default))
 }
 
+/// The folder a torrent's data lies in — or, before any of it exists, the one it
+/// will be written to.
+///
+/// Asked only whether that folder is private (an excluded folder in the watch
+/// history's settings), never read from or served: the loopback URL mpv holds
+/// names no folder, and `torrent_local_path` answers nothing until the file is
+/// on disk, which for a torrent still starting is exactly when a cast and the
+/// system's Now Playing are about to be told its title. An existing folder is
+/// found in whichever root it lies in (the viewer can change the root, and data
+/// stays where it was written); otherwise the answer is the folder `add` would
+/// create in the current root. `None` only for something that is not an info
+/// hash; an unreadable root record is an error, which the page treats as
+/// private.
+pub fn torrent_folder(info_hash: String) -> Result<Option<String>, String> {
+    let dirs = TorrentService::download_dir()?;
+    Ok(torrent_folder_in(&dirs, &info_hash))
+}
+
+pub(super) fn torrent_folder_in(dirs: &Dirs, info_hash: &str) -> Option<String> {
+    is_info_hash(info_hash).then(|| folder_for(dirs, info_hash, None).to_string_lossy().into_owned())
+}
+
 /// The file of a torrent as it sits on disk, **without loading the session**.
 ///
 /// The start screen needs this and only this: a path it can decode a poster

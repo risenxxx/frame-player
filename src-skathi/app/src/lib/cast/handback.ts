@@ -93,6 +93,7 @@ export async function endCast(opts: {
   session.preparedHidden = false;
   session.castSrcPath = null;
   session.castDiskPath = null;
+  session.castFolderUnknown = false;
   session.castTitle = null;
   session.sessionHls = null;
   session.dlnaSubPath = null;

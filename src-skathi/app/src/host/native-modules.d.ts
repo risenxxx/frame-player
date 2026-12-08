@@ -248,6 +248,7 @@ declare module 'native:torrents' {
   /** Answers `[start, end][]`, fractions of the file that are on disk. */
   export function torrentBuffered(job: Job, infoHash: string, index: number): void;
   export function torrentLocalPath(job: Job, infoHash: string, index: number): void;
+  export function torrentFolder(job: Job, infoHash: string): void;
   export function torrentOfflineFile(job: Job, infoHash: string, index: number): void;
   export function torrentPrefetch(job: Job, infoHash: string, index: number): void;
   export function torrentRelease(job: Job, infoHash: string): void;

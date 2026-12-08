@@ -201,6 +201,12 @@ class Cast {
   /// still be attached. Read only by what must stay hidden from it until it is not (the Now
   /// Playing veil). A count, since two ends can overlap.
   closing = $state(0);
+  /// How many queue moves are under way (`castFollow`): mpv already names the next file while the
+  /// session's paths still describe the previous one, and Now Playing names nothing until every
+  /// move has ended. Reactive, so the last move ending lets the title back at once; a count, and
+  /// not `session.advancing`, which a subtitle reload or an earlier move clears while a later one
+  /// is still resolving its file.
+  following = $state(0);
   deviceName = $state<string | null>(null);
   /// The session's device as its row drew it, for the same icon over the
   /// disconnect button. AirPlay's mark until the chosen set is known as a row.
@@ -297,10 +303,15 @@ class Session {
   /// switch re-prepares. The *served* path may be a prepared copy; this is the
   /// original (for a torrent: its resolved file on disk).
   castSrcPath: string | null = null;
-  /// A torrent still downloading, cast as a stream: its file on disk, which nothing reads or serves
-  /// (a hole in it reads as zeros) — kept only so the privacy checks see the folder it lies in, as
-  /// `castSrcPath` lets them see a complete one's. Null for every other source.
+  /// A torrent still downloading, cast as a stream: its file on disk — or, before the file exists,
+  /// the torrent's folder — which nothing reads or serves (a hole in it reads as zeros), kept only so
+  /// the privacy checks see the folder it lies in, as `castSrcPath` lets them see a complete one's.
+  /// Null for every other source, and for a torrent whose folder could not be learned.
   castDiskPath: string | null = null;
+  /// That torrent's folder could not be learned at all (a failed lookup, not a file still to come),
+  /// so it is treated as private: no title to the receiver, nothing named in Now Playing. A missing
+  /// title is the smaller harm. Reset with `castDiskPath`.
+  castFolderUnknown = false;
   /// What the receiver was told the film is called (`receiverTitle`), read with the path when the
   /// start admitted it: a reload inside the session (another sound track, a subtitle) says the same,
   /// never the title of whatever the player has open by then. Null for a private source.
@@ -336,11 +347,21 @@ class Session {
   /// the TV keeps reporting the old session as ended for the second or two the
   /// handover takes.
   advancing = false;
-  /// How many queue moves are under way (`castFollow`): mpv already names the next file while this
-  /// session's paths still describe the previous one, and Now Playing names nothing until every
-  /// move has ended. A count of its own and not `advancing`, which a subtitle reload or an earlier
-  /// move clears while a later one is still resolving its file.
-  following = 0;
 }
 
 export const session = new Session();
+
+/**
+ * What Now Playing's veil needs to know of the session (`now-playing-veil.ts`), so that nothing
+ * outside `cast/` reads its bookkeeping: whether a television may still see what Now Playing says
+ * (a session, or one still letting its transport go), the paths the session knows the file by on
+ * disk, and whether it cannot tell yet — the queue moving on, or a torrent whose folder could not
+ * be learned (`castFolderUnknown`), which is private until proven otherwise.
+ */
+export function castPrivacy(): { casting: boolean; paths: (string | null)[]; unknown: boolean } {
+  return {
+    casting: cast.active || cast.closing > 0,
+    paths: [session.castSrcPath, session.castDiskPath],
+    unknown: cast.following > 0 || session.castFolderUnknown,
+  };
+}

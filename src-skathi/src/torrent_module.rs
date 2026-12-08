@@ -131,6 +131,11 @@ impl TorrentModule {
         job(id, async move { torrent::torrent_local_path(info_hash, index(file)?).await });
     }
 
+    /// The torrent's folder, existing or about to be: what a cast asks whether it is private.
+    pub fn torrent_folder(&self, id: f64, info_hash: String) {
+        job(id, async move { blocking(move || torrent::torrent_folder(info_hash)).await });
+    }
+
     /// The file on disk without the session (the start screen's poster).
     pub fn torrent_offline_file(&self, id: f64, info_hash: String, file: f64) {
         job(id, async move {

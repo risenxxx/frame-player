@@ -4,7 +4,7 @@
  * rows are drawn from.
  */
 
-import { torrentLocalPath } from '$host/torrents';
+import { torrentFolder, torrentLocalPath } from '$host/torrents';
 import { getProperty } from '$host/mpv';
 
 import { AIRPLAY_AUDIO_COPY, airplayMode, hlsWorthIt, tracksPlan } from '../airplay-choice';
@@ -143,6 +143,13 @@ export async function resolveCastSource(path: string): Promise<CastSource> {
     // included; an incomplete one can only be streamed, because nothing can
     // repack bytes that have not arrived.
     if (local?.complete) return { src: local.path };
+    // Where the data is being written decides whether the stream is private, and that is known
+    // before any file is: the file's path once it exists, else the torrent's folder (existing, or
+    // the one the download will create in the current root). Never served from: the URL mpv holds
+    // names no folder, so this is the only way the privacy checks (`isPrivatePath`) see one. Null
+    // only when even the folder could not be learned, which the session treats as private.
+    const where =
+      local?.path ?? (await torrentFolder<string | null>({ infoHash: torrent.infoHash }).catch(() => null));
     const name = decodeURIComponent(path.split('/').pop() ?? 'video');
     return {
       stream: {
@@ -150,9 +157,7 @@ export async function resolveCastSource(path: string): Promise<CastSource> {
         index: torrent.index,
         name,
         ext: name.split('.').pop()?.toLowerCase() ?? '',
-        // Never served from: only asked whether it is private (`isPrivatePath`), since the URL mpv
-        // holds says nothing about the folder the download lies in.
-        diskPath: local?.path ?? null,
+        diskPath: where,
       },
     };
   }
