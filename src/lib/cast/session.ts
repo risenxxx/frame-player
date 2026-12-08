@@ -756,7 +756,10 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
   // one then hands nothing over, whichever file mpv is on by then.
   const mine = ++session.followSeq;
   // Until the new entry is admitted, mpv may already be naming it — and
-  // whether it is private is known only once its source is resolved.
+  // whether it is private is known only once its source is resolved. A load
+  // still waiting is about the file being left: it is made stale here, so it
+  // can neither send nor lower the veil.
+  nextLoad();
   cast.veiled = true;
   const superseded = () => mine !== session.followSeq || !cast.active;
   session.advancing = true;
@@ -788,8 +791,9 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
       await endCast({ osd: osd()?.text ?? t('cast.err_load'), resumeLocal: false });
       return true;
     }
-    // Still on the file the television plays: its own flag again.
-    cast.veiled = session.admitted?.hidden ?? false;
+    // Still on the file the television plays: it is the session's load
+    // again, under a new number, with its own flag.
+    if (session.admitted) holdLoad({ ...session.admitted, seq: nextLoad() });
     return false;
   } finally {
     if (mine === session.followSeq) session.advancing = false;

@@ -292,3 +292,32 @@ fn private_load_carries_no_title() {
     assert_eq!(title_for(false, Some("A Film".into())).as_deref(), Some("A Film"));
     assert_eq!(title_for(false, None), None);
 }
+
+/// A stale rendition is deleted only as a direct child of the sessions root,
+/// found on disk: by its directory or a file inside it, never by a path that
+/// climbs out or a link that points elsewhere.
+#[test]
+fn hls_session_is_a_direct_child_on_disk() {
+    let base = std::env::temp_dir().join(format!("fp-hls-{:016x}", rand::random::<u64>()));
+    let root = base.join("cast").join(crate::cast::HLS_DIR);
+    let session = root.join("ap-0123");
+    std::fs::create_dir_all(session.join("deeper")).unwrap();
+    std::fs::write(session.join("index.m3u8"), "").unwrap();
+    let outside = base.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let session_real = session.canonicalize().unwrap();
+
+    assert_eq!(hls_session_of(&root, &session), Some(session_real.clone()));
+    assert_eq!(hls_session_of(&root, &session.join("index.m3u8")), Some(session_real));
+    assert_eq!(hls_session_of(&root, &session.join("deeper")), None);
+    assert_eq!(hls_session_of(&root, &root), None);
+    assert_eq!(hls_session_of(&root, &root.join("..").join("..").join("outside")), None);
+    assert_eq!(hls_session_of(&root, &root.join("missing")), None);
+    #[cfg(unix)]
+    {
+        let link = root.join("ap-link");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        assert_eq!(hls_session_of(&root, &link), None);
+    }
+    let _ = std::fs::remove_dir_all(&base);
+}

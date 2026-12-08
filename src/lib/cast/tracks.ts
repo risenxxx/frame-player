@@ -6,7 +6,7 @@ import { isTextSub } from '../airplay-choice';
 import { t } from '../i18n.svelte';
 import { showOsd } from '../osd.svelte';
 import { player, type Track } from '../player.svelte';
-import { airplaySwitch, reloadCurrent, reloadOfSession } from './airplay';
+import { airplaySwitch, forgetRendition, reloadCurrent, reloadOfSession } from './airplay';
 import { endCast } from './handback';
 import { CAST_AUDIO_COPY } from './ladder';
 import { prepareForCast, prepareHls } from './prepare';
@@ -54,7 +54,10 @@ export async function castSwitchAudio(track: Track): Promise<void> {
       ? await prepareHls(src, transcode, audioIndex, channels, session.sessionHls === 'fmp4')
       : await prepareForCast(src, transcode, audioIndex, channels);
     if (!cast.active || !reloadCurrent(a)) {
-      if (!session.sessionHls) discardPrepared(prepared, hidden);
+      // A rendition is cut fresh each time and nothing serves it; a copy is
+      // cached per track and may be the one the newer reload loads.
+      if (session.sessionHls) forgetRendition(prepared);
+      else discardPrepared(prepared, hidden);
       return;
     }
     await invoke('cast_load', {

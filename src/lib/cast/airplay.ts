@@ -139,8 +139,9 @@ export async function prepareAirPlayHls(
   return { dir, ids: { audioIds: plan.audioIds, subIds: plan.subIds } };
 }
 
-/// Delete a rendition that was cut and never loaded. Once one is loaded the
-/// backend owns it, and drops it with the session or the next replacement.
+/// Delete an HLS rendition (AirPlay's directory, or Cast's playlist inside
+/// one) that was cut and never loaded. Once one is loaded the backend owns it,
+/// and drops it with the session or the next replacement.
 export function forgetRendition(dir: string) {
   void invoke('cast_forget_prepared', { path: dir }).catch(() => {});
 }
