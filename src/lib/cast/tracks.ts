@@ -10,7 +10,7 @@ import { airplaySwitch, reloadCurrent, reloadOfSession } from './airplay';
 import { endCast } from './handback';
 import { CAST_AUDIO_COPY } from './ladder';
 import { prepareForCast, prepareHls } from './prepare';
-import { cast, session } from './state.svelte';
+import { cast, discardPrepared, session } from './state.svelte';
 
 /**
  * Switch the TV to another audio track mid-session.
@@ -53,7 +53,10 @@ export async function castSwitchAudio(track: Track): Promise<void> {
     const prepared = session.sessionHls
       ? await prepareHls(src, transcode, audioIndex, channels, session.sessionHls === 'fmp4')
       : await prepareForCast(src, transcode, audioIndex, channels);
-    if (!cast.active || !reloadCurrent(a)) return;
+    if (!cast.active || !reloadCurrent(a)) {
+      if (!session.sessionHls) discardPrepared(prepared, hidden);
+      return;
+    }
     await invoke('cast_load', {
       path: prepared,
       position: cast.time,

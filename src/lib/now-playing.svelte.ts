@@ -135,7 +135,10 @@ export function initNowPlaying() {
     // While a private file plays on a television, Now Playing names nothing:
     // over AirPlay the system can show it on the receiver, and the television
     // is the one place a private file's title never goes.
-    const veiled = cast.active && isPrivatePath(player.filePath ?? '');
+    // `cast.veiled` is the session's own flag, made stricter by a resolved
+    // source under a private root; the path check covers a file mpv moved to
+    // before its load was admitted.
+    const veiled = cast.active && (cast.veiled || isPrivatePath(player.filePath ?? ''));
     const tags = audioScreen.on && !veiled;
     const info: Report = {
       playing: true,

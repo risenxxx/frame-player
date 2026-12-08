@@ -11,7 +11,7 @@ import { t } from '../i18n.svelte';
 import { transportCommand } from './controls';
 import { castCacheCapGb } from './prefs';
 import { castRecord, noteSession } from './record';
-import { cast, session } from './state.svelte';
+import { cast, holdLoad, session } from './state.svelte';
 
 export function stopPoll() {
   if (session.pollTimer !== null) {
@@ -35,7 +35,7 @@ export async function endCast(opts: {
   // A load still waiting (for the television, a prepare, a torrent's lead)
   // must send nothing to a session that is over.
   session.loadSeq++;
-  session.admitted = null;
+  holdLoad(null);
   suspendThumbs(false);
   // A session that failed before its first poll still gets a record.
   if (!castRecord || castRecord.endedAt !== null) noteSession({ state: cast.state, error: null, fetches: 0 });
@@ -56,6 +56,10 @@ export async function endCast(opts: {
   if (session.preparedPath && (session.preparedHidden || castCacheCapGb() === 0)) {
     void invoke('cast_forget_prepared', { path: session.preparedPath }).catch(() => {});
   }
+  for (const path of session.discarded) {
+    if (path !== session.preparedPath) void invoke('cast_forget_prepared', { path }).catch(() => {});
+  }
+  session.discarded = [];
   session.preparedPath = null;
   session.preparedHidden = false;
   session.castSrcPath = null;

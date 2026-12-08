@@ -23,7 +23,7 @@ import { endCast } from './handback';
 import { airplayVerdict } from './ladder';
 import { castCacheCapGb } from './prefs';
 import { withPrepareProgress } from './prepare';
-import { cast, nextLoad, session } from './state.svelte';
+import { cast, discardPrepared, holdLoad, nextLoad, session, type AirPlayHlsIds } from './state.svelte';
 
 /**
  * The session's load, renumbered for a reload the session makes itself (a
@@ -35,7 +35,7 @@ export function reloadOfSession(): Admitted | null {
   const a = session.admitted;
   if (!a || session.advancing || !stillCurrent(a, session.loadSeq, player.filePath)) return null;
   const next = { ...a, seq: nextLoad() };
-  session.admitted = next;
+  holdLoad(next);
   return next;
 }
 
@@ -105,7 +105,10 @@ export async function prepareAirPlayCopy(src: string, track?: Track): Promise<st
  * decides by (docs/airplay.md: one refuses 4K and HDR from the declaration
  * alone), and AVFoundation itself refuses an HDR rendition without a range.
  */
-export async function prepareAirPlayHls(src: string, hidden: boolean): Promise<string> {
+export async function prepareAirPlayHls(
+  src: string,
+  hidden: boolean,
+): Promise<{ dir: string; ids: AirPlayHlsIds }> {
   const plan = tracksPlan(player.audioTracks, player.subTracks);
   const video = (await getProperty('video-format', 'string').catch(() => null)) ?? '';
   // The container's rate, else the decoder's estimate; the master needs one
@@ -131,9 +134,9 @@ export async function prepareAirPlayHls(src: string, hidden: boolean): Promise<s
       duration: player.duration,
     }),
   );
-  session.airplayHls = { audioIds: plan.audioIds, subIds: plan.subIds };
-  cast.airplayTracks = true;
-  return dir;
+  // Not published here: the caller installs the track numbers once this
+  // rendition is the one loaded, so a discarded one never stands in for it.
+  return { dir, ids: { audioIds: plan.audioIds, subIds: plan.subIds } };
 }
 
 /// The rendition's indices for a choice: `audio`/`sub` override the current
@@ -192,7 +195,10 @@ export async function airplayFallback(known: boolean): Promise<void> {
     if (!reloadCurrent(a)) return;
     const hidden = a.hidden;
     const path = verdict.kind === 'prepare' || airplayNeedsCopy() ? await prepareAirPlayCopy(src) : src;
-    if (!cast.active || !reloadCurrent(a)) return;
+    if (!cast.active || !reloadCurrent(a)) {
+      if (path !== src) discardPrepared(path, hidden);
+      return;
+    }
     await invoke('airplay_replace', { path, position: cast.time, hidden, fresh: true });
     if (path !== src) {
       session.preparedPath = path;
@@ -218,6 +224,12 @@ export async function airplaySwitch(over: { audio?: Track; sub?: Track | null })
   if (!cast.remote || !src) return;
   // The track belongs to the file mpv holds; during a move along the queue
   // that is the next one, and nothing of it goes to the television.
+  // The copy carries no subtitles: said before anything is renumbered, so the
+  // request cannot stand in the way of a reload already under way.
+  if (!session.airplayHls && !over.audio) {
+    showOsd(t('cast.airplay_no_subs'));
+    return;
+  }
   const a = reloadOfSession();
   if (!a) return;
   const hidden = a.hidden;
@@ -228,21 +240,23 @@ export async function airplaySwitch(over: { audio?: Track; sub?: Track | null })
         ? session.airplayHls.audioIds.includes(over.audio.id)
         : !over.sub || session.airplayHls.subIds.includes(over.sub.id);
       if (!carried) {
-        const dir = await prepareAirPlayHls(src, hidden);
+        const rendition = await prepareAirPlayHls(src, hidden);
         if (!cast.active || !reloadCurrent(a)) return;
-        await invoke('airplay_replace', { path: dir, position: cast.time, hidden });
+        await invoke('airplay_replace', { path: rendition.dir, position: cast.time, hidden });
+        session.airplayHls = rendition.ids;
+        cast.airplayTracks = true;
       }
       if (!reloadCurrent(a)) return;
       await invoke('airplay_select', airplaySelection(over));
       showOsd(label);
       return;
     }
-    if (!over.audio) {
-      showOsd(t('cast.airplay_no_subs'));
+    if (!over.audio) return;
+    const prepared = await prepareAirPlayCopy(src, over.audio);
+    if (!cast.active || !reloadCurrent(a)) {
+      discardPrepared(prepared, hidden);
       return;
     }
-    const prepared = await prepareAirPlayCopy(src, over.audio);
-    if (!cast.active || !reloadCurrent(a)) return;
     await invoke('airplay_replace', { path: prepared, position: cast.time, hidden });
     const previous = session.preparedPath;
     session.preparedPath = prepared;

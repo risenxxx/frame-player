@@ -19,7 +19,7 @@ import {
 } from '../airplay-choice';
 import { isPrivatePath } from '../history.svelte';
 import { t } from '../i18n.svelte';
-import { showOsd } from '../osd.svelte';
+import { osd, showOsd } from '../osd.svelte';
 import { isNetworkSource, player } from '../player.svelte';
 import { suspendThumbs } from '../thumbs.svelte';
 import { IS_MAC } from '../platform';
@@ -33,7 +33,18 @@ import { airplayVerdict, castVerdict, resolveCastSource } from './ladder';
 import { castMode } from './prefs';
 import { dlnaSubtitle, hlsVariant, prepareForCast, prepareHls, selectedAudioParams } from './prepare';
 import { noteSession } from './record';
-import { AIRPLAY_DEVICE, cast, nextLoad, session, type Anchor, type CastStatusMsg, type TvDevice, type Transport } from './state.svelte';
+import {
+  AIRPLAY_DEVICE,
+  cast,
+  holdLoad,
+  nextLoad,
+  session,
+  type AirPlayHlsIds,
+  type Anchor,
+  type CastStatusMsg,
+  type TvDevice,
+  type Transport,
+} from './state.svelte';
 
 /// The TV never fetched a byte this long after the LOAD was accepted: the
 /// command channel works and the media channel does not, which is the firewall
@@ -53,6 +64,7 @@ async function admitCurrent(): Promise<Admitted | null> {
   const path = player.filePath;
   if (!path) return null;
   const a = admit(nextLoad(), path, isPrivatePath(path));
+  if (a.hidden) cast.veiled = true;
   if (!a.hidden) {
     const before = await getProperty('path', 'string').catch(() => null);
     const title = await getProperty('media-title', 'string').catch(() => null);
@@ -73,6 +85,7 @@ function harden(a: Admitted, src: string) {
   if (isPrivatePath(src)) {
     a.hidden = true;
     a.title = null;
+    cast.veiled = true;
   }
 }
 
@@ -215,7 +228,7 @@ export async function castCurrentFile(
   }
   if (a.seq !== session.loadSeq) return false;
 
-  session.admitted = a;
+  holdLoad(a);
   startPoll();
   return true;
 }
@@ -370,7 +383,7 @@ async function castTorrentStream(
     return false;
   }
   if (a.seq !== session.loadSeq) return false;
-  session.admitted = a;
+  holdLoad(a);
   startPoll();
   return true;
 }
@@ -436,7 +449,7 @@ async function castOverDlna(device: TvDevice, src: string, a: Admitted, keep = f
     return false;
   }
   if (a.seq !== session.loadSeq) return false;
-  session.admitted = a;
+  holdLoad(a);
   startPoll();
   return true;
 }
@@ -518,10 +531,17 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
   // Going to the copy because this receiver refused this kind before is the
   // same loss as the fallback, and is said the same way.
   cast.notice = !hls && worth && airplayMode() === 'auto' ? t('cast.airplay_original_note') : null;
+  let hlsIds: AirPlayHlsIds | null = null;
   if (hls || verdict.kind === 'prepare' || airplayNeedsCopy()) {
     if (!keep) cast.state = 'preparing';
     try {
-      castPath = hls ? await prepareAirPlayHls(src, hidden) : await prepareAirPlayCopy(src);
+      if (hls) {
+        const rendition = await prepareAirPlayHls(src, hidden);
+        castPath = rendition.dir;
+        hlsIds = rendition.ids;
+      } else {
+        castPath = await prepareAirPlayCopy(src);
+      }
     } catch (e) {
       console.warn('airplay prepare failed:', e);
       if (cast.active) await endCast({ osd: t('cast.prepare_failed'), resumeLocal: false });
@@ -547,7 +567,12 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
       await invoke('airplay_open', { path: castPath, position: player.timePos, hidden, anchor });
     }
     if (!current(a)) return abandon(a);
-    if (session.airplayHls) await invoke('airplay_select', airplaySelection());
+    if (hlsIds) {
+      // The rendition's track numbers count only once it is the one loaded.
+      session.airplayHls = hlsIds;
+      cast.airplayTracks = true;
+      await invoke('airplay_select', airplaySelection());
+    }
   } catch (e) {
     console.warn('airplay open failed:', e);
     const key = String(e) === 'picker_unavailable' ? 'cast.airplay_unavailable' : 'cast.err_load';
@@ -555,7 +580,7 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
     return false;
   }
   if (a.seq !== session.loadSeq) return false;
-  session.admitted = a;
+  holdLoad(a);
   startPoll();
   return true;
 }
@@ -739,7 +764,15 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
       return true;
     }
     const ok = await castCurrentFile(device, { keepSession: true });
-    return ok || superseded();
+    if (ok || superseded()) return true;
+    // Refused before anything reached the television, which still plays the
+    // file the window has left: the session ends, the refusal's own words
+    // staying on screen.
+    if (session.admitted?.path !== player.filePath) {
+      await endCast({ osd: osd()?.text ?? t('cast.err_load'), resumeLocal: false });
+      return true;
+    }
+    return false;
   } finally {
     if (mine === session.followSeq) session.advancing = false;
   }
