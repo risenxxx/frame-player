@@ -476,6 +476,9 @@ export function setTmdbUrl(url: string) {
   } catch {
     // not critical
   }
+  // The road belonged to the old proxy: posters must not keep going there (and
+  // carrying the viewer's address to it) once another one has been chosen.
+  catalog.proxyRoad = '';
 }
 
 // ---- Posters --------------------------------------------------------------
@@ -658,7 +661,10 @@ export async function openCatalog() {
  * connection after a few kilobytes answers the health check and fails the list.
  */
 async function followRoad() {
-  catalog.proxyRoad = await invoke<string>('mirror_preferred', { base: tmdbUrl() }).catch(() => '');
+  const base = tmdbUrl();
+  const road = await invoke<string>('mirror_preferred', { base }).catch(() => '');
+  // An answer for a proxy that is no longer the setting is not published.
+  if (base === tmdbUrl()) catalog.proxyRoad = road;
 }
 
 /**
@@ -718,10 +724,12 @@ export async function pickTitle(item: CatalogItem) {
       id: item.id,
       locale: locale(),
     });
+    await followRoad();
     if (run.stale) return;
     catalog.picked = details;
     catalog.season = details.seasons.length ? details.seasons[0] : null;
   } catch {
+    void followRoad();
     if (run.stale) return;
     // Details failing is survivable: the grid row already carries a title, a
     // year and a poster, which is everything the release lookup needs. Losing

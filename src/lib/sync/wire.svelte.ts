@@ -77,8 +77,17 @@ export const DEFAULT_RELAY = 'relay.frameplayer.app';
  */
 export const MIRROR_RELAY = 'relay-mirror.frameplayer.app';
 
-/// How long a socket may take to open before the other road is tried.
+/// How long a socket may take to open before the other road is tried — on the
+/// first round. Every round of the retry ladder (`attempt`) allows one more
+/// `DIAL_MS`, up to `DIAL_MAX_MS`, so a default that is reachable but slower
+/// than this to open is not cut off on every round while the mirror refuses.
 const DIAL_MS = 3000;
+const DIAL_MAX_MS = 15_000;
+/// How long an opened socket may take to deliver `welcome` (or a refusal).
+/// The dial timer stops at the upgrade and the ping watchdog starts only at
+/// `welcome`, so without this a road that upgrades and then says nothing would
+/// hold the reconnect for good.
+const WELCOME_MS = 10_000;
 /// How many times a connection to the default may be lost after opening before
 /// the session goes by the mirror first. Two, not one: a network that cuts the
 /// default does it to every connection, while a Wi-Fi blip happens once, and a
@@ -398,6 +407,7 @@ let wantRoom: string | null = null;
 let wantJoin = false;
 let attempt = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let welcomeTimer: ReturnType<typeof setTimeout> | undefined;
 let pingTimer: ReturnType<typeof setTimeout> | undefined;
 let pingsSent = 0;
 /// When the clock loop expects to wake next, by the wall clock — the sleep
@@ -610,7 +620,7 @@ function open(index = 0) {
           // never opened
         }
         if (wantJoin) next();
-      }, DIAL_MS)
+      }, Math.min(DIAL_MS * (attempt + 1), DIAL_MAX_MS))
     : undefined;
 
   sock.onopen = async () => {
@@ -622,6 +632,15 @@ function open(index = 0) {
     // road for the session; the default opening after the mirror failed to
     // settles it the other way.
     if (index > 0) viaMirror = url !== socketUrl(DEFAULT_RELAY);
+    clearTimeout(welcomeTimer);
+    welcomeTimer = setTimeout(() => {
+      if (socket !== sock) return;
+      // Upgraded and then silent. A mirror that does this must not stay the
+      // road the session prefers; closing hands over to `onclose`'s retry.
+      if (url !== socketUrl(DEFAULT_RELAY)) viaMirror = false;
+      console.warn('[sync] the relay opened but said nothing; reconnecting');
+      sock.close();
+    }, WELCOME_MS);
     // The version is an IPC away, and asked once per session at most: a socket
     // that opened in the meantime simply waits that long for its `hello`.
     appVersion ??= await getVersion().catch(() => '');
@@ -655,6 +674,7 @@ function open(index = 0) {
   sock.onclose = () => {
     clearTimeout(dial);
     if (socket !== sock) return;
+    clearTimeout(welcomeTimer);
     socket = null;
     clearTimeout(pingTimer);
     if (opened && wantJoin) noteLost(url);
@@ -818,6 +838,7 @@ function handle(msg: ServerMsg) {
       const heldRules = wire.reconnecting
         ? { hostOnly: wire.hostOnly, shareAudio: wire.shareAudio, shareSubs: wire.shareSubs }
         : null;
+      clearTimeout(welcomeTimer);
       attempt = 0;
       wire.reconnecting = false;
       // Absent from a relay without `resume`, which simply means a reconnect

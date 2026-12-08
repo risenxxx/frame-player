@@ -104,6 +104,25 @@ pub async fn fetch<F>(base: &str, build: F) -> Result<(reqwest::StatusCode, Vec<
 where
     F: Fn(&str) -> reqwest::RequestBuilder,
 {
+    by_roads(base, build, true).await
+}
+
+/// As `fetch`, for a request that must not arrive twice (a count): the other
+/// road is tried only when the first one never connected. Once a connection
+/// was made the request may have been delivered with only its answer lost, and
+/// sending it again by the mirror would count it twice; the caller's own retry
+/// (next launch) is the way back from that.
+pub async fn fetch_once<F>(base: &str, build: F) -> Result<(reqwest::StatusCode, Vec<u8>), String>
+where
+    F: Fn(&str) -> reqwest::RequestBuilder,
+{
+    by_roads(base, build, false).await
+}
+
+async fn by_roads<F>(base: &str, build: F, repeatable: bool) -> Result<(reqwest::StatusCode, Vec<u8>), String>
+where
+    F: Fn(&str) -> reqwest::RequestBuilder,
+{
     let mut last = String::new();
     for road in roads(base) {
         match attempt(build(road)).await {
@@ -111,16 +130,34 @@ where
                 settle(base, road);
                 return Ok(answer);
             }
-            Err(e) => last = e,
+            Err(Failure { message, connected }) => {
+                last = message;
+                if connected && !repeatable {
+                    break;
+                }
+            }
         }
     }
     Err(last)
 }
 
-async fn attempt(request: reqwest::RequestBuilder) -> Result<(reqwest::StatusCode, Vec<u8>), String> {
-    let response = request.send().await.map_err(|e| e.to_string())?;
+struct Failure {
+    message: String,
+    /// Whether a connection was made before it failed, i.e. whether the
+    /// request may have reached the service.
+    connected: bool,
+}
+
+async fn attempt(request: reqwest::RequestBuilder) -> Result<(reqwest::StatusCode, Vec<u8>), Failure> {
+    let response = request.send().await.map_err(|e| Failure {
+        connected: !e.is_connect(),
+        message: e.to_string(),
+    })?;
     let status = response.status();
-    let body = response.bytes().await.map_err(|e| e.to_string())?;
+    let body = response.bytes().await.map_err(|e| Failure {
+        message: e.to_string(),
+        connected: true,
+    })?;
     Ok((status, body.to_vec()))
 }
 

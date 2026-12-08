@@ -63,7 +63,7 @@ pub fn start(app: &tauri::AppHandle) {
 /// (`mirror.rs`): the same worker answers either way.
 async fn report(version: &str) -> bool {
     let body = serde_json::json!({ "platform": platform() });
-    let sent = crate::mirror::fetch(SITE, |road| {
+    let sent = crate::mirror::fetch_once(SITE, |road| {
         crate::mirror::client()
             .post(format!("{road}{ENDPOINT}"))
             .header(reqwest::header::USER_AGENT, format!("FramePlayer/{version}"))
