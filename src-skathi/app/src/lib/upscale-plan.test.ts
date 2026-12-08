@@ -20,6 +20,7 @@ import {
   upscaleEngaged,
   upscaleRatio,
   vppFilter,
+  vppScale,
   type OsdBox,
 } from './upscale-plan';
 
@@ -125,14 +126,41 @@ describe('what the machine has', () => {
 });
 
 describe('the video-processor filter', () => {
+  const SDR = 'bt.1886';
+
   it('is one labelled instance for the upscaler and the conversion together', () => {
-    expect(vppFilter('off', false)).toBeNull();
-    expect(vppFilter('video', false)).toBeNull();
-    expect(vppFilter('rtx', false)).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia');
-    expect(vppFilter('intel', false)).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=intel');
-    expect(vppFilter('apple', false)).toBe('@fpvpp:vtsuperres');
-    expect(vppFilter('anime', true)).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr=yes');
-    expect(vppFilter('rtx', true)).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia:nvidia-true-hdr=yes');
+    expect(vppFilter('off', false, null, SDR)).toBeNull();
+    expect(vppFilter('video', false, 2, SDR)).toBeNull();
+    expect(vppFilter('rtx', false, 3, SDR)).toBe('@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia:format=x2bgr10');
+    expect(vppFilter('intel', false, 1.5, SDR)).toBe('@fpvpp:d3d11vpp=scale=1.5:scaling-mode=intel:format=x2bgr10');
+    expect(vppFilter('apple', false, null, SDR)).toBe('@fpvpp:vtsuperres');
+    expect(vppFilter('anime', true, null, SDR)).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr');
+    expect(vppFilter('rtx', true, 2, SDR)).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia:nvidia-true-hdr');
+  });
+
+  it('leaves the upscaler out with nothing to enlarge, and for an HDR source', () => {
+    expect(vppFilter('rtx', false, null, SDR)).toBeNull();
+    expect(vppFilter('rtx', true, null, SDR)).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr');
+    expect(vppFilter('rtx', false, 2, 'pq')).toBeNull();
+    expect(vppFilter('intel', false, 2, 'hlg')).toBeNull();
+  });
+
+  it('fits the scale to the display, once, and never past 4K', () => {
+    const uhd = { w: 3840, h: 2160 };
+    // Measured table on a 4K display.
+    expect(vppScale({ w: 854, h: 480 }, 0, uhd)).toBe(4.49);
+    expect(vppScale({ w: 1280, h: 720 }, 0, uhd)).toBe(3);
+    expect(vppScale({ w: 1920, h: 1080 }, 0, uhd)).toBe(2);
+    expect(vppScale({ w: 2560, h: 1440 }, 0, uhd)).toBe(1.5);
+    expect(vppScale({ w: 3840, h: 2160 }, 0, uhd)).toBeNull();
+    // Below 1.25 there is nothing to gain.
+    expect(vppScale({ w: 1920, h: 1080 }, 0, { w: 2240, h: 1260 })).toBeNull();
+    // A larger display does not raise the output past 3840×2160.
+    expect(vppScale({ w: 1920, h: 1080 }, 0, { w: 7680, h: 4320 })).toBe(2);
+    // A turned frame is measured turned; nothing is known before the display or the frame is.
+    expect(vppScale({ w: 1280, h: 720 }, 90, uhd)).toBe(1.68);
+    expect(vppScale({ w: 0, h: 0 }, 0, uhd)).toBeNull();
+    expect(vppScale({ w: 1280, h: 720 }, 0, { w: 0, h: 0 })).toBeNull();
   });
 
   it('converts to HDR only an SDR picture going out as HDR', () => {

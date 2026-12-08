@@ -27,6 +27,10 @@ vi.mock('$host/system', async (orig) => ({
   systemUpscalers: vi.fn(async () => machine.caps),
   hdrStatus: vi.fn(async () => machine.display),
 }));
+vi.mock('$host/window', async (orig) => ({
+  ...(await orig<typeof import('$host/window')>()),
+  currentMonitor: vi.fn(async () => ({ size: { width: 3840, height: 2160 } })),
+}));
 vi.mock('$host/paths', async (orig) => ({
   ...(await orig<typeof import('$host/paths')>()),
   join: vi.fn(async (...p: string[]) => p.join('/')),
@@ -81,7 +85,13 @@ function filter(): string | null {
 }
 
 /// A machine with an RTX card on an HDR display, with Windows HDR on.
+const VSR = '@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia:format=x2bgr10';
+const VSR_HDR = '@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia:nvidia-true-hdr';
+const HDR_ONLY = '@fpvpp:d3d11vpp=nvidia-true-hdr';
+
+/// …on a 4K display, playing 720p.
 async function rtxMachine() {
+  player.decoded = { w: 1280, h: 720, dw: 1280, dh: 720, rotate: 0 };
   machine.caps = { rtx: true, rtxHdr: true, intel: false, apple: false };
   machine.display = { supported: true, enabled: true };
   initUpscale('/res/shaders');
@@ -97,10 +107,11 @@ beforeEach(async () => {
   player.filename = null;
   player.decoded = { w: 0, h: 0, dw: 0, dh: 0, rotate: 0 };
   player.sourceTransfer = 'bt.1886';
+  player.voRotate = 0;
   machine.caps = { rtx: false, rtxHdr: false, intel: false, apple: false };
   machine.display = { supported: false, enabled: false };
   machine.hint = 'auto';
-  upscale.display = { hdrCapable: false, hdrOutput: false };
+  upscale.display = { hdrCapable: false, hdrOutput: false, w: 0, h: 0 };
   upscale.hdr = false;
   upscale.model = 'fast';
   initUpscale('/res/shaders');
@@ -238,12 +249,12 @@ describe('the driver’s own upscaler', () => {
     setUpscale('rtx');
     await settle();
     expect(shaders()).toEqual([]);
-    expect(filter()).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia');
+    expect(filter()).toBe(VSR);
     // `vf` outlives `loadfile`: the next file, which has no record, gets it taken out.
     await open(OTHER);
     expect(filter()).toBeNull();
     await open(A);
-    expect(filter()).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia');
+    expect(filter()).toBe(VSR);
   });
 
   it('plays a record made on a machine that had it with nothing here', async () => {
@@ -267,9 +278,29 @@ describe('the driver’s own upscaler', () => {
     expect(upscale.mode).toBe('off');
     setUpscale('rtx');
     await settle();
-    expect(filter()).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia');
+    expect(filter()).toBe(VSR);
     expect(shaders()).toEqual([]);
     upscale.userShaders = false;
+  });
+});
+
+describe('the driver’s own upscaler and the source', () => {
+  it('stays out for a source as large as the display, and for an HDR one', async () => {
+    await rtxMachine();
+    await open(A);
+    setUpscale('rtx');
+    await settle();
+    expect(filter()).toBe(VSR);
+    player.decoded = { w: 3840, h: 2160, dw: 3840, dh: 2160, rotate: 0 };
+    upscaleSourceChanged();
+    await settle();
+    expect(filter()).toBeNull();
+    player.decoded = { w: 1280, h: 720, dw: 1280, dh: 720, rotate: 0 };
+    player.sourceTransfer = 'pq';
+    upscaleSourceChanged();
+    await settle();
+    expect(filter()).toBeNull();
+    expect(upscale.mode).toBe('rtx');
   });
 });
 
@@ -280,12 +311,12 @@ describe('SDR to HDR', () => {
     setRtxHdr(true);
     await settle();
     expect(upscale.hdrActive).toBe(true);
-    expect(filter()).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr=yes');
+    expect(filter()).toBe(HDR_ONLY);
     setUpscale('rtx');
     await settle();
-    expect(filter()).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia:nvidia-true-hdr=yes');
+    expect(filter()).toBe(VSR_HDR);
     await open(OTHER);
-    expect(filter()).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr=yes');
+    expect(filter()).toBe(HDR_ONLY);
     expect(localStorage.getItem('frameplayer.upscale.rtxHdr')).toBe('1');
   });
 
@@ -314,7 +345,7 @@ describe('SDR to HDR', () => {
     machine.display = { supported: true, enabled: true };
     await refreshUpscaleDisplay();
     await settle();
-    expect(filter()).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr=yes');
+    expect(filter()).toBe(HDR_ONLY);
     machine.hint = 'no';
     await refreshUpscaleDisplay();
     await settle();

@@ -49,6 +49,7 @@ import { demo } from './demo.svelte';
 import { join } from '$host/paths';
 import { command, getProperty, onRenderBusy } from '$host/mpv';
 import { hdrStatus, systemUpscalers } from '$host/system';
+import { currentMonitor } from '$host/window';
 
 import { upscaleScopes, writeUpscale, type UpscaleScope } from './history.svelte';
 import { locale, t } from './i18n.svelte';
@@ -57,6 +58,7 @@ import { player, userConfOptionNames } from './player.svelte';
 import {
   fileRecord,
   hdrConversionWanted,
+  isHdrTransfer,
   isSystemMode,
   modeInForce,
   nextUpscale,
@@ -70,6 +72,7 @@ import {
   upscaleRatio,
   VPP_LABEL,
   vppFilter,
+  vppScale,
   type AnimeModel,
   type ShaderMode,
   type SystemUpscalers,
@@ -117,8 +120,9 @@ class Upscale {
   /// The display the window is on: whether it can show HDR at all, and whether
   /// the picture goes out as HDR now (Windows HDR on, and the viewer's HDR
   /// output not set to SDR). Read when a file loads, when the panel opens, and
-  /// on a timer while the switch is on.
-  display = $state({ hdrCapable: false, hdrOutput: false });
+  /// on a timer while the switch is on. `w`/`h`: its size in device pixels,
+  /// which the driver upscalers enlarge to.
+  display = $state({ hdrCapable: false, hdrOutput: false, w: 0, h: 0 });
 
   /// The mode in force: `chosen`, unless it names a system upscaler this
   /// machine lacks.
@@ -145,6 +149,14 @@ class Upscale {
   /// That shader is actually running at this size.
   get engaged(): boolean {
     return upscaleEngaged(this.shader, this.ratio);
+  }
+
+  /// The factor a driver upscaler enlarges this source by on this display, or
+  /// null when it stays out (`vppScale`, and never for an HDR source).
+  get systemScale(): number | null {
+    if (this.mode !== 'rtx' && this.mode !== 'intel') return null;
+    if (isHdrTransfer(player.sourceTransfer)) return null;
+    return vppScale(player.decoded, player.voRotate, this.display);
   }
 
   /// The driver is converting this picture to HDR now.
@@ -217,22 +229,32 @@ let displayAsked = 0;
 let displayTaken = 0;
 
 /**
- * Read the display's HDR state, for the SDR-to-HDR switch. Nothing is asked on
- * a machine whose driver lacks the conversion: the switch is not shown there.
+ * Read the display: its size, which the driver upscalers enlarge to, and its
+ * HDR state, for the SDR-to-HDR switch. Nothing is asked on a machine whose
+ * driver has neither.
  * The viewer's "HDR output" setting is mpv's `target-colorspace-hint`, which
  * the host reads as that choice (`no` is SDR on any display).
  */
 export async function refreshUpscaleDisplay() {
-  if (!upscale.caps.rtxHdr) return;
+  const { rtx, rtxHdr, intel } = upscale.caps;
+  if (!rtx && !rtxHdr && !intel) return;
   const seq = ++displayAsked;
-  const [st, hint] = await Promise.all([
-    hdrStatus(),
-    getProperty('target-colorspace-hint', 'string').catch(() => null),
+  const [st, hint, mon] = await Promise.all([
+    rtxHdr ? hdrStatus() : null,
+    rtxHdr ? getProperty('target-colorspace-hint', 'string').catch(() => null) : null,
+    currentMonitor().catch(() => null),
   ]);
-  if (seq < displayTaken || !st) return;
+  if (seq < displayTaken) return;
   displayTaken = seq;
-  const next = { hdrCapable: st.supported, hdrOutput: st.enabled && hint !== 'no' };
-  if (next.hdrCapable === upscale.display.hdrCapable && next.hdrOutput === upscale.display.hdrOutput) return;
+  const was = upscale.display;
+  // What a read could not say stays as it was: not knowing is not a change.
+  const next = {
+    hdrCapable: st ? st.supported : was.hdrCapable,
+    hdrOutput: st ? st.enabled && hint !== 'no' : was.hdrOutput,
+    w: mon ? mon.size.width : was.w,
+    h: mon ? mon.size.height : was.h,
+  };
+  if (next.hdrCapable === was.hdrCapable && next.hdrOutput === was.hdrOutput && next.w === was.w && next.h === was.h) return;
   upscale.display = next;
   if (player.hasFile) void apply();
 }
@@ -285,7 +307,7 @@ async function applyShader() {
  * is harmless.
  */
 async function applyFilter() {
-  const filter = vppFilter(upscale.mode, upscale.hdrActive);
+  const filter = vppFilter(upscale.mode, upscale.hdrActive, upscale.systemScale, player.sourceTransfer);
   if (sentFilter === filter) return;
   // Nothing of ours was ever put in on a machine that has neither.
   if (sentFilter === undefined && !filter && !upscale.caps.rtx && !upscale.caps.intel && !upscale.caps.rtxHdr && !upscale.caps.apple) {
@@ -418,7 +440,12 @@ function factor(ratio: { x: number; y: number }): string {
  * engage it), or the video is already as large as the surface it is drawn on.
  */
 export function upscaleStatus(fullscreen: boolean): string {
-  if (isSystemMode(upscale.mode)) return t(`upscale.${upscale.mode}_note`);
+  const mode = upscale.mode;
+  if (mode === 'apple') return t('upscale.apple_note');
+  if (mode === 'rtx' || mode === 'intel') {
+    if (isHdrTransfer(player.sourceTransfer)) return t('upscale.system_hdr_source');
+    return upscale.systemScale ? t(`upscale.${mode}_note`) : t('upscale.idle_screen');
+  }
   const ratio = upscale.ratio;
   if (upscale.engaged && ratio) return t('upscale.engaged', { ratio: factor(ratio) });
   return t(fullscreen ? 'upscale.idle_screen' : 'upscale.idle_window');
@@ -437,7 +464,7 @@ export function rtxHdrStatus(): string | null {
   if (!upscale.hdr) return null;
   if (!upscale.display.hdrOutput) return t(upscale.display.hdrCapable ? 'upscale.hdr_needs_output' : 'upscale.hdr_needs_display');
   const trc = player.sourceTransfer;
-  if (trc === 'pq' || trc === 'hlg') return t('upscale.hdr_source_hdr');
+  if (isHdrTransfer(trc)) return t('upscale.hdr_source_hdr');
   return null;
 }
 

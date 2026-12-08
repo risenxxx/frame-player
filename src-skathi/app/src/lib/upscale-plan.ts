@@ -159,19 +159,61 @@ export function shaderToSend(mode: UpscaleMode, model: AnimeModel, plane: { w: n
 /// can be replaced and removed without touching a filter of the viewer's.
 export const VPP_LABEL = 'fpvpp';
 
+/// The smallest enlargement a driver upscaler is put in for, and the largest
+/// picture it is asked to make.
+export const VPP_MIN_SCALE = 1.25;
+export const VPP_MAX_OUTPUT = { w: 3840, h: 2160 };
+
+/**
+ * The factor `d3d11vpp` enlarges the frame by, or null when the filter should
+ * stay out. Fitted to the **display** the window is on, not to the window:
+ * the filter's `scale` is a fixed number and changing it rebuilds the chain
+ * (measured: 40-90 ms and a dropped frame, a re-decode when paused), so it is
+ * chosen once per file and per display and mpv's own scaler brings the result
+ * to whatever the window is. Never past 3840×2160 (a 4K source at 2 built a
+ * 7680×4320 chain), and not at all below 1.25, where there is nothing to gain.
+ */
+export function vppScale(
+  plane: { w: number; h: number },
+  rotate: number,
+  display: { w: number; h: number },
+): number | null {
+  const turned = ((rotate % 180) + 180) % 180 === 90;
+  const pw = turned ? plane.h : plane.w;
+  const ph = turned ? plane.w : plane.h;
+  if (pw <= 0 || ph <= 0 || display.w <= 0 || display.h <= 0) return null;
+  const w = Math.min(display.w, VPP_MAX_OUTPUT.w);
+  const h = Math.min(display.h, VPP_MAX_OUTPUT.h);
+  const s = Math.floor(Math.min(w / pw, h / ph) * 100) / 100;
+  return s >= VPP_MIN_SCALE ? s : null;
+}
+
+/// PQ and HLG: the picture is HDR as it comes from the file.
+export function isHdrTransfer(transfer: string | null): boolean {
+  return transfer === 'pq' || transfer === 'hlg';
+}
+
 /**
  * The video-processor filter for a system upscaler and for RTX Video HDR, or
  * null for neither. One instance carries both: they are two extensions of the
  * same driver video processor, and two instances would be two copies of every
  * frame.
+ *
+ * `scale` is `vppScale`'s answer; with none the upscaler is left out. So it is
+ * for an HDR source: the driver upscalers are unproven on HDR. `format=x2bgr10`
+ * is not a preference: measured, the filter's default 10-bit output is all
+ * zeros for an HDR10 source (a green picture), in every scaling mode. With the
+ * conversion on, mpv picks the output format itself.
  */
-export function vppFilter(mode: UpscaleMode, hdr: boolean): string | null {
+export function vppFilter(mode: UpscaleMode, hdr: boolean, scale: number | null, transfer: string | null): string | null {
   // VideoToolbox's scaler is a filter of its own, and there is no conversion to pair it with.
   if (mode === 'apple') return `@${VPP_LABEL}:vtsuperres`;
   const parts: string[] = [];
-  if (mode === 'rtx') parts.push('scale=2', 'scaling-mode=nvidia');
-  else if (mode === 'intel') parts.push('scale=2', 'scaling-mode=intel');
-  if (hdr) parts.push('nvidia-true-hdr=yes');
+  if ((mode === 'rtx' || mode === 'intel') && scale && !isHdrTransfer(transfer)) {
+    parts.push(`scale=${scale}`, `scaling-mode=${mode === 'rtx' ? 'nvidia' : 'intel'}`);
+  }
+  if (hdr) parts.push('nvidia-true-hdr');
+  else if (parts.length) parts.push('format=x2bgr10');
   return parts.length ? `@${VPP_LABEL}:d3d11vpp=${parts.join(':')}` : null;
 }
 
@@ -189,7 +231,7 @@ export function hdrConversionWanted(
   transfer: string | null,
 ): boolean {
   if (!on || !caps.rtxHdr || !hdrOutput || !transfer) return false;
-  return transfer !== 'pq' && transfer !== 'hlg';
+  return !isHdrTransfer(transfer);
 }
 
 /// `osd-dimensions/{w,h,ml,mr,mt,mb}`: the VO's surface in device pixels and
