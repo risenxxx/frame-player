@@ -14,7 +14,7 @@
  * any of them is for.
  */
 
-import { FULLSCREEN_TAKES_SETTINGS } from '$host/settings-window';
+import { FULLSCREEN_TAKES_SETTINGS, playerMinimized, restorePlayer } from '$host/settings-window';
 
 import { cast, declineConversion } from './cast.svelte';
 import { diag } from './cast-diagnosis.svelte';
@@ -25,6 +25,7 @@ import { home, unwindHome } from './home.svelte';
 import { opening } from './open.svelte';
 import { loadChapters, loadTracks } from './player.svelte';
 import { ensureQueueTitles, loadPlaylist } from './playlist.svelte';
+import { clearReportDraft } from './report-draft.svelte';
 import { choosePlace } from './settings-place';
 import { canWindow, forcedPlace, requested, settingsAt, settingsHaveKey } from './settings-place.svelte';
 import { subs } from './subs.svelte';
@@ -148,6 +149,13 @@ export function initOverlays() {
  */
 export function openSettings(tab: string | null = null) {
   if (tab) overlays.settingsTab = tab;
+  // Asked for while the player is in the Dock (the app menu, Cmd+comma; macOS): the player comes
+  // back, and the settings with it. Wherever they open they are the player's: the sheet is drawn in
+  // its window, and their own window is hidden while the player is away (`SettingsHost`).
+  if (playerMinimized()) {
+    settingsAt.bringing = true;
+    restorePlayer();
+  }
   if (overlays.settings) {
     requested(null);
     return;
@@ -172,15 +180,24 @@ export function openSettingsAt(tab: string) {
   openSettings(tab);
 }
 
+/// The report closed, by any way out: its words and receipt go with it (`report-draft.svelte.ts`).
+/// The only way the report is closed; a move of the settings between window and sheet is not one.
+export function closeReport() {
+  overlays.report = false;
+  clearReportDraft();
+}
+
 export function closeSettings() {
   // What the settings raised in their own window goes with it: left up, it would
   // reappear as a layer of the player's.
   if (overlays.settingsApart) {
     overlays.licenses = false;
-    overlays.report = false;
+    closeReport();
   }
   overlays.settings = false;
   overlays.settingsTab = null;
+  settingsAt.carry = null;
+  settingsAt.bringing = false;
 }
 
 export function toggleMenu(kind: OscMenu) {
@@ -221,7 +238,7 @@ export function closeTopmost() {
   const apart = overlays.settingsApart;
   if (apart && settingsHaveKey()) {
     if (overlays.licenses) overlays.licenses = false;
-    else if (overlays.report) overlays.report = false;
+    else if (overlays.report) closeReport();
     else if (!overlays.settingsOnKeys) closeSettings();
     return;
   }
@@ -280,7 +297,7 @@ export function closeTopmost() {
     return;
   }
   if (overlays.report && !apart) {
-    overlays.report = false;
+    closeReport();
     return;
   }
   if (overlays.settings && !apart) {

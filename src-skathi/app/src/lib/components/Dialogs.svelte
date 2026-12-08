@@ -45,7 +45,7 @@
     togglePortForward,
     toggleSeeding,
   } from '$lib/open.svelte';
-  import { closeSettings, openSettings, openSettingsAt, overlays, toggleInfo } from '$lib/overlays.svelte';
+  import { closeReport, closeSettings, openSettings, openSettingsAt, overlays, toggleInfo } from '$lib/overlays.svelte';
   import { startOnboarding } from '$lib/onboarding.svelte';
   import { cycleAbLoop, cycleLoop, jumpChapter, player, setPicture } from '$lib/player.svelte';
   import { backToStart } from '$lib/start-screen.svelte';
@@ -189,7 +189,7 @@
   {/if}
 
   {#if overlays.report}
-    <ReportDialog onclose={() => (overlays.report = false)} />
+    <ReportDialog onclose={closeReport} />
   {/if}
 {/snippet}
 

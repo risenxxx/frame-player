@@ -25,6 +25,7 @@
     displays,
     onPlayerMinimized,
     openingBounds,
+    playerMinimized,
     playerFrame,
     windowFrame,
     windowRaise,
@@ -73,7 +74,9 @@
   let visible = $state(true);
   /// The player's window is in the Dock (macOS): the settings' window is hidden
   /// meanwhile, as a child window was with it (`onPlayerMinimized`).
-  let playerAway = $state(false);
+  /// Sampled as the host mounts: the settings may be opened while the player is
+  /// already there (`openSettings` then brings it back, and its `restore` shows them).
+  let playerAway = $state(playerMinimized());
   /// Whether showing the window gives it the keyboard. Not when it comes back
   /// with the player: the restored player is what the viewer reached for.
   let activate = $state(true);
@@ -131,7 +134,10 @@
     const watch = setInterval(remember, 500);
     const unminimized = onPlayerMinimized((on) => {
       playerAway = on;
-      if (!on) activate = false;
+      // Back with the player: the keyboard stays with the player, which is what
+      // the viewer reached for, unless the player came back for the settings.
+      if (!on) activate = settingsAt.bringing;
+      settingsAt.bringing = false;
     });
     return () => {
       unminimized();
@@ -186,7 +192,8 @@
   $effect(() => {
     if (settingsAt.asked === answered) return;
     answered = settingsAt.asked;
-    if (!apart || !opened || settingsHaveKey() || windowToFront()) return;
+    // While the player is away the window is hidden: the player's `restore` shows it.
+    if (!apart || !opened || playerAway || settingsHaveKey() || windowToFront()) return;
     activate = true;
     visible = false;
     requestAnimationFrame(() => (visible = true));
@@ -234,6 +241,10 @@
     intoSheet = true;
     opened = false;
     if (settingsAt.section) overlays.settingsTab = settingsAt.section;
+    // The move makes new dialogs: what they showed besides the section goes with them. The report
+    // keeps its own (`report-draft.svelte.ts`).
+    const { query, scroll, noticesQuery, notice } = settingsAt.shows;
+    settingsAt.carry = overlays.licenses ? { query, scroll, noticesQuery, notice } : { query, scroll };
     settingsAt.place = 'sheet';
     windowReports({ width: null, key: false, root: null });
     if (tips.host && tips.host === root) hideTooltip();

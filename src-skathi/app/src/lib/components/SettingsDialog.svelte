@@ -62,7 +62,7 @@
   import { chrome } from '$lib/chrome.svelte';
   import { overlays } from '$lib/overlays.svelte';
   import { SHEET_INSET } from '$lib/settings-place';
-  import { settingsAt } from '$lib/settings-place.svelte';
+  import { settingsAt, takeCarried } from '$lib/settings-place.svelte';
   import { torrentPrefs, type Encryption, type Route } from '$lib/torrent.svelte';
   import { showOsd } from '$lib/osd.svelte';
 
@@ -160,7 +160,29 @@
   }
 
   // ---- The search ----
-  let query = $state('');
+  /// What the settings showed in their window, when they have just left it for the sheet (a new
+  /// dialog: `SettingsHost`): the search and the page's scroll come with the section.
+  const carried = takeCarried('query', 'scroll');
+  let query = $state(carried?.query ?? '');
+  let scrollBack = carried?.scroll ?? 0;
+
+  $effect(() => {
+    settingsAt.shows.query = query;
+  });
+
+  $effect(() => {
+    const page = pageEl;
+    if (!page) return;
+    if (scrollBack) {
+      // After the first layout, when the page has its height.
+      const at = scrollBack;
+      scrollBack = 0;
+      requestAnimationFrame(() => (page.scrollTop = at));
+    }
+    const onscroll = () => (settingsAt.shows.scroll = page.scrollTop);
+    page.addEventListener('scroll', onscroll, { passive: true });
+    return () => page.removeEventListener('scroll', onscroll);
+  });
 
   function has(need: Need): boolean {
     switch (need) {

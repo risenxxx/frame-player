@@ -4264,6 +4264,13 @@ What the child relationship gave is done around it on macOS (`SettingsHost.svelt
 - fullscreen takes the settings into the sheet (`FULLSCREEN_TAKES_SETTINGS`): as they open, even over a forced
   window (`choosePlace`'s `fullscreenWins`), and from an open window as the player enters fullscreen, on the section
   it showed (`settingsAt.section`). A free window stayed on the desktop a native fullscreen Space was entered from.
+  The move makes new dialogs: the search, the page's scroll and the notices' state are carried (`takeCarried`), and
+  the issue report's words, email, kind, receipt and failure live outside the dialog (`report-draft.svelte.ts`,
+  cleared only by `closeReport`), or the report came back empty and a report already sent could be sent again;
+- the player's state is sampled as the host mounts (`playerMinimized`: the event says only what comes after it), and
+  settings asked for while the player is minimized (the app menu, Cmd+comma) bring it back first (`restorePlayer`,
+  Skathi's `restore`), then show and take the keyboard (`settingsAt.bringing`); a window shown alone would have
+  stood beside a player in the Dock, and a sheet would have been drawn in a window nobody could see.
 Lost: the window stays in its Space when the player is moved to another one, and a click on the player brings the
 player in front of it where the two meet, as with any two windows (a child stayed above). The place the window
 stood when the player moved is no longer skipped when it is remembered, since the window no longer moves with it.

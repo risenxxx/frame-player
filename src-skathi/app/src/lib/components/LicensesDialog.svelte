@@ -22,6 +22,7 @@
   import { IS_MAC } from '$lib/platform';
   import { t } from '$lib/i18n.svelte';
   import { findNotices, parseNotices, type Notice } from '$lib/notices';
+  import { settingsAt, takeCarried } from '$lib/settings-place.svelte';
 
   interface Props {
     onclose: () => void;
@@ -34,8 +35,16 @@
 
   let all = $state.raw<Notice[] | null>(null);
   let failed = $state(false);
-  let query = $state('');
+  /// What the notices showed in the settings' window, when the settings have just left it for the
+  /// sheet (`SettingsHost`), which makes a new dialog: the search and the notice that was open.
+  const carried = takeCarried('noticesQuery', 'notice');
+  let query = $state(carried?.noticesQuery ?? '');
   let shown = $state.raw<Notice | null>(null);
+
+  $effect(() => {
+    settingsAt.shows.noticesQuery = query;
+    settingsAt.shows.notice = shown?.id ?? null;
+  });
   let searchEl = $state<HTMLInputElement | undefined>();
   let bodyEl = $state<HTMLElement | undefined>();
 
@@ -48,6 +57,7 @@
   async function load() {
     try {
       all = parseNotices(await thirdPartyNotices());
+      if (carried?.notice) shown = all.find((n) => n.id === carried.notice) ?? null;
     } catch (e) {
       console.error('notices:', e);
       failed = true;

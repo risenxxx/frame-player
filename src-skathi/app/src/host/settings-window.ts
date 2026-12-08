@@ -196,6 +196,27 @@ export function onPlayerMinimized(minimized: (on: boolean) => void): () => void 
 }
 
 /**
+ * macOS: whether the player's window is in the Dock now. `onPlayerMinimized` hears only what happens
+ * after it subscribes; the settings asked for from the app menu while the player is already there are
+ * decided with this. False on Windows, where nothing is done around a minimized player.
+ */
+export function playerMinimized(): boolean {
+  if (IS_WINDOWS) return false;
+  count('settingsWindow.playerMinimized');
+  return hostCall(() => appWindow.isMinimized(), false);
+}
+
+/**
+ * macOS: the player's window brought back from the Dock (Skathi's `restore`, which answers with the
+ * `restore` event `onPlayerMinimized` hears). Nothing on Windows.
+ */
+export function restorePlayer(): void {
+  if (IS_WINDOWS) return;
+  count('settingsWindow.restorePlayer');
+  hostCall(() => appWindow.restore(), undefined);
+}
+
+/**
  * Whether fullscreen takes the settings into the sheet: as they open, even over a forced window, and,
  * when their window is open as the player enters fullscreen, from the window (`SettingsHost`). macOS:
  * the window is not the player's child, and a player that goes into a fullscreen Space of its own leaves

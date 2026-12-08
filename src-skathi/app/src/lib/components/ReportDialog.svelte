@@ -35,6 +35,7 @@
     setDebugLog,
     type Report,
   } from '$lib/report.svelte';
+  import { reportDraft } from '$lib/report-draft.svelte';
   import { textBlocks, type FeedbackKind } from '$lib/report-text';
   import { WheelLatch } from '$lib/wheel';
 
@@ -48,24 +49,18 @@
   let busy = $state(false);
   /// Why is the console's business: the viewer is told that it did not work.
   let failed = $state(false);
-  /// Set once a file has been written, so the issue button can say which one
-  /// to attach.
-  let savedAs = $state<string | null>(null);
 
-  let kind = $state<FeedbackKind>('problem');
-  let message = $state('');
-  let email = $state('');
+  /// The kind, the words, the email, the receipt, a failure and the saved file's name: outside this
+  /// instance (`report-draft.svelte.ts`), so a move of the settings between their window and the
+  /// sheet, which makes a new dialog, keeps them. Cleared when the report is closed.
+  const draft = reportDraft;
   const sending = $derived(outbox.sending);
-  /// The intake's id once it answered; a second Send is not offered for the same words.
-  let sentId = $state<string | null>(null);
-  /// The host's word for a failure, kept until the next try.
-  let sendError = $state<string | null>(null);
 
-  const problem = $derived(kind === 'problem');
+  const problem = $derived(draft.kind === 'problem');
   /// A problem is sent with its report, and may be the report alone; an idea is its words and
   /// needs no report.
   const canSend = $derived(
-    !sending && sentId === null && (problem ? !!report && !busy : message.trim() !== ''),
+    !sending && draft.sentId === null && (problem ? !!report && !busy : draft.message.trim() !== ''),
   );
 
   $effect(() => {
@@ -113,9 +108,11 @@
     }).catch(() => null);
     if (!path) return;
     try {
+      const round = draft.round;
       await diagSave({ path, text: report.text });
-      savedAs = path.split(/[\\/]/).pop() ?? path;
-      showOsd(t('report.saved'), { sub: savedAs });
+      const name = path.split(/[\\/]/).pop() ?? path;
+      if (round === draft.round) draft.savedAs = name;
+      showOsd(t('report.saved'), { sub: name });
     } catch (e) {
       console.warn('report save failed:', e);
       showOsd(t('report.save_failed'), { sub: String(e) });
@@ -125,17 +122,21 @@
   async function send() {
     if (!canSend) return;
     outbox.sending = true;
-    sendError = null;
+    draft.sendError = null;
+    // A report closed before the answer came is cleared, and the answer is not the next one's.
+    const round = draft.round;
     try {
       // The fields are locked while this runs, so the answer is about what is on screen.
-      const id = await sendFeedback({ kind, message, email, report: problem ? report : null });
-      sentId = id ? readableId(id) : '';
-      showOsd(sentId ? t('report.sent', { id: sentId }) : t('report.sent_plain'));
+      const id = await sendFeedback({ kind: draft.kind, message: draft.message, email: draft.email, report: problem ? report : null });
+      const sent = id ? readableId(id) : '';
+      if (round === draft.round) draft.sentId = sent;
+      showOsd(sent ? t('report.sent', { id: sent }) : t('report.sent_plain'));
     } catch (e) {
       // `sendFeedback` has logged it.
-      sendError = String(e);
+      const error = String(e);
+      if (round === draft.round) draft.sendError = error;
       // Said out loud too, for a dialog closed before the answer came.
-      showOsd(t(unconfirmed(sendError) ? 'report.send_unconfirmed' : 'report.send_failed_short'));
+      showOsd(t(unconfirmed(error) ? 'report.send_unconfirmed' : 'report.send_failed_short'));
     } finally {
       outbox.sending = false;
     }
@@ -205,9 +206,9 @@
   }
 
   function setKind(next: FeedbackKind) {
-    kind = next;
-    sentId = null;
-    sendError = null;
+    draft.kind = next;
+    draft.sentId = null;
+    draft.sendError = null;
   }
 
   function openIssue() {
@@ -234,9 +235,9 @@
     {#each [['problem', t('report.kind_problem')], ['request', t('report.kind_request')]] as [value, label] (value)}
       <button
         class="segopt"
-        class:sel={kind === value}
+        class:sel={draft.kind === value}
         role="radio"
-        aria-checked={kind === value}
+        aria-checked={draft.kind === value}
         disabled={sending}
         onclick={() => setKind(value as FeedbackKind)}
       >
@@ -250,9 +251,9 @@
     spellcheck="true"
     maxlength="10000"
     placeholder={t(problem ? 'report.message_problem' : 'report.message_request')}
-    bind:value={message}
+    bind:value={draft.message}
     disabled={sending}
-    oninput={() => (sentId = null)}
+    oninput={() => (draft.sentId = null)}
     onkeydown={fieldKeys}
   ></textarea>
   <input
@@ -263,22 +264,22 @@
     autocorrect="off"
     maxlength="254"
     placeholder={t('report.email')}
-    bind:value={email}
+    bind:value={draft.email}
     disabled={sending}
-    oninput={() => (sentId = null)}
+    oninput={() => (draft.sentId = null)}
     onkeydown={fieldKeys}
   />
 
-  {#if sentId !== null}
+  {#if draft.sentId !== null}
     <div class="note ok report-part" role="status">
-      <Glyph name="check" />{#if sentId}{t('report.sent', { id: sentId })} {t('report.sent_hint')}{:else}{t('report.sent_plain')}{/if}
+      <Glyph name="check" />{#if draft.sentId}{t('report.sent', { id: draft.sentId })} {t('report.sent_hint')}{:else}{t('report.sent_plain')}{/if}
     </div>
-  {:else if sendError}
+  {:else if draft.sendError}
     <div class="note bad report-part" role="alert">
       <Glyph name="warn" />{t(
-        sendError === 'too_many'
+        draft.sendError === 'too_many'
           ? 'report.send_too_many'
-          : unconfirmed(sendError)
+          : unconfirmed(draft.sendError)
             ? 'report.send_unconfirmed'
             : problem
             ? 'report.send_failed'
@@ -332,8 +333,8 @@
     </div>
     <button class="btn-outline btn-sm" disabled={!report || busy} onclick={openIssue}>{t('report.issue')}</button>
   </div>
-  {#if savedAs}
-    <p class="report-note">{t('report.attach', { file: savedAs })}</p>
+  {#if draft.savedAs}
+    <p class="report-note">{t('report.attach', { file: draft.savedAs })}</p>
   {/if}
 
   {#if problem}
@@ -379,7 +380,7 @@
       {/if}
     {/if}
     <button class="primary" disabled={!canSend} onclick={() => void send()}>
-      {t(sending ? 'report.sending' : sendError && sendError !== 'too_many' ? 'report.send_again' : 'report.send')}
+      {t(sending ? 'report.sending' : draft.sendError && draft.sendError !== 'too_many' ? 'report.send_again' : 'report.send')}
     </button>
   {/snippet}
 </Dialog>
