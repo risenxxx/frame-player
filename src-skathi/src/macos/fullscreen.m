@@ -905,9 +905,11 @@ static NSWindow *fp_player_now(void) {
 // A window of the page's own (Skathi's SkWindow with the system's title bar: the settings').
 // 1: to the front, with the keyboard. Skathi's window has no call for it, and hiding and showing it, which
 //    reads `activate` again, left its picture up to 2 s behind its content (measured).
-// 2: hung on the player's window again. It is a child of the player's window, and a child goes off the screen
-//    with its parent: when the parent is swapped for the panel (above) or back, nothing gives the child to
-//    the new one, and it stays listed and unseen. Returns 1 when there was such a window.
+// 2: put in front of the other windows of its level, without the keyboard. It is an ordinary window (not the
+//    player's child: a child was dragged by its title bar at the rate the player's main thread left free, issue
+//    #141), and the mini player's panel is ordered in at the level the settings float at, over them where the
+//    two meet; the way back orders the player's window in over them the same way. Returns 1 when there was such
+//    a window.
 int fpui_own_window(int what) {
     NSWindow *own = nil;
     for (NSWindow *w in NSApp.windows) {
@@ -922,16 +924,9 @@ int fpui_own_window(int what) {
         // tests in the background must not take the screen's focus by asking twice.
         [own makeKeyAndOrderFront:nil];
     } else if (what == 2) {
-        NSWindow *now = fp_player_now();
-        if (own.parentWindow == now || !now.visible) return 1;
-        [own.parentWindow removeChildWindow:own];
-        [now addChildWindow:own ordered:NSWindowAbove];
-        // The swap left the application without a key window when the one that had the keyboard was this
-        // one (measured: neither window key after a toggle of the mini player from the settings, until
-        // a click). The player's own window is handed the keyboard by the swap when it had it; when
-        // nobody has it now, it was ours.
-        if (NSApp.active && NSApp.keyWindow == nil) [own makeKeyWindow];
-        if (getenv("FPUI_FS_LOG")) NSLog(@"[fpui fs] own window %ld hung on %ld (%@)", (long)own.windowNumber, (long)now.windowNumber, NSStringFromClass([now class]));
+        if (!own.visible) return 1;
+        [own orderFront:nil];
+        if (getenv("FPUI_FS_LOG")) NSLog(@"[fpui fs] own window %ld raised (level %ld)", (long)own.windowNumber, (long)own.level);
     }
     return 1;
 }

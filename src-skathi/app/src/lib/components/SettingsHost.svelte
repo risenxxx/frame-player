@@ -17,23 +17,26 @@
   /// key pressed in it arrives at the page's own handlers. What does not reach
   /// it is inherited text style (the family, the colour), which is why the
   /// root names them again.
-  import { onMount, type Snippet } from 'svelte';
+  import { onMount, untrack, type Snippet } from 'svelte';
   import {
+    FULLSCREEN_TAKES_SETTINGS,
     HostWindow,
-    WINDOW_OWNED,
     contentOf,
     displays,
+    onPlayerMinimized,
     openingBounds,
+    playerMinimized,
     playerFrame,
     windowFrame,
-    windowRehang,
+    windowRaise,
     windowToFront,
   } from '$host/settings-window';
+  import { chrome } from '$lib/chrome.svelte';
   import Tooltip from '$lib/components/Tooltip.svelte';
   import { t } from '$lib/i18n.svelte';
   import { dismissMenus, overlays } from '$lib/overlays.svelte';
   import { SETTINGS_NEED } from '$lib/settings/need';
-  import { TITLE_BAR, clampToArea, displayKey, displayOf, placeWindow, type Rect } from '$lib/settings-place';
+  import { TITLE_BAR, displayKey, displayOf, placeWindow, type Rect } from '$lib/settings-place';
   import {
     saveGeometry,
     savedGeometry,
@@ -43,7 +46,7 @@
     windowReports,
   } from '$lib/settings-place.svelte';
   import { hideTooltip, tips } from '$lib/tooltip.svelte';
-  import { mini, windowPrefs } from '$lib/window-prefs.svelte';
+  import { mini, miniWay, windowPrefs } from '$lib/window-prefs.svelte';
 
   interface Props {
     onclose: () => void;
@@ -64,8 +67,21 @@
   let wanted: Rect | null = null;
   let root = $state<HTMLElement | null>(null);
   let opened = false;
+  /// The settings are leaving their window for the sheet (`toSheet`): the
+  /// window's going is not the settings closing.
+  let intoSheet = false;
+  /// This host is mounted: a wait that ends after it is gone acts on nothing.
+  let alive = true;
   let settled = false;
   let visible = $state(true);
+  /// The player's window is in the Dock (macOS): the settings' window is hidden
+  /// meanwhile, as a child window was with it (`onPlayerMinimized`).
+  /// Sampled as the host mounts: the settings may be opened while the player is
+  /// already there (`openSettings` then brings it back, and its `restore` shows them).
+  let playerAway = $state(playerMinimized());
+  /// Whether showing the window gives it the keyboard. Not when it comes back
+  /// with the player: the restored player is what the viewer reached for.
+  let activate = $state(true);
   /// The window's content as it last reported it, CSS px.
   let size = { width: 0, height: 0 };
   /// This window's own viewport (CSS px), for the stylesheets of what is drawn
@@ -75,12 +91,6 @@
   let winH = $state(0);
   let screens: Awaited<ReturnType<typeof displays>> = [];
   let last = '';
-  /// Where the window's content stood the last time it was looked at with the
-  /// player at rest: what a re-placing of the window goes back to.
-  let stood: Rect | null = null;
-  let playerWas = '';
-  /// The place last asked for by a re-placing (`hangAgain`), until the window is seen elsewhere.
-  let placed: Rect | null = null;
 
   /// How long the window may take to exist before the sheet is shown instead.
   /// It opens on the next effect cycle; a host that never answers is one that
@@ -93,11 +103,11 @@
   });
 
   /// Over a player that floats (the mini player, "always on top") the settings
-  /// float too. On macOS the window is the player's child and stands over it by
-  /// that alone; the level is still said, because the host sets it with every
-  /// change of a live property and "not on top" there put a child under a
-  /// floating parent. On Windows it is the only thing that keeps an ordinary
-  /// window over a topmost one.
+  /// float too: they are an ordinary window on both systems (`HostWindow`), and
+  /// this is what keeps one over a floating player. At the same level the window
+  /// ordered in last is in front, so the mini player's coming and going is
+  /// followed by `windowRaise` (below). A click on the player brings the player
+  /// forward, over the settings where the two meet, as with any two windows.
   const onTop = $derived(mini.on || windowPrefs.alwaysOnTop);
 
   onMount(() => {
@@ -116,7 +126,7 @@
         size = { width: wanted.width, height: wanted.height };
         windowReports({ width: wanted.width });
         wait = setTimeout(() => {
-          if (!opened && !gone) fallBack('the window did not open');
+          if (!opened && !gone && !intoSheet) fallBack('the window did not open');
         }, OPEN_WAIT_MS);
       } catch (e) {
         if (!gone) fallBack(e);
@@ -124,8 +134,17 @@
     })();
     // Nothing says that the window was moved: it is asked where it is, while it is open.
     const watch = setInterval(remember, 500);
+    const unminimized = onPlayerMinimized((on) => {
+      playerAway = on;
+      // Back with the player: the keyboard stays with the player, which is what
+      // the viewer reached for, unless the player came back for the settings.
+      if (!on) activate = settingsAt.bringing;
+      settingsAt.bringing = false;
+    });
     return () => {
+      unminimized();
       gone = true;
+      alive = false;
       clearTimeout(wait);
       clearInterval(watch);
       if (tips.host && tips.host === root) hideTooltip();
@@ -144,29 +163,12 @@
   /// window's with its title bar; what is kept is the content's rectangle,
   /// which is what a window is opened with.
   function remember() {
-    if (!opened || !visible || !root) return;
+    if (!opened || !visible || playerAway || !root) return;
     const at = windowFrame(root);
     if (!at?.shown || !size.width || !size.height) return;
     const f = at.frame;
     const content = contentOf(f, size);
     const key = `${content.x},${content.y},${content.width},${content.height}`;
-    // A window that belongs to the player's moves with it: while the player is
-    // on its way somewhere, where the settings are is not a place they were put.
-    const p = playerFrame();
-    const player = `${p.x},${p.y},${p.width},${p.height}`;
-    const moving = player !== playerWas;
-    playerWas = player;
-    if (moving && last !== '') return;
-    // A place this component asked for comes back a pixel off (the host rounds a live position its
-    // own way): read as the viewer's place it walked a pixel with every re-placing (measured: 8px
-    // over 16 toggles of the mini player). Within 2px of what was asked, it is what was asked.
-    if (placed && Math.abs(content.x - placed.x) <= 2 && Math.abs(content.y - placed.y) <= 2 && content.width === placed.width && content.height === placed.height) {
-      stood = placed;
-      last = key;
-      return;
-    }
-    placed = null;
-    stood = content;
     if (key === last) return;
     const first = last === '';
     last = key;
@@ -193,47 +195,66 @@
   $effect(() => {
     if (settingsAt.asked === answered) return;
     answered = settingsAt.asked;
-    if (!apart || !opened || settingsHaveKey() || windowToFront()) return;
+    // While the player is away the window is hidden: the player's `restore` shows it.
+    if (!apart || !opened || playerAway || settingsHaveKey() || windowToFront()) return;
+    activate = true;
     visible = false;
     requestAnimationFrame(() => (visible = true));
   });
 
-  /// **The mini player, toggled while the window is open (macOS).** Skathi makes
-  /// a floating player that shows on every Space out of another system window
-  /// (a panel), moves the page's view into it and orders the old window out; the
-  /// settings' window is a child of the old one and goes off the screen with it,
-  /// and is not given to the new one (measured: listed, not shown, for as long
-  /// as the mini player lasts; the same on the way back). The host hangs it on
-  /// the window the player has now (`windowRehang`). On the way it was dragged
-  /// along with the player to the corner, so it is also put back where it stood.
+  /// **The mini player, toggled while the window is open.** Skathi makes a
+  /// floating player that shows on every Space (the mini player) out of another
+  /// system window (a panel) and orders it in at the level the settings float
+  /// at; the way back orders the player's own window in. Either may come over
+  /// the settings where the two meet, so once the swap has landed the settings
+  /// are put in front again, without the keyboard (`windowRaise`; nothing on
+  /// Windows, where the settings are topmost and stay so). The window itself
+  /// stays where the viewer left it: it is not the player's child, and does not
+  /// travel to the corner with it.
   const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
   let miniWas = mini.on;
   $effect(() => {
     const now = mini.on;
     if (now === miniWas) return;
     miniWas = now;
-    if (apart && opened && WINDOW_OWNED) void hangAgain();
+    if (apart && opened) void raiseAfterSwap();
   });
 
-  async function hangAgain() {
-    const back = stood;
-    const on = displayOf(playerFrame(), screens);
-    if (!windowRehang()) {
-      // No call of the host's: a child is attached when it is shown.
-      visible = false;
-      await frame();
-      visible = true;
-    }
+  async function raiseAfterSwap() {
+    await miniWay()?.catch(() => {});
     await frame();
-    if (!back || !on) return;
-    const target = clampToArea(back, on.area);
-    // A place is applied when it differs from the last one asked for, and the
-    // one asked for last may be the very place the window has left.
-    bounds = { ...target, x: target.x + 1 };
     await frame();
-    bounds = target;
-    placed = target;
-    last = '';
+    // The waits may have outlived this window (closed, gone into the sheet, the
+    // settings closed and opened again as another host): the host's call finds
+    // whichever settings' window there is, so it is made only for this one.
+    if (!alive || !apart || !opened || playerAway) return;
+    windowRaise();
+  }
+
+  /// **Fullscreen with the settings in their window (macOS).** The window is
+  /// not the player's child, and a player that goes into a fullscreen Space of
+  /// its own leaves it on the desktop it was on, out of sight (measured). So as
+  /// the player enters fullscreen of either kind the settings leave the window
+  /// for the sheet, on the section they showed, as fullscreen opens them
+  /// (`choosePlace`, `fullscreenWins`); on the way out they stay the sheet, as a
+  /// large player made small with the sheet open keeps it.
+  $effect(() => {
+    if (!FULLSCREEN_TAKES_SETTINGS || !chrome.fullscreen || !apart) return;
+    untrack(toSheet);
+  });
+
+  function toSheet() {
+    remember();
+    intoSheet = true;
+    opened = false;
+    if (settingsAt.section) overlays.settingsTab = settingsAt.section;
+    // The move makes new dialogs: what they showed besides the section goes with them. The report
+    // keeps its own (`report-draft.svelte.ts`).
+    const { query, scroll, noticesQuery, notice } = settingsAt.shows;
+    settingsAt.carry = overlays.licenses ? { query, scroll, noticesQuery, notice } : { query, scroll };
+    settingsAt.place = 'sheet';
+    windowReports({ width: null, key: false, root: null });
+    if (tips.host && tips.host === root) hideTooltip();
   }
 
   function onWindowBlur() {
@@ -244,7 +265,7 @@
     // player's own window is the one left (boot.ts `closeMenusOnBlur`), which
     // this time heard no `blur` of its own.
     setTimeout(() => {
-      if (!document.hasFocus() && !settingsHaveKey()) dismissMenus();
+      if (!document.hasFocus() && !settingsHaveKey()) dismissMenus('settings window blur, app left');
     }, 0);
   }
 </script>
@@ -258,9 +279,8 @@
       minWidth={SETTINGS_NEED.min.width}
       minHeight={SETTINGS_NEED.min.height}
       resizable
-      activate
-      {visible}
-      taskbar={!WINDOW_OWNED}
+      {activate}
+      visible={visible && !playerAway}
       alwaysOnTop={onTop}
       backdrop="none"
       class="set-win"
@@ -290,7 +310,7 @@
         // The system's close button, Cmd+W, the player closing: the settings
         // are closed, as by their own button. Without this the dialog would be
         // drawn in the player's window again.
-        if (overlays.settings) onclose();
+        if (overlays.settings && !intoSheet) onclose();
       }}
     >
       {@render children()}

@@ -36,7 +36,8 @@ import {
   resetWheelGesture,
 } from './input.svelte';
 import { opening, openResumeSnapshot, refreshTorrents } from './open.svelte';
-import { dismissMenus, dismissOnOutsideClick } from './overlays.svelte';
+import { menuLog, menuLogOn, noteMenuCause } from './menu-log';
+import { dismissMenus, dismissOnOutsideClick, overlays } from './overlays.svelte';
 import { IS_MAC } from './platform';
 import { initPlayer, loadFiles, player, resyncState } from './player.svelte';
 import { loadPlaylistPrefs } from './playlist.svelte';
@@ -413,6 +414,9 @@ export async function boot() {
     // the click, and without a reset the suppression would leak into the next
     // press.
     clearClickSuppression();
+    if (overlays.ctxAt && menuLogOn()) {
+      noteMenuCause((e.target as Element | null)?.closest?.('.popmenu, .ctxmenu') ? 'press in a level' : 'press outside');
+    }
     // This handler runs in the pointerdown capture phase, i.e. before the
     // click on the video. Without the flag, onVideoClick would see an already
     // closed menu, fail to recognize a "closing" click and toggle pause.
@@ -454,9 +458,14 @@ export async function boot() {
   // The settings' own window taking the keyboard is not the player being left:
   // it is the player's settings being used (`settings-place.svelte.ts`).
   const closeMenusOnBlur = () => {
+    // The verbose log's line (menu-log.ts, issue #140): a blur while the context menu is up, and what kept it.
+    if (overlays.ctxAt && menuLogOn()) {
+      noteMenuCause('blur');
+      menuLog(`window blur (file dialog ${chrome.fileDialogOpen ? 'open: kept' : 'no'}, settings key ${settingsHaveKey() ? 'yes: kept' : 'no'}, hasFocus ${document.hasFocus()})`);
+    }
     if (chrome.fileDialogOpen || settingsHaveKey()) return;
     hideTooltip();
-    dismissMenus();
+    dismissMenus('window blur');
   };
   window.addEventListener('blur', closeMenusOnBlur);
   unlisteners.push(() => window.removeEventListener('blur', closeMenusOnBlur));

@@ -7,7 +7,8 @@
 // mmove:<selector> (a pointer move as an event on the element), wheel:<selector> (a wheel notch up on it), click:<selector>, clickn:<n>:<selector>, focus:<selector>, set:<selector>=<value> (a slider's value and its input
 // event), pdown:<selector> / pup:<selector> (a pointer press and release as events on the element), key:<code>[:shift]
 // (a keydown on the body; a code the page has no action for is a mark for the capturing script), blur (the window's
-// blur event), state, boxes:<label>, counters, bench:<times>:<period ms>,
+// blur event), verbose:<on|off> (the verbose log's switch), npress:<window>:row:<n> | npress:<window>:at:<x>:<y> (a press
+// posted to the app's own event queue: see `npress` below), state, boxes:<label>, counters, bench:<times>:<period ms>,
 // hover:<n>:<fx>:<fy> (a pointer move onto the n-th row of the top level, at that fraction of its box, as the engine's
 // mouseover and mousemove carry it), glide:<n1>:<fx1>:<fy1>:<n2>:<fx2>:<fy2>:<steps>:<ms> (moves from one such point to
 // another, each to the row under it), shover:<n>:<fx>:<fy> (the same onto the n-th row of the open submenu), leave (the pointer gone from the top level), levels (each level's box, its rows'
@@ -24,7 +25,7 @@
 //                               FPUI_MENU_AIM until it was found that the host hands the page only FPUI_GLASS_* and
 //                               FPUI_ONBOARDING* switches.
 import { popupAim, popupTrace } from '$host/popup-menu';
-import { appWindow, mpv } from '$host/native';
+import { appWindow, mpv, optional } from '$host/native';
 import { setPopupMenuForced } from '$lib/popup-menu.svelte';
 
 const wall = () => (Number.isFinite(performance.timeOrigin) && performance.timeOrigin > 0 ? performance.timeOrigin + performance.now() : Date.now());
@@ -34,6 +35,28 @@ const frames = (n: number) =>
     const step = () => (n-- > 0 ? requestAnimationFrame(step) : done());
     step();
   });
+
+/**
+ * `npress:<window>:row:<n>` or `npress:<window>:at:<x>:<y>`: a left press, and its release 80 ms later, posted to the
+ * app's own event queue (macOS, `menu_watch.m`), as a real one travels from there. `window` -1 is the player, 0 the
+ * top level, 1 the submenu out; `row:<n>` the middle of the n-th row of that level, `at:` a point in its window.
+ */
+function npress(window: number, how: string, args: number[]): void {
+  let x = args[0];
+  let y = args[1];
+  if (how === 'row') {
+    const level = document.querySelector(window === 0 ? '.popmenu:not(.sub)' : '.popmenu.sub');
+    const row = level?.querySelectorAll<HTMLElement>('[role="menuitem"]')[args[0]];
+    if (!level || !row) return log(`npress no row ${args[0]} in level ${window}`);
+    const l = level.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    x = r.left - l.left + r.width / 2;
+    y = r.top - l.top + r.height / 2;
+  }
+  const post = (up: boolean) => optional.menuPost?.(up, window, x, y) ?? false;
+  log(`npress ${window} ${how} at ${x.toFixed(0)},${y.toFixed(0)} posted ${post(false)}`);
+  setTimeout(() => log(`npress release posted ${post(true)}`), 80);
+}
 
 export function installMenuDrive(): void {
   const forced = mpv.glassEnv('FPUI_GLASS_MENU');
@@ -193,6 +216,8 @@ export function installMenuDrive(): void {
         } else if (head === 'pdown' || head === 'pup') el(arg)?.dispatchEvent(new PointerEvent(head === 'pdown' ? 'pointerdown' : 'pointerup', { bubbles: true, button: 0, pointerType: 'mouse', pointerId: 1 }));
         else if (head === 'key') document.body.dispatchEvent(new KeyboardEvent('keydown', { code: rest[0], key: rest[0], shiftKey: rest[1] === 'shift', bubbles: true, cancelable: true }));
         else if (head === 'blur') window.dispatchEvent(new Event('blur'));
+        else if (head === 'verbose') void import('$lib/report.svelte').then((m) => m.setDebugLog(arg === 'on'));
+        else if (head === 'npress') npress(Number(rest[0]), rest[1], rest.slice(2).map(Number));
         else if (head === 'state') void state();
         else if (head === 'counters') void counters().then((c) => log(`counters ${JSON.stringify(c)}`));
         else if (head === 'bench') void bench(Number(rest[0]), Number(rest[1]));

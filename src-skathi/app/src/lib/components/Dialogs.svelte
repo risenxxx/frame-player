@@ -45,7 +45,15 @@
     togglePortForward,
     toggleSeeding,
   } from '$lib/open.svelte';
-  import { closeSettings, openSettings, openSettingsAt, overlays, toggleInfo } from '$lib/overlays.svelte';
+  import {
+    closeContextMenu,
+    closeReport,
+    closeSettings,
+    openSettings,
+    openSettingsAt,
+    overlays,
+    toggleInfo,
+  } from '$lib/overlays.svelte';
   import { startOnboarding } from '$lib/onboarding.svelte';
   import { cycleAbLoop, cycleLoop, jumpChapter, player, setPicture } from '$lib/player.svelte';
   import { backToStart } from '$lib/start-screen.svelte';
@@ -75,9 +83,9 @@
   <!-- In windows of its own where that is switched on and the host can (popup-menu.svelte.ts);
        inside the player's window otherwise. The same rows either way (ContextRows). -->
   {#if popupMenu.on}
-    <PopupContextMenu at={overlays.ctxAt} fullscreen={chrome.fullscreen} close={() => (overlays.ctxAt = null)} actions={ctxActions} />
+    <PopupContextMenu at={overlays.ctxAt} fullscreen={chrome.fullscreen} close={(reason) => closeContextMenu(reason ?? 'row chosen')} actions={ctxActions} />
   {:else}
-    <ContextMenu at={overlays.ctxAt} fullscreen={chrome.fullscreen} close={() => (overlays.ctxAt = null)} actions={ctxActions} />
+    <ContextMenu at={overlays.ctxAt} fullscreen={chrome.fullscreen} close={() => closeContextMenu('row chosen')} actions={ctxActions} />
   {/if}
 {/if}
 
@@ -189,7 +197,7 @@
   {/if}
 
   {#if overlays.report}
-    <ReportDialog onclose={() => (overlays.report = false)} />
+    <ReportDialog onclose={closeReport} />
   {/if}
 {/snippet}
 

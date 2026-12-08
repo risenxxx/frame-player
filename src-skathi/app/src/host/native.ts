@@ -48,6 +48,16 @@ export interface OptionalCalls {
   /** macOS: the system material behind every menu window of the engine's, shown or hidden. */
   popupMaterial(shown: boolean): void;
   /**
+   * macOS: the verbose log's view of AppKit while a context menu is open (activation changes, the presses the app
+   * and other applications receive): `true` as its first level opens, `false` as its last closes. Diagnostics only.
+   */
+  menuWatch(open: boolean): void;
+  /**
+   * macOS, a run's step (`npress`, dev/menu-drive.ts): a left press (`up` false) or release posted to the app's own
+   * event queue, for the player (`window` -1) or the N-th visible menu level, at a point in points from its top left.
+   */
+  menuPost(up: boolean, window: number, x: number, y: number): boolean;
+  /**
    * The exact frame at `pos` of a local file, drawn by the host's second mpv core onto
    * `<sk-layer name="preview">`, `width` device px wide: the frame's time once it is there. Rejects
    * when the host cannot (a link, no hardware left, another render route), or, unless `always`, when
@@ -92,8 +102,8 @@ export interface OptionalCalls {
   windowFrame(): { x: number; y: number; width: number; height: number; scale: number } | null;
   /** macOS: whether the host itself takes a plain pinch for the window's size. */
   pinchMode(resize: boolean): boolean;
-  /** macOS: the page's own window (the settings') brought to the front (`front`) or hung on the window the player has now (`rehang`). */
-  ownWindow(what: 'front' | 'rehang'): boolean;
+  /** macOS: the page's own window (the settings') brought to the front with the keyboard (`front`), or in front of its level without it (`raise`). */
+  ownWindow(what: 'front' | 'raise'): boolean;
   /** macOS: the keyboard across the mini player's way: `begin` notes whether the app has it, `end` gives it to the window the player is in now. */
   playerKeys(what: 'begin' | 'end'): boolean;
   fsQueued(): boolean;

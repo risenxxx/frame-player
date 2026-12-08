@@ -80,6 +80,9 @@ mod fullscreen;
 #[path = "macos/live_resize.rs"]
 mod live_resize;
 #[cfg(target_os = "macos")]
+#[path = "macos/menu_watch.rs"]
+mod menu_watch;
+#[cfg(target_os = "macos")]
 #[path = "macos/morph.rs"]
 mod morph;
 #[cfg(target_os = "macos")]

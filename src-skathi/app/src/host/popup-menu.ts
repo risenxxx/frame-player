@@ -64,8 +64,16 @@ export function canPopupMenu(): boolean {
 /**
  * A level. `shown` is told when the level opens and when it closes, by whoever closes it: the
  * page, a press outside every level, Escape, the player's window losing its place in front.
+ * `asked` says whether the page asked for that change (`close`, or `openAt` over an open level)
+ * or the engine made it of its own accord, which the verbose log tells apart (issue #140).
  */
-export function popupLevel(backdrop: () => PopupBackdrop, shown: (open: boolean) => void, name = 'top'): PopupLevel {
+export function popupLevel(
+  backdrop: () => PopupBackdrop,
+  shown: (open: boolean, asked: boolean) => void,
+  name = 'top',
+): PopupLevel {
+  // The page's own request, until the engine answers it.
+  let asked = false;
   // Since Skathi fcc2a198 a level's look is an object (backdrop, corner, shadow); the corner and the
   // shadow stay Skathi's defaults (the system's round corner, a shadow), as before the change.
   const level = contextMenuRenderer.createContextMenu<undefined>(
@@ -73,7 +81,9 @@ export function popupLevel(backdrop: () => PopupBackdrop, shown: (open: boolean)
     (open) => {
       if (!open) closedAt = performance.now();
       popupTrace.sink?.(`${name} ${open ? 'shown' : 'gone'}`);
-      shown(open);
+      const ours = asked;
+      asked = false;
+      shown(open, ours);
     },
     () => popupAim.trace,
     undefined,
@@ -82,9 +92,13 @@ export function popupLevel(backdrop: () => PopupBackdrop, shown: (open: boolean)
   return {
     openAt(anchor, x, y) {
       count('menu.openAt');
+      // Over an open level the engine takes it down and puts it up at the new point, in this call
+      // (PopupContextMenu's `moving` relies on the same).
+      asked = true;
       // The renderer takes a right click's event: its target is what the menu hangs from, its
       // client point where the menu's corner goes.
       level.open({ button: 2, currentTarget: anchor, target: anchor, clientX: x, clientY: y, preventDefault() {} } as unknown as MouseEvent);
+      asked = false;
     },
     openUnder(anchor) {
       count('menu.openUnder');
@@ -97,6 +111,7 @@ export function popupLevel(backdrop: () => PopupBackdrop, shown: (open: boolean)
     },
     close() {
       count('menu.close');
+      asked = true;
       level.close();
     },
     attach(root) {
@@ -124,4 +139,13 @@ export function popupSubmenuTrigger(trigger: HTMLElement, open: (keyboard: boole
 export function popupMaterialShown(shown: boolean): void {
   count('menu.material');
   hostCall(() => optional.popupMaterial?.(shown), undefined);
+}
+
+/**
+ * The verbose log's view of the system while a menu is open (macOS: activation changes and the presses the app
+ * receives, `menu_watch.m`): `true` as the first level opens, `false` as the last closes. Elsewhere nothing.
+ */
+export function popupWatch(open: boolean): void {
+  count('menu.watch');
+  hostCall(() => optional.menuWatch?.(open), undefined);
 }
