@@ -345,3 +345,40 @@ of time, and the model's weight in the installer. No open model trained for this
 was found, so it would be ours to train; scenes during the credits and credits
 over the film are where it goes wrong. Only ever a button, never an automatic
 skip.
+
+### The relay on Cloudflare Workers and Durable Objects
+
+Today the relay is one container, and its rooms live in that process's memory:
+a restart or a deploy ends every room in progress, and the one machine is the
+whole of the uptime. A Durable Object per room fits the relay's shape — the room
+code names the object, so everybody in a room reaches the same one wherever they
+are; the object starts near whoever opened the room; an alarm replaces the sweep
+that ends an empty room; a Worker in front takes the upgrade, the invitation
+page and the "does this room exist" probe.
+
+It is a rewrite in TypeScript, not a move, and three things change on the way.
+The Hibernation API is required — without it an object is billed for as long as
+any socket is open — and hibernation can evict the object from memory, so the
+room (timeline, members, rules, readiness) has to live in the object's storage
+or the sockets' attachments rather than in variables. Our `ping` carries the
+relay's clock, which a fixed auto-response cannot, so every ping wakes the
+object. A deploy no longer has to drop the sockets: code updates are deferred by
+default (since 2026-10-30), and an object that hibernates before the deadline
+(`max_delay`, 300 s unless set) takes the new code with its hibernatable sockets
+still open. A room in play rarely hibernates, though — the pings wake it — so it
+is reset at the deadline, and a runtime update can reset an object at any time.
+With the room in storage the members reconnect and carry on, which is better than
+today, where a restart loses the room. One client change comes with that: version
+1's player retries the room it created with an empty code (`wantRoom` is not set
+from `welcome` in `src/lib/sync/wire.svelte.ts`), which opens a new room instead;
+version 2's page already goes back to the room's code.
+
+Cost is not the question. At one ping per 10 s plus the occasional timeline,
+a viewer sends ~400 messages an hour; WebSocket messages bill at 20:1, so the
+plan's included million requests is ~50 000 viewer-hours a month, and each
+million beyond it is $0.15. Duration with hibernation stays far inside the
+included allowance. What it does cost is a second server to keep: the protocol contract
+(`shared/sync-protocol.txt`) gains a third side, because the Go relay stays as
+the image for anybody running their own. Reachability from Russia does not change either way: the relay's domain is
+already behind Cloudflare's proxy, so the throttling Russian providers apply to
+Cloudflare (connections cut after ~16 KB, since mid-2025) already applies to it.
