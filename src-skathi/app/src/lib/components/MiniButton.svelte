@@ -15,9 +15,57 @@
   import { playback, togglePause } from '$lib/playback.svelte';
   import { player } from '$lib/player.svelte';
   import { seek } from '$lib/seek.svelte';
+  import { thumbs } from '$lib/thumbs.svelte';
   import { mini, toggleMini } from '$lib/window-prefs.svelte';
 
   const stop = (e: Event) => e.stopPropagation();
+
+  /// The hover preview's picture where the host draws it (an HDR file playing as HDR, and the exact frame
+  /// under a resting cursor: `thumbs.layered`) is a native layer under the whole page, so this button,
+  /// page content, would paint over it where the two meet; the preview's outline, page content too and
+  /// later in the page, stays over the button. The button is therefore cut where that layer is: a
+  /// `clip-path` with the layer's rounded box as a hole, in the button's own coordinates, so what is left
+  /// of it is what the page's own frame (an SDR storyboard cell) would have left uncovered.
+  let playEl = $state<HTMLElement | null>(null);
+  let playCut = $state('');
+  $effect(() => {
+    const b = thumbs.layered ? thumbs.liveBox : null;
+    if (!b || !playEl || b.w <= 0 || b.h <= 0) {
+      playCut = '';
+      return;
+    }
+    // Read on a hover move (that is what changes the box), never during a resize of the window.
+    const r = playEl.getBoundingClientRect();
+    const x = b.x - r.left;
+    const y = b.y - r.top;
+    if (x >= r.width || y >= r.height || x + b.w <= 0 || y + b.h <= 0) {
+      playCut = '';
+      return;
+    }
+    playCut = cutOut(x, y, b.w, b.h, b.r, r.width, r.height);
+  });
+
+  /// `clip-path` keeping everything around the button (its shadow too) but a rounded box at `x, y`.
+  function cutOut(x: number, y: number, w: number, h: number, radius: number, bw: number, bh: number): string {
+    const m = 24; // past the drop shadow's reach on every side
+    // The hole inside the outer box: a part of it outside would count as inside under `evenodd`. Nothing of
+    // the button is drawn out there, so a corner cut off this way changes nothing that shows.
+    const x0 = Math.max(x, -m);
+    const y0 = Math.max(y, -m);
+    w = Math.min(x + w, bw + m) - x0;
+    h = Math.min(y + h, bh + m) - y0;
+    x = x0;
+    y = y0;
+    const r = Math.max(0, Math.min(radius, w / 2, h / 2));
+    const f = (n: number) => Math.round(n * 100) / 100;
+    const outer = `M${-m} ${-m}H${f(bw + m)}V${f(bh + m)}H${-m}Z`;
+    const hole =
+      `M${f(x + r)} ${f(y)}H${f(x + w - r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + w)} ${f(y + r)}` +
+      `V${f(y + h - r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + w - r)} ${f(y + h)}` +
+      `H${f(x + r)}A${f(r)} ${f(r)} 0 0 1 ${f(x)} ${f(y + h - r)}` +
+      `V${f(y + r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + r)} ${f(y)}Z`;
+    return `path(evenodd, "${outer} ${hole}") border-box`;
+  }
 </script>
 
 {#if mini.on}
@@ -44,8 +92,10 @@
          drawn over this button's drop-shadow (task 11's captures), and a hidden button takes no click. -->
     {#if !seek.dragging}
     <button
+      bind:this={playEl}
       class="mini-play"
       class:hdr={hdrPicture.on}
+      style:clip-path={playCut || null}
       data-tip={withKey(t('osc.play'), 'pause')}
       aria-label={t('osc.play')}
       ondblclick={stop}
