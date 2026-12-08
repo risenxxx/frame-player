@@ -64,6 +64,13 @@ else can reach it: it is plaintext, and with `RELAY_TRUST_PROXY` set the relay
 believes whatever `X-Forwarded-For` a direct caller sends, which defeats the
 join rate limit.
 
+Behind Cloudflare (the domain's proxy switched on), set
+`RELAY_TRUST_PROXY=cloudflare` instead: Cloudflare adds its own address to
+`X-Forwarded-For`, and a proxy after it adds another, so the viewer's address
+there is Cloudflare's `CF-Connecting-IP`. The origin must then accept
+connections from Cloudflare only, or a caller going around it sets that header
+too.
+
 ### Check it and use it
 
 ```bash
@@ -110,7 +117,8 @@ that a process keeping no state can afford to lose.
 | `RELAY_ADDR` | `:8080` | listening address |
 | `RELAY_PUBLIC_URL` | — | what `/j/<code>` prints as the address to share |
 | `RELAY_ORIGINS` | `*` | allowed `Origin` patterns — see below |
-| `RELAY_TRUST_PROXY` | off | honour `X-Forwarded-For` |
+| `RELAY_TRUST_PROXY` | off | whose word to take for the viewer's address: `cloudflare` reads `CF-Connecting-IP`, any other value the **last** `X-Forwarded-For` entry (the one your proxy wrote — the first is the client's own and can be anything) |
+| `RELAY_MIRROR_KEY` | — | the project's own relay only: the secret its mirror (a proxy for networks that cut connections to Cloudflare) sends in `X-Frame-Player-Mirror-Key`; when it matches, `X-Frame-Player-Visitor-IP` is the viewer's address. Leave unset on your own relay |
 | `RELAY_DOWNLOAD_WIN` · `_MAC` | — | direct installer for the visitor's platform, offered on the invitation page |
 | `RELAY_DOWNLOAD_PAGE` | the project's releases page | fallback for any other platform, or when no direct installer is set; set it empty to offer nothing |
 | `RELAY_MAX_ROOMS` | 5000 | |

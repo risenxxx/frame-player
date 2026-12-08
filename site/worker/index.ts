@@ -26,6 +26,38 @@ interface Env {
   ASSETS: { fetch: (request: Request | string | URL) => Promise<Response> }
   INSTALLS: { fetch: (request: Request | string | URL, init?: RequestInit) => Promise<Response> }
   FEEDBACK: { fetch: (request: Request | string | URL, init?: RequestInit) => Promise<Response> }
+  /** The secret the site's mirror sends beside a visitor's address (`wrangler secret put MIRROR_KEY`); unset, no mirror is believed. */
+  MIRROR_KEY?: string
+}
+
+/** Equal strings, compared in time that does not depend on where they differ. */
+function sameSecret(a: string, b: string): boolean {
+  const x = new TextEncoder().encode(a)
+  const y = new TextEncoder().encode(b)
+  let diff = x.length ^ y.length
+  for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0)
+  return diff === 0
+}
+
+/**
+ * The visitor's address, for every limit, count and forward that needs one.
+ *
+ * `cf-connecting-ip` is the address that reached Cloudflare, which for a
+ * visitor who came by the mirror — a proxy for networks that cut connections to
+ * Cloudflare, forwarding here under the site's own name — is the mirror's one
+ * address for all of them. The mirror names the visitor in
+ * `x-frame-player-visitor-ip` and proves it is the mirror with
+ * `x-frame-player-mirror-key`; both are believed only when the key matches
+ * `MIRROR_KEY`, and the address only when it is one.
+ */
+function visitorAddress(request: Request, env: Env): string | null {
+  const key = env.MIRROR_KEY
+  const sent = request.headers.get('x-frame-player-mirror-key')
+  if (key && sent !== null && sameSecret(sent, key)) {
+    const visitor = (request.headers.get('x-frame-player-visitor-ip') ?? '').trim()
+    if (/^[0-9a-f:.]{2,45}$/i.test(visitor) && (visitor.includes('.') || visitor.includes(':'))) return visitor
+  }
+  return request.headers.get('cf-connecting-ip')
 }
 
 /** The part of the Workers runtime's `HTMLRewriter` used here; the DOM types do not know it. */
@@ -114,7 +146,7 @@ function scrub(body: string): string {
  * they came: bot filtering reads them. Cookies do not: there are none of ours
  * on this domain, and the edge's own are nothing the counter needs.
  */
-async function counter(request: Request, path: string): Promise<Response> {
+async function counter(request: Request, env: Env, path: string): Promise<Response> {
   const route = routeOf(path)
   if (route === null) return new Response('not found', { status: 404 })
   if (request.method !== route.method) {
@@ -123,8 +155,11 @@ async function counter(request: Request, path: string): Promise<Response> {
 
   const headers = new Headers(request.headers)
   // The length goes too: `scrub` rewrites the body, and the old one would lie.
-  for (const name of [...HOP_BY_HOP, 'host', 'cookie', 'content-length']) headers.delete(name)
-  const visitor = request.headers.get('cf-connecting-ip')
+  /* The mirror's own headers stop here: its key is ours, not Rybbit's. */
+  for (const name of [...HOP_BY_HOP, 'host', 'cookie', 'content-length', 'x-frame-player-mirror-key', 'x-frame-player-visitor-ip']) {
+    headers.delete(name)
+  }
+  const visitor = visitorAddress(request, env)
   if (visitor !== null) headers.set('x-forwarded-for', visitor)
 
   const url = new URL(request.url)
@@ -183,7 +218,7 @@ async function installs(request: Request, env: Env): Promise<Response> {
   if (request.method !== 'POST') {
     return new Response('method not allowed', { status: 405, headers: { allow: 'POST' } })
   }
-  const address = request.headers.get('cf-connecting-ip')
+  const address = visitorAddress(request, env)
   if (address === null) return new Response('no address', { status: 400 })
   let platform: unknown = null
   try {
@@ -209,7 +244,7 @@ async function feedback(request: Request, env: Env): Promise<Response> {
   if (request.method !== 'POST') {
     return new Response('method not allowed', { status: 405, headers: { allow: 'POST' } })
   }
-  const address = request.headers.get('cf-connecting-ip')
+  const address = visitorAddress(request, env)
   if (address === null) return new Response('no address', { status: 400 })
   const headers: Record<string, string> = { 'content-type': 'application/json', 'x-client-ip': address }
   const encoding = request.headers.get('content-encoding')
@@ -267,9 +302,14 @@ function twinOf(pathname: string): string | null {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
-    if (url.pathname.startsWith(ANALYTICS_PREFIX)) return counter(request, url.pathname.slice(ANALYTICS_PREFIX.length))
+    if (url.pathname.startsWith(ANALYTICS_PREFIX)) return counter(request, env, url.pathname.slice(ANALYTICS_PREFIX.length))
     if (url.pathname === '/api/install') return installs(request, env)
     if (url.pathname === '/api/feedback') return feedback(request, env)
+
+    /* `url.origin` is the site's own name on the mirror too: the mirror
+       forwards under it rather than its own, so a canonical link, a redirect
+       from the assets and everything else built from the request keep naming
+       the site. */
 
     /* A twin at its own address is a second copy of the page as far as a search
        engine knows: it is linked from the page's head, so it gets crawled. The

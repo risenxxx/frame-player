@@ -16,11 +16,10 @@
 //! directory on its first start (`user_mpv_conf`), and this runs before the
 //! window exists, so before the frontend can write it for this launch.
 
-use std::time::Duration;
-
 use crate::portable;
 
-const ENDPOINT: &str = "https://frameplayer.app/api/install";
+const SITE: &str = "https://frameplayer.app";
+const ENDPOINT: &str = "/api/install";
 const STATE_FILE: &str = "install-count";
 
 /// Decide synchronously, then report in the background. Call before the main
@@ -59,16 +58,19 @@ pub fn start(app: &tauri::AppHandle) {
 /// counted today, a request it did not like) is an answer too, and asking again
 /// on every start would not change it. Only a request that never arrived is
 /// retried.
+///
+/// By the site's mirror when the site's own front cannot be reached
+/// (`mirror.rs`): the same worker answers either way.
 async fn report(version: &str) -> bool {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(15))
-        .user_agent(format!("FramePlayer/{version}"))
-        .build()
-    else {
-        return false;
-    };
     let body = serde_json::json!({ "platform": platform() });
-    match client.post(ENDPOINT).json(&body).send().await {
+    let sent = crate::mirror::fetch(SITE, |road| {
+        crate::mirror::client()
+            .post(format!("{road}{ENDPOINT}"))
+            .header(reqwest::header::USER_AGENT, format!("FramePlayer/{version}"))
+            .json(&body)
+    })
+    .await;
+    match sent {
         Ok(_) => true,
         Err(e) => {
             eprintln!("[install-count] not reported, will retry next start: {e}");

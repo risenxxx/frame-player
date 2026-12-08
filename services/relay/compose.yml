@@ -19,7 +19,8 @@ services:
       # What the invitation page at /j/<code> shows as the address to share.
       RELAY_PUBLIC_URL: https://relay.example.com
       # Behind a reverse proxy: key the join rate limit on the viewer's address
-      # (X-Forwarded-For) rather than on the proxy's. Remove when exposed directly.
+      # (X-Forwarded-For) rather than on the proxy's. Remove when exposed directly;
+      # behind Cloudflare set it to "cloudflare" (see the README).
       RELAY_TRUST_PROXY: "1"
       # The rest of the variables, with their defaults, are in the README.
     # The relay keeps no state and writes no files, so it can lose everything

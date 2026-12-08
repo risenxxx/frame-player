@@ -88,6 +88,22 @@ login: `bun run feedback list`, `bun run feedback get <id>`,
 `bun run feedback state <id> closed` (which also deletes the email),
 `bun run feedback delete <id>`. A body is text anyone could have sent.
 
+## The mirror
+
+Some networks cut every connection to Cloudflare, outright or after the first
+few kilobytes. For them the site, the relay and the metadata proxy each have a
+mirror: a proxy that forwards to Cloudflare **under the original name**, so the
+worker sees `frameplayer.app` as its host either way and every link,
+redirect and canonical header it builds from the request stays the site's own.
+What it cannot see is the visitor: to Cloudflare, everybody who came by the
+mirror is the mirror's one address. So the mirror names the visitor in
+`X-Frame-Player-Visitor-IP` and proves it is the mirror with
+`X-Frame-Player-Mirror-Key`, and `visitorAddress()` in `worker/index.ts`
+believes the first only when the second matches the worker secret
+`MIRROR_KEY` (`wrangler secret put MIRROR_KEY`, on `frame-player-site`).
+Unset, both headers are ignored and the count, the report limit and the page
+counter go by `cf-connecting-ip` as before. Neither header reaches Rybbit.
+
 ## Languages
 
 The site is written in English, Russian and Simplified Chinese. English is at

@@ -183,13 +183,16 @@ pub async fn catalog_ready(proxy: String) -> bool {
     let Ok(base) = proxy_base(&proxy) else {
         return false;
     };
+    // By the mirror too when the default's front is cut (`mirror.rs`) — each
+    // road with the short fuse.
     matches!(
-        http()
-            .get(format!("{base}/health"))
-            .timeout(Duration::from_secs(4))
-            .send()
-            .await,
-        Ok(r) if r.status().is_success()
+        crate::mirror::fetch(&base, |road| {
+            crate::mirror::client()
+                .get(format!("{road}/health"))
+                .timeout(Duration::from_secs(4))
+        })
+        .await,
+        Ok((status, _)) if status.is_success()
     )
 }
 
@@ -217,13 +220,18 @@ async fn tmdb_get(
     params: &[(&str, String)],
 ) -> Result<serde_json::Value, String> {
     let base = proxy_base(proxy)?;
-    let url = reqwest::Url::parse_with_params(&format!("{base}/3{path}"), params)
-        .map_err(|e| e.to_string())?;
-    let response = http().get(url).send().await.map_err(|e| e.to_string())?;
-    if !response.status().is_success() {
-        return Err(format!("http_{}", response.status().as_u16()));
+    // Checked once, so a bad path is an error here rather than once per road.
+    reqwest::Url::parse_with_params(&format!("{base}/3{path}"), params).map_err(|e| e.to_string())?;
+    let (status, body) = crate::mirror::fetch(&base, |road| {
+        let url = reqwest::Url::parse_with_params(&format!("{road}/3{path}"), params)
+            .expect("parsed above with the same path and parameters");
+        crate::mirror::client().get(url)
+    })
+    .await?;
+    if !status.is_success() {
+        return Err(format!("http_{}", status.as_u16()));
     }
-    response.json().await.map_err(|e| e.to_string())
+    serde_json::from_slice(&body).map_err(|e| e.to_string())
 }
 
 /// Read one search/trending row into a `CatalogItem`, or nothing.
