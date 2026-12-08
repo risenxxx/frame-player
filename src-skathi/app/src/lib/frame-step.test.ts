@@ -361,6 +361,26 @@ describe('a step back', () => {
     expect(sent).not.toContain('cmd frame-back-step');
   });
 
+  it('keeps the session backward, and the track off, when mpv refuses the turn forward', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    onSet = (name, value) => {
+      if (name === 'file-local-options/play-direction' && value === 'forward') throw new Error('refused');
+    };
+    await fs.frameStepBeforePlay();
+    expect(frameStep.reverse).toBe(true);
+    expect(sent).not.toContain('set file-local-options/aid=1');
+    // Accepted the next time: forward, then the track.
+    onSet = null;
+    sent.length = 0;
+    await fs.frameStepBeforePlay();
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.indexOf('set file-local-options/play-direction=forward')).toBeLessThan(
+      sent.indexOf('set file-local-options/aid=1'),
+    );
+  });
+
   it('does nothing to a new file with the probe of the old one', async () => {
     let answer!: () => void;
     probeGate = new Promise((r) => (answer = r));

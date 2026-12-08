@@ -550,6 +550,8 @@ async function silenceTrack(f: FileState, mine: number) {
  * `play-direction` write it lands where it should. Every caller turns first.
  */
 async function restoreTrack() {
+  // Never while mpv still decodes backward (a turn it refused): see above.
+  if (frameStep.reverse) return;
   const aid = audioFrom;
   audioFrom = null;
   if (aid) await setProperty('file-local-options/aid', aid).catch(() => {});
@@ -592,9 +594,15 @@ function leaveReverse(untilShown: boolean): Promise<void> {
   if (!frameStep.reverse) return leaving ?? Promise.resolve();
   frameStep.reverse = false;
   const settled = untilShown ? waitPlaybackSettled(STEP_TIMEOUT_MS) : null;
+  // Refused, mpv is still backward: the session stays marked so, and the next
+  // clean-up (a play, a seek, a resume, a step) tries the turn again.
   leaving = setProperty('file-local-options/play-direction', 'forward')
-    .catch(() => {})
-    .then(() => settled ?? undefined)
+    .then(
+      () => settled ?? undefined,
+      () => {
+        frameStep.reverse = true;
+      },
+    )
     .finally(() => {
       leaving = null;
     });
