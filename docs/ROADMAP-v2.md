@@ -1486,10 +1486,14 @@ Steps:
    at launch only when the viewer asks (a row in the settings), with what was
    displaced backed up and restored on "unregister", and re-pointed when the
    folder has moved.
-3. Version 1's portable copies arriving through the cutover (V2-2, "Moving
-   version 1 installations"): `.portable` and `.data` are moved out and back,
-   so the marker and the layout of step 1 have to accept what version 1 left,
-   or the migration renames it.
+3. Beside a version 1 portable copy. Nothing moves one: version 2 installs
+   beside version 1 and its onboarding imports by copying
+   ([v2-beta-release.md](v2-beta-release.md); the staged cutover described
+   under V2-2 predates that plan). What is left is the shared names: a version
+   2 zip unpacked into a version 1 portable folder finds a `.portable` and a
+   `.data` that are not its own, so it must tell them apart (its own marker or
+   folder name) and never read or write version 1's, and the onboarding import
+   has to work from a portable version 2 as it does from an installed one.
 4. Ship it: attach the zip to the release, add it to `SHA256SUMS` and the
    notes, link it from the site as an equal download.
 5. Say in the settings what does not travel with the folder: the subtitle
