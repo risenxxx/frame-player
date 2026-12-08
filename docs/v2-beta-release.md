@@ -567,7 +567,11 @@ the installed version up to the target, the installed version is one of the feed
 local base package is that version (`delta_chain_ok`); otherwise it downloads the full package alone
 (`usable_plan`). Without this a copy two versions behind a feed holding one delta downloaded it, failed
 the patch and then downloaded the full package from 5 %. A macOS copy installed from the pkg or the disk
-image has no base package, so it always takes the full one.
+image has no base package, so it always takes the full one. Velopack checks every delta it downloads,
+but not the full package `Update patch` writes from them, and a hash cannot: the patcher rebuilds the
+zip, so a correct patch's SHA-256 differs from the feed's full package (measured on a local two-version
+feed, 2026-12-09). A check of the patched package against `TargetFullRelease.SHA256` would fail every
+delta update.
 
 **For the owner, not done here:** Cloudflare does not cache `.nupkg` by default (`cf-cache-status:
 DYNAMIC` on the packages, which are `immutable` already). A Cache Rule on the updates host making
