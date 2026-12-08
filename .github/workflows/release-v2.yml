@@ -289,9 +289,10 @@ jobs:
         run: |
           set -euo pipefail
           # changelog-v2/<version>.md when the release has one (docs/v2-beta-release.md, "Changesets
-          # and changelog"); it goes into the packages, so the update button's tooltip shows it.
+          # and changelog"); it goes into the packages, so the update button's tooltip shows it. The
+          # summary and the sections, never the frontmatter: the player shows these words as they are.
           if [ -f "changelog-v2/$VERSION.md" ]; then
-            cp "changelog-v2/$VERSION.md" "$RUNNER_TEMP/notes.md"
+            node scripts/changelog.mjs notes "$VERSION" --dir changelog-v2 > "$RUNNER_TEMP/notes.md"
           else
             : > "$RUNNER_TEMP/notes.md"
           fi
@@ -482,7 +483,11 @@ jobs:
           cp dist/win-x64/installers/FramePlayer2-win-Setup.exe "release/FramePlayer2-$VERSION-win-x64-Setup.exe"
           (cd release && sha256sum -- * > SHA256SUMS.txt)
           notes="$RUNNER_TEMP/notes.md"
-          if [ -f "changelog-v2/$VERSION.md" ]; then cp "changelog-v2/$VERSION.md" "$notes"; else : > "$notes"; fi
+          if [ -f "changelog-v2/$VERSION.md" ]; then
+            node scripts/changelog.mjs notes "$VERSION" --dir changelog-v2 > "$notes"
+          else
+            : > "$notes"
+          fi
           {
             echo
             echo "### Frame Player 2 $VERSION (beta)"

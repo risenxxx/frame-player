@@ -571,8 +571,12 @@ Version 2 lives in this repository on its own branch (called `v2` here) until
   asked for.
 
 **Changesets and changelog.** On `v2`: `.changeset-v2/` and `changelog-v2/`.
-`set-version` and `changelog.mjs` take the directory as a parameter on that
-branch. The format is `.changeset/README.md`'s, unchanged. Version 1's
+`changelog.mjs notes <version> --dir changelog-v2` writes a release's notes
+as the packages (`vpk pack --releaseNotes`) and the GitHub release carry them:
+the summary as a lead, then the sections, without the frontmatter, which the
+player would otherwise show as it is (2.0.0-beta.85 and .86 were packed with
+it, so the player's `parseReleaseNotes` also reads past a leading `---`
+block). The format is `.changeset/README.md`'s, unchanged. Version 1's
 `.changeset/` files that arrive through merges are ignored by v2's tooling. A
 version 1 fix that v2 viewers will notice gets its own v2 changeset. After a successful
 v2 release, `release-v2.yml` **copies** `changelog-v2/<version>.md` to `main`

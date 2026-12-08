@@ -42,6 +42,26 @@ describe('parseReleaseNotes', () => {
     expect(parseReleaseNotes('### New\n\n- **Thing.** Detail')).toEqual({ summary: '', items: ['Thing'] });
   });
 
+  it('reads past the front matter a published package carries, and leads with its summary', () => {
+    const packed = `---\nversion: 2.0.0-beta.86\ndate: 2026-12-08\nsummary: A seek bar chapter that grows, and a batch of fixes.\n---\n\n### Improvements and fixes\n\n- **The chapter under the pointer grows.** Detail.\n`;
+    expect(parseReleaseNotes(packed)).toEqual({
+      summary: 'A seek bar chapter that grows, and a batch of fixes.',
+      items: ['The chapter under the pointer grows'],
+    });
+    expect(parseReleaseNotes(packed.replace(/\n/g, '\r\n'))?.summary).toBe('A seek bar chapter that grows, and a batch of fixes.');
+  });
+
+  it('does not show the summary twice when the body opens with it as well', () => {
+    const both = `---\nsummary: "Fixes, quoted: too."\n---\nFixes, quoted: too.\n\n### New\n\n- **Thing.** Detail`;
+    expect(parseReleaseNotes(both)).toEqual({ summary: 'Fixes, quoted: too.', items: ['Thing'] });
+  });
+
+  it('keeps a front matter without a summary from becoming the summary', () => {
+    expect(parseReleaseNotes('---\nversion: 2.0.0\n---\n\n### New\n\n- **Thing.** Detail')).toEqual({ summary: '', items: ['Thing'] });
+    expect(parseReleaseNotes('---\nversion: 2.0.0\n---\n')).toBeNull();
+    expect(parseReleaseNotes("---\nsummary: 'It''s small.'\n---")).toEqual({ summary: "It's small.", items: [] });
+  });
+
   it('shows text in another format as it is rather than nothing', () => {
     expect(parseReleaseNotes('## Changes\n* fixed things')).toEqual({ summary: '## Changes * fixed things', items: [] });
   });
