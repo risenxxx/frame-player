@@ -1005,9 +1005,13 @@ export function receiverTitle(path: string): string | null {
 async function signatureOf(device: TvDevice, why: ConvertSignature['why'], container: string): Promise<ConvertSignature | null> {
   const target = convertTarget(device);
   if (!target) return null;
+  // The size mpv gives is of the picture it plays; the conversion encodes FFmpeg's best one that is
+  // not a cover (`convert.rs`), which may be another track in a file with several. There the size
+  // describes nothing the encode is held to, so it is unknown: asked about, and never remembered.
+  const several = player.tracksOf === player.filePath && player.pictureTracks > 1;
   const video = (await getProperty('video-format', 'string').catch(() => null)) ?? '';
-  const width = await dimension('video-params/w');
-  const height = await dimension('video-params/h');
+  const width = several ? null : await dimension('video-params/w');
+  const height = several ? null : await dimension('video-params/h');
   return convertSignature(why, video, container, target, width, height);
 }
 
@@ -1154,6 +1158,7 @@ async function clearConversion(): Promise<void> {
   session.convertRemembered = false;
   session.convertOffset = 0;
   session.convertSeek = null;
+  session.convertOf = null;
   cast.converting = false;
   cast.notice = null;
   if (had) await castConvertStop().catch(() => {});
@@ -1164,8 +1169,17 @@ async function clearConversion(): Promise<void> {
 export async function restartConversion(time: number, audioIndex?: number): Promise<boolean> {
   const device = session.currentDevice;
   const target = session.conversion?.target;
-  if (!device || !target || !cast.active) return false;
+  if (!device || !target || !cast.active || !restartsItsFile()) return false;
   return castConverted(device, target, true, { at: time, audioIndex: audioIndex ?? session.convertAudio, paused: pausedThrough() });
+}
+
+/// Whether a restart (a DLNA seek, another sound track) would begin the conversion again of the
+/// file it was begun for. Not while the queue is moving the session (`advancing`), and not once mpv
+/// has another file open: that file has not been through the queue's own check (`withinRemembered`,
+/// the offer), and a restart would take the next attempt and convert it past that check. The seek
+/// does nothing; the queue's hand-over decides the next file.
+function restartsItsFile(): boolean {
+  return !session.advancing && session.convertOf !== null && player.filePath === session.convertOf;
 }
 
 /// Whether the television is to stand paused once a restarted conversion plays: it is paused now,
@@ -1260,7 +1274,14 @@ async function castConverted(
   // the first wait and kept through a restart, so a second seek while one is starting begins yet
   // another (which supersedes this one) rather than reaching the renderer raw, on a clock that
   // counts from where the stream begins.
-  session.convertSeek = dlna ? (time) => void castConverted(device, 'ts', true, { at: time, audioIndex: session.convertAudio, paused: pausedThrough() }) : null;
+  // Bound to this file (`restartsItsFile`): a seek that lands once mpv is on the next queue item,
+  // or while the queue is moving there, begins nothing.
+  session.convertOf = path;
+  session.convertSeek = dlna
+    ? (time) => {
+        if (restartsItsFile()) void castConverted(device, 'ts', true, { at: time, audioIndex: session.convertAudio, paused: pausedThrough() });
+      }
+    : null;
   const position = opts.at ?? player.timePos;
   cast.time = position;
   noteSession({ state: cast.state, error: null, fetches: 0 });

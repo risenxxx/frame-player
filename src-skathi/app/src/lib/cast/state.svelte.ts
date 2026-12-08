@@ -325,6 +325,9 @@ class Session {
   /// A seek on a transport that cannot seek a conversion (DLNA): the stream is begun again there.
   /// Set by the session, read by the remote's seek; null when the transport seeks itself.
   convertSeek: ((time: number) => void) | null = null;
+  /// The file mpv had open when that conversion began (the local path, not the served one): a seek
+  /// or a sound-track restart is of that file only, never of whatever mpv opened since.
+  convertOf: string | null = null;
   /// The conversion being loaded is to stand paused once the television takes it: it was paused
   /// when the restart began, or the viewer paused while it was being made (`castTogglePause`). The
   /// reload plays it, which the viewer did not ask for.

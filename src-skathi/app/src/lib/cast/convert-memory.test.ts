@@ -109,6 +109,21 @@ describe('conversionAllowed', () => {
     expect(conversionAllowed({ ...tv, key: 'new-udn' }, mpeg4Avi())).toBe(true);
     expect(conversionAllowed({ ...tv, key: 'new-udn', model: 'Other' }, mpeg4Avi())).toBe(false);
   });
+
+  it('never by a name alone: a television with no model is found only by its key', () => {
+    const bare: TvDevice = { ...tv, key: 'udn-a', model: '' };
+    allowConversion(bare, mpeg4Avi());
+    expect(conversionAllowed(bare, mpeg4Avi())).toBe(true);
+    // Another set of the same name, also with no model (the unicast sweep gives none).
+    expect(conversionAllowed({ ...bare, key: 'udn-b' }, mpeg4Avi())).toBe(false);
+    // …and a remembered model does not match an unknown one either way.
+    forgetConversions();
+    allowConversion(tv, mpeg4Avi());
+    expect(conversionAllowed({ ...tv, key: 'udn-c', model: '' }, mpeg4Avi())).toBe(false);
+    // A second yes for the model-less set is its own line, not a replacement of the other's.
+    allowConversion({ ...tv, key: 'udn-d', model: '' }, mpeg4Avi());
+    expect(loadAllowances()).toHaveLength(2);
+  });
 });
 
 describe('allowConversion', () => {

@@ -118,6 +118,7 @@ beforeEach(async () => {
   props = { 'video-format': 'mpeg4', 'video-params/w': '704', 'video-params/h': '400', 'video-params/gamma': 'bt.1886', 'video-params/pixelformat': 'yuv420p' };
   host.convertStart.length = 0;
   player.audioTracks = [];
+  player.pictureTracks = 1;
   vi.clearAllMocks();
   player.filePath = '/f/film.avi';
   player.timePos = 30;
@@ -1064,6 +1065,57 @@ describe('a remembered "convert without asking"', () => {
     await settle();
     expect(session.conversion).not.toBeNull();
     expect(session.convertRemembered).toBe(true);
+  });
+
+  it('a seek that lands once mpv is on the next queue item begins nothing: the queue decides that file', async () => {
+    const tv: TvDevice = { ...renderer, key: 'nx' };
+    dlnaRefused.add(refusedKey(tv, 'avi'));
+    await converting(tv, { remembered: true });
+    expect(session.convertSeek).not.toBeNull();
+    // mpv opened the next episode (`converting` leaves it there); the queue has not checked it yet.
+    expect(player.filePath).toBe('/f/show-e02.avi');
+    session.convertSeek?.(100);
+    expect(await restartConversion(100)).toBe(false);
+    await settle();
+    expect(host.convertStart).toHaveLength(1);
+    expect(session.convertRemembered).toBe(true);
+  });
+
+  it('…nor while the queue is moving the session, even on the same file', async () => {
+    const tv: TvDevice = { ...renderer, key: 'ny' };
+    dlnaRefused.add(refusedKey(tv, 'avi'));
+    await converting(tv, { remembered: false });
+    player.filePath = '/f/show-e01.avi';
+    session.advancing = true;
+    try {
+      session.convertSeek?.(100);
+      expect(await restartConversion(100)).toBe(false);
+      await settle();
+      expect(host.convertStart).toHaveLength(1);
+    } finally {
+      session.advancing = false;
+    }
+    // Back on its own file with the queue still: a seek begins the conversion again there.
+    session.convertSeek?.(100);
+    await settle();
+    expect(host.convertStart).toHaveLength(2);
+    expect(host.convertStart[1].arg).toMatchObject({ path: '/f/show-e01.avi', position: 100 });
+  });
+
+  it('a file with several pictures is asked about under any remembered yes, and not remembered', async () => {
+    const tv: TvDevice = { ...renderer, key: 'mv' };
+    dlnaRefused.add(refusedKey(tv, 'avi'));
+    await converting(tv, { remembered: true });
+    // The next episode carries two video tracks: the encode may take the other, larger one.
+    player.tracksOf = player.filePath;
+    player.pictureTracks = 2;
+    try {
+      expect(await castCurrentFile(tv, { keepSession: true })).toBe(false);
+      expect(host.convertStart).toHaveLength(1);
+      expect(cast.offer?.signature.size).toBeNull();
+    } finally {
+      player.tracksOf = null;
+    }
   });
 
   it('a yes given in the dialog covers the rest of its cast, a larger file included, as before', async () => {

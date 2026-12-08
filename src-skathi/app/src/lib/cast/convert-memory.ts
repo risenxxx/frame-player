@@ -3,8 +3,8 @@
  * season to the same television is asked at the first episode and, if they say so, not again.
  *
  * What is remembered is **why the question was asked, never what was asked about**: the television
- * (its stable key, with its name and model to find it again when that key moves, as the transport
- * profile does in `devices.ts`) and the conversion's signature — which refusal raised it, the source
+ * (its stable key, with its name and model to find it again when that key moves — both known, never
+ * a name alone) and the conversion's signature — which refusal raised it, the source
  * codec, the container where the refusal was the renderer's, the shape the conversion goes in, and
  * the size of the picture. No file name, path or title is ever in it.
  *
@@ -117,10 +117,12 @@ function save(all: readonly ConvertAllowance[]): void {
 }
 
 /// The same television: its key, or — when the key moved (a new UDN, a lost Cast half) — the name
-/// and model a person would recognise it by, as the transport profile finds it.
+/// and model a person would recognise it by, as the transport profile finds it. Only both, and only
+/// when both are known: a set found by the unicast sweep may give no model, and two televisions
+/// called "Living room" are then one name and nothing else — a yes for one is not the other's.
 function sameDevice(entry: ConvertAllowance, device: Tv): boolean {
   if (entry.device === device.key) return true;
-  return entry.name === device.name && entry.model === device.model && entry.name !== '';
+  return entry.name !== '' && entry.model !== '' && entry.name === device.name && entry.model === device.model;
 }
 
 function sameKind(entry: ConvertSignature, sig: ConvertSignature): boolean {

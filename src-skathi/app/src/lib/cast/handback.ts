@@ -73,6 +73,7 @@ export async function endCast(opts: {
   session.convertRemembered = false;
   session.convertOffset = 0;
   session.convertSeek = null;
+  session.convertOf = null;
   cast.converting = false;
   session.airplayLive = false;
   // The prepared copy of a private file must not outlive its session, and
