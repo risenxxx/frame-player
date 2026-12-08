@@ -14,6 +14,7 @@
  * any of them is for.
  */
 
+import { cast, declineConversion } from './cast.svelte';
 import { diag } from './cast-diagnosis.svelte';
 import { catalog, closeCatalog, closeTitle } from './catalog.svelte';
 import { chrome, exitFullscreen } from './chrome.svelte';
@@ -92,7 +93,9 @@ class Overlays {
   settingsSheet = $derived((this.settings || this.licenses || this.report) && !this.settingsApart);
 
   /// A menu or a dialog is up.
-  private over = $derived(this.menu !== null || this.settingsSheet || catalog.open || net.ask !== null);
+  private over = $derived(
+    this.menu !== null || this.settingsSheet || catalog.open || net.ask !== null || cast.offer !== null,
+  );
 
   /// What can stand above onboarding's panel, for Escape to close first.
   overOnboarding = $derived(this.over || this.room);
@@ -116,7 +119,8 @@ export function initOverlays() {
       overlays.settingsSheet ||
       home.series !== null ||
       catalog.open ||
-      net.ask !== null;
+      net.ask !== null ||
+      cast.offer !== null;
   });
 }
 
@@ -223,6 +227,11 @@ export function closeTopmost() {
   // time": the torrent still opens, only the route was being asked about.
   if (net.ask) {
     void answerVpnAsk('vpn', false);
+    return;
+  }
+  // "Convert for the TV?" waits on its answer as the VPN question does; Escape is "no".
+  if (cast.offer) {
+    declineConversion();
     return;
   }
   if (opening.linkOpen) {

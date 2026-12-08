@@ -114,6 +114,10 @@ class Player {
   filename = $state<string | null>(null);
   filePath = $state<string | null>(null);
   mediaTitle = $state<string | null>(null);
+  /// The path open when `mediaTitle` last arrived. `path` and `media-title` are separate events, so
+  /// for a moment after a switch the title is still the previous file's: whoever needs a title that
+  /// belongs to one path (the television, `receiverTitle`) compares this first.
+  mediaTitleOf: string | null = null;
   volume = $state(100);
   muted = $state(false);
   speed = $state(1);

@@ -111,7 +111,7 @@ pub(crate) fn ffmpeg_command(ffmpeg: &std::path::Path) -> std::process::Command 
 /// Nothing is reported when it fails (a job the player itself was started in may forbid it): the
 /// quit path still does its part.
 #[cfg(windows)]
-fn end_with_the_player(child: &std::process::Child) {
+pub(crate) fn end_with_the_player(child: &std::process::Child) {
     use std::os::windows::io::AsRawHandle as _;
     use std::sync::OnceLock;
     use windows::Win32::Foundation::HANDLE;

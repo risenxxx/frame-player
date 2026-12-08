@@ -56,6 +56,7 @@ use serde::Serialize;
 use tokio::sync::mpsc;
 
 mod castv2;
+pub mod convert;
 pub mod discovery;
 mod prepare;
 mod server;
@@ -66,8 +67,8 @@ pub use prepare::TrackSource;
 pub(crate) use castv2::probe_receiver;
 pub(crate) use prepare::{ffmpeg_bin, ffmpeg_command, run_ffmpeg_job, HLS_DIR};
 pub(crate) use server::{
-    attach_caption, caption_mime, cast_mime_for, lan_ip_for_device, release_server, serve_dir, serve_one_file,
-    server_hits, server_peers, server_remote_hits, CAPTION_DIR,
+    attach_caption, caption_mime, cast_mime_for, lan_ip_for_device, release_server, serve_conversion, serve_dir,
+    serve_one_file, server_hits, server_peers, server_remote_hits, CAPTION_DIR, LIVE_FEATURES,
 };
 
 use castv2::{run_session, Cmd, StatusInner};
@@ -120,6 +121,24 @@ pub struct CastService {
     progress: Mutex<Option<Progress>>,
     /// The casting cache, when it is not the player's own (a test's).
     cache: Option<PathBuf>,
+    /// The conversion a session is playing (`convert.rs`), and the number of the attempt that owns
+    /// it: a stop bumps the number, so an attempt still reading its file ends instead of installing.
+    convert: Mutex<convert::ConvertSlot>,
+    /// Held by every sweep of the cast cache from its list of what to spare to its last deletion,
+    /// and by a conversion from creating its directory to installing itself as the current one: a
+    /// sweep never sees a conversion's directory without the conversion that owns it.
+    pub(crate) dirs: Mutex<()>,
+    /// The number of the newest LOAD asked for (`load`, `load_converted`), taken when it is asked
+    /// for: an older load that reaches the receiver's connection after a newer one sends nothing,
+    /// so the receiver never ends on an older item — nor shows its title.
+    loads: AtomicU64,
+    /// Held from a load's check that it is still the newest, through its registration, to its LOAD
+    /// being queued on the connection: a newer load's registration and send come wholly before or
+    /// wholly after it, so an older load never replaces the token a newer one sent.
+    load_turn: tokio::sync::Mutex<()>,
+    /// A test's pause between a conversion's probe and its install: the window a stop must close.
+    #[cfg(test)]
+    pub(crate) convert_pause: AtomicU64,
 }
 
 #[derive(Default)]
@@ -129,7 +148,19 @@ struct Inner {
     server: Option<Server>,
 }
 
+/// What a load that a newer one replaced answers: the page has moved on to the newer one.
+pub const SUPERSEDED: &str = "superseded";
+
 impl CastService {
+    /// A load is asked for: it supersedes every older one.
+    fn begin_load(&self) -> u64 {
+        self.loads.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    fn newest_load(&self, ticket: u64) -> bool {
+        self.loads.load(Ordering::SeqCst) == ticket
+    }
+
     /// A service with a cache of its own: a test's.
     #[cfg(test)]
     pub(crate) fn with_cache(dir: PathBuf) -> Arc<Self> {
@@ -160,7 +191,15 @@ impl CastService {
 /// The player's one service.
 pub fn service() -> &'static Arc<CastService> {
     static SERVICE: OnceLock<Arc<CastService>> = OnceLock::new();
-    SERVICE.get_or_init(Default::default)
+    SERVICE.get_or_init(|| {
+        let service: Arc<CastService> = Default::default();
+        // A conversion a previous run left (ended without its quit path) is film-sized and
+        // nobody's: swept once, off the caller's thread, sparing one this run may already have
+        // started.
+        let sweeper = service.clone();
+        std::thread::spawn(move || convert::sweep_stale(&sweeper));
+        service
+    })
 }
 
 // ---- A device list from a file (developer switch) --------------------------
@@ -276,6 +315,7 @@ pub async fn load(
     hidden: bool,
     hls: Option<String>,
 ) -> Result<(), String> {
+    let ticket = service.begin_load();
     let file = PathBuf::from(&path);
     if !file.is_file() {
         return Err("no such file".into());
@@ -313,6 +353,13 @@ pub async fn load(
     };
     let url = format!("http://{}/c/{token}/{url_name}", std::net::SocketAddr::new(ip, port));
 
+    // From here to the send, one load at a time, and only the newest: two loads that both bound
+    // their server would otherwise register and send in either order, the receiver ending on the
+    // older item — under the older item's title — while its token no longer served anything.
+    let _turn = service.load_turn.lock().await;
+    if !service.newest_load(ticket) {
+        return Err(SUPERSEDED.into());
+    }
     let replaced = {
         let mut reg = shared.reg.lock().unwrap_or_else(|p| p.into_inner());
         let old = reg.take();
@@ -342,6 +389,49 @@ pub async fn load(
     cmd_tx
         .send(Cmd::Load { url, mime, title: if hidden { None } else { title }, position, hls_format: hls })
         .map_err(|_| "session ended".to_string())
+}
+
+/// Hand the receiver the running conversion (`convert.rs`): its playlist, registered with the LAN
+/// server so that a segment not made yet is held until it is. The same privacy rule as `load`: a
+/// file under a private root goes without its title (the URL never carries a name here).
+pub async fn load_converted(service: &Arc<CastService>, position: f64, title: Option<String>, hidden: bool) -> Result<(), String> {
+    let ticket = service.begin_load();
+    let conversion = convert::current(service).ok_or("no conversion")?;
+    if conversion.info.target != convert::Target::Hls {
+        return Err("not a conversion for this transport".into());
+    }
+    let (device_ip, cmd_tx) = {
+        let inner = service.lock();
+        let session = inner.session.as_ref().ok_or("not connected")?;
+        (session.device.ip.clone(), session.cmd_tx.clone())
+    };
+    let device_ip: IpAddr = device_ip.parse().map_err(|_| "bad device ip".to_string())?;
+    // The turn is taken before the conversion is registered: two loads of the same conversion would
+    // otherwise each register a token, and the older one could replace the token the newer one sent.
+    let _turn = service.load_turn.lock().await;
+    if !service.newest_load(ticket) {
+        return Err(SUPERSEDED.into());
+    }
+    let url = serve_conversion(service, device_ip, conversion.clone(), "application/x-mpegURL").await?;
+    let current = service.lock().session.as_ref().is_some_and(|s| s.cmd_tx.same_channel(&cmd_tx));
+    if !current {
+        release_server(service);
+        return Err("session ended".into());
+    }
+    // Sent while the conversion is still the current one: a newer conversion's load, on this same
+    // connection, is sent after this one or this one is not sent at all.
+    let load = Cmd::Load {
+        url,
+        mime: "application/x-mpegURL",
+        title: if hidden { None } else { title },
+        position,
+        hls_format: Some("ts".into()),
+    };
+    if !service.newest_load(ticket) {
+        return Err(SUPERSEDED.into());
+    }
+    convert::while_current(service, &conversion, || cmd_tx.send(load).map_err(|_| "session ended".to_string()))
+        .unwrap_or_else(|| Err("canceled".into()))
 }
 
 /// LOAD a URL `load` did not register: the torrent stream (`serve_torrent`),
@@ -478,12 +568,15 @@ fn end_session(service: &Arc<CastService>) -> (f64, Option<crate::net_runtime::J
 
 /// The player is quitting. Whatever is live ends here, because nothing ends it afterwards: the
 /// receiver is told to stop (or it would go on asking a server that is gone, and show its error
-/// screen), the LAN server and its token go, and a running ffmpeg is killed with its partial file
-/// left to the job that owns it. Bounded: a television that does not answer costs `GOODBYE` at most.
+/// screen), the LAN server and its token go, a running ffmpeg is killed with its partial file
+/// left to the job that owns it, and a conversion — its encoder, and an attempt still starting one —
+/// ends and takes its directory with it. Bounded: a television that does not answer costs
+/// `GOODBYE` at most.
 pub fn shutdown(service: &Arc<CastService>) {
     const GOODBYE: std::time::Duration = std::time::Duration::from_millis(700);
     service.closing.store(true, Ordering::Relaxed);
     prepare_cancel(service);
+    convert::stop(service);
     discover_stop(service);
     let (_, task) = end_session(service);
     if let Some(task) = task {
@@ -629,16 +722,16 @@ pub(crate) fn served_url_for_tests(service: &Arc<CastService>) -> Option<String>
 
 /// What the LAN server is answering for right now, for a sweep outside this module (AirPlay's).
 pub(crate) fn served_path(service: &Arc<CastService>) -> Option<PathBuf> {
-    served(service, false)
+    served(service)
 }
 
 /// What the LAN server is answering for right now (a file, or a session directory), so a sweep of
 /// leftovers never takes the one being played.
-fn served(service: &Arc<CastService>, dirs_only: bool) -> Option<PathBuf> {
+fn served(service: &Arc<CastService>) -> Option<PathBuf> {
     let inner = service.lock();
     let server = inner.server.as_ref()?;
     let reg = server.shared.reg.lock().unwrap_or_else(|p| p.into_inner());
-    reg.as_ref().filter(|r| r.dir || !dirs_only).map(|r| r.path.clone())
+    reg.as_ref().map(|r| r.path.clone())
 }
 
 /// Generate a complete HLS rendition of the file: a VOD playlist plus
@@ -666,12 +759,16 @@ pub async fn hls_prepare(service: &Arc<CastService>, a: PrepareArgs) -> Result<S
 
     // Sweep leaked sessions — but never the directory a live cast is serving
     // from (a track switch prepares the next rendition while the old one still
-    // feeds the TV).
-    let serving = served(service, true);
-    if let Ok(entries) = std::fs::read_dir(&base) {
-        for entry in entries.flatten() {
-            if Some(entry.path()) != serving {
-                let _ = std::fs::remove_dir_all(entry.path());
+    // feeds the TV), nor a running conversion's (a DLNA one is served as the file
+    // inside its directory).
+    {
+        let _dirs = service.dirs.lock().unwrap_or_else(|p| p.into_inner());
+        let keep = convert::in_use(service);
+        if let Ok(entries) = std::fs::read_dir(&base) {
+            for entry in entries.flatten() {
+                if !keep.contains(&entry.path()) {
+                    let _ = std::fs::remove_dir_all(entry.path());
+                }
             }
         }
     }
@@ -776,14 +873,17 @@ pub fn cache_size(service: &Arc<CastService>) -> u64 {
 /// skipped: the LRU catches them later.
 pub fn clear_cache(service: &Arc<CastService>) -> u64 {
     let dir = service.cache_dir();
-    let keep = served(service, false);
+    // The served file or directory, the directory a served file is in (a DLNA conversion's
+    // stream), and the running conversion's — a conversion starting meanwhile waits for the sweep.
+    let _dirs = service.dirs.lock().unwrap_or_else(|p| p.into_inner());
+    let keep = convert::in_use(service);
     let mut freed = 0u64;
     let Ok(entries) = std::fs::read_dir(&dir) else {
         return 0;
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if Some(&path) == keep.as_ref() {
+        if keep.contains(&path) {
             continue;
         }
         if path.is_dir() {
@@ -791,7 +891,7 @@ pub fn clear_cache(service: &Arc<CastService>) -> u64 {
             if let Ok(sub) = std::fs::read_dir(&path) {
                 for session in sub.flatten() {
                     let session = session.path();
-                    if Some(&session) == keep.as_ref() {
+                    if keep.contains(&session) {
                         continue;
                     }
                     let size = dir_size(&session);

@@ -33,9 +33,11 @@ async fn a_session_serves_the_file_and_is_controlled() {
 
     assert_eq!(status(&service, &cast).state, "idle");
     connect(&service, tv.device()).unwrap();
-    load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, Some("Tom & Jerry <1>".into()), false, Some(sub.to_string_lossy().into_owned()))
+    let sent = load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, Some("Tom & Jerry <1>".into()), false, Some(sub.to_string_lossy().into_owned()))
         .await
         .unwrap();
+    // The type it went as, which the issue report records.
+    assert_eq!(sent, "video/mp4");
     // A refused Play is not a failed load: the renderer was already starting.
     assert_eq!(tv.actions()[..4], ["Stop", "SetAVTransportURI", "Play", "GetTransportInfo"]);
     state_is(&service, &cast, "playing").await;
@@ -160,7 +162,19 @@ async fn refusals_are_errors_and_a_url_needs_no_file() {
     connect(&service, tv.device()).unwrap();
     let refused = load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap_err();
     assert!(refused.contains("714"), "{refused}");
+    // Said as a refusal, with what it was offered: the page falls back on it as on a failed start.
+    assert!(refused.starts_with("refused:set_uri:video/mp4:"), "{refused}");
     assert_eq!(status(&service, &cast).error.as_deref(), Some("load_failed"));
+    disconnect(&service, &cast).await.unwrap();
+
+    // A renderer that does not answer at all has refused nothing: the failure is not said as one.
+    let gone = fake::start(Habits::default()).await;
+    let device = gone.device();
+    drop(gone);
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    connect(&service, device).unwrap();
+    let lost = load(&service, &cast, file.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap_err();
+    assert!(!lost.starts_with("refused:"), "{lost}");
     disconnect(&service, &cast).await.unwrap();
 
     // A volume the device keeps to itself is unknown, not zero; a second connect replaces the first.
@@ -221,6 +235,193 @@ async fn the_device_check_asks_and_starts_nothing() {
     assert!(absent.iter().any(|l| l.id == "cast_absent") && absent.iter().any(|l| l.id == "dlna_absent"));
     // The name the renderer gave is one a report must not carry.
     assert!(crate::logs::secrets().iter().any(|s| s["kind"] == "device" && s["value"] == "Test renderer"));
+}
+
+/// The conversion rung on DLNA: one MPEG-TS from the playhead, served while it grows and announced
+/// as not seekable, its audio AC-3 still (what a television's own player takes) but encoded again,
+/// so that it starts with the picture, and nothing left of it once the session ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_picture_the_renderer_cannot_open_is_converted_into_one_stream() {
+    use crate::cast::convert;
+    use crate::cast::tests::{first_pts, start_of, streams, xvid_clip, ONE_FRAME};
+    let dir = scratch("dlna-convert");
+    let Some(src) = xvid_clip(&dir, 20) else {
+        eprintln!("SKIPPED: no ffmpeg CLI");
+        return;
+    };
+    if convert::available_encoder().is_none() {
+        eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
+        return;
+    }
+    let tv = fake::start(Habits::default()).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    connect(&service, tv.device()).unwrap();
+
+    let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Ts, position: 5.6, audio_index: 0 };
+    let info = convert::start(&cast, args).await.unwrap();
+    assert_eq!((info.start, info.audio), (5.0, "ac3"));
+    let stream = std::path::PathBuf::from(&info.path);
+    // Ready once it has its lead, long before the encode is done.
+    assert!(stream.is_file());
+
+    let mime = load_converted(&service, &cast, Some("T".into()), false).await.unwrap();
+    // The fake lists no MPEG-TS spelling: the standard one.
+    assert_eq!(mime, "video/mp2t");
+    state_is(&service, &cast, "playing").await;
+    let (uri, didl, got) = {
+        let log = tv.log.lock().unwrap();
+        (log.uris[0].clone(), log.didl[0].clone(), log.fetches.clone())
+    };
+    assert!(uri.ends_with(".ts") && !uri.contains("clip"), "{uri}");
+    assert!(didl.contains("http-get:*:video/mp2t:DLNA.ORG_OP=00;DLNA.ORG_CI=1"), "{didl}");
+    assert!(!didl.contains("size="), "{didl}");
+    // What is left of the picture from where the stream begins: its 479 frames at 23.976 are
+    // 19.98 s, and 5 s of it are behind.
+    assert!(didl.contains(r#"duration="0:00:14.97"#), "{didl}");
+    // The head says what it is and no length; a range is what exists; the whole is all of it.
+    assert_eq!((got[0].status, got[0].content_length, got[0].content_type.as_deref()), (200, None, Some("video/mp2t")));
+    assert_eq!((got[1].status, got[1].bytes), (206, 100));
+    assert_eq!(got[2].status, 200);
+    let full = std::fs::read(&stream).unwrap();
+    // The complete length is `*` while the encode runs, and the stream's once it has finished — which
+    // a short clip may have done before the renderer asked.
+    let range = got[1].content_range.as_deref().unwrap_or_default();
+    assert!(range == "bytes 0-99/*" || range == format!("bytes 0-99/{}", full.len()), "{range}");
+    assert_eq!((got[2].bytes, got[2].hash), (full.len(), crate::cast::fake::fnv(&full)));
+    let held = streams(&stream);
+    assert!(held.contains("Video: h264") && held.contains("Audio: ac3") && held.contains("5.1"), "{held}");
+    // The stream's clock starts at its own zero (the muxer's lead of 1.4 s aside): the renderer
+    // counts from where it begins, and the page adds `start` back.
+    assert!((start_of(&stream) - 1.4).abs() < 0.3, "{}", start_of(&stream));
+    let (v, a) = first_pts(&stream);
+    assert!((a - v).abs() <= ONE_FRAME, "video {v}, audio {a}");
+
+    disconnect(&service, &cast).await.unwrap();
+    wait_for("the conversion's directory to go", 5, || !stream.exists()).await;
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One ranged GET of the growing stream: its status, its `Content-Range`, its body — whose length is
+/// the `Content-Length` it was sent with, when it had one.
+async fn ranged(client: &reqwest::Client, url: &str, from: u64) -> (u16, Option<String>, Vec<u8>) {
+    let res = client.get(url).header("Range", format!("bytes={from}-")).send().await.unwrap();
+    let header = |name: &str| res.headers().get(name).map(|v| v.to_str().unwrap().to_string());
+    let (status, range, length) = (res.status().as_u16(), header("content-range"), header("content-length"));
+    let body = res.bytes().await.unwrap().to_vec();
+    if let Some(length) = length {
+        assert_eq!(length.parse::<usize>().unwrap(), body.len(), "{range:?}");
+    }
+    (status, range, body)
+}
+
+/// The growing stream to a reader that comes back part-way (`bytes=N-`), with the writer held where
+/// each case needs it (a conversion written by hand, not an encoder racing the reader): while it
+/// grows, a `206` carries exactly the bytes its `Content-Range` names with `*` for the complete
+/// length, a start not written yet is waited for, and one asked about without waiting is "later",
+/// not unsatisfiable; the whole stream follows the writer to its end; past the end of a finished
+/// stream is a `416` with its length; and a conversion that ends badly ends the body with an error,
+/// never as if the film were over.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_growing_stream_follows_the_encoder_to_its_end() {
+    use crate::cast::convert;
+    use std::io::Write as _;
+    let dir = scratch("dlna-growing");
+    let cast = CastService::with_cache(dir.join("cache"));
+    let full: Vec<u8> = (0..12_000usize).map(|i| (i % 251) as u8).collect();
+    let append = |path: &str, bytes: &[u8]| std::fs::OpenOptions::new().append(true).open(path).unwrap().write_all(bytes).unwrap();
+    let loopback: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+
+    let conversion = convert::by_hand(&cast);
+    let path = conversion.info.path.clone();
+    append(&path, &full[..5000]);
+    let url = crate::cast::serve_conversion(&cast, loopback, conversion.clone(), "video/mp2t").await.unwrap();
+
+    // What exists, and no length yet.
+    let (status, range, body) = ranged(&client, &url, 1000).await;
+    assert_eq!((status, range.as_deref()), (206, Some("bytes 1000-4999/*")));
+    assert_eq!(body, full[1000..5000]);
+    // Not written yet, asked without waiting: try again later — `bytes */*` is no length.
+    let res = client.head(&url).header("Range", "bytes=5000-").send().await.unwrap();
+    assert_eq!(res.status().as_u16(), 503);
+    assert!(res.headers().get("content-range").is_none() && res.headers().get("retry-after").is_some());
+    // Not written yet, asked: answered once it is.
+    let waiting = tokio::spawn({
+        let (client, url) = (client.clone(), url.clone());
+        async move { ranged(&client, &url, 5000).await }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    append(&path, &full[5000..9000]);
+    let (status, range, body) = waiting.await.unwrap();
+    let range = range.unwrap();
+    assert_eq!(status, 206);
+    assert!(range.starts_with("bytes 5000-") && range.ends_with("/*"), "{range}");
+    assert_eq!(body, full[5000..5000 + body.len()]);
+    // The whole stream follows the writer to the end of the encode, and ends there cleanly.
+    let whole = tokio::spawn({
+        let (client, url) = (client.clone(), url.clone());
+        async move { client.get(&url).send().await.unwrap().bytes().await.unwrap().to_vec() }
+    });
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // A renderer that reads range by range while the encode runs: each `206` names exactly the
+    // bytes it carries, the next asks from the byte after, and the pieces put together are the file.
+    // From 1000: `bytes=0-` is the whole stream, which the request above already follows.
+    let mut joined: Vec<u8> = full[..1000].to_vec();
+    let mut written = 9000;
+    loop {
+        let from = joined.len();
+        let (status, range, body) = ranged(&client, &url, from as u64).await;
+        let last = from + body.len() - 1;
+        let total = if written == full.len() { full.len().to_string() } else { "*".to_string() };
+        assert_eq!((status, range.as_deref()), (206, Some(format!("bytes {from}-{last}/{total}").as_str())));
+        assert_eq!(last + 1, written, "a range stops at what is written");
+        joined.extend_from_slice(&body);
+        if written == full.len() {
+            break;
+        }
+        let next = (written + 1000).min(full.len());
+        append(&path, &full[written..next]);
+        written = next;
+        if written == full.len() {
+            conversion.done_by_hand();
+        }
+    }
+    assert!(joined == full, "the ranges put together are not what was written");
+    assert!(whole.await.unwrap() == full, "the whole stream is not what was written");
+    // Finished: the length is said, and past it is unsatisfiable.
+    let (status, range, body) = ranged(&client, &url, 1000).await;
+    assert_eq!((status, range.as_deref()), (206, Some("bytes 1000-11999/12000")));
+    assert_eq!(body, full[1000..]);
+    let (status, range, _) = ranged(&client, &url, 12_000).await;
+    assert_eq!((status, range.as_deref()), (416, Some("bytes */12000")));
+
+    // Begun again, and ended from under its reader: a broken body, not the end of the film. The one
+    // it replaced is not registered over it any more.
+    let stale = conversion;
+    let conversion = convert::by_hand(&cast);
+    append(&conversion.info.path, &full[..5000]);
+    assert_eq!(crate::cast::serve_conversion(&cast, loopback, stale, "video/mp2t").await.unwrap_err(), "canceled");
+    let url = crate::cast::serve_conversion(&cast, loopback, conversion.clone(), "video/mp2t").await.unwrap();
+    let res = client.get(&url).send().await.unwrap();
+    assert_eq!(res.status().as_u16(), 200);
+    let mut stream = res.bytes_stream();
+    use futures_util::StreamExt as _;
+    let mut got = 0usize;
+    let ended = loop {
+        match stream.next().await {
+            Some(Ok(chunk)) => {
+                got += chunk.len();
+                if got == 5000 {
+                    conversion.stop();
+                }
+            }
+            Some(Err(_)) => break "error",
+            None => break "end",
+        }
+    };
+    assert_eq!((got, ended), (5000, "error"));
+    convert::stop(&cast);
+    crate::cast::release_server(&cast);
 }
 
 /// The device check on a renderer laid out as a Samsung is: the description it reads is the one
@@ -350,5 +551,57 @@ async fn a_name_with_a_hash_is_one_type() {
         assert_eq!(f.content_type.as_deref(), Some("video/mp4"), "{:?}", f.status);
     }
     disconnect(&service, &cast).await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Two loads one after the other, the second asked for while the first still waits for the
+/// renderer to start: the first sends nothing more once the second exists, the second runs alone,
+/// and the renderer ends on the second's URI.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_load_supersedes_one_still_talking_to_the_renderer() {
+    let dir = scratch("dlna-superseded");
+    let (first, second) = (dir.join("first.mp4"), dir.join("second.mp4"));
+    blob(&first, 1000);
+    blob(&second, 1000);
+    // Two refused Plays: the first load is still retrying when the second is asked for.
+    let tv = fake::start(Habits { play_refusals: 2, ..Default::default() }).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    connect(&service, tv.device()).unwrap();
+    let older = {
+        let (service, cast, path) = (service.clone(), cast.clone(), first.to_string_lossy().into_owned());
+        tokio::spawn(async move { load(&service, &cast, path, 0.0, None, false, None).await })
+    };
+    wait_for("the first Play", 10, || tv.actions().iter().any(|a| a == "Play")).await;
+    load(&service, &cast, second.to_string_lossy().into_owned(), 0.0, None, false, None).await.unwrap();
+    assert_eq!(older.await.unwrap().unwrap_err(), SUPERSEDED);
+    let commands: Vec<String> = tv.actions().into_iter().filter(|a| ["Stop", "SetAVTransportURI", "Play"].contains(&a.as_str())).collect();
+    assert_eq!(commands, ["Stop", "SetAVTransportURI", "Play", "Stop", "SetAVTransportURI", "Play", "Play"]);
+    let uris = tv.log.lock().unwrap().uris.clone();
+    assert_eq!(uris.len(), 2);
+    assert!(uris[1].ends_with("/second.mp4"), "{uris:?}");
+    disconnect(&service, &cast).await.unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A disconnect while a load still retries `Play`: the load sends nothing after it, so the
+/// television is not started again behind the Stop that ended the session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_disconnect_ends_a_load_still_retrying_play() {
+    let dir = scratch("dlna-disconnect-load");
+    let film = dir.join("film.mp4");
+    blob(&film, 1000);
+    let tv = fake::start(Habits { play_refusals: 2, ..Default::default() }).await;
+    let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
+    connect(&service, tv.device()).unwrap();
+    let loading = {
+        let (service, cast, path) = (service.clone(), cast.clone(), film.to_string_lossy().into_owned());
+        tokio::spawn(async move { load(&service, &cast, path, 0.0, None, false, None).await })
+    };
+    wait_for("the first Play", 10, || tv.actions().iter().any(|a| a == "Play")).await;
+    disconnect(&service, &cast).await.unwrap();
+    assert_eq!(loading.await.unwrap().unwrap_err(), SUPERSEDED);
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let commands: Vec<String> = tv.actions().into_iter().filter(|a| ["Stop", "SetAVTransportURI", "Play"].contains(&a.as_str())).collect();
+    assert_eq!(commands, ["Stop", "SetAVTransportURI", "Play", "Stop"]);
     let _ = std::fs::remove_dir_all(&dir);
 }

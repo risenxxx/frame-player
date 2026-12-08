@@ -5,6 +5,8 @@
  * this one writes.
  */
 
+import type { ConvertInfo } from '$host/cast';
+
 import type { PictureKind } from '../airplay-choice';
 
 export interface CastDevice {
@@ -95,7 +97,19 @@ export type DeviceKind = 'tv' | 'box' | 'speaker';
 export type CastVerdict =
   | { kind: 'direct'; transcodeAudio: boolean }
   | { kind: 'prepare'; transcodeAudio: boolean }
-  | { kind: 'refuse'; reason: string };
+  /// `convert`: the refusal is for the video codec and the picture can be converted for the
+  /// television (`conversion.ts`), so the viewer is offered that instead of only being told no.
+  | { kind: 'refuse'; reason: string; convert?: boolean };
+
+/// The conversion offered and not yet answered: the device, the sentence that says why, and the
+/// shape it would go in.
+export interface ConvertOffer {
+  device: TvDevice;
+  reason: string;
+  target: 'hls' | 'ts';
+  /// The file it was offered for: a yes after the player moved to another file converts nothing.
+  path: string;
+}
 
 class Cast {
   devices = $state<CastDevice[]>([]);
@@ -144,6 +158,12 @@ class Cast {
   /// A standing line on the casting screen for what the session gave up —
   /// a popup lasts a second while the viewer is looking at the television.
   notice = $state<string | null>(null);
+  /// "Convert for the TV?", asked and not yet answered (`CastConvertDialog`).
+  /// Raw, not proxied: `device` keeps the very object the session holds, which `acceptConversion`
+  /// compares by identity to reuse the live connection. Replaced whole, never edited in place.
+  offer = $state.raw<ConvertOffer | null>(null);
+  /// The session plays a conversion made on this machine while it plays.
+  converting = $state(false);
 
   /// One row per television: the two discoveries merged by address.
   get tvs(): TvDevice[] {
@@ -238,6 +258,15 @@ function deviceKey(id: string, name: string, model: string): string {
  */
 class Session {
   pollTimer: ReturnType<typeof setInterval> | null = null;
+  /// The number of the start in charge: every start takes a new one (`beginAttempt`) and the end of
+  /// a session bumps it, and code that awaited anything compares it before acting — a start, a
+  /// poll, a load or a failure that belongs to a session already replaced or ended does nothing.
+  attempt = 0;
+  /// The attempt that last started a conversion, so one that was superseded stops its encoder
+  /// only when nobody newer took the conversion over.
+  convertAttempt = 0;
+  /// A poll is running: the next tick waits for it rather than acting on the same status twice.
+  polling = false;
   loadStartedAt = 0;
   /// An AirPlay session became an external route. Until then the viewer is
   /// still choosing in the system's list and the local player keeps playing —
@@ -263,6 +292,10 @@ class Session {
   /// switch re-prepares. The *served* path may be a prepared copy; this is the
   /// original (for a torrent: its resolved file on disk).
   castSrcPath: string | null = null;
+  /// What the receiver was told the film is called (`receiverTitle`), read with the path when the
+  /// start admitted it: a reload inside the session (another sound track, a subtitle) says the same,
+  /// never the title of whatever the player has open by then. Null for a private source.
+  castTitle: string | null = null;
   /// The session's transport: null = progressive MP4, else the HLS segment
   /// format ('ts' | 'fmp4'). Fixed at cast start from the mode setting; the
   /// audio switch follows it.
@@ -275,6 +308,21 @@ class Session {
   /// The external subtitle a DLNA renderer was handed with the file, if any —
   /// what a pick in the track menu is compared with before the file is sent again.
   dlnaSubPath: string | null = null;
+  /// The conversion this session plays (`castConverted`), or null for a file as it is or prepared.
+  conversion: ConvertInfo | null = null;
+  /// The sound track that conversion carries, by its place among the film's own tracks: what a
+  /// restart (a DLNA seek) begins again with — not the local pick, which may be a dub it refused.
+  convertAudio = 0;
+  /// Seconds the transport's clock is behind the film's: where a DLNA conversion's stream begins
+  /// (the renderer counts from it). 0 for everything else.
+  convertOffset = 0;
+  /// A seek on a transport that cannot seek a conversion (DLNA): the stream is begun again there.
+  /// Set by the session, read by the remote's seek; null when the transport seeks itself.
+  convertSeek: ((time: number) => void) | null = null;
+  /// The conversion being loaded is to stand paused once the television takes it: it was paused
+  /// when the restart began, or the viewer paused while it was being made (`castTogglePause`). The
+  /// reload plays it, which the viewer did not ask for.
+  pauseAfterLoad = false;
   /// Guard against the poll starting a second advance while one is in flight —
   /// the TV keeps reporting the old session as ended for the second or two the
   /// handover takes.

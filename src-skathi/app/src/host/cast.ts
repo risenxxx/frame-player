@@ -150,7 +150,8 @@ export function castLoad(arg: { path: string; position: number; title: string | 
 export function castLoadUrl(arg: { url: string; name: string; position: number; title: string | null }): Promise<void> {
   return call('cast.loadUrl', () => cast?.castLoadUrl(String(arg.url), String(arg.name), number(arg.position), text(arg.title)));
 }
-export function dlnaLoad(arg: { path: string; position: number; title: string | null; hidden: boolean; subtitle: string | null }): Promise<void> {
+/** Answers the MIME type the file was sent as (the renderer's own spelling where it lists one). */
+export function dlnaLoad(arg: { path: string; position: number; title: string | null; hidden: boolean; subtitle: string | null }): Promise<string | null> {
   return job('cast.dlnaLoad', (m, n) => m.dlnaLoad(n, String(arg.path), number(arg.position), text(arg.title), !!arg.hidden, text(arg.subtitle)));
 }
 export function dlnaLoadUrl(arg: {
@@ -255,6 +256,61 @@ export function castHlsPrepare(arg: { path: string; audioIndex: number; transcod
     }),
   );
 }
+// ---- Converting the picture for a television that cannot decode it (cast/convert.rs).
+
+/** What the host says about a conversion it started (`ConvertInfo` of cast/convert.rs). */
+export interface ConvertInfo {
+  /** The served file: the playlist (Cast) or the growing stream (DLNA). */
+  path: string;
+  /** FFmpeg's name of the hardware encoder: `h264_videotoolbox`, `h264_nvenc`, … */
+  encoder: string;
+  target: 'hls' | 'ts';
+  /** Where the stream begins in the film; a DLNA renderer counts its position from here. */
+  start: number;
+  duration: number;
+  width: number;
+  height: number;
+  /** kbit/s of the picture. */
+  bitrate: number;
+  /** The sound: copied, encoded (AAC; AC-3 for a DLNA stream begun part-way through an AC-3 or E-AC-3 source), or none. */
+  audio: 'copy' | 'aac' | 'ac3' | 'none';
+}
+export interface ConvertStatus {
+  info: ConvertInfo | null;
+  /** The encoder's speed, × real time, as ffmpeg reports it. */
+  speed: number;
+  running: boolean;
+}
+/** The hardware H.264 encoder this machine converts with, or null when it has none. */
+export function castConvertEncoder(): Promise<string | null> {
+  return job('cast.convertEncoder', (m, n) => m.castConvertEncoder(n), null);
+}
+/**
+ * Starts the conversion and answers once the television can be given it. A refusal is an id:
+ * `too_large`, `hdr`, `no_encoder`; anything else is ffmpeg's own last line.
+ */
+export function castConvertStart(arg: { path: string; target: 'hls' | 'ts'; position: number; audioIndex: number }): Promise<ConvertInfo> {
+  return job('cast.convertStart', (m, n) =>
+    m.castConvertStart(n, { path: String(arg.path), target: arg.target, position: number(arg.position), audio_index: number(arg.audioIndex) }),
+  );
+}
+/** The running (or the last) conversion and the encoder's speed. */
+export function castConvertStatus(): Promise<ConvertStatus | null> {
+  return call('cast.convertStatus', () => (cast?.castConvertStatus() ?? null) as ConvertStatus | null);
+}
+/** Ends the running conversion, its encoder and its files. */
+export function castConvertStop(): Promise<void> {
+  return call('cast.convertStop', () => cast?.castConvertStop());
+}
+/** The Cast session is handed the running conversion's playlist. */
+export function castLoadConverted(arg: { position: number; title: string | null; hidden: boolean }): Promise<void> {
+  return job('cast.loadConverted', (m, n) => m.castLoadConverted(n, number(arg.position), text(arg.title), !!arg.hidden));
+}
+/** The DLNA session is handed the running conversion's stream; answers the MIME type it went as. */
+export function dlnaLoadConverted(arg: { title: string | null; hidden: boolean }): Promise<string | null> {
+  return job('cast.dlnaLoadConverted', (m, n) => m.dlnaLoadConverted(n, text(arg.title), !!arg.hidden));
+}
+
 /** What the host can learn about a device without playing anything on it. */
 export function castDiagnose(arg: { ip: string; castPort: number | null; dlnaLocation: string | null }): Promise<CheckLine[]> {
   return job('cast.diagnose', (m, n) => m.castDiagnose(n, String(arg.ip), typeof arg.castPort === 'number' ? arg.castPort : null, text(arg.dlnaLocation)), []);

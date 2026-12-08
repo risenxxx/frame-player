@@ -227,7 +227,9 @@ export function matchTrack(list: Track[], want: TrackDesc): { track: Track; scor
   return best;
 }
 
-export async function selectTrack(kind: 'audio' | 'sub', track: Track | null) {
+/// `osd: false` leaves the OSD to the caller: a television that refuses the track says so, and the
+/// label shown once mpv has switched would replace that refusal.
+export async function selectTrack(kind: 'audio' | 'sub', track: Track | null, opts: { osd?: boolean } = {}) {
   try {
     // A track cannot be in both slots, and mpv answers a `sid` naming the
     // second subtitle with success and no change (measured on 0.41). Picking
@@ -237,7 +239,7 @@ export async function selectTrack(kind: 'audio' | 'sub', track: Track | null) {
     // Through command('set', ...): mpv's string parser is guaranteed to
     // understand choice properties (aid/sid = number | "no" | "auto").
     await command('set', [kind === 'audio' ? 'aid' : 'sid', track ? String(track.id) : 'no']);
-    showOsd(track ? (track.parts ?? track.label) : t('osd.subs_off'));
+    if (opts.osd !== false) showOsd(track ? (track.parts ?? track.label) : t('osd.subs_off'));
     setTimeout(() => void loadTracks(), 200);
   } catch (e) {
     showOsd(t('osd.track_failed'));

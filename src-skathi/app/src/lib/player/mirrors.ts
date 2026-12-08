@@ -398,7 +398,7 @@ export function applyProperty(ev: PropertyChange) {
       player.cacheSpeed = null;
       player.cacheTime = null;
       break;
-    case 'media-title': player.mediaTitle = ev.data; break;
+    case 'media-title': player.mediaTitle = ev.data; player.mediaTitleOf = player.filePath; break;
     case 'volume':
       // Not an echo of a write the page has already moved past (`Setpoint`).
       if (volumeSetpoint.accept(ev.data, performance.now())) player.volume = ev.data;

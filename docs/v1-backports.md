@@ -368,3 +368,102 @@ alone: version 1 tone-maps HDR to SDR by default.
 
 **Check before porting.** The title over a white picture still reads (4.5:1
 with its shadow) on both systems.
+
+## 13. Casting: the queue onto the device's other transport
+
+**What.** A television can have both a Google Cast and a DLNA face, and the
+ladder picks one per file (`transportFor`). When the queue moves a live
+session to the next file, `castCurrentFile` runs with `keepSession` and skips
+the connect on both paths (`if (!keep)` in the Cast half and in
+`castOverDlna`, `src/lib/cast/session.ts` in version 1), whichever transport
+the session is on. So a session that played over DLNA and reaches a file the
+ladder sends over Cast sends a `cast_load` over a Cast connection nobody
+opened, while the renderer keeps the previous file; and the mirror, a Cast
+session reaching a file only DLNA takes, sends a `dlna_load` to a renderer
+that was never connected. Version 2 lets the old connection go first
+(`leaveTransport`: the poll stops, the old transport is disconnected), then
+connects the new one, keeps what the end of the session resumes to as read
+when it began, and ends the session with its reason when that connect fails.
+
+**Evidence.** Version 2: reproduced in a test against a mocked host,
+`src-skathi/app/src/lib/cast/session.test.ts`, "the queue onto the other
+transport of the same device" — the DLNA-to-Cast and Cast-to-DLNA cases and
+the failed connect fail before the fix and pass after it; a DLNA-only
+renderer still keeps the next file on its one connection. Not run against a
+television in either version. Version 1: from source — its `castCurrentFile`
+and `castOverDlna` have the same `if (!keep)` around the connect, and
+`castFollow` calls with `keepSession: true` whatever the transport. Not
+checked in version 1.
+
+**Gain.** A season that mixes containers (an MP4 episode in an MKV season)
+keeps playing on a television with both faces instead of stopping on the
+episode that changes transport.
+
+**Risk.** Low: only a queue advance whose transport differs from the
+session's takes the new path; the receiver of the old transport shows its
+idle screen for a moment before the new one starts.
+
+**Check before porting.** On a television with both faces, queue an
+episode DLNA takes and one it does not (or pin nothing and use two
+containers); advance and watch which connect is made. Version 1's DLNA
+refusal fallback (`fallbackToCast`) already disconnects first and is the
+model.
+
+## 14. Casting: what reaches the television belongs to the load that sends it
+
+**What.** Version 2 binds everything a load sends to the load: the title is
+read with the path a start admitted, before its first wait, and kept on the
+session for every reload inside it; every start and track switch compares an
+attempt number after every wait; and the host numbers its loads (Cast and
+DLNA) so that an older one sends nothing after a newer one, DLNA's loads run
+one at a time, and a DLNA disconnect supersedes a load still retrying `Play`.
+See the version 2 bullet "the television is told the title of what it plays"
+in [rules/casting](rules/casting.md). Version 1 has none of this. Its paths
+that could send something of a private source are reported to the owner
+separately and are not listed here; the rest, **from source**:
+
+- **No ordering between loads.** Two `castCurrentFile` calls can overlap (the
+  end screen's countdown during a prepare, two device clicks during a
+  connect, the DLNA fallback from a poll); each one's `cast_load`,
+  `dlna_load`, `airplay_open`/`airplay_replace` lands when its own prepare
+  ends, so an older file can replace a newer one on the television, under its
+  own title. After `endCast` and a fresh start, a prepare that was not
+  canceled passes the `cast.active` check and loads onto the new session.
+  On the host, `Cmd::Load` and `SetAVTransportURI` go out in call order, and
+  DLNA's `attach_subtitle` attaches to whichever registration is current, so
+  an older load still converting its subtitle can put its caption on the
+  newer registration.
+- **The wrong title, a public one.** The same late reads as version 2 had
+  (`player.displayTitle` after a prepare, a connect or a torrent's lead) send
+  another public file's title with the cast file's stream when the player
+  moved during the wait — the queue, an end-screen card (`playEntry` straight
+  from `EndScreen.svelte`, which bypasses the guard that ends a cast when a
+  file is opened), or a skip already on its way.
+- **`advancing` holes.** `dlnaSwitchSub` sets `session.advancing` for a whole
+  DLNA load, so a file opened meanwhile does not end the session, and its
+  `finally` clears the flag of a `castFollow` in flight. `castFollow` keeps it
+  set through the whole prepare of the next file (up to half a minute), with
+  the same effect. `poll()` checks `advancing` before its await but not after,
+  so an `ended`/`stopped` that comes back mid-follow can advance twice or fall
+  back to Cast.
+- **Track switches during a follow** read the player at call time while
+  `castSrcPath` still names the previous file: the audio switch, the DLNA
+  subtitle reload and the AirPlay rendition rebuild take the next file's
+  title or tracks.
+- **Container tags in a prepared copy.** The prepare commands do not drop the
+  source's metadata (no `-map_metadata -1`), so an embedded title tag goes
+  into the served copy. Direct play and DLNA send the original file anyway;
+  whether a receiver shows the tag is **not checked**.
+
+**Gain.** The television shows the title of what it plays, and a stop or a
+newer start is never overtaken by an older load.
+
+**Risk.** The DLNA one-load-at-a-time lock makes a newer load (or a
+disconnect) wait for the command an older one has on the wire, up to one
+SOAP timeout.
+
+**Check before porting.** While casting to a Cast device and to a DLNA
+television, switch videos several times quickly (next, previous, another
+file, the queue advancing by itself) and check that the television's title
+always matches what it plays; disconnect while a slow television is still
+starting and check it does not start again.

@@ -95,6 +95,20 @@ const DLNA_MIME: Record<string, string[]> = {
   ogv: ['video/ogg'],
 };
 
+/// A load the renderer itself refused (`refused:<phase>:<mime>:…` from the host's `avtransport`):
+/// the phase — `set_uri`, it would not take the URI; `play`, it never started — and the MIME type it
+/// was offered. `null` for any other failure, which is ours (no session, nothing to serve).
+export function dlnaRefusal(error: string): { phase: 'set_uri' | 'play'; mime: string } | null {
+  const m = /^refused:(set_uri|play):([^:]*):/.exec(error);
+  return m ? { phase: m[1] as 'set_uri' | 'play', mime: m[2] } : null;
+}
+
+/// A load (DLNA or Cast) a newer one replaced before it reached the television: it sent nothing more,
+/// and the newer load — whoever asked for it — owns the television now. Not a failure of the session.
+export function loadSuperseded(error: string): boolean {
+  return error === 'superseded';
+}
+
 export function extensionOf(path: string): string {
   // The basename first, or a dotted *directory* becomes the extension.
   const name = path.split(/[?#]/)[0].split(/[/\\]/).pop() ?? '';
@@ -193,7 +207,9 @@ export function castStateLabel(): string {
   return cast.state === 'connecting'
     ? t('cast.state_connecting')
     : cast.state === 'preparing'
-      ? t('cast.state_preparing')
+      ? cast.converting
+        ? t('cast.state_converting')
+        : t('cast.state_preparing')
       : cast.state === 'loading' || cast.state === 'buffering'
         ? t('cast.state_loading')
         : cast.state === 'paused'
@@ -234,7 +250,7 @@ export function deviceSummary(device: TvDevice): string[] {
     return dlnaTakesFile(device, path) ? [t('cast.sum_direct')] : [t('cast.sum_dlna_unlisted')];
   }
   const verdict = cast.plan?.verdict;
-  if (verdict?.kind === 'refuse') return [t('cast.sum_refuse')];
+  if (verdict?.kind === 'refuse') return [verdict.convert ? t('cast.sum_convert') : t('cast.sum_refuse')];
   if (castMode() === 'hls') return [t('cast.sum_hls'), t('cast.sum_hls_sound')];
   return verdict?.kind === 'prepare' ? [t('cast.sum_prepare')] : [t('cast.sum_direct')];
 }

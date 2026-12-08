@@ -16,6 +16,7 @@
  *
  * - `state.svelte.ts` — the types, the reactive `cast` mirror, the session's bookkeeping
  * - `prefs.ts` — the mode and the cache cap
+ * - `conversion.ts` — converting the picture for a television: the limits, the shape, the sentences
  * - `record.ts` — the session as an issue report describes it
  * - `devices.ts` — profiles, what a renderer takes, the rows' kind, transport and summary
  * - `diagnosis.ts` — the device check
@@ -41,6 +42,7 @@ export {
   type TvDevice,
 } from './cast/state.svelte';
 export { castCacheCapGb, castMode, setCastCacheCapGb, setCastMode, type CastMode } from './cast/prefs';
+export { codecName } from './cast/conversion';
 export { lastCastSession, type CastRecord } from './cast/record';
 export {
   castStateLabel,
@@ -68,5 +70,13 @@ export {
 } from './cast/controls';
 export { disconnectCast, endCast } from './cast/handback';
 export { airplayAudioSource } from './cast/airplay';
-export { castAdvance, castCurrentFile, castFollow, castFollowing, castOverAirPlay } from './cast/session';
-export { castSwitchAudio, castSwitchSub } from './cast/tracks';
+export {
+  acceptConversion,
+  castAdvance,
+  castCurrentFile,
+  castFollow,
+  castFollowing,
+  castOverAirPlay,
+  declineConversion,
+} from './cast/session';
+export { castRefusesAudio, castSwitchAudio, castSwitchSub } from './cast/tracks';

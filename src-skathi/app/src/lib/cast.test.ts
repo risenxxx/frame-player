@@ -23,6 +23,7 @@ import {
   deviceKind,
   type TvDevice,
 } from './cast.svelte';
+import { setLocale } from './i18n.svelte';
 import type { Track } from './player.svelte';
 
 function file(video: string, audio: string) {
@@ -31,6 +32,7 @@ function file(video: string, audio: string) {
 
 beforeEach(() => {
   props = {};
+  setLocale('en');
 });
 
 describe('airplayVerdict', () => {
@@ -141,5 +143,41 @@ describe('airplayAudioSource', () => {
   it('refuses an external track with no file behind it', () => {
     const lost = tr(1, 'aac', { external: true, path: null });
     expect(airplayAudioSource(lost, [lost])).toBeNull();
+  });
+});
+
+describe('castVerdict, when the picture is the problem', () => {
+  function picture(video: string, w: number, h: number, gamma = 'bt.1886', pixelformat = 'yuv420p') {
+    props = {
+      'video-format': video,
+      'audio-codec-name': 'ac3',
+      'video-params/w': String(w),
+      'video-params/h': String(h),
+      'video-params/gamma': gamma,
+      'video-params/pixelformat': pixelformat,
+    };
+  }
+
+  it('refuses MPEG-4 in AVI and says it can be converted', async () => {
+    picture('mpeg4', 704, 400);
+    const verdict = await castVerdict('/f/a.avi');
+    expect(verdict.kind).toBe('refuse');
+    expect(verdict.kind === 'refuse' && verdict.convert).toBe(true);
+    expect(verdict.kind === 'refuse' && verdict.reason).toMatch(/MPEG-4/);
+  });
+
+  it('offers nothing for a picture the conversion does not take', async () => {
+    picture('mpeg4', 3840, 2160);
+    const large = await castVerdict('/f/a.avi');
+    expect(large.kind === 'refuse' && large.convert).toBeFalsy();
+    expect(large.kind === 'refuse' && large.reason).toMatch(/1080p/);
+    picture('vc1', 1920, 1080, 'pq', 'yuv420p10');
+    const hdr = await castVerdict('/f/a.mkv');
+    expect(hdr.kind === 'refuse' && hdr.convert).toBe(false);
+  });
+
+  it('does not offer it for a file Cast plays as it is', async () => {
+    picture('h264', 1920, 1080);
+    expect((await castVerdict('/f/a.mp4')).kind).not.toBe('refuse');
   });
 });

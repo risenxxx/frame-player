@@ -1,8 +1,10 @@
 //! Version 2's own copy. It began as version 1's `src-tauri/src/cast/server.rs`; the two are
 //! maintained separately since, and a fix both players need is made in both files. What differs:
 //! the tasks run on `net_runtime.rs`, a device on loopback is served on loopback (the tests' fake
-//! receivers), a stopped server takes its open connections with it, and a torrent source is read
-//! through the process's one torrent service (`torrent::service()`) rather than one handed in.
+//! receivers), a stopped server takes its open connections with it, a torrent source is read
+//! through the process's one torrent service (`torrent::service()`) rather than one handed in, and a
+//! conversion (`convert.rs`) is served while it is made: a segment is held until it exists, and the
+//! DLNA stream grows under its reader (`serve_conversion`).
 //!
 //! The LAN file server: one registered file (or HLS directory) behind a
 //! random token, for every transport that hands a television a URL.
@@ -80,6 +82,9 @@ pub(super) struct ServeShared {
     /// master playlist — and a receiver that refuses a variant fetches the
     /// master and nothing else (measured), which is the whole signal.
     pub(super) remote_hits: AtomicU64,
+    /// The conversion behind a registration, by its token: what makes a segment wait for the
+    /// encoder and the DLNA stream grow. Inert once another file is registered (the token differs).
+    pub(super) live: Mutex<Option<(String, Arc<super::convert::Conversion>)>>,
 }
 
 pub(super) struct Server {
@@ -262,6 +267,19 @@ async fn serve_cast_inner(shared: Arc<ServeShared>, req: Request<hyper::body::In
         }
         return res;
     }
+    let live = shared
+        .live
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .filter(|(t, _)| t == token)
+        .map(|(_, c)| c.clone());
+    if let Some(conversion) = &live {
+        if !is_dir {
+            shared.hits.fetch_add(1, Ordering::Relaxed);
+            return serve_growing(conversion.clone(), base, base_mime, &req).await;
+        }
+    }
     let (file_path, mime) = if is_dir {
         // One flat component inside the session dir, nothing else: no dots at
         // the front (`..` included), no separators — a token-scoped directory
@@ -274,6 +292,15 @@ async fn serve_cast_inner(shared: Arc<ServeShared>, req: Request<hyper::body::In
                 .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-');
         if !legal {
             return simple(StatusCode::NOT_FOUND);
+        }
+        // A segment of a conversion that is not made yet is waited for (and the encoder moved to it
+        // when it is far), so the receiver sees a film that is all there. A `HEAD` only asks: it
+        // waits for what the encoder is making and never moves it.
+        if let (Some(conversion), Some(index)) = (&live, super::convert::segment_index(name)) {
+            let ready = if req.method() == Method::HEAD { conversion.probe_segment(index).await } else { conversion.wait_segment(index).await };
+            if !ready {
+                return simple(StatusCode::SERVICE_UNAVAILABLE);
+            }
         }
         (base.join(name), hls_mime(name))
     } else {
@@ -549,9 +576,214 @@ pub(crate) async fn serve_one_file(
     Ok(url)
 }
 
+/// Register a running conversion behind a fresh token and answer its URL: the playlist of a Cast
+/// conversion (a directory, as a rendition is), or the DLNA stream, named by its token alone.
+pub(crate) async fn serve_conversion(
+    service: &Arc<CastService>,
+    device_ip: IpAddr,
+    conversion: Arc<super::convert::Conversion>,
+    mime: &'static str,
+) -> Result<String, String> {
+    use super::convert::{Target, PLAYLIST, STREAM};
+    // A listener bound for a conversion a newer start has replaced meanwhile does not take the
+    // newer one's place: see `commit_server`.
+    let wanted = || super::convert::current(service).is_some_and(|c| Arc::ptr_eq(&c, &conversion));
+    let (ip, port, shared) = ensure_server_for(service, device_ip, wanted).await?;
+    let token = format!("{:032x}", rand::random::<u128>());
+    let hls = conversion.info.target == Target::Hls;
+    let (path, url) = if hls {
+        (conversion.dir.clone(), format!("http://{ip}:{port}/c/{token}/{PLAYLIST}"))
+    } else {
+        (conversion.dir.join(STREAM), format!("http://{ip}:{port}/c/{token}/{token}.ts"))
+    };
+    // Registered only while it is still the current conversion: one a newer start replaced while
+    // the server was being bound (its directory already gone) must not take the newer one's place.
+    let owner = conversion.clone();
+    super::convert::while_current(service, &owner, || {
+        let mut reg = shared.reg.lock().unwrap_or_else(|p| p.into_inner());
+        *reg = Some(Registered { token: token.clone(), path, mime, dir: hls, caption: None, torrent: None });
+        *shared.live.lock().unwrap_or_else(|p| p.into_inner()) = Some((token, conversion));
+        shared.hits.store(0, Ordering::Relaxed);
+        shared.peers.lock().unwrap_or_else(|p| p.into_inner()).clear();
+        shared.remote_hits.store(0, Ordering::Relaxed);
+    })
+    .ok_or("canceled")?;
+    Ok(url)
+}
+
+/// What a growing stream's answer says about itself: streamed, not seekable by bytes (`OP=00`),
+/// converted content (`CI=1`).
+pub(crate) const LIVE_FEATURES: &str = "DLNA.ORG_OP=00;DLNA.ORG_CI=1;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+
+/// The DLNA stream while it is encoded: no length, since there is none yet, and a body that waits
+/// for the file to grow until the encoder has finished.
+///
+/// - `bytes=0-` (or no range) is the whole stream: `200`, no `Content-Length`, a body that follows
+///   the encoder to the end of the encode.
+/// - `bytes=a-` or `bytes=a-b` (a renderer reconnecting part-way) is a `206` whose body is exactly
+///   the bytes its `Content-Range` names, with their `Content-Length`: from `a` to `b`, or to the
+///   last byte written when the answer starts. A `206` cannot say "to an end not yet known" (RFC
+///   9110, 14.4: the range describes the bytes enclosed), so a reader that wants more asks again
+///   from the next byte. The complete length is `*` while the encode runs and the real one once
+///   it has finished. A start that is not there yet is waited for while the encoder may reach it.
+///
+/// The end of the body says how the encode ended: a clean end only after a run that finished; a
+/// run that failed or stalled ends the body with an error, so the renderer sees a broken stream and
+/// not the end of the film.
+async fn serve_growing(
+    conversion: Arc<super::convert::Conversion>,
+    file: PathBuf,
+    mime: &'static str,
+    req: &Request<hyper::body::Incoming>,
+) -> Response<Body> {
+    use super::convert::Phase;
+    let range = req.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).and_then(parse_live_range);
+    let builder = with_cors(
+        Response::builder()
+            .header(header::CONTENT_TYPE, mime)
+            .header("transferMode.dlna.org", "Streaming")
+            .header("contentFeatures.dlna.org", LIVE_FEATURES),
+    );
+    // A start past what exists is waited for while the encoder may still reach it.
+    let wanted = range.map_or(0, |(a, _)| a);
+    let mut have = conversion.stream_len();
+    if wanted > 0 && wanted >= have && req.method() != Method::HEAD {
+        let until = std::time::Instant::now() + LIVE_WAIT;
+        while have <= wanted && conversion.phase() == Phase::Running && std::time::Instant::now() < until {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            have = conversion.stream_len();
+        }
+    }
+    // `None`: to the end of the stream, whenever that is.
+    let (builder, start, limit) = match range {
+        Some((0, None)) | None => (builder.status(StatusCode::OK), 0, None),
+        Some((start, end)) => {
+            // Finished: the length is known, and read after the phase so no last bytes are missed.
+            let phase = conversion.phase();
+            let done = phase == Phase::Done;
+            if done {
+                have = conversion.stream_len();
+            }
+            let complete = if done { have.to_string() } else { "*".to_string() };
+            let last = end.unwrap_or(u64::MAX).min(have.saturating_sub(1));
+            if start >= have || last < start {
+                return match phase {
+                    // Past the end of a finished stream: unsatisfiable, with its length.
+                    Phase::Done => with_cors(
+                        Response::builder()
+                            .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                            .header(header::CONTENT_RANGE, format!("bytes */{have}")),
+                    )
+                    .body(empty())
+                    .unwrap(),
+                    // Not written yet: a `416` would need a length there is not (`bytes */*` is not
+                    // one, RFC 9110, 14.4) and would say the bytes will never be there. Asked again
+                    // later, they may be.
+                    Phase::Running => with_cors(Response::builder().status(StatusCode::SERVICE_UNAVAILABLE).header(header::RETRY_AFTER, "1"))
+                        .body(empty())
+                        .unwrap(),
+                    // Nothing more is coming, and how long it would have been is not known.
+                    Phase::Failed => simple(StatusCode::INTERNAL_SERVER_ERROR),
+                };
+            }
+            let len = last - start + 1;
+            let builder = builder
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header(header::CONTENT_RANGE, format!("bytes {start}-{last}/{complete}"))
+                .header(header::CONTENT_LENGTH, len);
+            (builder, start, Some(len))
+        }
+    };
+    if req.method() == Method::HEAD {
+        return builder.body(empty()).unwrap();
+    }
+    let Ok(mut handle) = tokio::fs::File::open(&file).await else {
+        return simple(StatusCode::NOT_FOUND);
+    };
+    if start > 0 && handle.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return simple(StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    // (file, bytes left to send if bounded, when the file last grew)
+    let state = (handle, limit, std::time::Instant::now(), conversion);
+    let body = futures_util::stream::unfold(state, |(mut handle, left, mut grew, conversion)| async move {
+        let mut buf = vec![0u8; STREAM_CHUNK];
+        loop {
+            if left == Some(0) {
+                return None;
+            }
+            let want = left.map_or(STREAM_CHUNK, |l| l.min(STREAM_CHUNK as u64) as usize);
+            match handle.read(&mut buf[..want]).await {
+                Ok(0) => {
+                    let phase = conversion.phase();
+                    // The encoder's last bytes may have landed after the read above.
+                    // A failed read here is not the end of the film.
+                    if phase != Phase::Running {
+                        match handle.read(&mut buf[..want]).await {
+                            Ok(0) => {}
+                            Ok(n) => {
+                                buf.truncate(n);
+                                return Some((Ok(Frame::data(Bytes::from(buf))), (handle, left.map(|l| l - n as u64), grew, conversion)));
+                            }
+                            Err(e) => return Some((Err(e), (handle, Some(0), grew, conversion))),
+                        }
+                    }
+                    match phase {
+                        Phase::Done => return None,
+                        Phase::Failed => {
+                            let e = std::io::Error::other("the conversion failed");
+                            return Some((Err(e), (handle, Some(0), grew, conversion)));
+                        }
+                        // The encoder's own watchdog ends a stuck run; this is the server's, for a
+                        // stream that stops growing with nothing reporting it.
+                        Phase::Running if grew.elapsed() > LIVE_WAIT * 2 => {
+                            let e = std::io::Error::other("the conversion stopped growing");
+                            return Some((Err(e), (handle, Some(0), grew, conversion)));
+                        }
+                        Phase::Running => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+                    }
+                }
+                Ok(n) => {
+                    grew = std::time::Instant::now();
+                    buf.truncate(n);
+                    return Some((Ok(Frame::data(Bytes::from(buf))), (handle, left.map(|l| l - n as u64), grew, conversion)));
+                }
+                Err(e) => return Some((Err(e), (handle, Some(0), grew, conversion))),
+            }
+        }
+    });
+    builder.body(BoxBody::new(StreamBody::new(body))).unwrap()
+}
+
+/// How long a reader of the growing stream waits for bytes that are not there yet before it is
+/// answered without them.
+const LIVE_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// `bytes=a-` or `bytes=a-b` of a stream whose length is not known: `(a, b)`. A suffix range
+/// (`bytes=-n`) needs the length and is not one.
+fn parse_live_range(value: &str) -> Option<(u64, Option<u64>)> {
+    let spec = value.trim().strip_prefix("bytes=")?;
+    let (a, b) = spec.split(',').next()?.split_once('-')?;
+    let start = a.trim().parse().ok()?;
+    let end = match b.trim() {
+        "" => None,
+        b => Some(b.parse().ok()?),
+    };
+    Some((start, end))
+}
+
 pub(super) async fn ensure_server(
     service: &Arc<CastService>,
     device_ip: IpAddr,
+) -> Result<(IpAddr, u16, Arc<ServeShared>), String> {
+    ensure_server_for(service, device_ip, || true).await
+}
+
+/// `ensure_server` for a caller that may stop being wanted while the listener is bound (`wanted`,
+/// asked when it is committed).
+async fn ensure_server_for(
+    service: &Arc<CastService>,
+    device_ip: IpAddr,
+    wanted: impl Fn() -> bool,
 ) -> Result<(IpAddr, u16, Arc<ServeShared>), String> {
     let lan_ip = lan_ip_for(device_ip).ok_or("no usable network interface")?;
 
@@ -589,6 +821,7 @@ pub(super) async fn ensure_server(
         peers: Mutex::new(Vec::new()),
         own_ip: lan_ip,
         remote_hits: AtomicU64::new(0),
+        live: Mutex::new(None),
     });
     let serve_shared = shared.clone();
     let task = crate::net_runtime::spawn(async move {
@@ -622,13 +855,34 @@ pub(super) async fn ensure_server(
     });
 
     let mut inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
-    inner.server = Some(Server {
-        ip: lan_ip,
-        port,
-        shared: shared.clone(),
-        task,
-    });
-    Ok((lan_ip, port, shared))
+    commit_server(&mut inner.server, Server { ip: lan_ip, port, shared, task }, wanted)
+}
+
+/// Install a listener bound outside the lock, under it. Another call may have installed one while
+/// this one was binding, and the slot is never simply overwritten — that would leave the other
+/// caller's URL behind a listener nobody can reach to stop:
+/// - one on the same address serves this caller too, and the new listener goes;
+/// - a caller no longer wanted (a conversion a newer start replaced) installs nothing;
+/// - otherwise the new listener replaces the old one, which is stopped.
+fn commit_server(
+    slot: &mut Option<Server>,
+    candidate: Server,
+    wanted: impl Fn() -> bool,
+) -> Result<(IpAddr, u16, Arc<ServeShared>), String> {
+    if let Some(existing) = slot.as_ref().filter(|s| s.ip == candidate.ip) {
+        candidate.task.abort();
+        return Ok((existing.ip, existing.port, existing.shared.clone()));
+    }
+    if !wanted() {
+        candidate.task.abort();
+        return Err("canceled".into());
+    }
+    if let Some(old) = slot.take() {
+        old.task.abort();
+    }
+    let answer = (candidate.ip, candidate.port, candidate.shared.clone());
+    *slot = Some(candidate);
+    Ok(answer)
 }
 
 /// Take the LAN server down and let go of what it was serving.
@@ -647,6 +901,12 @@ pub(super) fn stop_server(server: Option<Server>) {
         .unwrap_or_else(|p| p.into_inner())
         .take();
     server.task.abort();
+    // A conversion dies with the server that served it: no encoder goes on for nobody.
+    // Taken out first: `stop` waits for ffmpeg, and the lock is not held through it.
+    let live = server.shared.live.lock().unwrap_or_else(|p| p.into_inner()).take();
+    if let Some((_, conversion)) = live {
+        conversion.stop();
+    }
     // HLS segments are transient by contract — they die with the session, and
     // so does a subtitle converted for a DLNA renderer (never the viewer's own
     // file, which is served from where it lies).
@@ -693,6 +953,39 @@ pub(crate) fn release_server(service: &Arc<CastService>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn idle_server(ip: IpAddr, port: u16) -> Server {
+        let shared = Arc::new(ServeShared {
+            reg: Mutex::new(None),
+            hits: AtomicU64::new(0),
+            peers: Mutex::new(Vec::new()),
+            own_ip: ip,
+            remote_hits: AtomicU64::new(0),
+            live: Mutex::new(None),
+        });
+        Server { ip, port, shared, task: crate::net_runtime::spawn(std::future::pending::<()>()) }
+    }
+
+    /// Two starts bind at once: the listener the later commit brings never replaces the one already
+    /// installed for the same address, and one bound for a conversion that was replaced installs
+    /// nothing at all.
+    #[test]
+    fn a_listener_bound_meanwhile_does_not_replace_the_installed_one() {
+        let ip: IpAddr = "127.0.0.1".parse().unwrap();
+        let other: IpAddr = "127.0.0.2".parse().unwrap();
+        let mut slot = Some(idle_server(ip, 1000));
+        // The stale start's listener, same address: the installed one answers for both.
+        let (_, port, _) = commit_server(&mut slot, idle_server(ip, 2000), || false).unwrap();
+        assert_eq!(port, 1000);
+        assert_eq!(slot.as_ref().map(|s| s.port), Some(1000));
+        // Another address, no longer wanted: canceled, and the installed one stays.
+        assert_eq!(commit_server(&mut slot, idle_server(other, 3000), || false).err().as_deref(), Some("canceled"));
+        assert_eq!(slot.as_ref().map(|s| s.port), Some(1000));
+        // Another address, still wanted: it replaces the old one.
+        let (_, port, _) = commit_server(&mut slot, idle_server(other, 4000), || true).unwrap();
+        assert_eq!(port, 4000);
+        assert_eq!(slot.as_ref().map(|s| s.port), Some(4000));
+    }
 
     #[test]
     fn lan_ip_prefers_matching_subnet() {

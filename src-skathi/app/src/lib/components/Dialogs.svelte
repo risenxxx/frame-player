@@ -4,6 +4,7 @@
   /// which several of the notes below depend on (and `closeTopmost` in
   /// overlays.svelte.ts unwinds in the same order). No wrapper element: the
   /// page's DOM is what it was before this left it.
+  import CastConvertDialog from '$lib/components/CastConvertDialog.svelte';
   import CatalogDialog from '$lib/components/CatalogDialog.svelte';
   import ContextMenu from '$lib/components/ContextMenu.svelte';
   import type { MenuActions } from '$lib/components/ContextRows.svelte';
@@ -21,6 +22,7 @@
   import TorrentPickDialog from '$lib/components/TorrentPickDialog.svelte';
   import TorrentUpdateDialog from '$lib/components/TorrentUpdateDialog.svelte';
   import VpnRouteDialog from '$lib/components/VpnRouteDialog.svelte';
+  import { acceptConversion, cast, declineConversion } from '$lib/cast.svelte';
   import { copyDiagnosis, diag } from '$lib/cast-diagnosis.svelte';
   import { catalog, closeCatalog } from '$lib/catalog.svelte';
   import { chrome, toggleFullscreen } from '$lib/chrome.svelte';
@@ -50,6 +52,7 @@
   import { subs } from '$lib/subs.svelte';
   import { answerVpnAsk, net, torrentPositions, watchedFiles } from '$lib/torrent.svelte';
   import { popupMenu } from '$lib/popup-menu.svelte';
+  import { selectTrack } from '$lib/tracks.svelte';
 
   /// What the context menu cannot do by itself, for whichever of the two menus shows it.
   const ctxActions: MenuActions = {
@@ -211,9 +214,27 @@
   </SettingsHost>
 {/if}
 
+<!-- What the settings raise, in the player's window: over the sheet, and under the two questions
+     below, which wait on an answer and which Escape (`closeTopmost`) takes before them. -->
+{#if !overlays.settingsApart}{@render settingsLayers()}{/if}
+
+<!-- "Convert for the TV?": raised by a cast that could not play the picture, answered before
+     anything else is done with the player. -->
+{#if cast.offer}
+  <CastConvertDialog
+    device={cast.offer.device.name}
+    reason={cast.offer.reason}
+    subtitles={player.subTracks.some((track) => track.selected || track.secondary)}
+    ownAudio={player.audioTracks.some((track) => track.selected && track.external) ? player.audioTracks.filter((track) => !track.external) : []}
+    onPickAudio={(track) => selectTrack('audio', track)}
+    onAnswer={(convert) => (convert ? void acceptConversion() : declineConversion())}
+  />
+{/if}
+
 <!-- The one dialog an open *waits on*: `addTorrent` holds the resolve until
      it is answered, so it sits above everything, including the link box
-     that may have raised it. -->
+     that may have raised it and the conversion offer above. Painted last because Escape
+     (`closeTopmost`) answers it first. -->
 {#if net.ask}
   <VpnRouteDialog
     via={net.ask.via}
@@ -222,4 +243,3 @@
   />
 {/if}
 
-{#if !overlays.settingsApart}{@render settingsLayers()}{/if}
