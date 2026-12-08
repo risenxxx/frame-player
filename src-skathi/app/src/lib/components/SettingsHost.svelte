@@ -320,6 +320,9 @@
     font-family:
       var(--face-digits), var(--face), 'Segoe UI Variable', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
       'Microsoft YaHei', system-ui, sans-serif;
+    /* Its own, as the menu's window has: the player hides the cursor with its bars (`.nocursor` on
+       `<main>`, inherited here), and a move in this window no longer brings them, or it, back. */
+    cursor: default;
     user-select: none;
     -webkit-user-select: none;
   }
