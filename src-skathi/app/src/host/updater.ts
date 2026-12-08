@@ -5,7 +5,7 @@
 import { call } from './calls';
 import { optional } from './native';
 
-export type UpdatePhase = 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'failed';
+export type UpdatePhase = 'idle' | 'checking' | 'available' | 'downloading' | 'preparing' | 'ready' | 'failed';
 
 /** Where the host's update stands. */
 export interface UpdateState {
@@ -28,7 +28,7 @@ export const IDLE: UpdateState = { phase: 'idle', version: null, notes: null, pe
 export function readState(v: unknown): UpdateState {
   if (!v || typeof v !== 'object') return IDLE;
   const o = v as Record<string, unknown>;
-  const phases: UpdatePhase[] = ['idle', 'checking', 'available', 'downloading', 'ready', 'failed'];
+  const phases: UpdatePhase[] = ['idle', 'checking', 'available', 'downloading', 'preparing', 'ready', 'failed'];
   const phase = phases.includes(o.phase as UpdatePhase) ? (o.phase as UpdatePhase) : 'idle';
   const str = (x: unknown) => (typeof x === 'string' && x !== '' ? x : null);
   const pct = typeof o.percent === 'number' && Number.isFinite(o.percent) ? Math.max(0, Math.min(100, Math.round(o.percent))) : null;
@@ -40,10 +40,17 @@ export function updateCheck(): Promise<UpdateState> {
   return call('updater.check', async () => readState(await optional.updateCheck?.()));
 }
 
-/** Downloads what the check found; resolves with the state at the end (`ready` or `failed`). */
+/**
+ * Starts downloading what the check found, on a thread of the host's; resolves at once with the state
+ * (`downloading`). The download goes on to `preparing` (the patch and the checks, no percent) and
+ * ends `ready` or `failed`: {@link updateState} says which.
+ */
 export function updateDownload(): Promise<UpdateState> {
-  return call('updater.download', async () => readState(await optional.updateDownload?.()));
+  return call('updater.download', () => readState(optional.updateDownload?.()));
 }
+
+/** The download is still going: the host is fetching or preparing it. */
+export const downloading = (s: UpdateState) => s.phase === 'downloading' || s.phase === 'preparing';
 
 /** The state now, without asking the feed: what the page polls during a download. */
 export function updateState(): Promise<UpdateState> {

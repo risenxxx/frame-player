@@ -458,6 +458,7 @@ export const en = {
   'bar.update': 'Update {version}',
   'bar.downloading': 'Downloading {percent}%',
   'bar.update_restart': 'Restart to update',
+  'bar.update_preparing': 'Preparing update…',
   'bar.update_notes': 'What’s new in {version}',
   'bar.update_more': 'and {n} more',
 

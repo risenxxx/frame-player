@@ -127,8 +127,8 @@ export interface OptionalCalls {
   defaultAppRestore(): Promise<unknown>;
   /** An installed copy: one check of the signed update feed (update.rs); the state after it. */
   updateCheck(): Promise<unknown>;
-  /** The release the check found, downloaded; the state at the end. */
-  updateDownload(): Promise<unknown>;
+  /** Starts downloading the release the check found; the state at once (`downloading`). */
+  updateDownload(): unknown;
   /** The update's state now (polled during a download). */
   updateState(): unknown;
   /** The downloaded release applied: the window closes and the new version starts. */

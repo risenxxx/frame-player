@@ -36,6 +36,7 @@ mod torrent;
 mod torrent_module;
 mod torrent_storage;
 mod update;
+mod update_fetch;
 mod upnp;
 
 mod color;

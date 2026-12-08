@@ -412,6 +412,7 @@ export const zh = {
   'bar.update': '更新到 {version}',
   'bar.downloading': '正在下载 {percent}%',
   'bar.update_restart': '重启以完成更新',
+  'bar.update_preparing': '正在准备更新…',
   'bar.update_notes': '{version} 更新内容',
   'bar.update_more': '以及其他 {n} 项',
   'step.badge': '逐帧',

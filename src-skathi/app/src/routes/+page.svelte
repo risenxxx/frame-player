@@ -421,6 +421,7 @@
     bind:chromeEl={chrome.chromeEl}
     updateAvail={updater.available}
     updatePct={updater.percent}
+    updatePreparing={updater.preparing}
     updateReady={updater.ready}
     torrentChip={opening.chip}
     torrentLabel={opening.torrentLabel}

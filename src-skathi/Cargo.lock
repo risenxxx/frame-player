@@ -2037,6 +2037,7 @@ dependencies = [
  "raw-window-handle",
  "reqwest",
  "ring",
+ "semver",
  "serde",
  "serde_json",
  "skathi",
