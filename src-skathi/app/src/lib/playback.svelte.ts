@@ -117,7 +117,6 @@ export type Feature =
   | 'loop'
   | 'delays'
   | 'screenshot'
-  | 'mini'
   | 'trash'
   | 'picture'
   | 'audioMix'
@@ -198,7 +197,6 @@ class Playback {
       loop: !remote,
       delays: !remote,
       screenshot: !remote,
-      mini: !remote,
       // `active`, not `remote`, and the one entry that says so: while a session
       // is even being prepared the television may be about to fetch this very
       // file from our server, and a file taken off the disk under it is a cast
@@ -613,7 +611,10 @@ const CAST_BEHAVIOR: Record<ActionId, 'local' | Feature> = {
   sub_scale_up: 'delays',
   sub_scale_down: 'delays',
   fullscreen: 'local',
-  mini: 'mini',
+  // The window's own mode, and a remote's too: the casting screen has a layout for it (CastScreen.svelte).
+  // Refused from version 1's first casting build until 2.0.0-beta.86, as a way of watching a picture that
+  // casting parks; nothing in the mode needs the local picture.
+  mini: 'local',
   info: 'local',
   show_time: 'local',
   open_settings: 'local',
