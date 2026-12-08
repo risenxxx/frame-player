@@ -95,7 +95,6 @@
   } from '$lib/tracks.svelte';
   import {
     onCastScreenClick,
-    onCastScreenDblClick,
     onContextMenu,
     onVideoClick,
     onVideoDblClick,
@@ -400,7 +399,6 @@
     <CastScreen
     title={title.displayTitle}
     onclick={onCastScreenClick}
-    ondblclick={onCastScreenDblClick}
   />
   {/if}
 

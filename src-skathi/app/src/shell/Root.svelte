@@ -2,6 +2,7 @@
   import Layout from '../routes/+layout.svelte';
   import Page from '../routes/+page.svelte';
   import Overrides from './Overrides.svelte';
+  import { cast } from '$lib/cast.svelte';
 </script>
 
 <!-- mpv's picture, under the whole interface: what version 1's transparent window showed through.
@@ -16,6 +17,13 @@
 <sk-layer name="video" class="sk-video"></sk-layer>
 <sk-surface name="video" class="sk-video"></sk-surface>
 <sk-surface name="overlay" class="sk-video sk-overlay"></sk-surface>
+<!-- While a television plays, the picture under the page is the frame the cast started from, paused, and
+     nobody's to watch: this window is a remote (CastScreen.svelte). This is the casting screen's ground, plain,
+     over the picture and under the whole interface, so no frame of it shows for the length of the cast — not
+     through the card, and not while the interface is away for a fullscreen change (`data-fs-anim` below hides
+     `.sk-ui`, and this stays, a still colour whatever the window's size does; it is the card's own colour, so
+     the card's words simply go and come back on it). -->
+{#if cast.remote}<div class="sk-cast-ground"></div>{/if}
 <div class="sk-ui"><Layout><Page /></Layout></div>
 <Overrides />
 
@@ -43,6 +51,12 @@
     top: auto;
     bottom: 0;
     height: calc(100% / 3);
+  }
+  .sk-cast-ground {
+    position: fixed;
+    inset: 0;
+    background: #08080c;
+    pointer-events: none;
   }
   .sk-ui {
     position: fixed;

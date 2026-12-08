@@ -236,12 +236,24 @@ class Player {
     return this.chapters.length > 1;
   }
 
+  /// `media-title` when it is a title: the container's own, or what yt-dlp
+  /// resolved for a link. With neither, mpv answers its `filename` there, and
+  /// that is not a title: taken for one, the title bar and the casting screen
+  /// showed `Show.Name.S01E02.1080p.mkv` as it is on disk, extension and all.
+  get ownTitle(): string | null {
+    const title = this.mediaTitle;
+    return title && title !== this.filename ? title : null;
+  }
+
   get displayTitle(): string {
-    // `media-title` is the container's own, or what yt-dlp resolved for a link.
+    const own = this.ownTitle;
+    if (own) return own;
     // Failing that the file name — tidied, because for a shared YouTube link
-    // mpv's `filename` is the video id with its tracking query attached.
-    if (this.mediaTitle) return this.mediaTitle;
-    return this.filename ? displayName(this.filename) : APP_NAME;
+    // mpv's `filename` is the video id with its tracking query attached, and a
+    // release's name is words joined by dots.
+    // Only a link's name has a query to lose: a file on disk keeps its `#` and `?`.
+    const local = !!this.filePath && !/^[a-z][a-z0-9+.-]*:\/\//i.test(this.filePath.trim());
+    return this.filename ? displayName(this.filename, local) || APP_NAME : APP_NAME;
   }
 }
 

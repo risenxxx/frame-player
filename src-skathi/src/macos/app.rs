@@ -266,6 +266,12 @@ impl MpvModule {
         crate::child::set_may_follow(on);
     }
 
+    /// No frame of mpv's shown while a television plays: a plain layer over the picture, under the page
+    /// (child.rs `set_covered`), which a fullscreen transition does not hide. Main thread (the page's).
+    pub fn picture_covered(&self, on: bool) {
+        crate::child::set_covered(on);
+    }
+
     /// The mini player's way in or out, the frame animated with the picture held (morph.rs): CSS px, `y`
     /// down from the primary screen's top; `corner` puts it in the bottom right corner of its screen's
     /// visible frame, `pad` in. The frame it goes to, or null.
