@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { DEFAULT_RELAY, relayUrl, setRelayUrl, socketUrl } from './wire.svelte';
+import { DEFAULT_RELAY, MIRROR_RELAY, relayTargets, relayUrl, setRelayUrl, socketUrl } from './wire.svelte';
 
 // `socketUrl` turns a setting a person typed into the address a socket opens,
 // and it is worth a test for the reason the rest of this suite exists: both ways
@@ -78,5 +78,26 @@ describe('socketUrl', () => {
     expect(socketUrl('file:///etc/passwd')).toBeNull();
     expect(socketUrl('javascript:alert(1)')).toBeNull();
     expect(socketUrl('http://')).toBeNull();
+  });
+});
+
+// The mirror is the same relay by another road, and only the default has one: a
+// relay of somebody's own must never be swapped for ours behind their back.
+describe('relayTargets', () => {
+  const own = `wss://${DEFAULT_RELAY}/ws`;
+  const mirror = `wss://${MIRROR_RELAY}/ws`;
+
+  it('tries the default first and its mirror after it', () => {
+    expect(relayTargets(DEFAULT_RELAY, false)).toEqual([own, mirror]);
+    expect(relayTargets(`https://${DEFAULT_RELAY}/`, false)).toEqual([own, mirror]);
+  });
+
+  it('goes by the mirror first once the session has settled on it', () => {
+    expect(relayTargets(DEFAULT_RELAY, true)).toEqual([mirror, own]);
+  });
+
+  it("never adds a mirror to a relay of somebody's own", () => {
+    expect(relayTargets('relay.example', true)).toEqual(['wss://relay.example/ws']);
+    expect(relayTargets('http://192.168.1.10:8080', false)).toEqual([]);
   });
 });

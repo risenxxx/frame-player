@@ -24,3 +24,4 @@ Each line is the rule; the chapter it links to is the whole of it.
 ## Rules
 
 - **The catalog is two services and one rule about which answers what.** A metadata service says *what* to watch — posters, localised titles, descriptions, how many seasons a series has — and a Torznab-compatible indexer says … → [catalog](../../docs/rules/catalog.md)
+- **The default metadata proxy has a mirror, and the road that worked is the posters' road too.** `mirror::fetch` (3 s connect, 6 s read, body read inside) tries the mirror on a network failure only; a status is an answer. `followRoad` copies the road into `catalog.proxyRoad` after each list request, since `/health` is too small to meet a front that cuts after a few kilobytes. … → [catalog](../../docs/rules/catalog.md)

@@ -24,6 +24,7 @@ mod install_count;
 mod lan_sweep;
 mod libmpv_load;
 mod logs;
+mod mirror;
 mod net_route;
 mod now_playing;
 mod opensubtitles;
@@ -1581,6 +1582,7 @@ pub fn run() {
             cast::cast_status,
             cast::cast_disconnect,
             catalog::catalog_ready,
+            mirror::mirror_preferred,
             catalog::catalog_config,
             announce::announce_cached,
             announce::announce_fetch,

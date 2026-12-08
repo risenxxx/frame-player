@@ -65,6 +65,35 @@ import { LOST_AFTER_MS, netFigures, type LinkWord, type NetStats } from './quali
  */
 export const DEFAULT_RELAY = 'relay.frameplayer.app';
 
+/**
+ * The same relay by another road, for networks that cut a connection to the
+ * default's front (Cloudflare) partway through or refuse it outright: a proxy
+ * that forwards to the default under its own name, so it is **one** relay —
+ * members on either road are in the same rooms, and a resume token works
+ * across them.
+ *
+ * Only ever tried for the default. A relay of somebody's own has no mirror,
+ * and a setting is never rewritten into an address the viewer did not choose.
+ */
+export const MIRROR_RELAY = 'relay-mirror.frameplayer.app';
+
+/// How long a socket may take to open before the other road is tried — on the
+/// first round. Every round of the retry ladder (`attempt`) allows one more
+/// `DIAL_MS`, up to `DIAL_MAX_MS`, so a default that is reachable but slower
+/// than this to open is not cut off on every round while the mirror refuses.
+const DIAL_MS = 3000;
+const DIAL_MAX_MS = 15_000;
+/// How long an opened socket may take to deliver `welcome` (or a refusal).
+/// The dial timer stops at the upgrade and the ping watchdog starts only at
+/// `welcome`, so without this a road that upgrades and then says nothing would
+/// hold the reconnect for good.
+const WELCOME_MS = 10_000;
+/// How many times a connection to the default may be lost after opening before
+/// the session goes by the mirror first. Two, not one: a network that cuts the
+/// default does it to every connection, while a Wi-Fi blip happens once, and a
+/// viewer who has the default should not be moved off it by a blip.
+const LOSSES_BEFORE_MIRROR = 2;
+
 const RELAY_KEY = 'frameplayer.relay';
 const NAME_KEY = 'frameplayer.syncName';
 
@@ -378,13 +407,23 @@ let wantRoom: string | null = null;
 let wantJoin = false;
 let attempt = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let welcomeTimer: ReturnType<typeof setTimeout> | undefined;
 let pingTimer: ReturnType<typeof setTimeout> | undefined;
 let pingsSent = 0;
 /// When the clock loop expects to wake next, by the wall clock — the sleep
 /// detector (`WOKE_AFTER_MS`).
 let pingDueAt = 0;
-/// The address the current room is on, for a reconnect that does not wait.
+/// The relay setting the current room was joined under.
+let roomRelay = '';
+/// The socket address that last opened for the current room — the default's
+/// or its mirror's — for a seat release that does not wait.
 let roomUrl = '';
+/// The road to the default relay for this session: the mirror first once the
+/// default has been lost `LOSSES_BEFORE_MIRROR` times or refused to open while
+/// the mirror did. In memory only — a network that changes is a new session's
+/// question, and asking it costs one `DIAL_MS`.
+let viaMirror = false;
+let defaultLosses = 0;
 /**
  * This member's way back after a lost connection (`welcome.resume`), for the
  * room in `wantRoom` only. In memory and nowhere else: it lets a connection
@@ -458,18 +497,42 @@ export function joinRoom(code: string | null) {
     return;
   }
   leaveRoom({ quiet: true });
-  const url = socketUrl(relayUrl());
-  if (!url) {
+  const setting = relayUrl();
+  const urls = relayTargets(setting, viaMirror);
+  if (!urls.length) {
     wire.error = 'no_relay';
     return;
   }
   wantRoom = wanted;
   wantJoin = true;
-  roomUrl = url;
+  roomRelay = setting;
+  roomUrl = urls[0];
   attempt = 0;
   wire.error = null;
   wire.phase = 'connecting';
-  open(url);
+  open();
+}
+
+/**
+ * The socket addresses to try for a relay setting, in order: the setting's own,
+ * and for the default its mirror too — first when `mirrorFirst`.
+ */
+export function relayTargets(setting: string, mirrorFirst: boolean): string[] {
+  const own = socketUrl(setting);
+  if (!own) return [];
+  if (own !== socketUrl(DEFAULT_RELAY)) return [own];
+  const mirror = socketUrl(MIRROR_RELAY) as string;
+  return mirrorFirst ? [mirror, own] : [own, mirror];
+}
+
+/// A connection to the default relay that had opened was lost by the network.
+function noteLost(url: string) {
+  if (url !== socketUrl(DEFAULT_RELAY)) return;
+  defaultLosses += 1;
+  if (defaultLosses >= LOSSES_BEFORE_MIRROR && !viaMirror) {
+    viaMirror = true;
+    console.warn('[sync] the default relay keeps dropping; going by its mirror');
+  }
 }
 
 export function leaveRoom(opts: { quiet?: boolean } = {}) {
@@ -481,6 +544,7 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   wantRoom = null;
   resumeToken = '';
   roomUrl = '';
+  roomRelay = '';
   wire.reconnecting = false;
   clearTimeout(retryTimer);
   clearTimeout(pingTimer);
@@ -522,17 +586,73 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   onRoomCb();
 }
 
-function open(url: string) {
+/**
+ * Open a socket to the room's relay, by the `index`-th road of
+ * `relayTargets`. A road that has not opened within `DIAL_MS`, or that closes
+ * before opening, hands over to the next one at once; only when every road
+ * has failed does the backoff (`retry`) take over.
+ */
+function open(index = 0) {
+  const urls = relayTargets(roomRelay, viaMirror);
+  const url = urls[index];
+  if (url === undefined) {
+    fail('unreachable');
+    return;
+  }
+  const next = index + 1 < urls.length ? () => open(index + 1) : null;
   let sock: WebSocket;
   try {
     sock = new WebSocket(url);
   } catch {
-    fail('unreachable');
+    if (next) next();
+    else fail('unreachable');
     return;
   }
   socket = sock;
+  let opened = false;
+  // Every road of a pair gets the deadline, the last one too: a last road that
+  // stalls instead of refusing would otherwise hold the retry for as long as
+  // the system's own connect timeout. A relay of one's own (one road) keeps
+  // the system's timeout, as it always had.
+  const dial =
+    urls.length > 1
+      ? setTimeout(() => {
+          if (socket !== sock || opened) return;
+          socket = null;
+          try {
+            sock.close();
+          } catch {
+            // never opened
+          }
+          if (!wantJoin) return;
+          if (next) {
+            next();
+            return;
+          }
+          if (wire.phase === 'joined') wire.reconnecting = true;
+          wire.phase = 'connecting';
+          retry();
+        }, Math.min(DIAL_MS * (attempt + 1), DIAL_MAX_MS))
+      : undefined;
 
   sock.onopen = async () => {
+    clearTimeout(dial);
+    if (socket !== sock) return;
+    opened = true;
+    roomUrl = url;
+    // The mirror opening where the default had to be passed over settles the
+    // road for the session; the default opening after the mirror failed to
+    // settles it the other way.
+    if (index > 0) viaMirror = url !== socketUrl(DEFAULT_RELAY);
+    clearTimeout(welcomeTimer);
+    welcomeTimer = setTimeout(() => {
+      if (socket !== sock) return;
+      // Upgraded and then silent. A mirror that does this must not stay the
+      // road the session prefers; closing hands over to `onclose`'s retry.
+      if (url !== socketUrl(DEFAULT_RELAY)) viaMirror = false;
+      console.warn('[sync] the relay opened but said nothing; reconnecting');
+      sock.close();
+    }, WELCOME_MS);
     // The version is an IPC away, and asked once per session at most: a socket
     // that opened in the meantime simply waits that long for its `hello`.
     appVersion ??= await getVersion().catch(() => '');
@@ -564,9 +684,12 @@ function open(url: string) {
   };
 
   sock.onclose = () => {
+    clearTimeout(dial);
     if (socket !== sock) return;
+    clearTimeout(welcomeTimer);
     socket = null;
     clearTimeout(pingTimer);
+    if (opened && wantJoin) noteLost(url);
     // A refusal has already set the error and cleared `wantJoin`; anything else
     // is the network, and the network comes back.
     if (!wantJoin) {
@@ -576,9 +699,15 @@ function open(url: string) {
     // Said at once rather than after the retry ladder: the room is still
     // there, this player is on its way back into it, and for the first thirty
     // seconds the honest word is "reconnecting", not nothing.
+    // Refused before it opened: the next road, now rather than after a backoff.
+    if (!opened && next) {
+      wire.phase = 'connecting';
+      next();
+      return;
+    }
     if (wire.phase === 'joined') wire.reconnecting = true;
     wire.phase = 'connecting';
-    retry(url);
+    retry();
   };
 
   sock.onerror = () => {
@@ -632,7 +761,7 @@ function releaseSeat(url: string, room: string, token: string) {
   sock.onclose = () => clearTimeout(give);
 }
 
-function retry(url: string) {
+function retry() {
   clearTimeout(retryTimer);
   const wait = RETRY_MS[Math.min(attempt, RETRY_MS.length - 1)];
   attempt += 1;
@@ -640,7 +769,7 @@ function retry(url: string) {
   // "unreachable" on the first blip is wrong more often than it is right.
   if (attempt > RETRY_MS.length) wire.error = 'unreachable';
   retryTimer = setTimeout(() => {
-    if (wantJoin) open(url);
+    if (wantJoin) open();
   }, wait);
 }
 
@@ -677,6 +806,9 @@ function reconnectNow() {
   const sock = socket;
   if (!sock || !wantJoin || !roomUrl) return;
   console.warn('[sync] connection stopped answering; reconnecting');
+  // A connection that stops answering is how a network that cuts the default
+  // partway through looks from here: the bytes stop, nothing closes.
+  if (sock.readyState === WebSocket.OPEN) noteLost(roomUrl);
   socket = null;
   clearTimeout(pingTimer);
   clearTimeout(retryTimer);
@@ -687,7 +819,7 @@ function reconnectNow() {
   }
   if (wire.phase === 'joined') wire.reconnecting = true;
   wire.phase = 'connecting';
-  open(roomUrl);
+  open();
 }
 
 function send(msg: ClientMsg) {
@@ -718,6 +850,7 @@ function handle(msg: ServerMsg) {
       const heldRules = wire.reconnecting
         ? { hostOnly: wire.hostOnly, shareAudio: wire.shareAudio, shareSubs: wire.shareSubs }
         : null;
+      clearTimeout(welcomeTimer);
       attempt = 0;
       wire.reconnecting = false;
       // Absent from a relay without `resume`, which simply means a reconnect

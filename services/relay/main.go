@@ -32,7 +32,13 @@ type Config struct {
 	PublicURL string
 	// Empty means "any", which is correct here: see the note in serveWS.
 	OriginPatterns []string
-	TrustProxy     bool
+	// Which proxy's word the relay takes for a viewer's address: "" for
+	// none, "cloudflare" for `CF-Connecting-IP`, anything else for the last
+	// `X-Forwarded-For` entry. See addrOf.
+	TrustProxy string
+	// The secret the project's mirror sends beside a viewer's address
+	// (`RELAY_MIRROR_KEY`); empty means no mirror is believed. See addrOf.
+	MirrorKey string
 
 	// Where the invitation page sends somebody who does not have the player.
 	//
@@ -70,7 +76,8 @@ func defaultConfig() Config {
 		Addr:           env("RELAY_ADDR", ":8080"),
 		PublicURL:      strings.TrimRight(env("RELAY_PUBLIC_URL", ""), "/"),
 		OriginPatterns: splitList(env("RELAY_ORIGINS", "*")),
-		TrustProxy:     env("RELAY_TRUST_PROXY", "") != "",
+		TrustProxy:     strings.ToLower(strings.TrimSpace(env("RELAY_TRUST_PROXY", ""))),
+		MirrorKey:      env("RELAY_MIRROR_KEY", ""),
 		DownloadWin:    env("RELAY_DOWNLOAD_WIN", ""),
 		DownloadMac:    env("RELAY_DOWNLOAD_MAC", ""),
 		DownloadPage:   env("RELAY_DOWNLOAD_PAGE", defaultDownloadPage),
@@ -215,3 +222,6 @@ func splitList(s string) []string {
 	}
 	return out
 }
+
+// The `RELAY_TRUST_PROXY` value for a relay behind Cloudflare.
+const trustCloudflare = "cloudflare"

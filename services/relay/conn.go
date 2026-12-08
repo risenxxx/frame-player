@@ -11,10 +11,12 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strings"
 	"sync"
@@ -351,16 +353,48 @@ func allow(b *bucket, now time.Time, rate, burst float64) bool {
 
 // The address a rate limit is keyed by.
 //
-// `X-Forwarded-For` is honoured only when the operator says the relay is behind
-// a proxy, because a header anyone can set is otherwise a way to be somebody
-// else — which for a rate limit means a way to have no limit at all.
+// Every header here is something anybody can send, so each is believed only
+// when the operator has said which proxy put it there:
+//
+//   - The project's mirror (a proxy for networks that cut connections to
+//     Cloudflare) reaches the relay through Cloudflare, so to Cloudflare and to
+//     everything after it every viewer behind the mirror is the mirror's one
+//     address. The mirror names the viewer in `X-Frame-Player-Visitor-IP` and
+//     proves it is the mirror with `X-Frame-Player-Mirror-Key`; without
+//     `RELAY_MIRROR_KEY`, or with a key that does not match, both are ignored.
+//   - `RELAY_TRUST_PROXY=cloudflare`: `CF-Connecting-IP`, which Cloudflare
+//     sets and a client cannot. `X-Forwarded-For` is no use there, because
+//     Cloudflare *appends* to whatever the client sent and a reverse proxy
+//     after it (Dokploy's Traefik) may append again.
+//   - Any other `RELAY_TRUST_PROXY`: the **last** entry of `X-Forwarded-For`,
+//     the one the proxy in front of the relay wrote. The first entry is the
+//     one the client wrote, and taking it — as this once did — let anybody be
+//     anybody to the join limit, which for a rate limit means no limit at all.
+//
+// Otherwise it is the connection's own address.
 func (s *server) addrOf(r *http.Request) string {
-	if s.cfg.TrustProxy {
-		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-			if i := strings.Index(fwd, ","); i >= 0 {
-				fwd = fwd[:i]
+	if key := s.cfg.MirrorKey; key != "" {
+		sent := r.Header.Get("X-Frame-Player-Mirror-Key")
+		if subtle.ConstantTimeCompare([]byte(sent), []byte(key)) == 1 {
+			if ip := cleanIP(r.Header.Get("X-Frame-Player-Visitor-IP")); ip != "" {
+				return ip
 			}
-			return strings.TrimSpace(fwd)
+		}
+	}
+	switch s.cfg.TrustProxy {
+	case "":
+	case trustCloudflare:
+		if ip := cleanIP(r.Header.Get("CF-Connecting-IP")); ip != "" {
+			return ip
+		}
+	default:
+		// Several headers are one list, in order.
+		fwd := strings.Join(r.Header.Values("X-Forwarded-For"), ",")
+		if i := strings.LastIndex(fwd, ","); i >= 0 {
+			fwd = fwd[i+1:]
+		}
+		if ip := cleanIP(fwd); ip != "" {
+			return ip
 		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
@@ -368,4 +402,14 @@ func (s *server) addrOf(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// An address as text, or "" for anything that is not one — a header carrying
+// junk must not become a rate-limit key of its own each time it changes.
+func cleanIP(v string) string {
+	ip, err := netip.ParseAddr(strings.TrimSpace(v))
+	if err != nil {
+		return ""
+	}
+	return ip.Unmap().String()
 }

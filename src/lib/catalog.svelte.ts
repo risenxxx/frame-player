@@ -257,6 +257,12 @@ class Catalog {
   /// degraded, not absent, exactly as subtitle search degrades without a key.
   hasMeta = $state(true);
 
+  /// Where a poster goes when it goes through the proxy: the proxy's address,
+  /// or — for the default one, on a network that cuts the default's front —
+  /// its mirror, whichever road the metadata itself last took (`mirror.rs`).
+  /// Empty until the first answer, which means the setting as written.
+  proxyRoad = $state('');
+
   /// Posters load straight from TMDB's CDN. Flipped by the first image that
   /// fails, which is what a blocked CDN looks like from inside a webview.
   cdnDirect = $state(readCdn());
@@ -470,6 +476,9 @@ export function setTmdbUrl(url: string) {
   } catch {
     // not critical
   }
+  // The road belonged to the old proxy: posters must not keep going there (and
+  // carrying the viewer's address to it) once another one has been chosen.
+  catalog.proxyRoad = '';
 }
 
 // ---- Posters --------------------------------------------------------------
@@ -507,7 +516,7 @@ export function posterUrl(path: string | null): string | null {
   if (catalog.cdnDirect) return `${TMDB_CDN}/${POSTER_SIZE}${path}`;
   // `path` is TMDB's own `/abc.jpg`, and the proxy validates both halves again
   // against a strict pattern before anything reaches its filesystem.
-  return `${tmdbUrl()}/img/${POSTER_SIZE}${path}`;
+  return `${catalog.proxyRoad || tmdbUrl()}/img/${POSTER_SIZE}${path}`;
 }
 
 /**
@@ -621,6 +630,7 @@ export async function openCatalog() {
   catalog.suppressedNotice = config?.notice ?? '';
 
   catalog.hasMeta = await invoke<boolean>('catalog_ready', { proxy: tmdbUrl() }).catch(() => false);
+  void followRoad();
   if (!catalog.hasMeta || catalog.trending.length) {
     // Unconditionally, because the phase set above is now `loading` rather than
     // `idle` — the old guard tested for `idle` and would leave the skeletons up
@@ -634,6 +644,7 @@ export async function openCatalog() {
   catalog.phase = 'loading';
   try {
     const list = await invoke<CatalogItem[]>('catalog_trending', { proxy: tmdbUrl(), locale: locale() });
+    await followRoad();
     if (run.stale) return;
     catalog.trending = list;
     catalog.phase = 'ready';
@@ -642,6 +653,18 @@ export async function openCatalog() {
     catalog.phase = 'failed';
     catalog.error = describe(e);
   }
+}
+
+/**
+ * Take the road the metadata took for the posters too. Asked after a request
+ * rather than once, because the request is what finds out: a front that cuts a
+ * connection after a few kilobytes answers the health check and fails the list.
+ */
+async function followRoad() {
+  const base = tmdbUrl();
+  const road = await invoke<string>('mirror_preferred', { base }).catch(() => '');
+  // An answer for a proxy that is no longer the setting is not published.
+  if (base === tmdbUrl()) catalog.proxyRoad = road;
 }
 
 /**
@@ -671,6 +694,7 @@ export async function runSearch() {
       query,
       locale: locale(),
     });
+    await followRoad();
     if (run.stale) return;
     catalog.results = list;
     catalog.phase = 'ready';
@@ -700,10 +724,12 @@ export async function pickTitle(item: CatalogItem) {
       id: item.id,
       locale: locale(),
     });
+    await followRoad();
     if (run.stale) return;
     catalog.picked = details;
     catalog.season = details.seasons.length ? details.seasons[0] : null;
   } catch {
+    void followRoad();
     if (run.stale) return;
     // Details failing is survivable: the grid row already carries a title, a
     // year and a poster, which is everything the release lookup needs. Losing
