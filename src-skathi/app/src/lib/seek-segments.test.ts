@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ASIDE_GAP_PX, ASIDE_HOLD_PX, MIN_PIECE_PX, chapterIndexAt, cutSpan, pieceAt, pieceEdges, previewCovers, readoutAside } from './seek-segments';
+import { ASIDE_GAP_PX, ASIDE_HOLD_PX, MIN_PIECE_PX, chapterIndexAt, cutSpan, hotPiece, pieceAt, pieceEdges, previewCovers, readoutAside } from './seek-segments';
 
 describe('pieceEdges', () => {
   it('is one piece without chapters, and before the track has a width', () => {
@@ -42,6 +42,47 @@ describe('pieceAt', () => {
   });
   it('is past every piece at the end of the track', () => {
     expect(pieceAt(edges, 1)).toBe(3);
+  });
+});
+
+describe('hotPiece', () => {
+  // Three chapters on an 800px track with a 3px gap at 200 and 600: the pieces are 0-198.5, 201.5-598.5
+  // and 601.5-800 in px.
+  const W = 800;
+  const edges = pieceEdges([25, 75], W);
+  const at = (px: number) => hotPiece(edges, px / W);
+  it('is none without a hover', () => {
+    expect(hotPiece(edges, null)).toBe(-1);
+    expect(hotPiece(edges, Number.NaN)).toBe(-1);
+  });
+  it('is the piece under the pointer', () => {
+    expect(at(100)).toBe(0);
+    expect(at(400)).toBe(1);
+    expect(at(700)).toBe(2);
+  });
+  it('splits a gap at its middle, the boundary', () => {
+    expect(at(199)).toBe(0);
+    expect(at(199.9)).toBe(0);
+    expect(at(200)).toBe(1);
+    expect(at(201)).toBe(1);
+    expect(at(599)).toBe(1);
+    expect(at(600)).toBe(2);
+  });
+  it('holds the end pieces at and past the ends of the track', () => {
+    expect(at(0)).toBe(0);
+    expect(at(-30)).toBe(0);
+    expect(at(800)).toBe(2);
+    expect(at(830)).toBe(2);
+  });
+  it('is the whole track without chapters, and before the track has a width', () => {
+    expect(hotPiece(pieceEdges([], W), 0.4)).toBe(0);
+    expect(hotPiece(pieceEdges([25, 75], 0), 0.9)).toBe(0);
+  });
+  it('follows the pieces that were drawn, not boundaries too close to get a gap', () => {
+    // 50% and 50.5% are 4px apart on 800px: the second gets no gap and its chapter no piece.
+    const close = pieceEdges([50, 50.5], W);
+    expect(close).toEqual([0, 0.5, 1]);
+    expect(hotPiece(close, 0.503)).toBe(1);
   });
 });
 

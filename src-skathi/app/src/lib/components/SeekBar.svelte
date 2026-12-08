@@ -25,7 +25,7 @@
   import { crop } from '$lib/crop.svelte';
   import { hdrPicture } from '$lib/hdr-picture.svelte';
   import { positionBuffered, torrent } from '$lib/torrent.svelte';
-  import { cutSpan, pieceAt, pieceEdges, readoutAside, type Cut } from '$lib/seek-segments';
+  import { cutSpan, hotPiece, pieceAt, pieceEdges, readoutAside, type Cut } from '$lib/seek-segments';
 
   interface Props {
     /// What the bar measures against — mpv's duration once it has one, and the
@@ -195,6 +195,19 @@
   const current = $derived(pieceAt(edges, played));
   const playedInPiece = $derived(
     current < pieces.length ? ((played - edges[current]) / (edges[current + 1] - edges[current])) * 100 : 0,
+  );
+  /// The piece under the pointer is drawn thicker, as a chapter is on YouTube: the piece and every layer
+  /// in it (what the source has, the played part, the A–B band) grow together about the track's middle
+  /// line by a transform (`.seekpiece.hot`), so nothing around the bar moves and the hit band stays what
+  /// it was. While the bar is held it is the piece of the drag's place, the one the preview names. Under
+  /// the same gate as the preview (`hoverEngaged`): a pointer passing over the bar thickens nothing. A file
+  /// without chapters is one piece, which thickens whole. Not in the mini player, whose whole track grows
+  /// (Overrides.svelte). A number that changes only where the hover crosses a boundary, so a pointer
+  /// moving inside one chapter restyles nothing.
+  const hot = $derived(
+    mini || !pieced || !(barDuration > 0) || !hoverEngaged(seek.hoverTime !== null, seek.rested, seek.dragging)
+      ? -1
+      : hotPiece(edges, (seek.hoverTime ?? 0) / barDuration),
   );
   function byPiece(cuts: Cut[]): Cut[][] {
     const out: Cut[][] = pieces.map(() => []);
@@ -438,6 +451,7 @@
             class:first={piece.first}
             class:last={piece.last}
             class:played={i < current}
+            class:hot={i === hot}
             style={piece.style}
           >
             {#each bufferedCuts[i] as cut (cut.left)}
@@ -559,6 +573,24 @@
     bottom: 0;
     border-radius: var(--seek-gap-r, 1px);
     background: rgba(255, 255, 255, 0.28);
+  }
+
+  /* The piece under the pointer (`hot`): 6px to 10px on a panel's track, the 4px the mini player's
+     whole track grows by, about its middle line; a transform, so the layout, the hit band and the knob's
+     place are what they were, the gaps keep their width, and every layer in the piece grows with it. The
+     mini player's 0.15 s. */
+  .seekpiece {
+    transition: transform 0.15s ease;
+  }
+
+  .seekpiece.hot {
+    transform: scaleY(1.6667);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .seekpiece {
+      transition: none;
+    }
   }
 
   .seekpiece.first {

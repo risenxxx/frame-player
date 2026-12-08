@@ -46,6 +46,17 @@ export function pieceAt(edges: readonly number[], at: number): number {
   return i;
 }
 
+/// The piece the hovered place is in, which the bar draws thicker (SeekBar.svelte, `.seekpiece.hot`), or
+/// -1 for none: no hover, or a place that is not a number. `at` is a fraction of the track, clamped to it,
+/// so a pointer past either end (the hit band is the row's whole width) is over the piece at that end.
+/// A gap is split at its middle, which is the boundary itself: its left half belongs to the piece before
+/// it, its right half to the piece after (`pieceAt`), so moving across a gap hands the thickening over
+/// once, where the chapter changes, and never leaves the bar with no piece thickened.
+export function hotPiece(edges: readonly number[], at: number | null): number {
+  if (at === null || !Number.isFinite(at) || edges.length < 2) return -1;
+  return Math.min(edges.length - 2, pieceAt(edges, Math.min(1, Math.max(0, at))));
+}
+
 /// The part of a span inside one piece, in percent of that piece.
 export interface Cut {
   piece: number;
