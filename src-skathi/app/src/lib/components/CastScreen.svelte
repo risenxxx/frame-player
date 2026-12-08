@@ -12,6 +12,7 @@
   import { formatTime } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
   import { cast, disconnectCast, castStateLabel } from '$lib/cast.svelte';
+  import { mini } from '$lib/window-prefs.svelte';
   import CastIcon from './CastIcon.svelte';
   import Parts from './Parts.svelte';
 
@@ -45,11 +46,40 @@
   class="overlay castscreen"
   data-drag-surface
   onclick={(e) => {
-    if (e.target !== e.currentTarget && !(e.target as HTMLElement).closest('.castscreen-box'))
-      return;
+    if ((e.target as HTMLElement).dataset.dragSurface === undefined) return;
     onclick(e);
   }}
 >
+  {#if mini.on}
+    <!-- The mini player's layout (2026-12-08: the simplest that fits, until the owner picks the casting
+         screen's look; replace this block and its `cs-mini` rules whole). The mini player's own controls
+         stay its own (MiniButton.svelte): the way back to the window in the top left corner, play and pause
+         in the middle, the seekbar along the bottom. This adds the television on a line between the two top
+         corners, the title under it where the height leaves room above play, and ending the cast in the
+         free top right corner, fading with the other corners. -->
+    <div class="cs-mini-head" data-drag-surface>
+      <span class="cs-mini-device">
+        <CastIcon kind={cast.kind ?? 'tv'} size={14} />
+        <span class="cs-mini-name">{cast.deviceName ?? ''}</span>
+      </span>
+      <span class="cs-mini-title">{title}</span>
+    </div>
+    <button
+      class="cs-mini-end"
+      data-tip={t('cast.disconnect')}
+      aria-label={t('cast.disconnect')}
+      onclick={(e) => {
+        e.stopPropagation();
+        void disconnectCast();
+      }}
+      ondblclick={(e) => e.stopPropagation()}
+    >
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <rect x="3" y="5" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="2" />
+        <path d="M8 21h8M9.5 8.5l5 5M14.5 8.5l-5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      </svg>
+    </button>
+  {:else}
   <div class="castscreen-box" data-drag-surface>
     <span class="castscreen-on">
       <CastIcon kind={cast.kind ?? 'tv'} size={20} />
@@ -70,6 +100,7 @@
     {#if cast.volumeFixed}<span class="castscreen-note">{t('cast.volume_fixed')}</span>{/if}
     {#if cast.notice}<span class="castscreen-note">{cast.notice}</span>{/if}
   </div>
+  {/if}
 </div>
 
 <style>
@@ -134,6 +165,89 @@
     color: var(--fg2);
     font-size: 13px;
     line-height: 18px;
+  }
+
+  /* The mini player's layout (the block above): a line between the corners (30px each, 10px in,
+     MiniButton.svelte), and the title only where it stays clear of play (64px in the middle). */
+  .cs-mini-head {
+    position: absolute;
+    top: 10px;
+    left: 48px;
+    right: 48px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 2px;
+    color: var(--fg);
+    text-align: center;
+  }
+
+  .cs-mini-device {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    height: 30px;
+    color: var(--fg2);
+    font-size: 12px;
+    pointer-events: none;
+  }
+
+  .cs-mini-name,
+  .cs-mini-title {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .cs-mini-title {
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 18px;
+    pointer-events: none;
+  }
+
+  @media (max-height: 199px) {
+    .cs-mini-title {
+      display: none;
+    }
+  }
+
+  button.cs-mini-end {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 20;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border: none;
+    border-radius: 8px;
+    background: rgba(28, 28, 34, 0.62);
+    color: #f2f2f6;
+    cursor: pointer;
+    transition: opacity var(--chrome-fade, 0.25s) ease;
+  }
+
+  button.cs-mini-end:hover {
+    background: rgba(48, 48, 58, 0.8);
+    color: #fff;
+  }
+
+  button.cs-mini-end svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  :global(.player.mini.idle-ui) button.cs-mini-end {
+    opacity: 0;
+    pointer-events: none;
   }
 
   @media (max-height: 420px) {
