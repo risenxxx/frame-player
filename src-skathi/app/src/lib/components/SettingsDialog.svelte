@@ -165,6 +165,9 @@
   const carried = takeCarried('query', 'scroll');
   let query = $state(carried?.query ?? '');
   let scrollBack = carried?.scroll ?? 0;
+  // This opening's own position: the mirror outlives a dialog, and one closed while scrolled would
+  // otherwise hand its place to the next one's move into the sheet.
+  settingsAt.shows.scroll = scrollBack;
 
   $effect(() => {
     settingsAt.shows.query = query;
