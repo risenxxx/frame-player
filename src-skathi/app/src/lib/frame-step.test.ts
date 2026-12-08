@@ -275,7 +275,7 @@ describe('a step back', () => {
     expect(probes).toHaveLength(1);
     // The probe reads only inside the band that has arrived, less the margin.
     expect(probes[0].within?.[0]).toBe(0);
-    expect(probes[0].within?.[1]).toBeCloseTo((0.5 - 0.004) * 3600);
+    expect(probes[0].within?.[1]).toBeCloseTo(0.5 - 0.004);
     expect(frameStep.reverse).toBe(true);
   });
 

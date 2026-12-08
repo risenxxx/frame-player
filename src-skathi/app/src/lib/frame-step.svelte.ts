@@ -228,17 +228,17 @@ function reverseStretch(f: FileState, here: number): [number, number] {
 /// than any group backward decoding would be allowed to hold.
 const PROBE_LOOKBACK_S = 20;
 
-/// The stretch around `pos`, in seconds, the probe may read: all of the file
-/// when it is all there, else the one arrived band holding the position. The
-/// probe seeks back from the position and scans ahead to the next keyframe, so
-/// the lookback alone is not what it reads.
+/// The bytes the probe may read, as fractions of the file: all of it when it
+/// is all there, else the one arrived band holding the position. The probe
+/// seeks back from the position and scans ahead to the next keyframe, so the
+/// lookback alone is not what it reads; and it holds every packet to these
+/// bytes, since the map is of bytes and a time only estimates them.
 function arrivedAround(f: FileState, pos: number): [number, number] | null {
   if (f.disk?.complete) return null;
   const total = player.duration;
-  const band = total > 0 ? bandAround(torrent.buffered, pos / total) : null;
   // `probeFile` checked the lookback first, so a band is there; an empty one
   // reads nothing.
-  return band ? [band[0] * total, band[1] * total] : [pos, pos];
+  return (total > 0 ? bandAround(torrent.buffered, pos / total) : null) ?? [0, 0];
 }
 
 function probeFile(f: FileState, pos: number): Promise<GopProbe | null> {
