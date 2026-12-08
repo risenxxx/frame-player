@@ -144,10 +144,10 @@ export async function resolveCastSource(path: string): Promise<CastSource> {
     // repack bytes that have not arrived.
     if (local?.complete) return { src: local.path };
     // Where the data is being written decides whether the stream is private, and that is known
-    // before any file is: the file's path once it exists, else the torrent's folder (existing, or
-    // the one the download will create in the current root). Never served from: the URL mpv holds
-    // names no folder, so this is the only way the privacy checks (`isPrivatePath`) see one. Null
-    // only when even the folder could not be learned, which the session treats as private.
+    // before any file is: the file's path once it exists, else the torrent's folder as it is on disk.
+    // Never served from: the URL mpv holds names no folder, so this is the only way the privacy
+    // checks (`isPrivatePath`) see one. Null when no folder of this torrent's was found (the host
+    // does not guess one), which the session treats as private.
     const where =
       local?.path ?? (await torrentFolder<string | null>({ infoHash: torrent.infoHash }).catch(() => null));
     const name = decodeURIComponent(path.split('/').pop() ?? 'video');

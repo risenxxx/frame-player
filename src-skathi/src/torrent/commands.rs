@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, OnceLock};
 
-use super::dirs::{folder_for, is_info_hash, meta_path, Dirs};
+use super::dirs::{find_folder, folder_for, is_info_hash, meta_path, Dirs};
 use super::session::{Encryption, SessionPrefs};
 use super::storage::{clear_all, file_disk_size};
 use super::{LocalFile, TorrentInfo, TorrentOnDisk, TorrentService, TorrentStatus};
@@ -188,26 +188,33 @@ pub fn torrent_dir() -> Result<(String, bool), String> {
     Ok((dirs.root.to_string_lossy().into_owned(), default))
 }
 
-/// The folder a torrent's data lies in — or, before any of it exists, the one it
-/// will be written to.
+/// The folder a torrent's data lies in, when there is one on disk.
 ///
 /// Asked only whether that folder is private (an excluded folder in the watch
 /// history's settings), never read from or served: the loopback URL mpv holds
 /// names no folder, and `torrent_local_path` answers nothing until the file is
 /// on disk, which for a torrent still starting is exactly when a cast and the
-/// system's Now Playing are about to be told its title. An existing folder is
-/// found in whichever root it lies in (the viewer can change the root, and data
-/// stays where it was written); otherwise the answer is the folder `add` would
-/// create in the current root. `None` only for something that is not an info
-/// hash; an unreadable root record is an error, which the page treats as
-/// private.
+/// system's Now Playing are about to be told its title. The folder is found in
+/// whichever root it lies in (the viewer can change the root, and data stays
+/// where it was written).
+///
+/// **Only a folder that exists is answered, never the one `add` would create.**
+/// A guess is wrong in the two cases that matter: a torrent added from a
+/// `.torrent` address has no hash until it is added, so librqbit wrote it under
+/// its own name in the state directory, and a root that went missing (or whose
+/// record could not be read) is no longer searched. Either way the guess names
+/// the current root, which may be public while the data is not. `None` is
+/// "not known", and the page treats that as private.
 pub fn torrent_folder(info_hash: String) -> Result<Option<String>, String> {
     let dirs = TorrentService::download_dir()?;
     Ok(torrent_folder_in(&dirs, &info_hash))
 }
 
 pub(super) fn torrent_folder_in(dirs: &Dirs, info_hash: &str) -> Option<String> {
-    is_info_hash(info_hash).then(|| folder_for(dirs, info_hash, None).to_string_lossy().into_owned())
+    if !is_info_hash(info_hash) {
+        return None;
+    }
+    find_folder(&dirs.roots, info_hash).map(|f| f.to_string_lossy().into_owned())
 }
 
 /// The file of a torrent as it sits on disk, **without loading the session**.

@@ -81,9 +81,9 @@ export function torrentLocalPath<R>(arg: FileRef): Promise<R> {
   return job('torrents.localPath', (m, n) => m.torrentLocalPath(n, arg.infoHash, arg.index));
 }
 /**
- * The folder the torrent's data lies in, or the one it will be written to before any exists: asked
- * only whether it is private (`lib/cast/ladder.ts`), never read from. Null for a host without the
- * module, which the caller treats as not knowing — private.
+ * The folder the torrent's data lies in: asked only whether it is private (`lib/cast/ladder.ts`),
+ * never read from. Null when none was found on disk, or for a host without the module, which the
+ * caller treats as not knowing — private.
  */
 export function torrentFolder<R = string | null>(arg: { infoHash: string }): Promise<R> {
   return job('torrents.folder', (m, n) => m.torrentFolder(n, arg.infoHash));
