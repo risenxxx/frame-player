@@ -71,7 +71,10 @@ vi.mock('$host/step-engine', async (orig) => ({
   frameStepProbe: vi.fn(async (args: { path: string; pos: number }) => {
     probes.push(args);
     if (probeGate) await probeGate;
-    return { start: 30, next: 40, prev: 20, longest: 10, ram: 36 * 1024 ** 3 };
+    // Ten-second groups, except past 60 s, where one runs for a hundred.
+    if (args.pos > 60) return { start: 60, next: 160, prev: 50, longest: 100, ram: 36 * 1024 ** 3 };
+    const start = Math.floor(args.pos / 10) * 10;
+    return { start, next: start + 10, prev: start - 10, longest: 10, ram: 36 * 1024 ** 3 };
   }),
 }));
 
@@ -246,6 +249,20 @@ describe('a step back', () => {
     release();
     await step;
     expect(sent.filter((c) => c.startsWith('cmd seek'))).toEqual([]);
+  });
+
+  it('measures the groups again after a seek, rather than trust the first position', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    await frameStepBeforeSeek();
+    props['time-pos'] = 74.5; // a seek into the long group
+    sent.length = 0;
+    await frameStepBy(-1);
+    expect(probes.map((p) => p.pos)).toEqual([34.5, 74.5]);
+    // A hundred-second group does not fit the buffer: native, not backward.
+    expect(frameStep.reverse).toBe(false);
+    expect(sent).toContain('cmd frame-back-step');
   });
 
   it('does nothing to a new file with the probe of the old one', async () => {

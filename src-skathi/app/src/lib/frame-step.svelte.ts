@@ -41,6 +41,7 @@ import { command, getProperty, setProperty } from '$host/mpv';
 import {
   frameDuration,
   landedRight,
+  probeCovers,
   reversalBudget,
   reversalNeed,
   shouldReverse,
@@ -415,8 +416,17 @@ function restoreHardware(untilShown: boolean): Promise<void> {
 /// The reversal buffer to ask for, or null when this step should stay native.
 async function reverseBudgetFor(f: FileState, here: number): Promise<number | null> {
   if (!frameStep.enabled || f.slow !== true || f.broken || !f.probe) return null;
-  const gop = await Promise.race([f.probe, new Promise<undefined>((r) => setTimeout(r, PROBE_WAIT_MS))]);
+  const answered = (p: Promise<GopProbe | null>) =>
+    Promise.race([p, new Promise<undefined>((r) => setTimeout(r, PROBE_WAIT_MS))]);
+  let gop = await answered(f.probe);
   if (gop === undefined) return null;
+  // The probe is kept per file, not per position: after a seek it may describe
+  // groups far from these. Measured again here, under the same wait.
+  if (gop && !probeCovers(gop, here)) {
+    f.probe = probeFile(f, here);
+    gop = await answered(f.probe);
+    if (gop === undefined || (gop && !probeCovers(gop, here))) return null;
+  }
   const decoder = await getProperty('hwdec-current', 'string').catch(() => null);
   const graph = await getProperty('lavfi-complex', 'string').catch(() => null);
   const [w, h, bpp, rate] = await Promise.all([
