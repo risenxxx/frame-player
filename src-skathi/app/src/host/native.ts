@@ -106,6 +106,11 @@ export interface OptionalCalls {
   pinchMode(resize: boolean): boolean;
   /** macOS: the page's own window (the settings') brought to the front with the keyboard (`front`), or in front of its level without it (`raise`). */
   ownWindow(what: 'front' | 'raise'): boolean;
+  /**
+   * macOS: the cursor hidden until the mouse moves, where the pointer rests over the player's key window;
+   * whether it was. `cursor: none` hides nothing there (the engine draws it as the arrow).
+   */
+  cursorRest(): boolean;
   /** macOS: the keyboard across the mini player's way: `begin` notes whether the app has it, `end` gives it to the window the player is in now. */
   playerKeys(what: 'begin' | 'end'): boolean;
   fsQueued(): boolean;

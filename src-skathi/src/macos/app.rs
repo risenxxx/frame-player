@@ -313,6 +313,12 @@ impl MpvModule {
         crate::fullscreen::own_window(&what)
     }
 
+    /// The page's idle rule hid the cursor: hidden until the mouse moves, where the pointer rests over
+    /// the player (fullscreen.rs `cursor_rest`). Whether it was hidden.
+    pub fn cursor_rest(&self) -> bool {
+        crate::fullscreen::cursor_rest()
+    }
+
     /// The keyboard across the mini player's way in and out: `begin`, `end` (fullscreen.rs `player_keys`).
     pub fn player_keys(&self, what: String) -> bool {
         crate::fullscreen::player_keys(&what)

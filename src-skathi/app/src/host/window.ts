@@ -353,6 +353,19 @@ export function windowPlayerKeys(what: 'begin' | 'end'): boolean {
   return hostCall(() => optional.playerKeys?.(what) ?? false, false);
 }
 
+/**
+ * The page's idle rule has hidden the cursor (`chrome.cursorHidden`). On macOS `cursor: none` does not: Skathi
+ * draws `none` as the arrow there, and only a key press hid the cursor, through the engine's own "hidden until
+ * the mouse moves". So the host does the same here, and only where the pointer rests over the player's key
+ * window with nothing of ours or another application's above it (fullscreen.m `fpui_cursor_rest`). The next
+ * mouse move brings the cursor back, as the setting wants. False where it did not hide it, or the host lacks
+ * the call (Windows, where `cursor: none` is enough).
+ */
+export function windowCursorRest(): boolean {
+  count('window.cursorRest');
+  return hostCall(() => optional.cursorRest?.() ?? false, false);
+}
+
 /** With `alwaysOnTop`, which the mini player sets beside it, the window floats over other apps' fullscreen Spaces. */
 export function windowFloatOverFullscreen(arg: { on: boolean }): Promise<void> {
   return call('window.floatOverFullscreen', () => {
