@@ -61,6 +61,7 @@
   } from '$lib/picture-adjust.svelte';
   import { chrome } from '$lib/chrome.svelte';
   import {
+    refreshUpscaleApplied,
     refreshUpscaleDisplay,
     rtxHdrStatus,
     setAnimeModel,
@@ -112,7 +113,9 @@
   /// The SDR-to-HDR row speaks about the display as it is now: Windows HDR may
   /// have been switched since the file loaded.
   $effect(() => {
-    if (part === 'picture') void refreshUpscaleDisplay();
+    if (part !== 'picture') return;
+    void refreshUpscaleDisplay();
+    void refreshUpscaleApplied();
   });
 
   /// The mode in force. "Auto" is ticked whether or not this file turned out

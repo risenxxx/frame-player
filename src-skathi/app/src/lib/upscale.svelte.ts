@@ -48,7 +48,7 @@
 import { demo } from './demo.svelte';
 import { join } from '$host/paths';
 import { command, getProperty, onRenderBusy } from '$host/mpv';
-import { hdrStatus, systemUpscalers } from '$host/system';
+import { hdrStatus, systemUpscalers, systemUpscalersActive } from '$host/system';
 import { currentMonitor } from '$host/window';
 
 import { upscaleScopes, writeUpscale, type UpscaleScope } from './history.svelte';
@@ -123,6 +123,12 @@ class Upscale {
   /// on a timer while the switch is on. `w`/`h`: its size in device pixels,
   /// which the driver upscalers enlarge to.
   display = $state({ hdrCapable: false, hdrOutput: false, w: 0, h: 0 });
+
+  /// Whether the NVIDIA driver is applying each now, as the host's test frame
+  /// showed; null while unknown. The driver accepts the request with "RTX
+  /// Video Enhancements" switched off in the NVIDIA app and then does nothing,
+  /// which only a comparison of pixels shows.
+  applied = $state<{ rtx: boolean | null; rtxHdr: boolean | null }>({ rtx: null, rtxHdr: null });
 
   /// The mode in force: `chosen`, unless it names a system upscaler this
   /// machine lacks.
@@ -257,6 +263,23 @@ export async function refreshUpscaleDisplay() {
   if (next.hdrCapable === was.hdrCapable && next.hdrOutput === was.hdrOutput && next.w === was.w && next.h === was.h) return;
   upscale.display = next;
   if (player.hasFile) void apply();
+}
+
+let appliedAsked = 0;
+
+/**
+ * Ask the host whether the driver really applies what is switched on here.
+ * Asked when one of the two is chosen and when the picture panel opens, since
+ * the viewer may flip the switch in the NVIDIA app while the player runs;
+ * nothing is asked with neither in use.
+ */
+export async function refreshUpscaleApplied() {
+  const rtx = upscale.mode === 'rtx';
+  const hdr = upscale.hdr && upscale.caps.rtxHdr;
+  if (!rtx && !hdr) return;
+  const seq = ++appliedAsked;
+  const st = await systemUpscalersActive();
+  if (seq === appliedAsked) upscale.applied = st;
 }
 
 /// How often the display is asked while the switch is on and a file plays:
@@ -396,6 +419,7 @@ export function setUpscale(mode: UpscaleMode) {
   if (!upscale.offered.includes(mode)) return;
   upscale.chosen = mode;
   void apply();
+  void refreshUpscaleApplied();
   save(path);
 }
 
@@ -413,6 +437,7 @@ export function setRtxHdr(on: boolean) {
   upscale.hdr = on;
   store(HDR_KEY, on ? '1' : '0');
   void refreshUpscaleDisplay();
+  void refreshUpscaleApplied();
   if (player.hasFile) void apply();
 }
 
@@ -444,7 +469,9 @@ export function upscaleStatus(fullscreen: boolean): string {
   if (mode === 'apple') return t('upscale.apple_note');
   if (mode === 'rtx' || mode === 'intel') {
     if (isHdrTransfer(player.sourceTransfer)) return t('upscale.system_hdr_source');
-    return upscale.systemScale ? t(`upscale.${mode}_note`) : t('upscale.idle_screen');
+    if (!upscale.systemScale) return t('upscale.idle_screen');
+    if (mode === 'rtx' && upscale.applied.rtx === false) return t('upscale.rtx_not_applied');
+    return t(`upscale.${mode}_note`);
   }
   const ratio = upscale.ratio;
   if (upscale.engaged && ratio) return t('upscale.engaged', { ratio: factor(ratio) });
@@ -465,6 +492,7 @@ export function rtxHdrStatus(): string | null {
   if (!upscale.display.hdrOutput) return t(upscale.display.hdrCapable ? 'upscale.hdr_needs_output' : 'upscale.hdr_needs_display');
   const trc = player.sourceTransfer;
   if (isHdrTransfer(trc)) return t('upscale.hdr_source_hdr');
+  if (upscale.applied.rtxHdr === false) return t('upscale.hdr_not_applied');
   return null;
 }
 

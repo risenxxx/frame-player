@@ -66,6 +66,23 @@ export async function systemUpscalers(): Promise<{ rtx: boolean; rtxHdr: boolean
   }
 }
 
+/**
+ * Whether the NVIDIA driver is applying its video upscaler and its SDR-to-HDR conversion right now, found by
+ * processing a test frame with and without each (the driver accepts the request either way, and does nothing while
+ * "RTX Video Enhancements" is off in the NVIDIA app). Null for what could not be told, which is everything on a host
+ * without the probe: not knowing is not "switched off", and the page says nothing then.
+ */
+export async function systemUpscalersActive(): Promise<{ rtx: boolean | null; rtxHdr: boolean | null }> {
+  count('system.systemUpscalersActive');
+  const known = (v: unknown) => (typeof v === 'boolean' ? v : null);
+  try {
+    const st = await mpv.systemUpscalersActive?.();
+    return { rtx: known(st?.rtx), rtxHdr: known(st?.rtxHdr) };
+  } catch {
+    return { rtx: null, rtxHdr: null };
+  }
+}
+
 /** Feature `audioOutput`. */
 export function audioOutputDefault<R>(): Promise<R> {
   return notYet('audioOutput', 'system.audioOutputDefault');

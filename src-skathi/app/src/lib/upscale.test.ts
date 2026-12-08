@@ -21,11 +21,13 @@ const machine = {
   caps: { rtx: false, rtxHdr: false, intel: false, apple: false },
   display: { supported: false, enabled: false },
   hint: 'auto',
+  applied: { rtx: null as boolean | null, rtxHdr: null as boolean | null },
 };
 vi.mock('$host/system', async (orig) => ({
   ...(await orig<typeof import('$host/system')>()),
   systemUpscalers: vi.fn(async () => machine.caps),
   hdrStatus: vi.fn(async () => machine.display),
+  systemUpscalersActive: vi.fn(async () => machine.applied),
 }));
 vi.mock('$host/window', async (orig) => ({
   ...(await orig<typeof import('$host/window')>()),
@@ -44,6 +46,7 @@ import { player } from './player.svelte';
 import {
   initUpscale,
   initUpscaleWatch,
+  refreshUpscaleApplied,
   refreshUpscaleDisplay,
   restoreUpscale,
   rtxHdrStatus,
@@ -54,7 +57,9 @@ import {
   upscale,
   upscaleNote,
   upscaleSourceChanged,
+  upscaleStatus,
 } from './upscale.svelte';
+import { t } from './i18n.svelte';
 
 const A = '/Films/Show/e01.mkv';
 const B = '/Films/Show/e02.mkv';
@@ -111,6 +116,8 @@ beforeEach(async () => {
   machine.caps = { rtx: false, rtxHdr: false, intel: false, apple: false };
   machine.display = { supported: false, enabled: false };
   machine.hint = 'auto';
+  machine.applied = { rtx: null, rtxHdr: null };
+  upscale.applied = { rtx: null, rtxHdr: null };
   upscale.display = { hdrCapable: false, hdrOutput: false, w: 0, h: 0 };
   upscale.hdr = false;
   upscale.model = 'fast';
@@ -301,6 +308,32 @@ describe('the driver’s own upscaler and the source', () => {
     await settle();
     expect(filter()).toBeNull();
     expect(upscale.mode).toBe('rtx');
+  });
+});
+
+describe('a driver that accepts and does nothing', () => {
+  it('is told from the host’s test frame, and the panel says how to switch it on', async () => {
+    await rtxMachine();
+    await open(A);
+    machine.applied = { rtx: false, rtxHdr: false };
+    setUpscale('rtx');
+    setRtxHdr(true);
+    await settle();
+    expect(upscaleStatus(false)).toBe(t('upscale.rtx_not_applied'));
+    expect(rtxHdrStatus()).toBe(t('upscale.hdr_not_applied'));
+    // Switched on in the NVIDIA app meanwhile: the next look (the panel opening) clears it.
+    machine.applied = { rtx: true, rtxHdr: true };
+    await refreshUpscaleApplied();
+    expect(upscaleStatus(false)).toBe(t('upscale.rtx_note'));
+    expect(rtxHdrStatus()).toBeNull();
+  });
+
+  it('says nothing while the host cannot tell', async () => {
+    await rtxMachine();
+    await open(A);
+    setUpscale('rtx');
+    await settle();
+    expect(upscaleStatus(false)).toBe(t('upscale.rtx_note'));
   });
 });
 

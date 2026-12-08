@@ -38,6 +38,8 @@ declare module 'native:mpv' {
    * Video Super Resolution (ROADMAP-v2 V2-28). Asked once. `apple`: VideoToolbox's super resolution, macOS only.
    */
   export function systemUpscalers(): { rtx: boolean; rtxHdr: boolean; intel: boolean; apple?: boolean } | null | Promise<{ rtx: boolean; rtxHdr: boolean; intel: boolean; apple?: boolean } | null>;
+  /** Whether the driver applies each now, from a test frame (Windows; absent elsewhere). Null: could not tell. */
+  export const systemUpscalersActive: undefined | (() => { rtx: boolean | null; rtxHdr: boolean | null } | null | Promise<{ rtx: boolean | null; rtxHdr: boolean | null } | null>);
   export function debugLogState(): { verbose: boolean; since: number | null; from_env: boolean };
   export function debugLogSet(on: boolean): { verbose: boolean; since: number | null; from_env: boolean };
   /** logs.rs: mpv's `log-file` for this session (cache folder `logs/mpv.log`; last session's kept as `mpv.prev.log`). */
