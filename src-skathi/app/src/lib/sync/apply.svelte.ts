@@ -738,6 +738,11 @@ export function retryOpen() {
  * somebody opens the panel to find out why their window is empty while the room
  * plays on.
  */
+function clearOpenFailure() {
+  sync.failed = false;
+  sync.failedReason = '';
+}
+
 function reportOpenFailure(reason: string) {
   sync.failed = true;
   sync.failedReason = reason;
@@ -1099,6 +1104,9 @@ async function identify(openAt: number, mark: number, restore = false): Promise<
     openedFor = ref;
     if (ref?.kind === 'file') had = 'exact';
     if (ref && src) roomCopy = { content: ref, src };
+    // The room's film plays here now: a failure of an earlier copy is over
+    // (`syncNoteFileLoaded` clears only a stream's or a torrent's).
+    clearOpenFailure();
     endElsewhere();
     return;
   }
@@ -1106,6 +1114,7 @@ async function identify(openAt: number, mark: number, restore = false): Promise<
   const waiting = sync.unopenable !== null;
   if (localOpen(room, ref, player.duration, { waiting, had }) === 'copy') {
     if (room && src) roomCopy = { content: room, src };
+    clearOpenFailure();
     endElsewhere();
     return;
   }
