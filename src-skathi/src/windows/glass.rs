@@ -6,10 +6,11 @@
 //! and are gone.
 
 /// `FPUI_GLASS`: `slang` (the liquid-plus bar) when unset, `css` (the page's `backdrop-filter`); `off` (or empty)
-/// turns the panel off.
+/// turns the panel off, and so do the retired `native` and `dcomp`: the page would draw their panel with nothing
+/// behind it and without the bar's scrim.
 pub fn mode() -> String {
     match std::env::var("FPUI_GLASS") {
-        Ok(v) if v == "off" => String::new(),
+        Ok(v) if matches!(v.as_str(), "off" | "native" | "dcomp") => String::new(),
         Ok(v) => v,
         Err(_) => "slang".into(),
     }
