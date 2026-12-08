@@ -76,7 +76,7 @@ import { lastCastSession } from './record';
 import { castSeek, castTogglePause } from './controls';
 import { endCast } from './handback';
 import { acceptConversion, castCurrentFile, castFollow, restartConversion } from './session';
-import { forgetConversions, loadAllowances } from './convert-memory';
+import { forgetConversions, loadAllowances, type ConvertSignature } from './convert-memory';
 import { cast, session, type TvDevice } from './state.svelte';
 import { castSwitchAudio, castSwitchSub } from './tracks';
 
@@ -939,10 +939,11 @@ describe('a remembered "convert without asking"', () => {
 
   /// A session converting the first episode, begun from a yes in the dialog or, when `remembered`,
   /// from one given before with "don't ask again" and no question now; then the next episode, open.
-  async function converting(tv: TvDevice, opts: { remembered: boolean }) {
+  async function converting(tv: TvDevice, opts: { remembered: boolean; why?: 'codec' | 'refused' }) {
     player.filePath = '/f/show-e01.avi';
     const target = convertTargetOf(tv);
-    const signature = target === 'hls' ? SIGNATURE : ({ why: 'refused', codec: 'mpeg4', container: 'avi', target, size: 'sd' } as const);
+    const why = opts.why ?? (target === 'hls' ? 'codec' : 'refused');
+    const signature: ConvertSignature = why === 'codec' ? { ...SIGNATURE, target } : { why: 'refused', codec: 'mpeg4', container: 'avi', target, size: 'sd' };
     if (opts.remembered) {
       cast.offer = { device: tv, reason: 'no', target, path: '/f/show-e01.avi', signature };
       void acceptConversion(true);
@@ -965,7 +966,7 @@ describe('a remembered "convert without asking"', () => {
     player.filePath = '/f/show-e02.avi';
     player.paused = true;
   }
-  const convertTargetOf = (tv: TvDevice) => (tv.cast ? 'hls' : 'ts');
+  const convertTargetOf = (tv: TvDevice): 'hls' | 'ts' => (tv.cast ? 'hls' : 'ts');
   const larger = () => {
     props['video-params/w'] = '1920';
     props['video-params/h'] = '1080';
@@ -1006,6 +1007,63 @@ describe('a remembered "convert without asking"', () => {
     expect(host.convertStart).toHaveLength(1);
     expect(cast.active).toBe(false);
     expect(cast.offer).toMatchObject({ target: 'ts', path: '/f/show-e02.avi', signature: { why: 'refused', size: 'fhd' } });
+  });
+
+  it('a television with both transports honours a yes for its renderer’s refusal over Cast, start and queue', async () => {
+    const tv: TvDevice = { ...renderer, key: 'bf', cast: chromecast.cast };
+    dlnaRefused.add(refusedKey(tv, 'avi'));
+    // The start inside `converting` goes over Cast (the renderer refused AVI) under the `refused` yes.
+    await converting(tv, { remembered: true, why: 'refused' });
+    void castCurrentFile(tv, { keepSession: true });
+    await settle();
+    expect(cast.offer).toBeNull();
+    expect(host.convertStart).toHaveLength(2);
+    expect(host.convertStart[1].arg.path).toBe('/f/show-e02.avi');
+  });
+
+  it('…and that yes still names its container: the same codec in another one asks', async () => {
+    const tv: TvDevice = { ...renderer, key: 'bg', cast: chromecast.cast };
+    dlnaRefused.add(refusedKey(tv, 'avi'));
+    await converting(tv, { remembered: true, why: 'refused' });
+    player.filePath = '/f/show-e02.mkv';
+    expect(await castCurrentFile(tv, { keepSession: true })).toBe(false);
+    expect(host.convertStart).toHaveLength(1);
+    expect(cast.offer).toMatchObject({ path: '/f/show-e02.mkv', signature: { why: 'codec' } });
+  });
+
+  it('a file whose size mpv does not give is asked about, under any remembered yes, and not remembered', async () => {
+    expect(await castCurrentFile(chromecast)).toBe(false);
+    void acceptConversion(true);
+    await settle();
+    await endCast({ osd: '', resumeLocal: false });
+    delete props['video-params/w'];
+    delete props['video-params/h'];
+    expect(await castCurrentFile(chromecast)).toBe(false);
+    expect(cast.offer?.signature.size).toBeNull();
+    expect(host.convertStart).toHaveLength(1);
+    forgetConversions();
+    void acceptConversion(true);
+    await settle();
+    expect(host.convertStart).toHaveLength(2);
+    expect(loadAllowances()).toEqual([]);
+  });
+
+  it('a seek before a remembered DLNA conversion has started keeps what began it', async () => {
+    const tv: TvDevice = { ...renderer, key: 'rs' };
+    cast.offer = { device: tv, reason: 'no', target: 'ts', path: '/f/film.avi', signature: { why: 'refused', codec: 'mpeg4', container: 'avi', target: 'ts', size: 'sd' } };
+    void acceptConversion(false, true);
+    await settle();
+    expect(host.convertStart).toHaveLength(1);
+    // The encoder has not answered, and the seek is already exposed: the origin is set by now.
+    expect(session.convertSeek).not.toBeNull();
+    expect(session.convertRemembered).toBe(true);
+    session.convertSeek?.(100);
+    await settle();
+    expect(host.convertStart).toHaveLength(2);
+    host.convertStart[1].answer.resolve(info('ts', 100));
+    await settle();
+    expect(session.conversion).not.toBeNull();
+    expect(session.convertRemembered).toBe(true);
   });
 
   it('a yes given in the dialog covers the rest of its cast, a larger file included, as before', async () => {

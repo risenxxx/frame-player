@@ -475,7 +475,7 @@ export const zh = {
   'cast.converting_remembered': '正在为电视转换（已允许此类文件无需询问）…',
   'cast.convert_remember': '对此电视和此类文件不再询问',
   'cast.set_convert_allowed': '无需询问即转换',
-  'cast.convert_allowed_hint': '已允许无需询问即可转换的电视和文件类型。画面更大或需要不同的转换时，仍会再次询问。不会保存文件名。',
+  'cast.convert_allowed_hint': '已允许无需询问即可转换的电视和文件类型，各自以所示尺寸为上限：SD（不超过 1024×576）、720p（不超过 1280×720）或 1080p。画面属于更大一档尺寸或需要不同的转换时，仍会再次询问。不会保存文件名。',
   'cast.convert_allowed_none': '暂无',
   'cast.convert_allowed_row': '{device}：{codec}，最高 {size}',
   'cast.convert_allowed_row_in': '{device}：{container} 中的 {codec}，最高 {size}',

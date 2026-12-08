@@ -32,6 +32,19 @@ describe('sizeClass', () => {
     expect(sizeClass(1920, 1080)).toBe('fhd');
     expect(sizeClass(1440, 1080)).toBe('fhd');
   });
+
+  it('draws the boundaries on the long and the short side', () => {
+    expect(sizeClass(1025, 576)).toBe('hd');
+    expect(sizeClass(1024, 577)).toBe('hd');
+    expect(sizeClass(1281, 720)).toBe('fhd');
+    expect(sizeClass(1280, 721)).toBe('fhd');
+  });
+
+  it('gives no class for a size that is not known', () => {
+    expect(sizeClass(0, 0)).toBeNull();
+    expect(sizeClass(1920, 0)).toBeNull();
+    expect(sizeClass(NaN, 1080)).toBeNull();
+  });
 });
 
 describe('convertSignature', () => {
@@ -60,6 +73,21 @@ describe('conversionAllowed', () => {
     allowConversion(tv, mpeg4Avi());
     expect(conversionAllowed(tv, mpeg4Avi(720, 480))).toBe(true);
     expect(conversionAllowed(tv, mpeg4Avi(1920, 1080))).toBe(false);
+  });
+
+  it('bounds by the size class, not the resolution: a yes for 1281×721 covers 1920×1080', () => {
+    allowConversion(tv, mpeg4Avi(1281, 721));
+    expect(conversionAllowed(tv, mpeg4Avi(1920, 1080))).toBe(true);
+  });
+
+  it('never lets an unknown size match, even under a 1080p yes, and never remembers one', () => {
+    allowConversion(tv, mpeg4Avi(1920, 1080));
+    const unknown = convertSignature('codec', 'mpeg4', 'avi', 'hls', null, null);
+    expect(unknown.size).toBeNull();
+    expect(conversionAllowed(tv, unknown)).toBe(false);
+    forgetConversions();
+    allowConversion(tv, unknown);
+    expect(loadAllowances()).toEqual([]);
   });
 
   it('asks again for another television, codec, refusal or shape', () => {

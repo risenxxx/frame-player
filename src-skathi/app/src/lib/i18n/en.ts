@@ -528,7 +528,7 @@ export const en = {
   'cast.converting_remembered': 'Converting for the TV — without asking, as you allowed for this kind of file…',
   'cast.convert_remember': 'Don’t ask again for this TV and this kind of file',
   'cast.set_convert_allowed': 'Convert without asking',
-  'cast.convert_allowed_hint': 'The TVs and kinds of file you allowed to be converted without asking. A larger picture, or one that needs a different conversion, is asked about again. File names are not kept.',
+  'cast.convert_allowed_hint': 'The TVs and kinds of file you allowed to be converted without asking, each up to the size shown: SD (up to 1024×576), 720p (up to 1280×720) or 1080p. A picture of a larger one of these sizes, or one that needs a different conversion, is asked about again. File names are not kept.',
   'cast.convert_allowed_none': 'Nothing yet',
   'cast.convert_allowed_row': '{device}: {codec}, up to {size}',
   'cast.convert_allowed_row_in': '{device}: {codec} in {container}, up to {size}',

@@ -32,9 +32,12 @@
     ownAudio: readonly Track[];
     onPickAudio: (track: Track) => void;
     onAnswer: (convert: boolean, remember: boolean) => void;
+    /// The answer can be remembered: false when mpv gave no picture size, which a remembered yes is
+    /// bounded by (`convert-memory.ts`) — the switch is not shown rather than shown and ignored.
+    rememberable: boolean;
   }
 
-  let { device, reason, subtitles, ownAudio, onPickAudio, onAnswer }: Props = $props();
+  let { device, reason, subtitles, ownAudio, onPickAudio, onAnswer, rememberable }: Props = $props();
 
   let remember = $state(false);
 </script>
@@ -53,21 +56,23 @@
     </div>
   {/if}
   <div class="note wait"><Glyph name="warn" />{t('cast.convert_cost')}</div>
-  <div class="convert-remember">
-    <button
-      class="switch"
-      class:on={remember}
-      role="switch"
-      aria-checked={remember}
-      aria-label={t('cast.convert_remember')}
-      onclick={() => (remember = !remember)}
-    ><span class="switch-knob"></span></button>
-    <span>{t('cast.convert_remember')}</span>
-  </div>
+  {#if rememberable}
+    <div class="convert-remember">
+      <button
+        class="switch"
+        class:on={remember}
+        role="switch"
+        aria-checked={remember}
+        aria-label={t('cast.convert_remember')}
+        onclick={() => (remember = !remember)}
+      ><span class="switch-knob"></span></button>
+      <span>{t('cast.convert_remember')}</span>
+    </div>
+  {/if}
   {#snippet footer()}
     <button class="btn-outline" onclick={() => onAnswer(false, false)}>{t('cast.convert_cancel')}</button>
     <span class="dlg-space"></span>
-    <button class="btn-fill" onclick={() => onAnswer(true, remember)}>{t('cast.convert_accept')}</button>
+    <button class="btn-fill" onclick={() => onAnswer(true, rememberable && remember)}>{t('cast.convert_accept')}</button>
   {/snippet}
 </Dialog>
 
