@@ -1207,9 +1207,9 @@ joining its neighbours up to ~41.5 ms apart (one frame at 23.976).
 
 **Today a link cannot be cast at all.** `resolveCastSource` (`src/lib/cast/ladder.ts`) refuses every source whose
 scheme `isNetworkSource` matches (`http(s)`, `rtmp(s)`, `rtsp`, `srt`, `udp`, `mms(h)`) with `cast.local_only` ("only
-local files can be cast"), on all three transports. The one exception is the torrent's loopback URL, which is
-recognised first and resolves to its file on disk or to a torrent stream; and `airplaySummary` shows the same line in the picker. HLS in the
-cast code runs the other way only: `castHlsPrepare` and `airplayHlsPrepare` cut a *local* file into a rendition. The
+local files can be cast"), on all three transports, and `airplaySummary` shows the same line in the picker. The one
+exception is the torrent's loopback URL, which is recognised first and resolves to its file on disk or to a torrent
+stream. HLS in the cast code runs the other way only: `castHlsPrepare` and `airplayHlsPrepare` cut a *local* file into a rendition. The
 URL loads that exist (`castLoadUrl`, `dlnaLoadUrl`) carry the loopback torrent stream and nothing else. A `.m3u8` on
 disk passes the source check, because it is a path, and is then refused by its extension: `castVerdict` and
 `airplayVerdict` list no `m3u8` container and answer `cast.err_format`, so the prepare step never receives it.
