@@ -85,7 +85,7 @@ command line, for scripted deployment. That is deliberate: a folder the user
 can write is what lets updates apply without elevation. Version 1's NSIS wizard
 has a directory page, so this is a loss for whoever used it. **The answer is
 the portable zip as a second, equal download**, which is what "my own folder"
-usually means (`.portable` and `.data/` keep working). A bootstrapper of our
+usually means (as a portable copy with its data beside it: V2-29). A bootstrapper of our
 own with a folder picker was rejected:
 
 - it is a second executable to sign and maintain;
