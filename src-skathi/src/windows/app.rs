@@ -251,8 +251,8 @@ impl MpvModule {
         matches!(self.core.route, mpv::Route::Layer | mpv::Route::SkLayer)
     }
 
-    /// FPUI_GLASS (prototype): the page's mode (`data-glass`, tauri-stub.ts), as on macOS. Windows: `css`,
-    /// `native` (glass.rs), `slang` (backdrop.rs, the liquid-plus bar).
+    /// FPUI_GLASS: the page's mode (`data-glass`, look.ts), as on macOS: `slang` (backdrop.rs, the liquid-plus
+    /// bar) when unset, `css`, or off.
     pub fn glass(&self) -> String {
         crate::glass::mode()
     }
@@ -781,10 +781,6 @@ pub fn main() {
                     host.layer("video", move || Box::new(mpv::SkVideoLayer(shared.clone())));
                     // V2-12: the preview core's frame in the seekbar's hover tip, over the video's visual.
                     host.layer("preview", || Box::new(mpv::preview_layer::PreviewLayer));
-                    // glass-proto: <sk-layer name="glass"> in the control bar (FPUI_GLASS=native).
-                    if crate::glass::native_on() {
-                        host.layer("glass", || Box::new(crate::glass::GlassLayer::new(mpv::kick_sk)));
-                    }
                 }
                 // The window's handle, for the layer route.
                 #[allow(deprecated)]
