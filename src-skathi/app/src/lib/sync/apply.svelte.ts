@@ -185,6 +185,10 @@ const opens = latest();
 /// How many room opens have begun — so a film's identification can tell an open
 /// that started after the film was loaded (not its to cancel) from one before.
 let roomOpens = 0;
+/// The file of the room's torrent last handed to mpv by `openContent` — by
+/// index, or by name when the index is not in the torrent (a re-upload), so a
+/// failure of the file the fallback chose is the room's too (`isRoomSource`).
+let roomLoadSrc: string | null = null;
 
 /// The content this player last acted on, so an echo of our own publish — or a
 /// re-statement of the same film with a title that arrived late — does not
@@ -582,6 +586,7 @@ function onRoom(welcome: boolean) {
     framedRev = -1;
     tickLate = 0;
     restoreHeld = false;
+    roomLoadSrc = null;
     lastCorrection = 0;
     clearTimeout(loadFailTimer);
   }
@@ -690,6 +695,7 @@ async function openContent(ref: ContentRef | null) {
         reportOpenFailure(t('sync.no_such_file'));
         return;
       }
+      roomLoadSrc = file.url;
       await loadFiles([file.url]);
       if (run.stale) return;
       await queueTorrent(videos, file.url);
@@ -1019,8 +1025,13 @@ function isRoomSource(c: ContentRef, path: string): boolean {
   if (c.kind !== 'torrent') return false;
   const open = parseTorrentUrl(path);
   // The file too: a failure of one file must not be charged to its neighbour
-  // the room moved on to within the grace.
-  return !!open && open.infoHash.toLowerCase() === c.infoHash.toLowerCase() && open.index === c.index;
+  // the room moved on to within the grace — unless it is the one `openContent`
+  // chose for the room's by name (`roomLoadSrc`).
+  return (
+    !!open &&
+    open.infoHash.toLowerCase() === c.infoHash.toLowerCase() &&
+    (open.index === c.index || path === roomLoadSrc)
+  );
 }
 
 /**
