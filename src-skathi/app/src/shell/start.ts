@@ -25,6 +25,7 @@ import { OSD_PROPERTIES } from './glass-content';
 import { installHdrText } from './hdr-text.svelte';
 import { applyLook, glassMode } from './look';
 import { installStartBase, installStartCover } from './start-cover';
+import { placeAtStoredFrame } from './stored-frame';
 // A leaf (no imports): the chrome reads it, so importing the chrome itself here would be a cycle.
 import { windowTransition } from '$lib/window-transition';
 import { startWindowSize } from '$lib/window-size';
@@ -52,6 +53,8 @@ try {
 } catch {
   /* a host without the call */
 }
+// Windows: the remembered frame, asked for before the first paint (stored-frame.ts).
+placeAtStoredFrame();
 // The window's size for the stylesheets, before the first paint and outside the block below (lib/window-size.ts).
 startWindowSize();
 // What stands over an HDR picture brighter than SDR white, and the window's HDR request (hdr-text.svelte.ts).

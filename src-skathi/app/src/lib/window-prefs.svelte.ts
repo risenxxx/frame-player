@@ -42,6 +42,7 @@ import {
   type Size,
 } from './window-fit';
 import { openingFrame } from './onboarding-size';
+import { WINDOW_PREFS_KEY } from './window-stored';
 
 export { PINCH_CHOICES, type PinchAction };
 
@@ -57,8 +58,6 @@ const MIN_WINDOW_H = 320;
 /// Margin between the window and the edge of the work area when auto-fitting,
 /// in logical pixels. A window flush against the screen edge looks cropped.
 const SCREEN_PADDING = 24;
-
-const WINDOW_PREFS_KEY = 'frameplayer.window';
 
 /// Bumped when the defaults change in a way that must reach existing installs.
 /// v2: remember/fitToVideo forced back to off — both misbehaved. Payloads
@@ -819,18 +818,28 @@ async function captureGeometry() {
   }
 }
 
-/// Restore the geometry before showing the window. Anything off-screen is
-/// caught by window_guard on the Rust side (clamp_to_visible_area).
+/// Restore the geometry before showing the window. Skathi keeps a frame asked
+/// for inside the work area of the monitor nearest it, so one stored on a
+/// monitor that is gone comes back on the nearest one.
 export async function restoreGeometry() {
   const g = windowPrefs.geometry;
   if (!windowPrefs.remember || !g) return;
   try {
     const win = mainWindow;
+    const [outer, inner, at] = await Promise.all([win.outerSize(), win.innerSize(), win.outerPosition()]);
     // What is remembered is the outer size and what is set is the content's. On Windows the two differ
     // by the invisible border: without it taken off, the window came back 15x7px larger at every start.
-    const [outer, inner] = await Promise.all([win.outerSize(), win.innerSize()]);
     const w = g.w - Math.max(0, outer.width - inner.width);
     const h = g.h - Math.max(0, outer.height - inner.height);
+    // Windows: the shell put the window at this frame before the page's first frame (shell/start.ts
+    // `placeAtStoredFrame`), so nothing is written. The frame matching says nothing of the page's
+    // viewport, though, which may still be on its way to that size: that is still waited for, as after
+    // a write (it returns at once when the viewport is there).
+    const near = (a: number, b: number) => Math.abs(a - b) <= 2;
+    if (near(outer.width, g.w) && near(outer.height, g.h) && near(at.x, g.x) && near(at.y, g.y)) {
+      await settleLayout(w, h);
+      return;
+    }
     await win.setSize(new PhysicalSize(w, h));
     await win.setPosition(new PhysicalPosition(g.x, g.y));
     await settleLayout(w, h);
