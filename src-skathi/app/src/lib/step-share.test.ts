@@ -96,6 +96,24 @@ describe('a frame step in a room', () => {
     expect(published).toEqual([]);
   });
 
+  it('is not published over another member seeking between two presses of a held key', async () => {
+    // A key's auto-repeat: a press every 50 ms, the seek arriving after the
+    // first. The later presses step on from where this player was, because the
+    // reconciler is held off the whole time; their frame is not the room's.
+    await step(11);
+    await vi.advanceTimersByTimeAsync(50);
+    room.moves++;
+    await step(12);
+    await vi.advanceTimersByTimeAsync(50);
+    await step(13);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(published).toEqual([]);
+    // The key let go and pressed again: a run of its own, published.
+    await step(21);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(published).toEqual([{ paused: true, position: 21 }]);
+  });
+
   it('sends only the frame of the last step, not an earlier one mid-step', async () => {
     await step(11);
     await vi.advanceTimersByTimeAsync(200);

@@ -382,6 +382,14 @@ let stepGen = 0;
 /// to leave; if it turns out to have been turned away (a step still busy),
 /// the earlier publication goes out after all.
 let stepsInFlight = 0;
+/// What had happened when the run of steps under way began — this player's
+/// publications, the other members' moves, the film — kept from its first
+/// press until the run is published or dropped. Not each press's own: a held
+/// key steps several times a second and keeps the reconciler off all along, so
+/// another member's seek between two presses never reaches this player, and a
+/// later press taking it as the baseline published a frame counted from where
+/// the room no longer was — undoing that seek for everybody.
+let stepRun: { since: number; moves: number; film: string } | null = null;
 
 /**
  * A frame forward or back, and in a room the room's: the frame a member stepped
@@ -394,21 +402,22 @@ let stepsInFlight = 0;
 export async function stepFrame(delta: number) {
   if (refusedByRoom()) return;
   if (!wire.shared) {
+    stepRun = null;
     await stepBy(delta);
     return;
   }
   // Held for the whole step (the stepper may wait seconds for mpv), then for
   // `STEP_HOLD_MS` after it.
-  // What has happened by the time the step is pressed: a play, a seek or
-  // anything else published after it supersedes its pause — and so does
-  // another member's seek, Play, Pause or film (`roomMoveCount`), including
-  // one that arrives while the step is still running. Read before the step,
-  // not after it, or a move made during it would be the baseline.
-  const since = publishCount();
-  const moves = roomMoveCount();
-  // And the film it was on: the room changing film within the delay must not
-  // have this pause land on the new one, at the old one's position.
-  const film = JSON.stringify(wire.timeline.content);
+  // What has happened by the time the run of steps began (`stepRun`): a play,
+  // a seek or anything else published after it supersedes its pause — and so
+  // does another member's seek, Play, Pause or film (`roomMoveCount`),
+  // including one that arrives while a step is still running or between two
+  // presses of a held key. Read before the first step, not after it, or a move
+  // made during it would be the baseline. And the film it was on: the room
+  // changing film within the delay must not have this pause land on the new
+  // one, at the old one's position.
+  stepRun ??= { since: publishCount(), moves: roomMoveCount(), film: JSON.stringify(wire.timeline.content) };
+  const { since, moves, film } = stepRun;
   stepsInFlight += 1;
   let accepted = false;
   try {
@@ -416,8 +425,12 @@ export async function stepFrame(delta: number) {
   } finally {
     stepsInFlight -= 1;
   }
+  if (!wire.shared) {
+    stepRun = null;
+    return;
+  }
   // Turned away: the step that is running publishes when it ends.
-  if (!accepted || !wire.shared) return;
+  if (!accepted) return;
   const gen = ++stepGen;
   clearTimeout(stepShareTimer);
   holdFor(STEP_HOLD_MS);
@@ -430,6 +443,8 @@ export async function stepFrame(delta: number) {
       const pos = await getProperty('time-pos', 'double').catch(() => null);
       if (gen !== stepGen) return;
       if (stepsInFlight > 0) return void later();
+      // The run ends here, published or not: the next press starts another.
+      stepRun = null;
       if (!wire.shared || !playback.paused) return;
       if (publishCount() !== since || roomMoveCount() !== moves) return;
       if (JSON.stringify(wire.timeline.content) !== film) return;
