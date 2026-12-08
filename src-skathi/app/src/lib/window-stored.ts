@@ -5,7 +5,7 @@
  * The shell places the window at its remembered frame before the page's first
  * frame (shell/start.ts `placeAtStoredFrame`): on Windows the window is on
  * screen from that frame, and the page laid out at the default size and then
- * shrunk or grew to the remembered one 140-175 ms later. `restoreGeometry`
+ * shrunk or grew to the remembered one 155-215 ms later. `restoreGeometry`
  * reads the same entry after the page is mounted and stays the path that
  * decides; this is what lets the first frame already agree with it.
  */
