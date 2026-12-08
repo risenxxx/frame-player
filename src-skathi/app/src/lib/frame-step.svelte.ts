@@ -39,7 +39,6 @@ import { torrentLocalPath } from '$host/torrents';
 import { command, getProperty, setProperty } from '$host/mpv';
 
 import {
-  bandAround,
   frameDuration,
   landedRight,
   reversalBudget,
@@ -177,8 +176,8 @@ async function waitMovedFrom(before: number | null, ms: number, gaveUp?: () => b
   return false;
 }
 
-function probe(path: string, pos: number, within: [number, number] | null): Promise<GopProbe | null> {
-  return frameStepProbe({ path, pos, within }).catch(() => null);
+function probe(path: string, pos: number): Promise<GopProbe | null> {
+  return frameStepProbe({ path, pos }).catch(() => null);
 }
 
 interface DiskFile {
@@ -223,35 +222,20 @@ function reverseStretch(f: FileState, here: number): [number, number] {
   return [here - 2 * f.longest - 1, here];
 }
 
-/// Seconds behind the position the probe reads on a torrent still downloading
-/// (the group back to its keyframe, and the one before for its length): wider
-/// than any group backward decoding would be allowed to hold.
-const PROBE_LOOKBACK_S = 20;
-
-/// The bytes the probe may read, as fractions of the file: all of it when it
-/// is all there, else the one arrived band holding the position. The probe
-/// seeks back from the position and scans ahead to the next keyframe, so the
-/// lookback alone is not what it reads; and it holds every packet to these
-/// bytes, since the map is of bytes and a time only estimates them.
-function arrivedAround(f: FileState, pos: number): [number, number] | null {
-  if (f.disk?.complete) return null;
-  const total = player.duration;
-  // `probeFile` checked the lookback first, so a band is there; an empty one
-  // reads nothing.
-  return (total > 0 ? bandAround(torrent.buffered, pos / total) : null) ?? [0, 0];
-}
-
+/// The group probe, on a file that is all there and nothing else. A torrent
+/// still downloading is sparse and a hole reads back as zeros: the demuxer
+/// cannot be kept inside what has arrived (it reads ahead of every packet, and
+/// its seeks go where the index says), so such a file is not probed at all and
+/// steps natively until its last piece arrives. Until then the file is asked
+/// about again at each probe rather than given up on.
 function probeFile(f: FileState, pos: number): Promise<GopProbe | null> {
   const run = (async () => {
-    f.disk ??= await diskFile(f.path);
-    if (!f.disk) return null;
-    if (!stretchOnDisk(f, pos - PROBE_LOOKBACK_S, pos)) return null;
-    const gop = await probe(f.disk.path, pos, arrivedAround(f, pos));
+    if (!f.disk?.complete) f.disk = await diskFile(f.path);
+    if (!f.disk?.complete) return null;
+    const gop = await probe(f.disk.path, pos);
     if (gop) f.longest = gop.longest;
     return gop;
   })();
-  // A torrent still downloading may simply not have this stretch yet: asked
-  // again at the next step rather than given up on for the file.
   void run.then((gop) => {
     if (!gop && f.disk && !f.disk.complete && f.probe === run) f.probe = null;
   });

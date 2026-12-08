@@ -99,11 +99,8 @@ declare module 'native:mpv' {
   export function prunePosters(keep: string[]): Promise<number>;
   export function cropDetect(path: string, positions: number[] | null): Promise<{ x: number; y: number; w: number; h: number } | null>;
   export function containerTitles(paths: string[]): Promise<(string | null)[]>;
-  /**
-   * The keyframe groups around `pos`, in seconds of the file, and physical memory in bytes (0: unknown).
-   * `from`/`to`: what has arrived, as fractions of the file's bytes (a torrent still downloading); null for a whole file.
-   */
-  export function frameStepProbe(path: string, pos: number, from: number | null, to: number | null): Promise<{ start: number; next: number | null; prev: number | null; longest: number; ram: number }>;
+  /** The keyframe groups around `pos`, in seconds of the file, and physical memory in bytes (0: unknown). A whole file only. */
+  export function frameStepProbe(path: string, pos: number): Promise<{ start: number; next: number | null; prev: number | null; longest: number; ram: number }>;
   export function on(event: 'event', handler: (event: { event: string } & Record<string, Value>) => void): () => void;
   /** A Now Playing command (pause, play, toggle, next, previous, seek with `position`). */
   export function on(event: 'remote', handler: (command: { command: string; position?: number }) => void): () => void;

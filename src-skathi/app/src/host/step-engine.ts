@@ -34,10 +34,8 @@ export function stepExit<R = void>(): Promise<R> {
 }
 /**
  * Reads packets only (the index and the key flags), never a frame: milliseconds on a local file.
- * `within` is what has arrived on disk, as fractions of the file's bytes (a torrent still
- * downloading): a packet outside it ends the probe as an error, never as a short answer.
+ * Only for a file that is all there: a hole in a torrent still downloading reads back as zeros.
  */
-export function frameStepProbe(arg: { path: string; pos: number; within: [number, number] | null }): Promise<GopProbe> {
-  const [from, to] = arg.within ?? [null, null];
-  return call('stepEngine.probe', () => mpv.frameStepProbe(String(arg.path ?? ''), Number(arg.pos) || 0, from, to));
+export function frameStepProbe(arg: { path: string; pos: number }): Promise<GopProbe> {
+  return call('stepEngine.probe', () => mpv.frameStepProbe(String(arg.path ?? ''), Number(arg.pos) || 0));
 }

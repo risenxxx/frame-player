@@ -522,3 +522,12 @@ for the file after a bad step, instead of it never being entered.
 **Check before porting.** The smoke test (`FP_TEST_VIDEO=… cargo test
 frame_step_probe_smoke`) with a file that has B-frames; its new assertion
 fails on the old code.
+
+**Also in version 2's copy (from review).** A scan cut short by its packet or
+time limit, or a failed scan for the previous group, is an error rather than
+an answer without that keyframe; every packet of every stream counts toward
+the cap. And a torrent still downloading is not probed at all — version 1
+probes it once the 20 s behind the position has arrived, but the demuxer reads
+ahead of every packet and seeks where the index says, so nothing keeps it out
+of a hole, which reads back as zeros. Such a torrent steps natively until it is
+complete. Version 1 would trade backward decoding mid-download for that.
