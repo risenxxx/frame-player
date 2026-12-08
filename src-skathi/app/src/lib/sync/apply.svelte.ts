@@ -933,6 +933,12 @@ async function readFrame(src: string | null) {
   }
 }
 
+/// A new open began (`beforeLoad`): a failure of the last one is over, and
+/// until the new file is handed to mpv the readiness says "opening" again.
+export function syncNoteLoadStarting() {
+  sync.ownFailed = false;
+}
+
 /**
  * mpv could not open a file (`end-file` with an error).
  *

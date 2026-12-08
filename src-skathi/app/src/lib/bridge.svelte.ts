@@ -54,7 +54,7 @@ import { backBufferFor, parseTorrentUrl } from './source';
 import { armVideoReady, enterStartScreen, startScreen } from './start-screen.svelte';
 import { fileArrived, fileOpenFailed, fileOpening, quietUi } from './chrome.svelte';
 import { cancelStep, schedulePrewarm, step, USE_STEP_ENGINE } from './step-engine.svelte';
-import { syncNoteFileLoaded, syncNoteLoadFailed, syncNotePlaybackRestart } from './sync/apply.svelte';
+import { syncNoteFileLoaded, syncNoteLoadFailed, syncNoteLoadStarting, syncNotePlaybackRestart } from './sync/apply.svelte';
 import { maybeStartThumbs } from './thumbs.svelte';
 import { slideTitle, title } from './title.svelte';
 import { attachTorrentSubtitles, releaseTorrent, torrent } from './torrent.svelte';
@@ -102,6 +102,7 @@ export const playerHooks: PlayerHooks = {
     fileOpening();
     opening.attempting = path;
     cancelLoadFailure();
+    syncNoteLoadStarting();
     opening.busy = isNetworkSource(path);
     // Primes the knob and points mpv's `start` at the resume position,
     // which is why this hook is awaited: `start` is a load-time option and
