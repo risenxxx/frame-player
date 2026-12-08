@@ -240,10 +240,20 @@ export type RelayCap = 'ready-progress' | 'wait' | 'host' | 'member-app' | 'resu
  * The one piece of arithmetic both ends run, which is why `at` is a relay
  * timestamp: every client knows its own offset from that clock, and nothing has
  * to agree about wall time.
+ *
+ * **Never past the film's own length**, when the room knows it. The relay does
+ * not: a room left playing while nobody was on its film (the host in a file of
+ * their own) ran on past the end, and its freeze or its empty-room pause then
+ * stood there — "paused at 121.1 of 120" — for whoever came back to it.
  */
 export function positionAt(t: Timeline, nowMs: number): number {
-  if (t.paused || !t.content) return t.position;
-  return Math.max(0, t.position + ((nowMs - t.at) / 1000) * t.speed);
+  const c = t.content;
+  // Content is opaque to the relay, so a length is only a length when it is
+  // a finite positive number.
+  const d = c && c.kind !== 'hidden' ? c.duration : 0;
+  const end = typeof d === 'number' && Number.isFinite(d) && d > 0 ? d : Infinity;
+  if (t.paused || !c) return Math.min(t.position, end);
+  return Math.max(0, Math.min(end, t.position + ((nowMs - t.at) / 1000) * t.speed));
 }
 
 /**

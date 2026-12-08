@@ -507,46 +507,57 @@ export async function fixYtdlp() {
   }
 }
 
-export function reportLoadFailure() {
+/**
+ * Say, after the grace, that the last attempt failed. `then` runs once it has
+ * been said — and only if nothing opened meanwhile: a room's way back to its
+ * film (`syncNoteLoadFailed`), whose own `beforeLoad` would cancel a verdict
+ * still pending.
+ */
+export function reportLoadFailure(then?: () => void) {
   clearTimeout(loadFailTimer);
   loadFailTimer = setTimeout(() => {
-    opening.busy = false;
-    // A link that fails deserves more than a popup that fades: the fix is
-    // usually one button, and the dialog is where the user just was. Judged by
-    // what was being opened, and only while nothing has opened since.
-    if (isNetworkSource(opening.attempting) && !player.hasFile) {
-      // **A torrent stream is a network source by its URL and nothing else.**
-      // It is our own loopback server, so yt-dlp has no part in what just
-      // failed — and the dialog's other branch says the opposite, in the most
-      // confident wording in the player: "usually this means yt-dlp is out of
-      // date". For a swarm nobody is seeding, that is a false lead sent to
-      // somebody who was already lost. It also must not become `lastLink`: that
-      // is what the retry button reloads, and a dead loopback URL is not the
-      // magnet this came from.
-      if (parseTorrentUrl(opening.attempting)) {
-        const why = opening.swarmAdvice;
-        opening.box.torrentError = why
-          ? `${t('torrent.stream_failed')} ${why}`
-          : t('torrent.stream_failed');
-        opening.box.failed = false;
-        opening.linkOpen = true;
-        return;
-      }
-      opening.lastLink = opening.attempting;
-      opening.box.failed = true;
+    sayLoadFailure();
+    then?.();
+  }, LOAD_FAIL_GRACE);
+}
+
+function sayLoadFailure() {
+  opening.busy = false;
+  // A link that fails deserves more than a popup that fades: the fix is
+  // usually one button, and the dialog is where the user just was. Judged by
+  // what was being opened, and only while nothing has opened since.
+  if (isNetworkSource(opening.attempting) && !player.hasFile) {
+    // **A torrent stream is a network source by its URL and nothing else.**
+    // It is our own loopback server, so yt-dlp has no part in what just
+    // failed — and the dialog's other branch says the opposite, in the most
+    // confident wording in the player: "usually this means yt-dlp is out of
+    // date". For a swarm nobody is seeding, that is a false lead sent to
+    // somebody who was already lost. It also must not become `lastLink`: that
+    // is what the retry button reloads, and a dead loopback URL is not the
+    // magnet this came from.
+    if (parseTorrentUrl(opening.attempting)) {
+      const why = opening.swarmAdvice;
+      opening.box.torrentError = why
+        ? `${t('torrent.stream_failed')} ${why}`
+        : t('torrent.stream_failed');
+      opening.box.failed = false;
       opening.linkOpen = true;
       return;
     }
-    // A file on disk has no yt-dlp to blame, and the line that says so sent
-    // people looking for a website. What it can be is said instead.
-    if (opening.attempting && !isNetworkSource(opening.attempting)) {
-      showOsd(t('osd.open_failed_file', { name: baseName(opening.attempting) }), {
-        sub: t('osd.open_failed_file_why'),
-      });
-      return;
-    }
-    showOsd(t('osd.open_failed'));
-  }, LOAD_FAIL_GRACE);
+    opening.lastLink = opening.attempting;
+    opening.box.failed = true;
+    opening.linkOpen = true;
+    return;
+  }
+  // A file on disk has no yt-dlp to blame, and the line that says so sent
+  // people looking for a website. What it can be is said instead.
+  if (opening.attempting && !isNetworkSource(opening.attempting)) {
+    showOsd(t('osd.open_failed_file', { name: baseName(opening.attempting) }), {
+      sub: t('osd.open_failed_file_why'),
+    });
+    return;
+  }
+  showOsd(t('osd.open_failed'));
 }
 
 /// Drop a pending verdict without declaring success — what `beforeLoad` needs,

@@ -47,7 +47,7 @@ import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
 import { addTorrent, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
 import { followRoomTrack } from '../tracks.svelte';
-import { parseTorrentUrl } from '../source';
+import { parseTorrentUrl, sourceId } from '../source';
 import { capFor, clientCaps } from './caps';
 import { compareLocal, contentOf, localOpen, restated, sameContent, type MatchVerdict } from './content';
 import { cannotOpen } from './panel';
@@ -128,6 +128,11 @@ class Sync {
   /// ninety seconds — indistinguishable from a bug in the player. Empty when
   /// the failure has nothing to add beyond `sync.open_failed`.
   failedReason = $state('');
+  /// A file this viewer opened themselves could not be opened, and mpv has
+  /// nothing: readiness says `failed` rather than "opening" (`ready.ts`), and the
+  /// player goes back to the room's film (`syncNoteLoadFailed`). Over when
+  /// anything loads, the room's film opens, or the room is left.
+  ownFailed = $state(false);
   /// The content this viewer said to go on with their own file for
   /// (`contentKey`), so that the panel does not ask again on every look at it.
   keptFor = $state('');
@@ -180,6 +185,10 @@ const opens = latest();
 /// How many room opens have begun — so a film's identification can tell an open
 /// that started after the film was loaded (not its to cancel) from one before.
 let roomOpens = 0;
+/// The file of the room's torrent last handed to mpv by `openContent` — by
+/// index, or by name when the index is not in the torrent (a re-upload), so a
+/// failure of the file the fallback chose is the room's too (`isRoomSource`).
+let roomLoadSrc: string | null = null;
 
 /// The content this player last acted on, so an echo of our own publish — or a
 /// re-statement of the same film with a title that arrived late — does not
@@ -310,6 +319,7 @@ export function initSync() {
       opening: sync.opening,
       resolving,
       failed: sync.failed,
+      ownFailed: sync.ownFailed,
       unopenable: sync.unopenable !== null,
       roomHasContent: wire.timeline.content !== null,
       elsewhere: wire.elsewhere,
@@ -565,6 +575,7 @@ function onRoom(welcome: boolean) {
     sync.opening = false;
     sync.failed = false;
     sync.failedReason = '';
+    sync.ownFailed = false;
     sync.keptFor = '';
     endElsewhere();
     toldNotShared = false;
@@ -575,6 +586,7 @@ function onRoom(welcome: boolean) {
     framedRev = -1;
     tickLate = 0;
     restoreHeld = false;
+    roomLoadSrc = null;
     lastCorrection = 0;
     clearTimeout(loadFailTimer);
   }
@@ -633,6 +645,7 @@ async function openContent(ref: ContentRef | null) {
   sync.unopenable = null;
   sync.failed = false;
   sync.failedReason = '';
+  sync.ownFailed = false;
 
   // A different film has different tracks, so whatever was followed for the
   // last one must not suppress the first choice made for this one.
@@ -682,6 +695,7 @@ async function openContent(ref: ContentRef | null) {
         reportOpenFailure(t('sync.no_such_file'));
         return;
       }
+      roomLoadSrc = file.url;
       await loadFiles([file.url]);
       if (run.stale) return;
       await queueTorrent(videos, file.url);
@@ -730,6 +744,11 @@ export function retryOpen() {
  * somebody opens the panel to find out why their window is empty while the room
  * plays on.
  */
+function clearOpenFailure() {
+  sync.failed = false;
+  sync.failedReason = '';
+}
+
 function reportOpenFailure(reason: string) {
   sync.failed = true;
   sync.failedReason = reason;
@@ -888,6 +907,7 @@ export function syncNotePlaybackRestart() {
 export async function syncNoteFileLoaded() {
   loadedAt = fileLoadedAt = performance.now();
   void readFrame(player.filePath);
+  sync.ownFailed = false;
   if (!wire.on) return;
   // A failure said before this was provisional (`syncNoteLoadFailed`): the
   // room's own film has now opened — a stream slower than the grace to resolve.
@@ -919,6 +939,12 @@ async function readFrame(src: string | null) {
   }
 }
 
+/// A new open began (`beforeLoad`): a failure of the last one is over, and
+/// until the new file is handed to mpv the readiness says "opening" again.
+export function syncNoteLoadStarting() {
+  sync.ownFailed = false;
+}
+
 /**
  * mpv could not open a file (`end-file` with an error).
  *
@@ -928,10 +954,24 @@ async function readFrame(src: string | null) {
  * at "opening" for good: nothing is open, the room has a film, nothing failed as
  * far as anybody knew. Called from the page's `loadFailed` hook with what was
  * being opened.
+ *
+ * **A file of the viewer's own failing in a room is a definite state too**, and
+ * it was the same silence from the other side: mpv was left with nothing, the
+ * room still had its film, so the readiness said "opening" until the relay's
+ * grace ran out and the room named this viewer late — the host's own row read
+ * "Waiting for you" — while the start screen said nothing. Now the readiness
+ * says `failed` (`sync.ownFailed`) — at once for a file on disk, whose error is
+ * final; after the grace for a link, whose first error may be the ytdl hook's
+ * on the way to playing — and what comes back is what the page runs once it
+ * has said "could not open" the usual way (`reportLoadFailure`): the way back
+ * to the room's film, which the reconciler then brings to the room's position.
+ * Run after the message rather than beside it, because the return's own
+ * `beforeLoad` cancels a verdict still pending.
  */
-export function syncNoteLoadFailed(path: string) {
+export function syncNoteLoadFailed(path: string): (() => void) | null {
   const c = wire.timeline.content;
-  if (!wire.on || wire.elsewhere || !c || !isRoomSource(c, path)) return;
+  if (!wire.on || wire.elsewhere || !c || !path) return null;
+  if (!isRoomSource(c, path)) return ownLoadFailed(c, path);
   const at = performance.now();
   loadFailedAt = at;
   clearTimeout(loadFailTimer);
@@ -949,17 +989,49 @@ export function syncNoteLoadFailed(path: string) {
         : t('torrent.stream_failed'),
     );
   }, LOAD_FAIL_GRACE_MS);
+  return null;
+}
+
+/// See `syncNoteLoadFailed`: a file the viewer opened, not the room's stream or
+/// torrent, failed while the room is on `room`.
+function ownLoadFailed(room: ContentRef, path: string): (() => void) | null {
+  // The room's own local film, reopened here, is what failed: that is this
+  // player not opening the room's film, and there is nothing to go back to.
+  if ((room.kind === 'file' || room.kind === 'hidden') && roomCopy?.src === path && restated(roomCopy.content, room)) {
+    roomCopy = null;
+    reportOpenFailure('');
+    return null;
+  }
+  const at = performance.now();
+  if (!isNetworkSource(path)) sync.ownFailed = true;
+  return () => {
+    // Anything opened since, the room left or moved to another film, or the
+    // viewer went elsewhere: the way back is no longer this one.
+    // Nor while the room's film is already being opened again (a room that
+    // left and came back): a second open would make that one stale.
+    if (fileLoadedAt > at || player.hasFile || !wire.on || wire.elsewhere || sync.opening) return;
+    if (!sameContent(wire.timeline.content, room) && !restated(wire.timeline.content, room)) return;
+    sync.ownFailed = true;
+    void backToRoom();
+  };
 }
 
 /// The source mpv was given is the room's film: its stream, or a file of its
 /// torrent (served from this player's own loopback address).
 function isRoomSource(c: ContentRef, path: string): boolean {
-  if (c.kind === 'url') return c.url === path;
+  // By the same identity the room compares links by (`sameContent`): the copy
+  // opened here may be the room's link said another way.
+  if (c.kind === 'url') return sourceId(c.url) === sourceId(path);
   if (c.kind !== 'torrent') return false;
   const open = parseTorrentUrl(path);
   // The file too: a failure of one file must not be charged to its neighbour
-  // the room moved on to within the grace.
-  return !!open && open.infoHash.toLowerCase() === c.infoHash.toLowerCase() && open.index === c.index;
+  // the room moved on to within the grace — unless it is the one `openContent`
+  // chose for the room's by name (`roomLoadSrc`).
+  return (
+    !!open &&
+    open.infoHash.toLowerCase() === c.infoHash.toLowerCase() &&
+    (open.index === c.index || path === roomLoadSrc)
+  );
 }
 
 /**
@@ -1049,6 +1121,9 @@ async function identify(openAt: number, mark: number, restore = false): Promise<
     openedFor = ref;
     if (ref?.kind === 'file') had = 'exact';
     if (ref && src) roomCopy = { content: ref, src };
+    // The room's film plays here now: a failure of an earlier copy is over
+    // (`syncNoteFileLoaded` clears only a stream's or a torrent's).
+    clearOpenFailure();
     endElsewhere();
     return;
   }
@@ -1056,6 +1131,7 @@ async function identify(openAt: number, mark: number, restore = false): Promise<
   const waiting = sync.unopenable !== null;
   if (localOpen(room, ref, player.duration, { waiting, had }) === 'copy') {
     if (room && src) roomCopy = { content: room, src };
+    clearOpenFailure();
     endElsewhere();
     return;
   }

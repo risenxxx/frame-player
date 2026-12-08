@@ -467,3 +467,33 @@ television, switch videos several times quickly (next, previous, another
 file, the queue advancing by itself) and check that the television's title
 always matches what it plays; disconnect while a slow television is still
 starting and check it does not start again.
+
+## 15. Watch together: a failed file of one's own is a failure, not a wait
+
+**What.** In a room with a film, a member who opens a file of their own that
+mpv cannot open is left on the start screen with nothing, and the readiness
+says "opening" (`ready.ts`: no file, the room has content, nothing of the
+room's failed), so the room freezes for the 45 s grace and then names the
+member late — their own row reads "Waiting for you". `syncNoteLoadFailed` only
+judges the room's own load (`roomLoad`). Version 2's fix (2026-12-08):
+`ownFailed` in `readinessOf` (ready, reason `failed`), set by
+`syncNoteLoadFailed` for a path that is not the room's source — at once for a
+file on disk, after the grace for a link — and a callback the page runs after
+`reportLoadFailure` has said "could not open", which reopens the room's film
+(`backToRoom`) for the reconciler to bring to the room's position. And
+`positionAt` stops at the content's `duration` when it is known: a room left
+playing while nobody was on its film ran past its end (seen paused at 121.1 of
+a 120 s film).
+
+**Evidence.** Seen on screen in version 2 before its fix; in version 1 read
+from the same code (`src/lib/sync/ready.ts`, `apply.svelte.ts`,
+`bridge.svelte.ts`'s `loadFailed`, `protocol.ts`'s `positionAt`), not run.
+
+**Gain.** A broken file in a room costs its member a message and a moment,
+and nobody a 45-second freeze.
+
+**Check before porting.** Version 1 has no "watching something else"
+(`wire.elsewhere`) and no `backToRoom`: the way back is reopening the room's
+film as on joining (a local film only from a copy open earlier). Check that a
+file mpv skips in a folder queue (the next entry loads) does not trigger the
+way back.
