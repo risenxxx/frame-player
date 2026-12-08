@@ -12,7 +12,7 @@
  */
 
 import { demoFileLoaded, demoLoadFailed, yieldToFile } from './onboarding.svelte';
-import { mainWindow, ProgressBarStatus } from '$host/window';
+import { mainWindow, ProgressBarStatus, windowPictureCovered } from '$host/window';
 import { setProperty } from '$host/mpv';
 import { cast, castFollowing, endCast } from './cast.svelte';
 import { restoreCrop } from './crop.svelte';
@@ -345,6 +345,13 @@ export function initCastFollow() {
     // hands the bar back to those same property events, which is where it
     // belongs — the handback's seek and unpause both fire one.
     updateTaskbarProgress();
+  });
+  // No frame of the local player is shown while the television plays: the one under the casting screen is
+  // where the cast started, paused. The page draws the ground itself (shell/Root.svelte); this is the host's
+  // half, for where the page is not drawn (a fullscreen transition on macOS). Off again with the session, as
+  // the handback's seek brings the picture to where the television was.
+  $effect(() => {
+    void windowPictureCovered({ on: cast.remote }).catch(() => {});
   });
 }
 

@@ -18,16 +18,19 @@ import { opening } from './open.svelte';
 import { player } from './player.svelte';
 
 class Title {
-  /// mpv's own title when it has one; failing that, the name the site gave us
-  /// (`resolvedTitle`), and only then the tidied file name — which for a link
-  /// is a video id and tells the viewer nothing.
+  /// mpv's own title when it has one (`ownTitle`: not the file name mpv gives
+  /// in its place); failing that, the name the site gave us (`resolvedTitle`),
+  /// and only then the tidied file name — which for a link is a video id and
+  /// tells the viewer nothing. The title bar, the window's title and the
+  /// casting screen all show this one. What a television is told is not this:
+  /// `receiverTitle` (cast/session.ts) is its own rule, with the private roots'.
   ///
   /// Onboarding's demo plays nobody's file: the bar says what the window is
   /// for, not the demo's made-up name.
   displayTitle = $derived(
     demo.on
       ? t('onb.window_title')
-      : player.mediaTitle
+      : player.ownTitle
         ? player.displayTitle
         : (opening.resolvedTitle ?? player.displayTitle),
   );

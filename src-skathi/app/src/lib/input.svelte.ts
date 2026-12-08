@@ -191,7 +191,9 @@ export function onVideoPointerDown(e: PointerEvent) {
   // without it the window could not be moved once a file had ended).
   const target = e.target as HTMLElement | null;
   if (target !== e.currentTarget && target?.dataset.dragSurface === undefined) return;
-  if (isZoomed()) {
+  // While a television plays, the picture under the casting screen is a paused one nobody sees: a zoom
+  // left from before the cast does not make the press a pan of it, and the window is dragged instead.
+  if (isZoomed() && !playback.remote) {
     panning = true;
     panMoved = false;
     panLast = { x: e.clientX, y: e.clientY };
@@ -309,6 +311,9 @@ export function onVideoClick(e: MouseEvent) {
 /// the target check (the card is one box and every part of it is "the
 /// picture" as far as the gesture is concerned).
 export function onCastScreenClick(e: MouseEvent) {
+  // The tail of a window drag started on the card (`data-drag-surface`), not a pause for the television.
+  // Read, not cleared: the click goes on to `onVideoClick`, which clears it.
+  if (suppressNextClick) return;
   if (dismissTopmostOnClick()) return;
   const does = clickAction(windowPrefs.clicks, e.detail);
   if (does === 'none') return;
@@ -326,15 +331,6 @@ export function onCastScreenClick(e: MouseEvent) {
     castClickTimer = null;
     togglePause();
   }, doubleClickMs);
-}
-
-/// The casting screen's double click: fullscreen where the viewer gave it that, and the first click's
-/// pause, still waiting, never reaches the television. With nothing on a double click the clicks have
-/// already acted, and nothing is cancelled.
-export function onCastScreenDblClick() {
-  if (doubleInForce(windowPrefs.clicks) === 'none') return;
-  clearCastClick();
-  void toggleFullscreen();
 }
 
 export function clearCastClick() {

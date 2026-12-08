@@ -144,6 +144,51 @@ pub fn freeze(target: Option<(u32, u32)>, fill: bool) {
     eprintln!("[fpui fs] t={:.0}ms freeze at {:?}", ms(), wanted_size(&c.layer));
 }
 
+/// The page covers the picture (`set_covered`): a television plays it, and the frame here is the one the cast
+/// started from, paused.
+static COVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The cover, a plain `CALayer` over the video layer's own picture (retained, made once); main thread only.
+static COVER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// While a television plays, no frame of mpv's is shown here (`pictureCovered` of the page): a sublayer of the
+/// video layer, in the casting screen's colour, drawn over the picture and under the page. The page draws the
+/// same colour over the picture itself, and this is what stays where the page cannot: a fullscreen transition
+/// hides the page's view (`freeze`) and shows this layer alone, which would otherwise be the stale frame moving
+/// to its new box. Far larger than any window and not tied to the layer's bounds, so the bounds' animation
+/// through a transition cannot leave an edge of the picture outside it; the window clips it. The layer is
+/// mpv's to draw into as before: only what the compositor shows of it changes. Main thread.
+pub fn set_covered(on: bool) {
+    COVERED.store(on, Ordering::Relaxed);
+    if let Some(c) = CHILD.get() {
+        apply_cover(c);
+    }
+}
+
+fn apply_cover(c: &Child) {
+    let on = COVERED.load(Ordering::Relaxed);
+    let mut cover = COVER.load(Ordering::Relaxed) as *mut AnyObject;
+    if cover.is_null() && !on {
+        return;
+    }
+    unsafe {
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        if cover.is_null() {
+            cover = msg_send![class!(CALayer), new];
+            // #08080c, CastScreen.svelte's ground.
+            let ground = CGColor::new_srgb(8.0 / 255.0, 8.0 / 255.0, 12.0 / 255.0, 1.0);
+            let _: () = msg_send![cover, setBackgroundColor: &*ground as *const CGColor];
+            let _: () = msg_send![cover, setFrame: CGRect::new(CGPoint::new(-50_000.0, -50_000.0), CGSize::new(100_000.0, 100_000.0))];
+            let _: () = msg_send![cover, setZPosition: 1000.0f64];
+            let _: () = msg_send![&*c.layer, addSublayer: cover];
+            COVER.store(cover as usize, Ordering::Relaxed);
+        }
+        let _: () = msg_send![cover, setHidden: !on];
+        CATransaction::commit();
+    }
+    eprintln!("[fpui layer] t={:.0}ms picture covered {on}", ms());
+}
+
 /// The page says the picture may follow the window by itself through a live resize: a film, not the mini
 /// player (`picture_follows`). On by default; the demo's laid-out picture is `FILLS`, decided here.
 static MAY_FOLLOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -679,7 +724,10 @@ impl skathi::Layer for VideoLayer {
                 None => match make(window) {
                     Ok(c) => {
                         let _ = CHILD.set(c);
-                        CHILD.get().unwrap()
+                        let c = CHILD.get().unwrap();
+                        // A cover asked for before the layer existed.
+                        apply_cover(c);
+                        c
                     }
                     Err(e) => {
                         eprintln!("[fpui layer] attach #{n}: {e}");

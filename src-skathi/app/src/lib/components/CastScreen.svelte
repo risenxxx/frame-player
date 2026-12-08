@@ -2,11 +2,13 @@
   /// While the TV plays, this window is a remote — the picture is over there,
   /// so the video area becomes a status card.
   ///
-  /// Nearly opaque but not fully: mpv sits paused behind on the frame the cast
-  /// started from, and letting it ghost through says "this is what is on the
-  /// TV". It carries its own click handler because otherwise the gesture the
-  /// player is built around — click to pause — simply stops existing the moment
-  /// a cast starts.
+  /// Opaque: mpv sits paused behind on the frame the cast started from, which
+  /// the television has long moved past, so no part of it shows — not through
+  /// the card, and not while the card is away for a fullscreen change (its
+  /// ground is drawn once more under the whole interface, `sk-cast-ground` in
+  /// shell/Root.svelte). It carries its own click handler because otherwise the
+  /// gesture the player is built around — click to pause — simply stops
+  /// existing the moment a cast starts.
   import { formatTime } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
   import { cast, disconnectCast, castStateLabel } from '$lib/cast.svelte';
@@ -17,12 +19,12 @@
     /// What is playing, by the same name the title bar shows.
     title: string;
     onclick: (e: MouseEvent) => void;
-    /// A double click still means fullscreen, and it has to cancel the pending
-    /// single click before it reaches the television.
-    ondblclick: () => void;
   }
 
-  let { title, onclick, ondblclick }: Props = $props();
+  /// A double click is the picture's (`onVideoDblClick` on the page's root, where it bubbles): fullscreen,
+  /// with the single click's pause still waiting cancelled before it reaches the television. The card had
+  /// a handler of its own as well, and the two asked for fullscreen twice: in and straight back out.
+  let { title, onclick }: Props = $props();
   const stateLine = $derived([
     cast.duration > 0 ? t('cast.position', { time: formatTime(cast.time), total: formatTime(cast.duration) }) : null,
     castStateLabel(),
@@ -35,18 +37,20 @@
      as the video underneath. -->
 <!-- svelte-ignore a11y_click_events_have_key_events -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
+<!-- It stands for the picture in the drag too (`data-drag-surface`, read by
+     `onVideoPointerDown`): a press on the card's ground or its words moves the
+     window as a press on the picture does, the button keeps its own press.
+     The words take no pointer (below), so a press on them is the box's. -->
 <div
   class="overlay castscreen"
+  data-drag-surface
   onclick={(e) => {
     if (e.target !== e.currentTarget && !(e.target as HTMLElement).closest('.castscreen-box'))
       return;
     onclick(e);
   }}
-  ondblclick={() => {
-    ondblclick();
-  }}
 >
-  <div class="castscreen-box">
+  <div class="castscreen-box" data-drag-surface>
     <span class="castscreen-on">
       <CastIcon kind={cast.kind ?? 'tv'} size={20} />
       <span class="castscreen-name">{cast.deviceName ?? ''}</span>
@@ -69,14 +73,13 @@
 </div>
 
 <style>
-  /* Nearly opaque, deliberately not fully: mpv sits paused behind on the frame
-     the cast started from, and letting it ghost through says "this is what is
-     on the TV" — while the alpha is high enough that even if nothing painted
-     there would be a dark field, not the desktop (gotcha 10: mpv always paints
-     its field once the VO is configured, so this is belt and braces). */
+  /* Opaque, and the same colour as the ground under the interface
+     (`sk-cast-ground`, shell/Root.svelte), which is what stays while the card
+     is away for a fullscreen change. Until beta.86 it was 84 % with a blur,
+     letting the paused frame ghost through as "what is on the TV"; it read as
+     a stale picture, the more so in the transition, where it showed whole. */
   .overlay.castscreen {
-    background: rgba(8, 8, 12, 0.84);
-    backdrop-filter: var(--plate-blur);
+    background: #08080c;
   }
 
   /* Between the two bars. */
@@ -89,6 +92,15 @@
     padding: var(--top-reach, 48px) 24px var(--bar-reach, 98px);
     color: var(--fg);
     text-align: center;
+  }
+
+  /* The words are the card's ground for a press: a drag started on the title
+     moves the window, and a click on it is the box's click. */
+  .castscreen-on,
+  .castscreen-title,
+  .castscreen-state,
+  .castscreen-note {
+    pointer-events: none;
   }
 
   .castscreen-on {

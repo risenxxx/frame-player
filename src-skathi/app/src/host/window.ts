@@ -525,6 +525,16 @@ export function windowPictureFollows(arg: { on: boolean }): Promise<void> {
 }
 
 /**
+ * While a television plays, no frame of mpv's is shown in the window. The page draws the casting screen's
+ * ground over the picture (shell/Root.svelte); macOS also covers the picture natively, because a fullscreen
+ * transition there hides the page's view and shows the video layer alone (child.rs `set_covered`). Windows
+ * keeps the page drawn through its transition, so the page's ground is enough there and the call is absent.
+ */
+export function windowPictureCovered(arg: { on: boolean }): Promise<void> {
+  return call('window.pictureCovered', () => optional.pictureCovered?.(!!arg.on));
+}
+
+/**
  * Feature `nativeVideoWindow`: refused, so `Curtain.svelte` draws the dark. That is the right path here
  * rather than a fallback: mpv draws into a box in the page's own tree, so a fill over it lands in the
  * same frame as the window's size, which version 1's web view could not do.
