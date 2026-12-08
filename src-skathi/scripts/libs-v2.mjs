@@ -5,7 +5,9 @@
 //   node src-skathi/scripts/libs-v2.mjs key   macos|windows        # the set's name
 //   node src-skathi/scripts/libs-v2.mjs fetch macos|windows        # download, check, unpack into src-skathi/
 //   node src-skathi/scripts/libs-v2.mjs pack  macos|windows DIR    # DIR/<name>.tar.gz and .sha256, to publish
-//   node src-skathi/scripts/libs-v2.mjs exists macos|windows       # exit 0 when the set is published
+//   node src-skathi/scripts/libs-v2.mjs exists macos|windows       # exit 0 when the set is published,
+//                                                                  # 1 when the bucket says it is not (404),
+//                                                                  # 2 when nobody could ask (network, 5xx)
 //
 // macOS: src-skathi/lib and src-skathi/ffmpeg-macos, built by `scripts/build-macos-libs.sh --v2`. The
 //   name hashes scripts/build-macos-libs-v2.sh (whole-line comments and blank lines taken out, as
@@ -152,8 +154,19 @@ async function main([cmd, which, dir]) {
   else if (cmd === 'fetch') await fetchSet(which);
   else if (cmd === 'pack') packSet(which, dir || '.');
   else if (cmd === 'exists') {
-    const r = await fetch(`${base}/${setName(which)}.tar.gz.sha256`, { method: 'HEAD' }).catch(() => null);
-    process.exit(r?.ok ? 0 : 1);
+    // A lookup that failed is not an answer: a caller that skips work on "not published" must be
+    // able to tell the two apart, so only a 404 is 1.
+    const url = `${base}/${setName(which)}.tar.gz.sha256`;
+    for (let attempt = 1; ; attempt++) {
+      const r = await fetch(url, { method: 'HEAD' }).catch((e) => e);
+      if (r instanceof Response && r.ok) process.exit(0);
+      if (r instanceof Response && r.status === 404) process.exit(1);
+      if (attempt >= 3) {
+        console.error(`libs-v2: ${url}: ${r instanceof Response ? `HTTP ${r.status}` : r.message}`);
+        process.exit(2);
+      }
+      await new Promise((res) => setTimeout(res, 2000 * attempt));
+    }
   } else throw new Error(`unknown command ${cmd}`);
 }
 

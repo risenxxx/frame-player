@@ -440,7 +440,7 @@ downgrade); a timestamp in the signed message would close that and is not worth 
 
 **The jobs.** `check` (the tag gate, `src-skathi/VERSION`, the configuration) → `build`, a matrix of
 `osx-arm64` on `macos-26` and `win-x64` on `windows-latest`, each: libraries, page gates (macOS),
-build with `FP_VERSION` (no clippy and no tests: on Windows `windows-libs-v2.yml` runs both), the previous release
+build with `FP_VERSION` (no clippy and no tests: `rust-v2.yml` runs both on each platform for every change to the crate, and `windows-libs-v2.yml` against a new Windows set), the previous release
 (`vpk download http`, after its feed's signature verified, and the downloaded package matched against
 it), `vpk pack`, the installers → `publish`, on Linux, only when both built: trim each feed to its
 newest three versions, sign, upload packages (`immutable`, a year), installers (`no-cache`), feeds and
@@ -529,7 +529,7 @@ Version 2 lives in this repository on its own branch (called `v2` here) until
   `release.yml`, `checks.yml` and `site.yml` trigger on `branches: [main]`
   [src: .github/workflows/release.yml:3-6; checks.yml:21-23; site.yml:6-8], so
   a push to `v2` never starts a version 1 release. The `v2` branch replaces
-  `checks.yml` and `rust.yml` with its own gates.
+  `rust.yml` with its own gates (`rust-v2.yml`; `checks.yml` runs on `v2` too, with a `page-v2` job).
 - **The gate is "the tag for this version does not exist yet"**, version 1's
   `check-version` rule [src: .github/workflows/release.yml:12-13,44]. It is
   checked on every push to `v2`, which costs one Ubuntu job of seconds. A
