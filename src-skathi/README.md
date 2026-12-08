@@ -505,8 +505,9 @@ error and no warning; `cargo clippy` warns 8 times (KNOWN-ISSUES.md).
 libs bucket (`scripts/libs-v2.mjs fetch windows`), libclang from the image's LLVM, step 4 as
 `scripts/layout-windows.sh`. The set itself is built by `scripts/build-windows-libs.ps1` (mpv's own
 Windows CI recipe, pinned by `patches/windows-libmpv.txt` and `patches/windows/libs.lock`), in CI by
-`.github/workflows/windows-libs-v2.yml`, which also runs the host's clippy and tests on Windows and,
-when they pass, publishes it (docs/v2-beta-release.md, "The libraries"). On a Windows machine with Visual Studio
+`.github/workflows/windows-libs-v2.yml`, which also runs the host's clippy and tests on Windows against
+the new set and, when they pass, publishes it (docs/v2-beta-release.md, "The libraries"). Every other change to the crate gets clippy and the tests
+on Windows and macOS from `.github/workflows/rust-v2.yml`, against the published sets. On a Windows machine with Visual Studio
 (the C++ tools and its own C++ Clang tools for Windows — the script takes clang from Visual Studio
 and drops a standalone LLVM from `PATH`), NASM, Python, meson at the recipe's version and ninja, `pwsh src-skathi/scripts/build-windows-libs.ps1`
 builds the same set into `src-skathi/lib-win` and `src-skathi/ffmpeg`.

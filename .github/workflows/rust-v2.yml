@@ -1,0 +1,209 @@
+# Version 2's Rust (src-skathi): clippy and the unit tests, on both platforms it ships for.
+#
+# Until this, the host was compiled in CI only by the release (no clippy, no tests) and by
+# windows-libs-v2.yml's `app` job, which runs only when the Windows library set changes — so a
+# change to `src/windows/` was checked by nobody but the machine it was written on. This is the
+# shape of version 1's rust.yml, for this crate:
+#
+#   - the library sets as the release takes them: `scripts/libs-v2.mjs fetch` from the public libs
+#     bucket, by the hash of what decides them. No secret is read anywhere in this file, so a pull
+#     request from a fork runs it exactly as one from this repository does.
+#   - a set nobody published yet. macOS: built here from source, as the release would (forty
+#     minutes, once per change to its recipe), and not published — only the release publishes.
+#     Windows: never built here (hours); windows-libs-v2.yml builds it and runs this same clippy and
+#     these same tests against it, so the job says so and stops green.
+#   - `paths`: a push that touches nothing the crate compiles does not start it.
+#   - one job per platform, clippy then the tests: build scripts and proc macros are shared between
+#     `check` and `build` artifacts. No debug info (`CARGO_PROFILE_DEV_DEBUG=0`): nothing here runs
+#     under a debugger, and it is most of the target directory and of the cache.
+#
+# The Rust cache is written only from `v2`, so pull requests read it without replacing it.
+name: Rust v2
+
+on:
+  push:
+    branches: [v2]
+    paths: &paths
+      - 'src-skathi/src/**'
+      - 'src-skathi/build.rs'
+      - 'src-skathi/Cargo.*'
+      - 'src-skathi/.cargo/**'
+      - 'src-skathi/rust-toolchain.toml'
+      - 'src-skathi/file-types.json'
+      - 'src-skathi/update-keys.txt'
+      - 'src-skathi/patches/**'
+      - 'src-skathi/scripts/libs-v2.mjs'
+      - 'scripts/build-macos-libs.sh'
+      - 'scripts/build-macos-libs-v2.sh'
+      - 'shared/path-under.txt'
+      - '.github/workflows/rust-v2.yml'
+  pull_request:
+    branches: [v2]
+    paths: *paths
+  workflow_dispatch:
+  # Weekly whatever was pushed, as rust.yml: the runner images and the caches move underneath a
+  # week with no Rust change, and without this the first run to meet that is a release.
+  schedule:
+    - cron: '41 3 * * 1'
+
+concurrency:
+  group: rust-v2-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  # src-skathi/rust-toolchain.toml's, installed explicitly as release-v2.yml does. Bumping it is a
+  # commit that fixes what the new clippy finds.
+  RUST_TOOLCHAIN: '1.100.0'
+
+jobs:
+  windows:
+    # The release's runner, pinned for the same reason (Skathi's C++ parts and the image's LLVM).
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup toolchain
+        uses: moonrepo/setup-toolchain@v0
+        with:
+          auto-install: true
+
+      - name: Native libraries
+        id: libs
+        run: |
+          set -euo pipefail
+          name="$(node src-skathi/scripts/libs-v2.mjs key windows)"
+          if node src-skathi/scripts/libs-v2.mjs exists windows; then
+            node src-skathi/scripts/libs-v2.mjs fetch windows
+            echo "libraries: \`$name\`" >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::the Windows set $name is not published: windows-libs-v2.yml builds it and runs the host's clippy and tests against it"
+            echo "set \`$name\` not published: checked by windows-libs-v2.yml instead" >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Rust
+        if: steps.libs.outputs.ready == 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+
+      - name: Rust cache
+        if: steps.libs.outputs.ready == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-skathi
+          key: check-v2-windows
+          save-if: ${{ github.ref == 'refs/heads/v2' }}
+
+      # As release-v2.yml: the FFmpeg SDK the set carries, the image's LLVM for bindgen and
+      # clang-cl, the STL/Clang mismatch let through, the set's DLLs on PATH for the test binary.
+      - name: Build environment
+        if: steps.libs.outputs.ready == 'true'
+        run: |
+          set -euo pipefail
+          {
+            printf 'FFMPEG_DIR=%s\\src-skathi\\ffmpeg\n' "$GITHUB_WORKSPACE"
+            printf '%s\n' 'LIBCLANG_PATH=C:\Program Files\LLVM\bin'
+            printf '%s\n' 'CXXFLAGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
+          } >> "$GITHUB_ENV"
+          {
+            printf '%s\n' 'C:\Program Files\LLVM\bin'
+            printf '%s\\src-skathi\\lib-win\n' "$GITHUB_WORKSPACE"
+          } >> "$GITHUB_PATH"
+
+      - name: Clippy
+        if: steps.libs.outputs.ready == 'true'
+        working-directory: src-skathi
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      # The thumbnail decoder's tests read FP_TEST_VIDEO: a clip the set's own ffmpeg.exe makes, as
+      # windows-libs-v2.yml does (up to 59 s is asked for).
+      - name: Test
+        if: steps.libs.outputs.ready == 'true'
+        working-directory: src-skathi
+        run: |
+          set -euo pipefail
+          clip="$RUNNER_TEMP/thumbs.mkv"
+          lib-win/ffmpeg.exe -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25:duration=70 \
+            -c:v mpeg4 -g 50 "$clip"
+          FP_TEST_VIDEO="$(cygpath -w "$clip")"; export FP_TEST_VIDEO
+          cargo test --locked
+
+  macos:
+    # The release's runner: the SDK decides some lints and some behaviour.
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      FFMPEG_DIR: ${{ github.workspace }}/src-skathi/ffmpeg-macos
+      LIBCLANG_PATH: /Library/Developer/CommandLineTools/usr/lib
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup toolchain
+        uses: moonrepo/setup-toolchain@v0
+        with:
+          auto-install: true
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-skathi
+          key: check-v2-macos
+          save-if: ${{ github.ref == 'refs/heads/v2' }}
+
+      - name: Native libraries
+        run: |
+          set -euo pipefail
+          name="$(node src-skathi/scripts/libs-v2.mjs key macos)"
+          if node src-skathi/scripts/libs-v2.mjs exists macos; then
+            node src-skathi/scripts/libs-v2.mjs fetch macos
+          else
+            echo "::notice::no published set $name: building it (not published from here)"
+            echo "built \`$name\` from source" >> "$GITHUB_STEP_SUMMARY"
+            CI=1 scripts/build-macos-libs.sh --v2
+          fi
+          echo "libraries: \`$name\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # Skathi compiles its Metal shaders at build time; Xcode 26 ships the Metal toolchain as a
+      # component of its own.
+      - name: Metal toolchain
+        run: xcrun metal -v >/dev/null 2>&1 || xcodebuild -downloadComponent MetalToolchain
+
+      - name: Clippy
+        working-directory: src-skathi
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      # A test binary in target/debug/deps cannot resolve the set by its run path, so the loader's
+      # fallback names it (README, "the host's checks"). The thumbnail tests get a clip when the set
+      # carries an ffmpeg CLI.
+      - name: Test
+        working-directory: src-skathi
+        run: |
+          set -euo pipefail
+          export DYLD_FALLBACK_LIBRARY_PATH="$PWD/lib"
+          if [ -x ffmpeg-macos/bin/ffmpeg ]; then
+            clip="$RUNNER_TEMP/thumbs.mkv"
+            ffmpeg-macos/bin/ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc2=size=640x360:rate=25:duration=70 \
+              -c:v mpeg4 -g 50 "$clip"
+            export FP_TEST_VIDEO="$clip"
+          fi
+          cargo test --locked
