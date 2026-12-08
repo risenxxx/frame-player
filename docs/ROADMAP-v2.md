@@ -1477,20 +1477,22 @@ Steps:
 
 1. Detect a portable copy from the marker Velopack's zip carries (to confirm
    on a real zip: its name and where it sits relative to `current/`), and in
-   that mode return a folder beside the executable from `data_dir()` and
+   that mode return a folder at the portable root (beside `current/`, which an
+   update replaces, not inside it) from `data_dir()` and
    `cache_dir()`: one of version 2's own name, not version 1's `.data` (step 3;
    the name is to settle).
    Everything that finds its own folder goes through those two; the log file
    and the preview verdicts are the ones to check by hand. The data folder sits
    outside `current/`, which an update replaces.
-2. File types and the link protocol. Two paths register them today: Velopack's
-   install hook, which a portable copy never runs, and `shell::refresh()` at
-   every start, which asks only whether the payload lies beside the executable
-   (`commands::installed()`) and so registers a portable copy without being
-   asked. Both follow version 1's rule: a portable copy registers at launch
-   only when the viewer asks (a row in the settings), so `refresh()` has to
-   tell the two kinds of copy apart and do nothing for a portable one that has
-   not opted in; what was displaced is backed up and restored on "unregister",
+2. File types and the link protocol. Three paths register them today:
+   Velopack's install hook, which a portable copy never runs; its after-update
+   hook (`velo.rs`), which a portable copy may; and `shell::refresh()` at every
+   start, which asks only whether the payload lies beside the executable
+   (`commands::installed()`). The last two register a portable copy without
+   being asked. All three follow version 1's rule: a portable copy registers
+   only when the viewer asks (a row in the settings), so each path has to tell
+   the two kinds of copy apart and do nothing for a portable one that has not
+   opted in; what was displaced is backed up and restored on "unregister",
    and re-pointed when the folder has moved.
 3. Beside a version 1 portable copy. Nothing moves one: version 2 installs
    beside version 1 and its onboarding imports by copying
