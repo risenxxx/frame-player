@@ -524,8 +524,11 @@ nothing to wait for (otherwise Velopack would apply it at that start, a restart 
 background download is skipped, and the button offers the release as before (a press downloads, a
 second restarts), when Settings → About, "Download updates automatically" (`frameplayer.update-auto`,
 on by default) is off, when `skathi:network` says the connection is metered, roaming or over its
-limit, for a Windows portable copy (`portable` in the state: Velopack calls every macOS copy portable,
-so it is read on Windows only) and for a macOS copy that cannot replace itself. A background download
+limit, and for a Windows portable copy (`portable` in the state: Velopack calls every macOS copy
+portable, so it is read on Windows only). A macOS copy that cannot replace itself (run from the disk
+image, translocated) downloads nothing either way: its button says to move the player to Applications
+and returns, and nothing is applied at quit. `FPUI_UPDATE_APPLY=0` keeps a downloaded package from
+being applied at quit as well. A background download
 that fails says nothing: the button offers the release, and the next check tries again. The page checks
 again when the network comes back or stops being metered (`watchConnection`), besides 3 s after the
 start and every 6 hours.

@@ -592,6 +592,11 @@ pub fn apply_on_quit(log: &dyn Fn(&str), blocked: Option<String>) {
         log(&format!("update {} not applied at quit: {why}", info.TargetFullRelease.Version));
         return;
     }
+    // The test scripts' download-only run (`headless`): the package stays for them to look at.
+    if std::env::var("FPUI_UPDATE_APPLY").is_ok_and(|v| v == "0") {
+        log(&format!("update {} not applied at quit (FPUI_UPDATE_APPLY=0)", info.TargetFullRelease.Version));
+        return;
+    }
     let result = this_feed()
         .ok_or_else(|| "no feed".to_string())
         .and_then(|feed| manager(&feed))
