@@ -23,5 +23,5 @@ if [ "$what" != exe ]; then
 fi
 if [ "$what" != payload ]; then
   [ -d "$FFMPEG_DIR/include" ] || { echo "no FFmpeg SDK at $FFMPEG_DIR (scripts/build-macos-libs.sh --v2, or set FFMPEG_DIR to one)" >&2; exit 1; }
-  (cd "$here" && cargo build --release)
+  (cd "$here" && cargo build --release --locked)
 fi
