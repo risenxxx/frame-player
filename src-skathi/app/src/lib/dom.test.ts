@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { SELECTABLE, copiesSelection, dropStraySelection } from './dom';
+import { OWN_WINDOW_ROOTS, SELECTABLE, copiesSelection, dropStraySelection, inOwnWindow } from './dom';
 
 const sel = (text: string) => ({ toString: () => text });
 
@@ -64,5 +64,33 @@ describe('dropStraySelection', () => {
     dropStraySelection(el(false), s.sel);
     expect(s.cleared()).toBe(false);
     expect(() => dropStraySelection(el(false), null)).not.toThrow();
+  });
+});
+
+describe('inOwnWindow', () => {
+  // An element whose ancestors carry these classes; `closest` as the engine answers it, for a list of selectors.
+  const under = (...classes: string[]) => ({
+    closest: (selector: string) =>
+      selector.split(',').some((part) => classes.includes(part.trim().replace(/^\./, ''))) ? {} : null,
+  });
+
+  it('is the settings window and a menu level in a window of its own', () => {
+    expect(inOwnWindow(under('srow', 'settings', 'sk-window-root') as unknown as EventTarget)).toBe(true);
+    expect(inOwnWindow(under('menu-item', 'popmenu') as unknown as EventTarget)).toBe(true);
+  });
+
+  it('is not the player: its picture, its bars, the sheet and the in-page menus', () => {
+    for (const classes of [['player'], ['osc', 'player'], ['settings', 'settings-backdrop', 'player'], ['ctxmenu', 'player'], ['menu', 'osc']]) {
+      expect(inOwnWindow(under(...classes) as unknown as EventTarget)).toBe(false);
+    }
+  });
+
+  it('is nothing for a target that is not an element', () => {
+    expect(inOwnWindow(null)).toBe(false);
+    expect(inOwnWindow({} as EventTarget)).toBe(false);
+  });
+
+  it('names both roots', () => {
+    expect(OWN_WINDOW_ROOTS.split(',').map((s) => s.trim())).toEqual(['.sk-window-root', '.popmenu']);
   });
 });

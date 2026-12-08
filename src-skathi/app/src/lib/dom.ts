@@ -122,3 +122,17 @@ export function borderHeight(set: (px: number) => void): Attachment<HTMLElement>
     return () => observer.disconnect();
   };
 }
+
+/// What Skathi paints in a system window of its own while it stays a part of this page's tree: the
+/// settings' window (`SkWindow`'s root, `SettingsHost`) and a level of the context menu in its own
+/// window (`.popmenu`, `PopupContextMenu`).
+export const OWN_WINDOW_ROOTS = '.sk-window-root, .popmenu';
+
+/// The event happened in one of those windows and not in the player's: one realm and one document,
+/// so a pointer moved in the settings' window reaches `<main>`'s handlers as a `mousemove` in that
+/// window's own coordinates (measured: `FPUI_GLASS_SETTINGS_SEQ` `move:`). Asked of the target's
+/// ancestors, so it holds for whatever a window of its own holds.
+export function inOwnWindow(target: EventTarget | null): boolean {
+  const el = target as { closest?: (selector: string) => unknown } | null;
+  return typeof el?.closest === 'function' && el.closest(OWN_WINDOW_ROOTS) != null;
+}
