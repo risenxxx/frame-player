@@ -9,8 +9,10 @@ on:
   # *retry* on. A release that fails for a reason that has nothing to do with
   # the version — a compile error on one platform, a runner that died — could
   # otherwise only be retried by burning the next version number. This is safe
-  # to press: `check-version` refuses when the tag already exists, so a release
-  # that already went out cannot be published twice.
+  # to press: `check-version` refuses when the tag exists and `latest.json`
+  # already names the version, so a release that went out is not published
+  # twice — and one whose tag exists but whose manifest never went up is
+  # finished rather than skipped.
   workflow_dispatch:
 
 env:
@@ -39,15 +41,41 @@ jobs:
         id: check
         run: |
           VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-          # Check if tag already exists
-          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
-            echo "Tag v$VERSION already exists"
-            echo "should_release=false" >> $GITHUB_OUTPUT
-          else
+          # A tag alone does not mean the release went out. `Create Release`
+          # tags the version *before* `latest.json` is published (the manifest
+          # points at the release's files, so it has to come last), and a run
+          # that died between the two — a download probe that never answered,
+          # a runner lost — leaves a tag no installed copy can see, and nothing
+          # after it done: pruning, the cask, the site. So with the tag present
+          # the live manifest decides: if it already names this version (or a
+          # newer one), the release is done and nothing runs; if it names an
+          # older one, the release is resumed — rebuilt and published again,
+          # every step after the tag being safe to repeat (the release is
+          # updated in place, its files overwritten, the cask bump a no-op when
+          # it is current). Cheaper, when the failed run is still there: its
+          # "Re-run failed jobs" repeats `publish` alone, with the same files.
+          if ! git rev-parse "v$VERSION" >/dev/null 2>&1; then
             echo "Tag v$VERSION does not exist, will create release"
-            echo "should_release=true" >> $GITHUB_OUTPUT
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base="${{ vars.R2_PUBLIC_URL_UPDATES }}"
+          base="${base%/}"
+          # Unset or unreadable is a failure, not a guess either way: guessing
+          # "released" strands the version again, guessing "not released"
+          # rebuilds one that is live.
+          [ -n "$base" ] || { echo "R2_PUBLIC_URL_UPDATES is not set" >&2; exit 1; }
+          live=$(curl -fsSL --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "$base/latest.json?check=$(date +%s)" | jq -r '.version // empty')
+          [ -n "$live" ] || { echo "could not read the version from $base/latest.json" >&2; exit 1; }
+          newest=$(printf '%s\n%s\n' "$live" "$VERSION" | sort -V | tail -n1)
+          if [ "$live" = "$VERSION" ] || [ "$newest" = "$live" ]; then
+            echo "Tag v$VERSION exists and latest.json names $live: nothing to do"
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Tag v$VERSION exists but latest.json still names $live: resuming the release"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
   build:
@@ -667,6 +695,10 @@ jobs:
           # Adds only the "Full Changelog" compare link below the notes: there
           # are no pull requests for it to list.
           generate_release_notes: true
+          # A resumed release (see `check-version`) finds the release already
+          # there: it is updated in place and its files replaced by this run's,
+          # which are the ones the manifest below is signed for.
+          overwrite_files: true
           body_path: ${{ runner.temp }}/notes.md
           # `*.app.tar.gz` and the `.zip`s are what `latest.json` sends the
           # updater to, by these exact names, so this step comes before the

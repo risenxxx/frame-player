@@ -17,7 +17,10 @@ import { resolve } from 'node:path'
  * exists, and the file names follow from it. The files are linked on the
  * release rather than in the bucket: a release asset is reachable on networks
  * that cut long transfers from the bucket's host, and a `/releases/download/`
- * address hands over the file itself, never the release page.
+ * address hands over the file itself, never the release page. Each link is
+ * checked at build time and falls back to the same file in the bucket, then
+ * to the release page, so a manifest that names a version whose release never
+ * finished (or a restored older one) does not turn a button into a 404.
  * The manifest's macOS URL points at the `.app.tar.gz` — that is the updater's
  * payload, not a thing a person should be handed, so the image is composed from
  * the version instead. The ARM64 installer is linked only when the manifest
@@ -87,7 +90,37 @@ export async function downloads(): Promise<Release> {
   return { ...resolved, ...DOWNLOAD_PATHS, windowsArm: resolved.windowsArm && DOWNLOAD_PATHS.windowsArm }
 }
 
-export async function release(): Promise<Release> {
+/**
+ * Whether a file answers: its first byte, following the release's redirect to
+ * the storage host — a ranged GET rather than a HEAD, which a signed storage
+ * URL need not accept. The release workflow probes the manifest's URLs the
+ * same way before it publishes them.
+ */
+async function reachable(url: string): Promise<boolean> {
+  try {
+    const res = await fetch(url, {
+      headers: { range: 'bytes=0-0' },
+      redirect: 'follow',
+      signal: AbortSignal.timeout(8000),
+    })
+    await res.body?.cancel()
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+/*
+  Once per module instance: the pages and the config's `_redirects` hook each
+  ask, and every answer costs a round of network checks.
+*/
+let resolved: Promise<Release> | undefined
+export function release(): Promise<Release> {
+  resolved ??= resolveRelease()
+  return resolved
+}
+
+async function resolveRelease(): Promise<Release> {
   const origin = process.env.UPDATES_ORIGIN?.replace(/\/+$/, '')
   const fallback = async (): Promise<Release> => ({
     version: await versionFromRepo(),
@@ -112,13 +145,30 @@ export async function release(): Promise<Release> {
     const version = manifest.version
     if (!version) throw new Error('latest.json carries no version')
     const files = `${GITHUB}/releases/download/v${version}`
+    // Each file is checked rather than assumed: the manifest names a version,
+    // not a release — a restored older manifest, or a release that never
+    // finished, would otherwise turn a working button into a 404. The release
+    // asset first, then the same file in the bucket (where the buttons used to
+    // point, and where the last few versions still are), then the release page.
+    const pick = async (name: string): Promise<string> => {
+      for (const url of [`${files}/${name}`, `${origin}/${name}`]) {
+        if (await reachable(url)) return url
+      }
+      console.warn(`[site] ${name} is neither on the release nor in the bucket; linking the release page`)
+      return RELEASES_PAGE
+    }
+    const [windows, windowsArm, macos] = await Promise.all([
+      pick(`FramePlayer_${version}_x64-setup.exe`),
+      manifest.platforms?.['windows-aarch64'] ? pick(`FramePlayer_${version}_arm64-setup.exe`) : null,
+      pick(`FramePlayer_${version}_aarch64.dmg`),
+    ])
     return {
       version,
-      windows: `${files}/FramePlayer_${version}_x64-setup.exe`,
-      windowsArm: manifest.platforms?.['windows-aarch64'] ? `${files}/FramePlayer_${version}_arm64-setup.exe` : null,
-      macos: `${files}/FramePlayer_${version}_aarch64.dmg`,
+      windows,
+      windowsArm,
+      macos,
       date: manifest.pub_date ?? null,
-      direct: true,
+      direct: windows !== RELEASES_PAGE,
     }
   } catch (error) {
     // A build must not fail because the update host is having a moment.
