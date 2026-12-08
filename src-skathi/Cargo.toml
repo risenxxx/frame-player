@@ -96,11 +96,13 @@ windows-registry = "0.100"
 # of net_route.rs (GetAdaptersAddresses), which tells a way out from a VPN adapter.
 # `Win32_Devices_Display` + `Win32_Graphics_Gdi`: whether the window's display is in HDR (sys.rs
 # `hdr_status`), version 1's DisplayConfig query as it is.
+# `Win32_System_SystemInformation`: physical memory for the frame stepper's budget (frame_step.rs).
 windows-sys = { version = "0.61.2", features = [
     "Win32_Devices_Display",
     "Win32_Graphics_Gdi",
     "Win32_Foundation",
     "Win32_System_Power",
+    "Win32_System_SystemInformation",
     "Win32_System_IO",
     "Win32_System_Ioctl",
     "Win32_Storage_FileSystem",

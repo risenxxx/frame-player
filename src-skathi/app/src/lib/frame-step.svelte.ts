@@ -34,7 +34,7 @@
  * turn would be silently lost. `frameStepBeforeSeek` is that gate.
  */
 
-import { frameStepProbe } from '$host/step-engine';
+import { frameStepProbe, type GopProbe } from '$host/step-engine';
 import { torrentLocalPath } from '$host/torrents';
 import { command, getProperty, setProperty } from '$host/mpv';
 
@@ -64,14 +64,6 @@ const ENTER_TIMEOUT_MS = 8000;
 const OWN_FLICKER_MS = 150;
 /// How often a step that plays a frame looks at the position.
 const POLL_MS = 25;
-
-interface GopProbe {
-  start: number;
-  next: number | null;
-  prev: number | null;
-  longest: number;
-  ram: number;
-}
 
 class FrameStep {
   /// mpv is decoding backward for us.
@@ -176,7 +168,7 @@ async function waitMovedFrom(before: number | null, ms: number, gaveUp?: () => b
 }
 
 function probe(path: string, pos: number): Promise<GopProbe | null> {
-  return frameStepProbe<GopProbe>({ path, pos }).catch(() => null);
+  return frameStepProbe({ path, pos }).catch(() => null);
 }
 
 interface DiskFile {
