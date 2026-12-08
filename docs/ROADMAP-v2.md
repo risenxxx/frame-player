@@ -1477,7 +1477,10 @@ Steps:
 
 1. Detect a portable copy from the marker Velopack's zip carries (to confirm
    on a real zip: its name and where it sits relative to `current/`), and in
-   that mode return `<root>\.data\…` from `data_dir()` and `cache_dir()`.
+   that mode return a folder beside the executable from `data_dir()` and
+   `cache_dir()`: one of version 2's own name, not version 1's `.data` (step 3;
+   the name is to settle, and [v2-beta-release.md](v2-beta-release.md), which
+   says `.data`, follows it).
    Everything that finds its own folder goes through those two; the log file
    and the preview verdicts are the ones to check by hand. The data folder sits
    outside `current/`, which an update replaces.
@@ -1489,17 +1492,17 @@ Steps:
 3. Beside a version 1 portable copy. Nothing moves one: version 2 installs
    beside version 1 and its onboarding imports by copying
    ([v2-beta-release.md](v2-beta-release.md); the staged cutover described
-   under V2-2 predates that plan). What is left is the shared names: a version
-   2 zip unpacked into a version 1 portable folder finds a `.portable` and a
-   `.data` that are not its own, so it must tell them apart (its own marker or
-   folder name) and never read or write version 1's, and the onboarding import
-   has to work from a portable version 2 as it does from an installed one.
+   under V2-2 predates that plan). A version 2 zip unpacked into a version 1
+   portable folder therefore finds a `.portable` and a `.data` that are not
+   its own. It keeps its state in its own folder (step 1) and never writes
+   version 1's `.data`; reading it is what the import does, from a portable
+   version 2 as from an installed one.
 4. Ship it: attach the zip to the release, add it to `SHA256SUMS` and the
    notes, link it from the site as an equal download.
 5. Say in the settings what does not travel with the folder: the subtitle
    service's password is in the system's credential store.
 6. Run on a PC: first start from a fresh folder writes nothing into the
-   profile; an update of the portable copy keeps `.data`; the copy moved to
+   profile; an update of the portable copy keeps its data folder; the copy moved to
    another drive still opens its history.
 
 ### V2-13. One player, and "Open in a new window" as an option (planned, 2026-12-05)
