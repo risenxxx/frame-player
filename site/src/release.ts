@@ -4,26 +4,30 @@ import { resolve } from 'node:path'
 /**
  * Where the download buttons point, resolved once at build time.
  *
- * The release workflow uploads these per version to the update bucket, flat,
- * with the version in every name (and the in-place update's zips beside them):
+ * The release workflow attaches these to each version's GitHub Release, with
+ * the version in every name (and the in-place update's zips beside them):
  *
  *     FramePlayer_<version>_x64-setup.exe        the Windows installer
  *     FramePlayer_<version>_arm64-setup.exe      the same for Windows on ARM
  *     FramePlayer_<version>_aarch64.dmg          the macOS disk image
  *     FramePlayer_<version>_aarch64.app.tar.gz   what the updater installs
  *
- * …and then `latest.json`, last, once the binaries are up. So the manifest is
- * the authority on which version exists, and the file names follow from it.
+ * …and then uploads `latest.json` to the update bucket, last, once the release
+ * and its files are up. So the manifest is the authority on which version
+ * exists, and the file names follow from it. The files are linked on the
+ * release rather than in the bucket: a release asset is reachable on networks
+ * that cut long transfers from the bucket's host, and a `/releases/download/`
+ * address hands over the file itself, never the release page.
  * The manifest's macOS URL points at the `.app.tar.gz` — that is the updater's
  * payload, not a thing a person should be handed, so the image is composed from
  * the version instead. The ARM64 installer is linked only when the manifest
  * has a `windows-aarch64` key: releases before it have no such file, and a
  * link composed from the version alone would be a 404.
  *
- * Old versions are pruned from the bucket after `latest.json` names the new
- * one, which is why this is resolved at build time from the manifest rather
- * than written down: a hard-coded link would survive exactly one release. The
- * site is rebuilt at the end of a release for the same reason.
+ * Which version is current changes every release, which is why this is
+ * resolved at build time from the manifest rather than written down: a
+ * hard-coded link would survive exactly one release. The site is rebuilt at
+ * the end of a release for the same reason.
  *
  * Without `UPDATES_ORIGIN` — a local build, a fork, a preview — the buttons
  * fall back to the GitHub release page, which is always correct and never
@@ -107,11 +111,12 @@ export async function release(): Promise<Release> {
     }
     const version = manifest.version
     if (!version) throw new Error('latest.json carries no version')
+    const files = `${GITHUB}/releases/download/v${version}`
     return {
       version,
-      windows: `${origin}/FramePlayer_${version}_x64-setup.exe`,
-      windowsArm: manifest.platforms?.['windows-aarch64'] ? `${origin}/FramePlayer_${version}_arm64-setup.exe` : null,
-      macos: `${origin}/FramePlayer_${version}_aarch64.dmg`,
+      windows: `${files}/FramePlayer_${version}_x64-setup.exe`,
+      windowsArm: manifest.platforms?.['windows-aarch64'] ? `${files}/FramePlayer_${version}_arm64-setup.exe` : null,
+      macos: `${files}/FramePlayer_${version}_aarch64.dmg`,
       date: manifest.pub_date ?? null,
       direct: true,
     }
