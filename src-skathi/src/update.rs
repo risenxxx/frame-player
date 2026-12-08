@@ -303,6 +303,8 @@ struct Plan {
     files: Vec<(String, u64)>,
     /// Bytes of the files finished.
     finished: u64,
+    /// The files finished, by name.
+    done: Vec<String>,
     /// The full package's name, whose `.partial` the patcher writes.
     full: Option<String>,
     /// The highest percent shown: the percent never goes back, not even when a fallback adds a file.
@@ -316,7 +318,7 @@ impl Plan {
         } else {
             info.DeltasToTarget.iter().map(|d| (d.FileName.clone(), d.Size)).collect()
         };
-        Self { files, finished: 0, full: Some(info.TargetFullRelease.FileName.clone()), shown: 0 }
+        Self { files, finished: 0, done: Vec::new(), full: Some(info.TargetFullRelease.FileName.clone()), shown: 0 }
     }
 
     fn total(&self) -> u64 {
@@ -324,6 +326,25 @@ impl Plan {
     }
 
     /// The percent for `current` bytes of the file under way: at most 99, never below the last.
+    /// A file starts. One outside the plan is the full package after a delta failed (to download or
+    /// to patch): the deltas not finished leave the plan, so the total is what is still to come
+    /// besides what came; the percent shown does not drop (`shown`).
+    fn start(&mut self, name: &str, size: u64) {
+        if self.files.iter().any(|f| f.0 == name) {
+            return;
+        }
+        let done = &self.done;
+        self.files.retain(|f| done.contains(&f.0));
+        self.files.push((name.to_string(), size));
+    }
+
+    fn finish(&mut self, name: &str, size: u64) {
+        if !self.done.iter().any(|d| d == name) {
+            self.done.push(name.to_string());
+            self.finished += size;
+        }
+    }
+
     fn percent(&mut self, current: u64) -> u8 {
         let total = self.total();
         let p = ((self.finished + current) * 100).checked_div(total).unwrap_or(0).min(99) as u8;
@@ -340,9 +361,7 @@ fn planned_full() -> Option<String> {
 /// failed patch, the fallback to the full package).
 fn file_started(asset: &VelopackAsset) {
     let mut s = state().lock().unwrap();
-    if !s.plan.files.iter().any(|f| f.0 == asset.FileName) {
-        s.plan.files.push((asset.FileName.clone(), asset.Size));
-    }
+    s.plan.start(&asset.FileName, asset.Size);
     let p = s.plan.percent(0);
     s.phase = Phase::Downloading(p);
 }
@@ -358,7 +377,7 @@ fn file_bytes(n: u64) {
 /// A file is whole. After the last one Velopack patches and checks: [`Phase::Preparing`].
 fn file_done(asset: &VelopackAsset) {
     let mut s = state().lock().unwrap();
-    s.plan.finished += asset.Size;
+    s.plan.finish(&asset.FileName, asset.Size);
     if s.plan.finished >= s.plan.total() {
         s.phase = Phase::Preparing;
     }
@@ -395,16 +414,17 @@ pub fn snapshot() -> Value {
 /// One check of the feed. A copy that has an update downloaded already reports it ready rather than
 /// downloading it twice. Returns [`snapshot`].
 pub fn check(log: &dyn Fn(&str)) -> Value {
-    {
-        let s = state().lock().unwrap();
-        if matches!(s.phase, Phase::Downloading(_) | Phase::Preparing | Phase::Ready | Phase::Checking) {
-            return drop_then_snapshot(s);
-        }
-    }
     let Some(feed) = this_feed() else {
         return snapshot();
     };
-    set_phase(Phase::Checking);
+    {
+        // The test and the claim in one lock: a download claimed between them would be overwritten.
+        let mut s = state().lock().unwrap();
+        if matches!(s.phase, Phase::Downloading(_) | Phase::Preparing | Phase::Ready | Phase::Checking) {
+            return drop_then_snapshot(s);
+        }
+        s.phase = Phase::Checking;
+    }
     let result = (|| -> Result<Option<UpdateInfo>, String> {
         let um = manager(&feed)?;
         let current = um.get_current_version_as_string();
@@ -429,6 +449,10 @@ pub fn check(log: &dyn Fn(&str)) -> Value {
         }
     })();
     let mut s = state().lock().unwrap();
+    if s.phase != Phase::Checking {
+        // Something else took the state meanwhile; this check's answer is not news to it.
+        return drop_then_snapshot(s);
+    }
     match result {
         Ok(Some(info)) => {
             log(&format!(
@@ -463,11 +487,17 @@ fn drop_then_snapshot(s: std::sync::MutexGuard<'_, State>) -> Value {
 /// page polls [`snapshot`] until it is `ready` or `failed`. A download takes minutes, and a Skathi
 /// worker held that long is one the storyboard does not have.
 pub fn start_download(log: Arc<dyn Fn(&str) + Send + Sync>) -> Value {
-    if !claim_download() {
+    let Some(info) = claim_download() else {
         return snapshot();
-    }
+    };
     let spawned = std::thread::Builder::new().name("fp-update".into()).spawn(move || {
-        run_download(&*log);
+        // A panic in the download would leave the state downloading for good, and no new download
+        // could claim it: it ends as a failure instead.
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_download(&*log, info)));
+        if run.is_err() {
+            log("download panicked");
+            set_phase(Phase::Failed("the download stopped unexpectedly".into()));
+        }
     });
     if let Err(e) = spawned {
         set_phase(Phase::Failed(format!("no thread for the download: {e}")));
@@ -475,33 +505,32 @@ pub fn start_download(log: Arc<dyn Fn(&str) + Send + Sync>) -> Value {
     snapshot()
 }
 
-/// Moves `available` (or a failed download) to `downloading`; false when there is nothing to start.
-fn claim_download() -> bool {
+/// Moves `available` (or a failed download) to `downloading`, and hands over the release claimed;
+/// None when there is nothing to start. The download works on this release whatever a later check
+/// finds.
+fn claim_download() -> Option<UpdateInfo> {
     let mut s = state().lock().unwrap();
     match (&s.phase, &s.info) {
         (Phase::Available | Phase::Failed(_), Some(info)) => {
-            s.plan = Plan::new(info);
+            let info = info.clone();
+            s.plan = Plan::new(&info);
             s.phase = Phase::Downloading(0);
-            true
+            Some(info)
         }
-        _ => false,
+        _ => None,
     }
 }
 
 /// Downloads the release [`check`] found (its deltas when they lead from this version, else the full
 /// package), with the percent in the state as it goes. Returns [`snapshot`] at the end.
 pub fn download(log: &dyn Fn(&str)) -> Value {
-    if !claim_download() {
-        return snapshot();
+    match claim_download() {
+        Some(info) => run_download(log, info),
+        None => snapshot(),
     }
-    run_download(log)
 }
 
-fn run_download(log: &dyn Fn(&str)) -> Value {
-    let Some(info) = state().lock().unwrap().info.clone() else {
-        set_phase(Phase::Failed("nothing to download".into()));
-        return snapshot();
-    };
+fn run_download(log: &dyn Fn(&str), info: UpdateInfo) -> Value {
     let Some(feed) = this_feed() else {
         set_phase(Phase::Failed("no feed".into()));
         return snapshot();
@@ -769,6 +798,20 @@ mod tests {
         p.files.push(("full".into(), 70));
         assert_eq!(p.percent(0), 99);
         assert_eq!(p.percent(60), 99);
+        // Two deltas, the first fails: the full package replaces both, and its end is the plan's end.
+        let mut fb = Plan::new(&plan("2.0.0-beta.84", "2.0.0-beta.86", &["2.0.0-beta.85", "2.0.0-beta.86"]));
+        fb.start("full", 70);
+        assert_eq!(fb.total(), 70);
+        fb.finish("full", 70);
+        assert!(fb.finished >= fb.total(), "the last byte in is the plan's end: preparing");
+        // One delta finished, the patch failed: that delta stays counted.
+        let mut fb = Plan::new(&plan("2.0.0-beta.84", "2.0.0-beta.86", &["2.0.0-beta.85", "2.0.0-beta.86"]));
+        let first = fb.files[0].0.clone();
+        fb.finish(&first, 5);
+        assert_eq!(fb.percent(0), 50);
+        fb.start("full", 70);
+        assert_eq!(fb.total(), 75);
+        assert_eq!(fb.percent(0), 50, "the percent does not drop");
         let mut full = Plan::new(&UpdateInfo { BaseRelease: None, DeltasToTarget: vec![], ..plan("2.0.0-beta.85", "2.0.0-beta.86", &[]) });
         assert_eq!(full.total(), 70);
         assert_eq!(full.percent(35), 50);
