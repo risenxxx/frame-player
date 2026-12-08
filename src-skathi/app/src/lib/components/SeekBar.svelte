@@ -97,6 +97,8 @@
   /// opens it again; so it has a size of its own in px, which a transition can run between.
   const frameAway = $derived(seek.thumbW === 0);
   const frameKept = $derived(place === 'near');
+  /// The plate's opening (0.2 s in Overrides.svelte) and a frame of slack.
+  const NEAR_OPEN_MS = 240;
   const frameH = $derived.by(() => {
     const [w, h] = thumbAspect.split('/').map(Number);
     return w > 0 && h > 0 ? (seek.frameW * h) / w : (seek.frameW * 9) / 16;
@@ -255,15 +257,25 @@
       thumbs.liveBox = null;
       return;
     }
-    const r = liveEl.getBoundingClientRect();
-    const edge = 2;
-    thumbs.liveBox = {
-      x: r.left + edge,
-      y: r.top + edge,
-      w: Math.max(0, r.width - 2 * edge),
-      h: Math.max(0, r.height - 2 * edge),
-      r: Math.max(0, Math.min(10, seek.frameW / 18) - edge),
+    const el = liveEl;
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      const edge = 2;
+      thumbs.liveBox = {
+        x: r.left + edge,
+        y: r.top + edge,
+        w: Math.max(0, r.width - 2 * edge),
+        h: Math.max(0, r.height - 2 * edge),
+        r: Math.max(0, Math.min(10, seek.frameW / 18) - edge),
+      };
     };
+    measure();
+    // `near`'s plate opens its frame from nothing over 0.2 s (Overrides.svelte, `.thumbwrap`), so the
+    // box read here is the first step of that: the layer was laid out at the plate's middle, a point,
+    // and the frame opened empty until the next hover move. Once more after the opening has ended.
+    if (place !== 'near') return;
+    const later = setTimeout(measure, NEAR_OPEN_MS);
+    return () => clearTimeout(later);
   });
 
   let hideTime = $state(false);
