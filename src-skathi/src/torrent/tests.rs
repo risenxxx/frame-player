@@ -814,7 +814,10 @@ fn torrent_folder_is_the_one_on_disk_or_not_known() {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
-    let base = Scratch(std::env::temp_dir().join(format!("frameplayer-torrent-folder-{}-{nanos}", std::process::id())));
+    let base = std::env::temp_dir().join(format!("frameplayer-torrent-folder-{}-{nanos}", std::process::id()));
+    // Made here and by nobody else: the guard removes only a directory this run created.
+    std::fs::create_dir(&base).unwrap();
+    let base = Scratch(base);
     let old = base.0.join("old");
     let root = base.0.join("root");
     let state = base.0.join("state");
