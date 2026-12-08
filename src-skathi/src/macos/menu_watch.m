@@ -158,11 +158,13 @@ void fpui_menu_watch(int open, void (*line)(const char *)) {
     g_line = line;
     if (open) {
         fp_observe();
-        if (g_last) {
+        // Only a recent one: it is this menu's context when it happened just before it, and an old one (noted
+        // while the verbose log was off, perhaps) is nobody's.
+        if (g_last && CACurrentMediaTime() - g_last_at < 5.0) {
             fp_say([NSString stringWithFormat:@"host last activation change before this menu: %@, %.0f ms ago", g_last,
                                               (CACurrentMediaTime() - g_last_at) * 1000.0]);
-            g_last = nil;
         }
+        g_last = nil;
         g_open = YES;
         fp_say([NSString stringWithFormat:@"host menu open (%@)", fp_state()]);
         fp_monitor();
