@@ -223,13 +223,17 @@ func (r *room) join(c *client, maxMembers int, now time.Time, resume ...string) 
 			// otherwise a token presented while another resume is pending
 			// would never expire.
 			if since, gone := r.awaySinceLocked(id); gone && now.Sub(since) > ResumeWindow {
-				// The pending connection was let in inside the window; this
-				// one was not, and the seat goes. Close the one still
-				// handshaking, or it would hold a socket in a room it is not in.
-				if old := r.members[id]; old != nil {
-					old.kill()
+				// Too late for the seat, and this connection is answered as
+				// any expired token is: as somebody new. The seat itself goes
+				// only if nobody holds it. A pending resume was let in inside
+				// the window, and its welcome may already be on the player's
+				// side — written, not yet recorded (`welcomed`) — so the
+				// member it saved must not be taken away underneath it. If
+				// that welcome fails, `drop` keeps the original absence and
+				// the sweep ends the seat.
+				if _, pending := r.resuming[id]; !pending {
+					r.removeLocked(id, now)
 				}
-				r.removeLocked(id, now)
 			} else {
 				return r.resumeLocked(c, id, now), nil
 			}
