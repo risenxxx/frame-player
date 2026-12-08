@@ -265,7 +265,7 @@
     // player's own window is the one left (boot.ts `closeMenusOnBlur`), which
     // this time heard no `blur` of its own.
     setTimeout(() => {
-      if (!document.hasFocus() && !settingsHaveKey()) dismissMenus();
+      if (!document.hasFocus() && !settingsHaveKey()) dismissMenus('settings window blur, app left');
     }, 0);
   }
 </script>

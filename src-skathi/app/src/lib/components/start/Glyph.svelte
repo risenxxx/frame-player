@@ -52,7 +52,7 @@
   let { name, size = 16 }: { name: GlyphName; size?: number } = $props();
 </script>
 
-<svg class="glyph" width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+<svg class="glyph" data-glyph={name} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
   {#if name === 'play'}
     <path d="M7.5 4.5v15l12-7.5z" fill="currentColor" />
   {:else if name === 'dots'}

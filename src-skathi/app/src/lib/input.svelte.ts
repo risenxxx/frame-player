@@ -37,7 +37,8 @@ import { menuTakesSettings } from './app-menu';
 import { actionFor, chordOf, isDigitJump, type ActionId } from './keys.svelte';
 import { toggleLeveling } from './leveling.svelte';
 import { openFileDialog, openLinkDialog } from './open.svelte';
-import { closeTopmost, dismissTopmostOnClick, openSettings, overlays, toggleInfo } from './overlays.svelte';
+import { closeContextMenu, closeTopmost, dismissTopmostOnClick, openSettings, overlays, toggleInfo } from './overlays.svelte';
+import { menuLog } from './menu-log';
 import {
   advance,
   setSpeed,
@@ -348,11 +349,21 @@ export function clearCastClick() {
 /// and the middle of the frame stays in view. The same key closes it.
 function togglePictureMenu() {
   if (overlays.ctxAt) {
-    overlays.ctxAt = null;
+    closeContextMenu('picture key');
     return;
   }
   if (!player.hasFile) return;
+  menuLog('ask: picture key');
   overlays.ctxAt = { x: 24, y: 64, sub: 'picture' };
+}
+
+/// How a `contextmenu` event was asked for, for the verbose log: a right click, a Control-click, or the keyboard
+/// (the menu key or Shift+F10, which come with no button and no pointer).
+function contextVia(e: MouseEvent): string {
+  if (e.button === 0 && e.ctrlKey) return 'ctrl-click';
+  if (e.button === 2) return 'right click';
+  if (e.detail === 0 && e.screenX === 0 && e.screenY === 0) return 'keyboard';
+  return `button ${e.button}`;
 }
 
 export function onContextMenu(e: MouseEvent) {
@@ -367,6 +378,7 @@ export function onContextMenu(e: MouseEvent) {
   // Only where it was asked for. Placing it — flipping, shifting and capping
   // it against the window — is the menu's own business and happens once it
   // has a size to measure, which is after it renders.
+  menuLog(`ask: ${contextVia(e)}${overlays.ctxAt ? ' (moves the open menu)' : ''}`);
   overlays.ctxAt = { x: e.clientX, y: e.clientY };
 }
 

@@ -321,6 +321,18 @@ impl MpvModule {
         unsafe { fpui_popup_material(shown as std::ffi::c_int) }
     }
 
+    /// The verbose log's view of AppKit while a context menu is open (menu_watch.rs): `true` as its first level
+    /// opens, `false` as its last closes. Diagnostics only; nothing while the verbose log is off. Main thread.
+    pub fn menu_watch(&self, open: bool) {
+        crate::menu_watch::watch(open);
+    }
+
+    /// A run's press through the application's own event queue (`npress` of FPUI_GLASS_MENU_SEQ, menu_watch.m):
+    /// `up` a release, `window` -1 the player or the N-th visible menu level, the point in points from its top left.
+    pub fn menu_post(&self, up: bool, window: i32, x: f64, y: f64) -> bool {
+        crate::menu_watch::post(up, window, x, y)
+    }
+
     /// The page's `window_pinch_mode`: whether a pinch is the window's size now. `true`: the host
     /// takes the gesture (pinch.rs); `false` (`FPUI_PINCH=page`): the page sees to it.
     pub fn pinch_mode(&self, resize: bool) -> bool {
