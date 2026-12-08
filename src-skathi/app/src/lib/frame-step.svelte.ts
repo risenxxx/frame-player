@@ -553,8 +553,22 @@ async function restoreTrack() {
   // Never while mpv still decodes backward (a turn it refused): see above.
   if (frameStep.reverse) return;
   const aid = audioFrom;
-  audioFrom = null;
-  if (aid) await setProperty('file-local-options/aid', aid).catch(() => {});
+  if (!aid) return;
+  // Kept until mpv takes it, so a refused write is tried again at the next
+  // clean-up rather than leaving playback silent with nothing to give back.
+  const taken = await setProperty('file-local-options/aid', aid).then(
+    () => true,
+    () => false,
+  );
+  if (taken && audioFrom === aid) audioFrom = null;
+}
+
+/// Turn forward for a seek or a play of the viewer's, and fail if mpv refused:
+/// the seek or the play is then not sent (mpv would run it backward), and the
+/// next one of the viewer's tries the turn again.
+async function turnedForward() {
+  await leaveReverse(false);
+  if (frameStep.reverse) throw new Error('mpv refused to turn forward');
 }
 
 /// Backward, a step in the playing direction is a step back in time — played
@@ -622,15 +636,13 @@ export function frameStepBeforeSeek(): Promise<void> | null {
   if (busy) {
     // Mid-step: turn forward so the seek is not lost, and leave the decoder and
     // the audio track to the end of the session — the step is still using
-    // them. Once forward, the seek goes: the caller asks again when this
-    // resolves, and answering it with the track still saved and the step
-    // still running would send it round again without end.
+    // them. Once forward, the seek goes.
     superseded = true;
     if (!frameStep.reverse && !leaving) return null;
-    return leaveReverse(false);
+    return turnedForward();
   }
   return (async () => {
-    await leaveReverse(false);
+    await turnedForward();
     await restoreTrack();
     // Paused, the seek that follows replaces the exact seek the change queues,
     // so the decoder comes back for free. Playing, it waits for the next pause.
@@ -659,7 +671,7 @@ export function frameStepBeforePlay(): Promise<void> | null {
     const hardware = swappedFrom !== null;
     // Before the commands, so the restart they cause cannot slip past.
     const settled = hardware ? waitPlaybackSettled(STEP_TIMEOUT_MS) : null;
-    await leaveReverse(false);
+    await turnedForward();
     await restoreTrack();
     if (hardware) {
       await restoreHardware(false);

@@ -368,7 +368,9 @@ describe('a step back', () => {
     onSet = (name, value) => {
       if (name === 'file-local-options/play-direction' && value === 'forward') throw new Error('refused');
     };
-    await fs.frameStepBeforePlay();
+    // The play and the seek fail rather than run backward, once each, no loop.
+    await expect(fs.frameStepBeforePlay()).rejects.toThrow();
+    await expect(frameStepBeforeSeek()).rejects.toThrow();
     expect(frameStep.reverse).toBe(true);
     expect(sent).not.toContain('set file-local-options/aid=1');
     // Accepted the next time: forward, then the track.
@@ -379,6 +381,22 @@ describe('a step back', () => {
     expect(sent.indexOf('set file-local-options/play-direction=forward')).toBeLessThan(
       sent.indexOf('set file-local-options/aid=1'),
     );
+  });
+
+  it('keeps the track to give back when mpv refuses it, and gives it at the next clean-up', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    onSet = (name, value) => {
+      if (name === 'file-local-options/aid' && value === '1') throw new Error('refused');
+    };
+    await fs.frameStepBeforePlay();
+    expect(frameStep.reverse).toBe(false);
+    onSet = null;
+    sent.length = 0;
+    // Still owed: the next seek gives it back.
+    await frameStepBeforeSeek();
+    expect(sent).toContain('set file-local-options/aid=1');
   });
 
   it('does nothing to a new file with the probe of the old one', async () => {

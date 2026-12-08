@@ -115,8 +115,12 @@ export async function endCast(opts: {
     const target = lastTime > 0 ? lastTime : cast.time;
     if (target > 0 && Number.isFinite(target)) {
       // The frame stepper may have left mpv decoding backward when the cast began.
-      await frameStepBeforeSeek();
-      await command('seek', [target, 'absolute']).catch(() => {});
+      // Refused, mpv is still backward and the seek would run so: not sent.
+      const forward = await (frameStepBeforeSeek() ?? Promise.resolve()).then(
+        () => true,
+        () => false,
+      );
+      if (forward) await command('seek', [target, 'absolute']).catch(() => {});
     }
     const unpause = session.resumeUnpaused && !opts.resumePaused && player.filePath === file;
     if (unpause) {
