@@ -16,12 +16,14 @@ extern "C" {
 }
 
 /// The glass bar's mode (`FPUI_GLASS`). Unset: `slang`, the default glass (Overrides.svelte's
-/// `liquid-plus` over the video, mpv's picture as the video layer's picture, backdrop.rs). `off`, `none` or `0`: no glass.
+/// `liquid-plus` over the video, mpv's picture as the video layer's picture, backdrop.rs). `off`, `none` or `0`: no glass,
+/// and so do the retired `native` and `mpv`: the page would draw their panel with nothing behind it and without the
+/// bar's scrim.
 pub fn mode() -> &'static str {
     static M: OnceLock<String> = OnceLock::new();
     M.get_or_init(|| match std::env::var("FPUI_GLASS") {
         Err(_) => "slang".into(),
-        Ok(v) if matches!(v.as_str(), "off" | "none" | "0") => String::new(),
+        Ok(v) if matches!(v.as_str(), "off" | "none" | "0" | "native" | "mpv") => String::new(),
         Ok(v) => v,
     })
 }
