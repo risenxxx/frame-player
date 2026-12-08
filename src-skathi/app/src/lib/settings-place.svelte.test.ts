@@ -16,6 +16,7 @@ import {
   savedGeometry,
   settingsAt,
   settingsHaveKey,
+  takeCarried,
   windowFailed,
   windowReports,
 } from './settings-place.svelte';
@@ -114,5 +115,20 @@ describe('the window\'s place, by display', () => {
     expect(savedGeometry('a')).toBeNull();
     localStorage.setItem('fp.settingsWindow', '{"a":{"x":1}}');
     expect(savedGeometry('a')).toBeNull();
+  });
+});
+
+describe('takeCarried', () => {
+  it('gives each new dialog its own part once, and nothing when nothing was carried', () => {
+    settingsAt.carry = { query: 'sub', scroll: 120, noticesQuery: 'mpv', notice: 'ffmpeg' };
+    expect(takeCarried('query', 'scroll')).toEqual({ query: 'sub', scroll: 120 });
+    expect(takeCarried('query', 'scroll')).toBeNull();
+    expect(settingsAt.carry).toEqual({ noticesQuery: 'mpv', notice: 'ffmpeg' });
+    expect(takeCarried('noticesQuery', 'notice')).toEqual({ noticesQuery: 'mpv', notice: 'ffmpeg' });
+    expect(settingsAt.carry).toBeNull();
+    // The notices were not open as the settings moved: their part was not carried.
+    settingsAt.carry = { query: '', scroll: 0 };
+    expect(takeCarried('noticesQuery', 'notice')).toBeNull();
+    settingsAt.carry = null;
   });
 });

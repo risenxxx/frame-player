@@ -102,8 +102,8 @@ export interface OptionalCalls {
   windowFrame(): { x: number; y: number; width: number; height: number; scale: number } | null;
   /** macOS: whether the host itself takes a plain pinch for the window's size. */
   pinchMode(resize: boolean): boolean;
-  /** macOS: the page's own window (the settings') brought to the front (`front`) or hung on the window the player has now (`rehang`). */
-  ownWindow(what: 'front' | 'rehang'): boolean;
+  /** macOS: the page's own window (the settings') brought to the front with the keyboard (`front`), or in front of its level without it (`raise`). */
+  ownWindow(what: 'front' | 'raise'): boolean;
   /** macOS: the keyboard across the mini player's way: `begin` notes whether the app has it, `end` gives it to the window the player is in now. */
   playerKeys(what: 'begin' | 'end'): boolean;
   fsQueued(): boolean;

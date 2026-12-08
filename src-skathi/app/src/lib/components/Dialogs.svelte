@@ -45,7 +45,15 @@
     togglePortForward,
     toggleSeeding,
   } from '$lib/open.svelte';
-  import { closeContextMenu, closeSettings, openSettings, openSettingsAt, overlays, toggleInfo } from '$lib/overlays.svelte';
+  import {
+    closeContextMenu,
+    closeReport,
+    closeSettings,
+    openSettings,
+    openSettingsAt,
+    overlays,
+    toggleInfo,
+  } from '$lib/overlays.svelte';
   import { startOnboarding } from '$lib/onboarding.svelte';
   import { cycleAbLoop, cycleLoop, jumpChapter, player, setPicture } from '$lib/player.svelte';
   import { backToStart } from '$lib/start-screen.svelte';
@@ -189,7 +197,7 @@
   {/if}
 
   {#if overlays.report}
-    <ReportDialog onclose={() => (overlays.report = false)} />
+    <ReportDialog onclose={closeReport} />
   {/if}
 {/snippet}
 
@@ -227,7 +235,8 @@
     subtitles={player.subTracks.some((track) => track.selected || track.secondary)}
     ownAudio={player.audioTracks.some((track) => track.selected && track.external) ? player.audioTracks.filter((track) => !track.external) : []}
     onPickAudio={(track) => selectTrack('audio', track)}
-    onAnswer={(convert) => (convert ? void acceptConversion() : declineConversion())}
+    rememberable={cast.offer.signature.size !== null}
+    onAnswer={(convert, remember) => (convert ? void acceptConversion(remember) : declineConversion())}
   />
 {/if}
 

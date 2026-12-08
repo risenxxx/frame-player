@@ -35,6 +35,38 @@ class SettingsAt {
   askedBounds: Rect | null = null;
   /** The window could not be opened in this run: the sheet from then on. */
   failed = false;
+  /** The section the settings show, as `SettingsDialog` last said: where the sheet opens when the
+   *  settings leave their window for it (`SettingsHost`, fullscreen on macOS). */
+  section: string | null = null;
+  /** What the open dialogs show besides the section, as they last said: the settings' search and
+   *  page scroll (`SettingsDialog`), the notices' search and open notice (`LicensesDialog`). */
+  shows: Shown = { query: '', scroll: 0, noticesQuery: '', notice: null };
+  /** Set as the settings leave their window for the sheet (`SettingsHost`), which makes new dialogs:
+   *  what they start from. Each takes its own part once, so a later opening starts afresh. */
+  carry: Partial<Shown> | null = null;
+  /** The settings were asked for while the player was in the Dock (macOS), and the player is coming
+   *  back for them (`openSettings`): their window, hidden meanwhile, takes the keyboard as it shows. */
+  bringing = false;
+}
+
+interface Shown {
+  query: string;
+  scroll: number;
+  noticesQuery: string;
+  notice: string | null;
+}
+
+/** The part of a carried state that `keys` name, taken out of it: null when nothing is carried. */
+export function takeCarried<K extends keyof Shown>(...keys: K[]): Pick<Shown, K> | null {
+  const c = settingsAt.carry;
+  if (!c || !keys.every((k) => k in c)) return null;
+  const part = {} as Pick<Shown, K>;
+  for (const k of keys) {
+    part[k] = c[k] as Shown[K];
+    delete c[k];
+  }
+  if (Object.keys(c).length === 0) settingsAt.carry = null;
+  return part;
 }
 
 export const settingsAt = new SettingsAt();

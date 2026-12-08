@@ -300,7 +300,7 @@ impl MpvModule {
         crate::app_menu::set_language(&lang)
     }
 
-    /// The settings' own window (`host/settings-window.ts`): `front`, `rehang` (fullscreen.rs
+    /// The settings' own window (`host/settings-window.ts`): `front`, `raise` (fullscreen.rs
     /// `own_window`). False for a word it does not know.
     pub fn own_window(&self, what: String) -> bool {
         crate::fullscreen::own_window(&what)

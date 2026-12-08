@@ -12,7 +12,19 @@ import { count } from './calls';
 import { appWindow, hostCall, mpv, optional } from './native';
 import { IS_WINDOWS } from './platform';
 
-/** The component: `title`, `bounds`, `minWidth`, …, `onopen`, `onclose`, `onfocus`, `onblur`, `onresize`. */
+/**
+ * The component: `title`, `bounds`, `minWidth`, …, `onopen`, `onclose`, `onfocus`, `onblur`, `onresize`.
+ *
+ * The settings' window does not belong to the player's (`taskbar={false}`) on either system: it is an
+ * ordinary window, kept over a player that floats by floating itself (`alwaysOnTop`). On Windows an owned
+ * window takes the owner's always-on-top away and does not follow it (measured in the popup windows'
+ * prototype). On macOS an owned window is a child window, and a child was dragged by its title bar at the
+ * rate the player's main thread left free (14–16 positions a second, 9–19 px behind the pointer, against
+ * about 70 and 0–3 px for a free window: issue #141) and moved with the player. What the child relationship
+ * gave is done around the free window in `SettingsHost`: it is hidden while the player is minimized
+ * (`onPlayerMinimized`) and put in front again when the mini player comes or goes (`windowRaise`). What is
+ * not: it stays in its Space when the player is moved to another one.
+ */
 export const HostWindow = SkWindow;
 
 interface Rect {
@@ -34,17 +46,6 @@ const host = globalThis as unknown as {
 export function canHostWindow(): boolean {
   return typeof host.__sk_window_open === 'function';
 }
-
-/**
- * Whether the window belongs to the player's (`taskbar={false}`).
- *
- * macOS: yes. It is then a child window: over the player at whatever level the player has (the mini
- * player floats), in its Space and its fullscreen, hidden and minimized with it, moved with it.
- * Windows: no. An owned window there takes the owner's always-on-top away and does not follow it
- * (measured in the popup windows' prototype), so the settings are an ordinary window with a taskbar
- * button, kept over a topmost player by being topmost themselves (`alwaysOnTop`).
- */
-export const WINDOW_OWNED = !IS_WINDOWS;
 
 /**
  * The bounds to open a window with, for the content to stand at `content`.
@@ -165,17 +166,63 @@ export function windowToFront(): boolean {
 }
 
 /**
- * macOS: the window made a child of the window the player has *now*. Skathi makes a floating player
- * that shows on every Space (the mini player) out of another system window and orders the old one
- * out; a child of the old one goes off the screen with it and is not handed over (measured, the pin
- * 1b22a3a3). False where the host has no such call, or no need of one.
- *
- * TODO(skathi-api): to go when Skathi re-attaches `taskbar={false}` windows across that swap.
+ * macOS: the window put in front of the windows of its level, without the keyboard. The mini player is
+ * a panel Skathi orders in at the level the settings float at (`alwaysOnTop`), over them where the two
+ * meet, and the way back orders the player's window in over them the same way; called after either.
+ * False where the host has no such call, or no need of one (Windows: a topmost window stays over the
+ * player's).
  */
-export function windowRehang(): boolean {
-  count('settingsWindow.rehang');
-  return hostCall(() => optional.ownWindow?.('rehang') ?? false, false);
+export function windowRaise(): boolean {
+  count('settingsWindow.raise');
+  return hostCall(() => optional.ownWindow?.('raise') ?? false, false);
 }
+
+/**
+ * macOS: `minimized` is called with true as the player's window is minimized and with false as it comes
+ * back (Skathi's `minimize` and `restore` of `appWindow`). A child window went into the Dock with the
+ * player; an ordinary one is hidden and shown around it by `SettingsHost`. Nothing on Windows, where
+ * the settings stay up beside a minimized player as they always have. Returns the unsubscribe.
+ */
+export function onPlayerMinimized(minimized: (on: boolean) => void): () => void {
+  if (IS_WINDOWS) return () => {};
+  const down = () => minimized(true);
+  const up = () => minimized(false);
+  appWindow.addEventListener('minimize', down);
+  appWindow.addEventListener('restore', up);
+  return () => {
+    appWindow.removeEventListener('minimize', down);
+    appWindow.removeEventListener('restore', up);
+  };
+}
+
+/**
+ * macOS: whether the player's window is in the Dock now. `onPlayerMinimized` hears only what happens
+ * after it subscribes; the settings asked for from the app menu while the player is already there are
+ * decided with this. False on Windows, where nothing is done around a minimized player.
+ */
+export function playerMinimized(): boolean {
+  if (IS_WINDOWS) return false;
+  count('settingsWindow.playerMinimized');
+  return hostCall(() => appWindow.isMinimized(), false);
+}
+
+/**
+ * macOS: the player's window brought back from the Dock (Skathi's `restore`, which answers with the
+ * `restore` event `onPlayerMinimized` hears). Nothing on Windows.
+ */
+export function restorePlayer(): void {
+  if (IS_WINDOWS) return;
+  count('settingsWindow.restorePlayer');
+  hostCall(() => appWindow.restore(), undefined);
+}
+
+/**
+ * Whether fullscreen takes the settings into the sheet: as they open, even over a forced window, and,
+ * when their window is open as the player enters fullscreen, from the window (`SettingsHost`). macOS:
+ * the window is not the player's child, and a player that goes into a fullscreen Space of its own leaves
+ * it behind on the desktop it was on (measured: it slid away with that desktop). Windows: no, as before.
+ */
+export const FULLSCREEN_TAKES_SETTINGS = !IS_WINDOWS;
 
 /** A run's choice of where the settings open (`FPUI_GLASS_SETTINGS=sheet|window`), or null. */
 export function forcedSettingsPlace(): 'sheet' | 'window' | null {
