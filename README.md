@@ -538,9 +538,10 @@ by name (`architecture.md`, `macos.md`, a numbered `ROADMAP` item).
 ## Releases
 
 Pushing a version bump in `src-tauri/tauri.conf.json` to `main` triggers CI:
-Windows and macOS artifacts are built, signed with the updater key, uploaded
-together with `latest.json` to Cloudflare R2 and published as a GitHub Release.
-Installed players pick the update up automatically.
+Windows and macOS artifacts are built, signed with the updater key, published as a
+GitHub Release and then announced in `latest.json` on Cloudflare R2, whose
+download links point at that release. Installed players pick the update up
+automatically.
 
 The macOS bundle and its disk image are signed with an Apple Developer ID and
 notarised as part of that run. The Windows installer is not code-signed yet, so
