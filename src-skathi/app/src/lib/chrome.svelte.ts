@@ -30,7 +30,7 @@ import { tick, untrack } from 'svelte';
 import { playback } from './playback.svelte';
 import { IS_MAC } from './platform';
 import { curtain } from './curtain.svelte';
-import { observedSize } from './dom';
+import { inOwnWindow, observedSize } from './dom';
 import { flushPosition } from './history.svelte';
 import { player } from './player.svelte';
 import { seek } from './seek.svelte';
@@ -727,6 +727,11 @@ function hushForTransition(leaving: boolean) {
 let wokeOnly = false;
 
 export function pokeUi(e?: MouseEvent) {
+  // The pointer in the settings' window or a menu's is not over the player, though the event comes to
+  // `<main>`: it held the mini player's controls up while it moved there and let them go while it rested,
+  // in and out under the settings (the owner, beta.85). Its coordinates are that window's, too: read here,
+  // they latched `pointerInTitlebar` and the hover flags for a place in the player that was never pointed at.
+  if (e && inOwnWindow(e.target)) return;
   // The viewer's own: a file being opened no longer keeps a wake from raising the bars.
   openQuiet.input();
   wokeOnly = false;

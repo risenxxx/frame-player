@@ -4173,3 +4173,32 @@ captures each way: 0 pixels differ). Not measured: the per-pixel cost of the loo
 
 **Not checked:** the fix on Windows; a slower Mac; the setting on Windows (the 2 of 6 starts, off; every start
 with the bar, on; a hand-off to a running copy from Explorer).
+
+## 101. The mini player's controls came and went while the pointer moved in the settings' window (both systems' page; measured on the Mac)
+
+**Seen** (the owner, beta.85): in the mini player, with the settings open in their own window (`settings-place.ts`
+always puts them there for the mini player), moving the pointer inside the settings brought the mini player's
+controls up, and resting it let them fade; in and out for as long as the settings were used.
+
+**Cause.** `<SkWindow>` paints a part of the page's tree in a second system window: one realm, one document. A
+pointer move in that window is a `mousemove` on the element under it, and it bubbles through the page's tree like
+any other, to `<main onmousemove={pokeUi}>` (`routes/+page.svelte`), which takes it for the pointer over the
+player. The mini player counts as fullscreen for the "hide the controls" setting, and with the settings in a window
+of their own nothing holds the bars up (`overlays.settingsApart`, on purpose), so every move raised them and every
+rest let them go. In the window at the default setting the bars do not hide, which is why it showed only in the
+mini player. The event's coordinates are the settings' window's, too, so `pokeUi` also set `pointerInTitlebar` and
+the hover flags from a point in the player nobody pointed at. Measured with a move posted to the settings' window as
+AppKit's own event (`FPUI_GLASS_SETTINGS_SEQ` `move:200:200`, the host's `__sk_window_post_mouse`): a `mousemove` on
+`button.set-tab` at 200,200, and the bars from idle to up.
+
+**Fix** (`lib/dom.ts` `inOwnWindow`, read first in `pokeUi`): a pointer report whose target is inside a window of
+its own — `.sk-window-root`, the root `<SkWindow>` always renders, or `.popmenu`, a level of the context menu in its
+own window — is not the pointer over the player and raises nothing. The bars then do in the mini player what they
+do with the pointer away from it: they stay as they were and go on their timer. Measured after: four moves in the
+settings' window, the bars idle throughout; a move on the player, up at once.
+
+**Not checked:** Windows (the page's code is the same and the root's class is Skathi's on both, but the settings'
+window there is an ordinary window and its events were not looked at); a real pointer crossing from the settings to
+the mini player over their overlap (each window's own event decides, by its target); the context menu's window, to
+which the host's posting call does not reach (it found no window for the level), so its part of the fix is from the
+source only.
