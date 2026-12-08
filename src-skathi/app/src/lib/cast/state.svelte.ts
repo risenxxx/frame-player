@@ -8,6 +8,7 @@
 import type { ConvertInfo } from '$host/cast';
 
 import type { PictureKind } from '../airplay-choice';
+import type { ConvertSignature } from './convert-memory';
 
 export interface CastDevice {
   id: string;
@@ -109,6 +110,8 @@ export interface ConvertOffer {
   target: 'hls' | 'ts';
   /// The file it was offered for: a yes after the player moved to another file converts nothing.
   path: string;
+  /// What made it necessary, which a "don't ask again" remembers (`convert-memory.ts`).
+  signature: ConvertSignature;
 }
 
 class Cast {
@@ -310,6 +313,9 @@ class Session {
   dlnaSubPath: string | null = null;
   /// The conversion this session plays (`castConverted`), or null for a file as it is or prepared.
   conversion: ConvertInfo | null = null;
+  /// That conversion began from a remembered "don't ask again" rather than a yes in the dialog: the
+  /// queue carries it on only within what was remembered (`withinRemembered` in `session.ts`).
+  convertRemembered = false;
   /// The sound track that conversion carries, by its place among the film's own tracks: what a
   /// restart (a DLNA seek) begins again with — not the local pick, which may be a dub it refused.
   convertAudio = 0;
@@ -319,6 +325,9 @@ class Session {
   /// A seek on a transport that cannot seek a conversion (DLNA): the stream is begun again there.
   /// Set by the session, read by the remote's seek; null when the transport seeks itself.
   convertSeek: ((time: number) => void) | null = null;
+  /// The file mpv had open when that conversion began (the local path, not the served one): a seek
+  /// or a sound-track restart is of that file only, never of whatever mpv opened since.
+  convertOf: string | null = null;
   /// The conversion being loaded is to stand paused once the television takes it: it was paused
   /// when the restart began, or the viewer paused while it was being made (`castTogglePause`). The
   /// reload plays it, which the viewer did not ask for.
