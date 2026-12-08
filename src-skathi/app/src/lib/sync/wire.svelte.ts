@@ -48,7 +48,7 @@ import {
   type Sample,
 } from './clock';
 import { LOST_AFTER_MS, netFigures, type LinkWord, type NetStats } from './quality';
-import { noteFailed, noteWorked, preferred, routes } from '../mirror';
+import { noteFailed, noteWorked, routes } from '../mirror';
 
 /**
  * The relay this build points at by default.
@@ -568,7 +568,7 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   // on, and the relay would keep the seat — and a host's controls — for the
   // whole resume window. Come back on a socket of its own just to say it.
   const live = socket !== null && socket.readyState === WebSocket.OPEN && wire.on;
-  if (!live && resume && wantUrl && wantRoom === resume.room) releaseSeat(preferred(wantUrl), resume.room, resume.token);
+  if (!live && resume && wantUrl && wantRoom === resume.room) releaseSeat(routes(wantUrl), resume.room, resume.token);
   wantJoin = false;
   wantRoom = null;
   resume = null;
@@ -798,14 +798,24 @@ const RELEASE_MS = 5000;
  * room's state — the viewer has already left as far as the player is
  * concerned — and any failure only means the relay lets the seat go when its
  * window runs out, as it would have anyway. As version 1.
+ *
+ * `urls` is every name the relay has (`routes`), the one tried first first: a
+ * drop flips that order before the other name has ever answered, so a name
+ * that does not answer — no socket, or a close before the relay said anything
+ * — hands the release to the next one. A relay that did answer has had its say.
  */
-function releaseSeat(url: string, room: string, token: string) {
+function releaseSeat(urls: readonly string[], room: string, token: string) {
+  const [url, ...rest] = urls;
+  if (!url) return;
+  const next = () => releaseSeat(rest, room, token);
   let sock: WebSocket;
   try {
     sock = new WebSocket(url);
   } catch {
+    next();
     return;
   }
+  let answered = false;
   const give = setTimeout(() => sock.close(), RELEASE_MS);
   sock.onopen = () => {
     sock.send(
@@ -821,6 +831,7 @@ function releaseSeat(url: string, room: string, token: string) {
     );
   };
   sock.onmessage = (ev) => {
+    answered = true;
     try {
       if ((JSON.parse(String(ev.data)) as ServerMsg).t === 'welcome') {
         sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
@@ -831,7 +842,10 @@ function releaseSeat(url: string, room: string, token: string) {
     clearTimeout(give);
     sock.close();
   };
-  sock.onclose = () => clearTimeout(give);
+  sock.onclose = () => {
+    clearTimeout(give);
+    if (!answered) next();
+  };
 }
 
 function send(msg: ClientMsg) {

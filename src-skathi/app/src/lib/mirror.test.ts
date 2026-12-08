@@ -26,6 +26,29 @@ describe('which name a built-in service is tried by', () => {
     expect(routes('https://tmdb.frameplayer.app.example')).toEqual(['https://tmdb.frameplayer.app.example']);
   });
 
+  it('our host with a port or a path of its own is the viewer\'s endpoint, not the service', () => {
+    for (const custom of [
+      'https://tmdb.frameplayer.app:8443',
+      'https://tmdb.frameplayer.app/proxy',
+      'https://tmdb.frameplayer.app/?k=1',
+      'http://tmdb.frameplayer.app',
+      'wss://relay.frameplayer.app:8443/ws',
+      'wss://relay.frameplayer.app/staging/ws',
+      socketUrl('relay.frameplayer.app/staging')!,
+    ]) {
+      expect(routes(custom)).toEqual([custom]);
+    }
+    // …and its failures say nothing about the built-in one.
+    noteFailed('wss://relay.frameplayer.app:8443/ws', 0);
+    noteFailed('https://tmdb.frameplayer.app/proxy', 0);
+    const ws = socketUrl(DEFAULT_RELAY)!;
+    expect(preferred(ws, 1)).toBe(ws);
+    expect(preferred(DEFAULT_TMDB, 1)).toBe(DEFAULT_TMDB);
+    // The built-in one written out in full is still the service.
+    expect(routes('https://tmdb.frameplayer.app:443')).toHaveLength(2);
+    expect(routes(socketUrl(`https://${DEFAULT_RELAY}/`)!)).toHaveLength(2);
+  });
+
   it('a failure puts the other name first, and a success keeps the one that answered', () => {
     noteFailed(DEFAULT_TMDB, 0);
     expect(routes(DEFAULT_TMDB, 1)).toEqual([TMDB_MIRROR, DEFAULT_TMDB]);

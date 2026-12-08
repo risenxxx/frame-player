@@ -464,6 +464,7 @@ export function tmdbUrl(): string {
 }
 
 export function setTmdbUrl(url: string) {
+  posterProxy = '';
   try {
     const clean = url.trim().replace(/\/+$/, '');
     if (clean) localStorage.setItem(TMDB_KEY, clean);
@@ -503,12 +504,32 @@ function readCdn(): boolean {
   }
 }
 
+/**
+ * The proxy's name posters are fetched by, as the last call to it left the
+ * choice (`viaProxy`); '' until there was one, or after the address changed.
+ *
+ * Reactive, which `mirror.ts`'s memory is not: cached trending is on screen
+ * before the readiness check has answered, and when that check moves to the
+ * other name the `<img>` tags already drawn must follow it — an image through
+ * the proxy that fails is not retried by anything (`notePosterFailed`).
+ */
+let posterProxy = $state('');
+
+/** A call to the metadata proxy by both its names (`mirror.ts`), after which the posters follow the one that goes first now. */
+async function viaProxy<T>(call: (proxy: string) => Promise<T>, retry?: (error: unknown) => boolean): Promise<T> {
+  try {
+    return await viaMirror(tmdbUrl(), call, retry);
+  } finally {
+    posterProxy = preferred(tmdbUrl());
+  }
+}
+
 export function posterUrl(path: string | null): string | null {
   if (!path) return null;
   if (catalog.cdnDirect) return `${TMDB_CDN}/${POSTER_SIZE}${path}`;
   // `path` is TMDB's own `/abc.jpg`, and the proxy validates both halves again
   // against a strict pattern before anything reaches its filesystem.
-  return `${preferred(tmdbUrl())}/img/${POSTER_SIZE}${path}`;
+  return `${posterProxy || preferred(tmdbUrl())}/img/${POSTER_SIZE}${path}`;
 }
 
 /**
@@ -624,7 +645,7 @@ export async function openCatalog() {
   // `/health` answers false rather than failing, so a false is what sends it to
   // the mirror (`mirror.ts`); the name that answered is the one every later call
   // and every poster through the proxy tries first.
-  catalog.hasMeta = await viaMirror(tmdbUrl(), async (proxy) => {
+  catalog.hasMeta = await viaProxy(async (proxy) => {
     if (!(await catalogReady<boolean>({ proxy }))) throw new Error('unreachable');
     return true;
   }).catch(() => false);
@@ -640,8 +661,7 @@ export async function openCatalog() {
   const run = searches.begin();
   catalog.phase = 'loading';
   try {
-    const list = await viaMirror(
-      tmdbUrl(),
+    const list = await viaProxy(
       (proxy) => catalogTrending<CatalogItem[]>({ proxy, locale: locale() }),
       networkFailure,
     );
@@ -677,8 +697,7 @@ export async function runSearch() {
   catalog.phase = 'loading';
   catalog.error = null;
   try {
-    const list = await viaMirror(
-      tmdbUrl(),
+    const list = await viaProxy(
       (proxy) => catalogSearch<CatalogItem[]>({ proxy, query, locale: locale() }),
       networkFailure,
     );
@@ -705,8 +724,7 @@ export async function pickTitle(item: CatalogItem) {
   catalog.releases = [];
   catalog.releasePhase = 'loading';
   try {
-    const details = await viaMirror(
-      tmdbUrl(),
+    const details = await viaProxy(
       (proxy) => catalogDetails<CatalogDetails>({ proxy, kind: item.kind, id: item.id, locale: locale() }),
       networkFailure,
     );

@@ -123,11 +123,24 @@ pub async fn send(body: String) -> Result<Sent, String> {
         Err(word) if worth_the_other(&word) => {
             eprintln!("[feedback] trying the intake's other address");
             let left = TIMEOUT.saturating_sub(started.elapsed()).max(Duration::from_secs(5));
-            let sent = send_to(second, body, left, CONNECT_TIMEOUT.min(left)).await?;
-            ROUTE.worked(second, Route::now());
-            Ok(sent)
+            let sent = send_to(second, body, left, CONNECT_TIMEOUT.min(left)).await;
+            if sent.is_ok() {
+                ROUTE.worked(second, Route::now());
+            }
+            after_both(&word, sent)
         }
         Err(word) => Err(word),
+    }
+}
+
+/// What a send by both names comes to, given the first's error word and the second's outcome. The
+/// second answering is a success. Both failing is `unconfirmed` if either was — a report the
+/// first name may have kept is not made "could not send" by the other name being unreachable,
+/// which says nothing about the first — and the second's failure otherwise.
+fn after_both(first: &str, second: Result<Sent, String>) -> Result<Sent, String> {
+    match second {
+        Err(_) if first == "unconfirmed" => Err(first.to_string()),
+        other => other,
     }
 }
 
@@ -263,6 +276,19 @@ mod tests {
         assert!(!worth_the_other("too_many"));
         assert!(!worth_the_other("too_large"));
         assert!(!worth_the_other("refused"));
+    }
+
+    #[test]
+    fn an_uncertain_first_send_stays_uncertain() {
+        let sent = || Ok(Sent { id: "abc".into() });
+        let word = |w: &str| Err::<Sent, String>(w.into());
+        assert_eq!(after_both("unconfirmed", sent()).unwrap().id, "abc");
+        assert_eq!(after_both("unreachable", sent()).unwrap().id, "abc");
+        assert_eq!(after_both("unconfirmed", word("unreachable")).err().as_deref(), Some("unconfirmed"));
+        assert_eq!(after_both("unconfirmed", word("refused")).err().as_deref(), Some("unconfirmed"));
+        assert_eq!(after_both("unreachable", word("unconfirmed")).err().as_deref(), Some("unconfirmed"));
+        assert_eq!(after_both("unreachable", word("unreachable")).err().as_deref(), Some("unreachable"));
+        assert_eq!(after_both("unreachable", word("too_many")).err().as_deref(), Some("too_many"));
     }
 
     #[test]

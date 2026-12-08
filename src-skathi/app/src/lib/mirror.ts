@@ -9,8 +9,9 @@
  * one room.
  *
  * Only the built-in addresses have one. An address the viewer wrote in the
- * settings is theirs and is used as it is, unless it is the built-in one
- * written out, which is the same service.
+ * settings is theirs and is used as it is, unless it is exactly the built-in
+ * one written out, which is the same service — our host with a port or a path
+ * of its own is not (`builtIn`).
  *
  * The choice is remembered in memory for `REMEMBER_MS`: a viewer whose network
  * cuts the primary pays its timeout once, not on every call; after that window
@@ -35,26 +36,36 @@ export function resetMirrors() {
   verdicts.clear();
 }
 
-/** The host of `base`, for a bare `host[/path]` as well as a URL; '' when it has none. */
-function hostOf(base: string): string {
-  const raw = base.trim();
-  if (!raw) return '';
-  try {
-    return new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`).hostname.toLowerCase();
-  } catch {
-    return '';
-  }
-}
+/// The paths a built-in address has: the relay's socket (`socketUrl` gives
+/// `/ws`) and its page, the proxy's root. Anything else on our host is an
+/// endpoint the viewer set up, not the service.
+const BUILT_IN_PATHS: Readonly<Record<string, readonly string[]>> = {
+  'relay.frameplayer.app': ['/', '/ws'],
+  'tmdb.frameplayer.app': ['/'],
+};
 
-/// The pair `base` belongs to: its primary host, and whether `base` is the mirror.
-function pairOf(base: string): { primary: string; mirror: boolean } | null {
-  const host = hostOf(base);
-  if (!host) return null;
-  if (host in MIRRORS) return { primary: host, mirror: false };
-  for (const [primary, mirror] of Object.entries(MIRRORS)) {
-    if (mirror === host) return { primary, mirror: true };
+/**
+ * The pair `base` is the built-in address of — its primary host, and whether
+ * `base` is the mirror — or null when it is anything else. Exact: a secure scheme, our host, the default
+ * port, a built-in path and nothing more (no credentials, query or fragment).
+ * The same host with a port or a path of its own is the viewer's endpoint and
+ * is used as it is: nothing says the mirror leads to it.
+ */
+function builtIn(base: string): { primary: string; mirror: boolean } | null {
+  const raw = base.trim();
+  if (!raw) return null;
+  let url: URL;
+  try {
+    url = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return null;
   }
-  return null;
+  if (url.protocol !== 'https:' && url.protocol !== 'wss:') return null;
+  if (url.port || url.username || url.password || url.search || url.hash) return null;
+  const host = url.hostname.toLowerCase();
+  const primary = host in MIRRORS ? host : (Object.keys(MIRRORS).find((p) => MIRRORS[p] === host) ?? '');
+  if (!primary || !BUILT_IN_PATHS[primary]?.includes(url.pathname)) return null;
+  return { primary, mirror: host !== primary };
 }
 
 /// `base` with its host (the first occurrence, which is the authority) replaced.
@@ -69,10 +80,10 @@ function withHost(base: string, from: string, to: string): string {
  * mirror written out by hand included, gives itself alone.
  */
 export function routes(base: string, now = Date.now()): string[] {
-  const host = hostOf(base);
-  const mirror = MIRRORS[host];
-  if (!mirror) return [base];
-  const other = withHost(base, host, mirror);
+  const own = builtIn(base);
+  if (!own || own.mirror) return [base];
+  const host = own.primary;
+  const other = withHost(base, host, MIRRORS[host]);
   const v = verdicts.get(host);
   const mirrorFirst = v !== undefined && v.until > now && v.mirror;
   return mirrorFirst ? [other, base] : [base, other];
@@ -80,13 +91,13 @@ export function routes(base: string, now = Date.now()): string[] {
 
 /** `base` answered: it goes first for its pair for the next `REMEMBER_MS`. */
 export function noteWorked(base: string, now = Date.now()) {
-  const pair = pairOf(base);
+  const pair = builtIn(base);
   if (pair) verdicts.set(pair.primary, { mirror: pair.mirror, until: now + REMEMBER_MS });
 }
 
 /** `base` failed: the other of its pair goes first for the next `REMEMBER_MS`. */
 export function noteFailed(base: string, now = Date.now()) {
-  const pair = pairOf(base);
+  const pair = builtIn(base);
   if (pair) verdicts.set(pair.primary, { mirror: !pair.mirror, until: now + REMEMBER_MS });
 }
 
