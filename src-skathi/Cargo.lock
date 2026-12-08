@@ -5404,11 +5404,13 @@ version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05a12decaf87cf4c1a536b9f8ae1a2ca810eff2b65a1a268b8971d0789b4786b"
 dependencies = [
+ "async-channel",
  "bytes",
  "cc",
  "encoding_rs",
  "flate2",
  "fontdb",
+ "futures-lite",
  "getrandom 0.3.4",
  "h2",
  "http",
@@ -5434,6 +5436,7 @@ dependencies = [
  "url",
  "urlpattern",
  "vello_cpu",
+ "zbus 5.19.0",
  "zip 9.8.2",
  "zstd-sys",
 ]

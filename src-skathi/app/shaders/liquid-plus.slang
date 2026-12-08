@@ -266,7 +266,9 @@ struct LiquidPlus : IEffect
                 float rr = far ? r0 : r0 * 0.5;
                 float v = lum(bd(input, at + float2(cos(t), sin(t)) * rr));
                 float d = (v - lc) / 0.12;
-                float wt = exp(-d * d);
+                // A skipped tap's weight goes to the one read in its place, so the centre keeps its share of
+                // the field in every tier (times 1 in full: the same arithmetic as before the tiers).
+                float wt = exp(-d * d) * float(fieldStep);
                 sum += v * wt;
                 wsum += wt;
                 if (far) farMax = max(farMax, v); else nearMax = max(nearMax, v);
