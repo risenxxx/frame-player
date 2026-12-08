@@ -208,3 +208,17 @@ export function feedbackBody(p: {
     os: plain(p.os, /[^0-9A-Za-z .,()_+-]/g, 120),
   });
 }
+
+/// Lines per element of the report's box. Skathi drew the box's text as one run on every frame of
+/// a scroll of the dialog: with a quarter of a megabyte in it, frames went from 8 to 21 ms (p50),
+/// 42 at p95 (beta.85, measured with `ylog`). In blocks, a block outside the box is not drawn.
+export const REPORT_BLOCK_LINES = 40;
+
+/// The report's text as blocks of whole lines, joined again by a line break between each two:
+/// `blocks.join('\n') === text`, so what is shown is still exactly what is sent.
+export function textBlocks(text: string, lines = REPORT_BLOCK_LINES): string[] {
+  const all = text.split('\n');
+  const out: string[] = [];
+  for (let i = 0; i < all.length; i += lines) out.push(all.slice(i, i + lines).join('\n'));
+  return out;
+}

@@ -18,8 +18,12 @@ use flate2::Compression;
 
 const URL: &str = "https://frameplayer.app/api/feedback";
 
-/// A report can be a few megabytes before it is packed; on a slow upload that is seconds.
-const TIMEOUT: Duration = Duration::from_secs(60);
+/// The whole request, from the first byte to the answer's last. A report is at most a couple of
+/// megabytes once packed (the intake's cap); 45 s is 45 KB/s for that, and the page waits a little
+/// longer than this for the answer (`host/catalog.ts`), so the host's word comes first.
+const TIMEOUT: Duration = Duration::from_secs(45);
+/// A server that cannot even be reached is said at once rather than after the whole timeout.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Where reports go. `FP_FEEDBACK_URL` points a development build at a local `wrangler dev`; a
 /// release build ignores it, so the dialog's promise of where the words go holds whatever the
@@ -54,28 +58,40 @@ pub struct Sent {
 }
 
 pub async fn send(body: String) -> Result<Sent, String> {
-    let packed = crate::net_runtime::spawn_blocking(move || gzip(body.as_bytes()))
-        .await
-        .map_err(|e| e.to_string())??;
+    send_to(&url(), body, TIMEOUT, CONNECT_TIMEOUT).await
+}
+
+/// Every outcome is one line of the log, with its reason; what was sent, and the reference, never
+/// are: the log goes into the next report.
+async fn send_to(url: &str, body: String, timeout: Duration, connect: Duration) -> Result<Sent, String> {
+    // On the sending thread (catalog_module.rs), which waits for nothing else.
+    let packed = gzip(body.as_bytes()).map_err(|e| {
+        eprintln!("[feedback] not sent: could not pack it: {e}");
+        e
+    })?;
+    eprintln!("[feedback] sending: {} KiB, {} KiB packed", body.len().div_ceil(1024), packed.len().div_ceil(1024));
     let client = reqwest::Client::builder()
         .user_agent(format!("FramePlayer/{}", env!("CARGO_PKG_VERSION")))
-        .timeout(TIMEOUT)
+        .timeout(timeout)
+        .connect_timeout(connect)
         // A redirect would carry the body somewhere the dialog did not name.
         .redirect(reqwest::redirect::Policy::none())
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            eprintln!("[feedback] not sent: no client: {e}");
+            e.to_string()
+        })?;
     let res = client
-        .post(url())
+        .post(url)
         .header("content-type", "application/json")
         .header("content-encoding", "gzip")
         .body(packed)
         .send()
         .await
         .map_err(|e| {
-            eprintln!("[feedback] not sent: {e}");
-            // A timeout may come after the body went out: the intake may have kept it, and the
-            // viewer is told so rather than told to send it again.
-            if e.is_timeout() { "unconfirmed" } else { "unreachable" }.to_string()
+            let word = failure(e.is_connect(), e.is_timeout());
+            eprintln!("[feedback] not sent ({word}): {e}");
+            word.to_string()
         })?;
     let status = res.status().as_u16();
     if status != 201 {
@@ -96,6 +112,17 @@ pub async fn send(body: String) -> Result<Sent, String> {
     Ok(sent)
 }
 
+/// The error word for a request that got no answer. A connection never made sent nothing; a
+/// timeout after it may come after the body went out — the intake may have kept it, and the viewer
+/// is told so rather than told to send it again.
+fn failure(connect: bool, timeout: bool) -> &'static str {
+    if timeout && !connect {
+        "unconfirmed"
+    } else {
+        "unreachable"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +136,42 @@ mod tests {
         let mut out = String::new();
         flate2::read::GzDecoder::new(&packed[..]).read_to_string(&mut out).unwrap();
         assert_eq!(out, body);
+    }
+
+    #[test]
+    fn a_connection_never_made_is_unreachable_and_a_late_answer_unconfirmed() {
+        assert_eq!(failure(true, true), "unreachable");
+        assert_eq!(failure(false, true), "unconfirmed");
+        assert_eq!(failure(false, false), "unreachable");
+    }
+
+    /// A server that takes the request and never answers (the endless "Sending…" of a report that
+    /// did not arrive): the send ends at its timeout, with the word the page tells apart.
+    #[test]
+    fn a_server_that_never_answers_ends_at_the_timeout() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let held = std::thread::spawn(move || {
+            // Read what comes and say nothing, until the client gives up and closes.
+            let (mut s, _) = listener.accept().unwrap();
+            // Bounded, so that the test cannot hang on its own server.
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut buf = [0u8; 4096];
+            while matches!(s.read(&mut buf), Ok(n) if n > 0) {}
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let t0 = std::time::Instant::now();
+        let r = rt.block_on(send_to(
+            &format!("http://{addr}/api/feedback"),
+            "test payload, not a report".into(),
+            Duration::from_millis(600),
+            Duration::from_millis(300),
+        ));
+        assert_eq!(r.err().as_deref(), Some("unconfirmed"));
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        // The given-up connection lives in the runtime's tasks: dropping it closes the socket.
+        drop(rt);
+        held.join().unwrap();
     }
 
     #[test]

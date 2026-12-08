@@ -361,7 +361,7 @@ export function issueUrl(report: Report): string {
 /// "Send": the viewer's words, their email if they gave one, and for a
 /// problem the report as the dialog shows it, to the player's own intake. The
 /// answer is the short id they can quote; a failure is the host's word for it
-/// (`too_many`, `too_large`, `refused`, `unreachable`).
+/// (`too_many`, `too_large`, `refused`, `unreachable`, `unconfirmed`, `no_answer`).
 export async function sendFeedback(p: {
   kind: FeedbackKind;
   message: string;
@@ -377,8 +377,17 @@ export async function sendFeedback(p: {
     version: p.report?.version ?? (await getVersion().catch(() => 'unknown')),
     os: p.report?.os ?? 'unknown',
   });
-  const { id } = await feedbackSend({ body });
-  return id;
+  // One line for every outcome, for the log a later report carries: the kind and the size, never
+  // the words, the address or the reference.
+  console.log(`[report] send: ${p.kind}, ${Math.ceil(body.length / 1024)} KiB`);
+  try {
+    const { id } = await feedbackSend({ body });
+    console.log('[report] send: sent');
+    return id;
+  } catch (e) {
+    console.warn(`[report] send: not sent (${String(e)})`);
+    throw e;
+  }
 }
 
 /// The id as the viewer reads it: two groups of four.
