@@ -4174,7 +4174,44 @@ captures each way: 0 pixels differ). Not measured: the per-pixel cost of the loo
 **Not checked:** the fix on Windows; a slower Mac; the setting on Windows (the 2 of 6 starts, off; every start
 with the bar, on; a hand-off to a running copy from Explorer).
 
-## 101. The mini player's controls came and went while the pointer moved in the settings' window (both systems' page; measured on the Mac)
+## 101. The report's window: a slow scroll, the log taking the section's scroll, and a send that did not end (macOS; the page's part on both systems)
+
+**Seen** in beta.85 by the owner: on a Mac the report's sheet scrolled with a heavy lag; on both systems a scroll of the
+sheet moved the log box instead as soon as the box came under the pointer; and one viewer's Send stayed "Sending…".
+
+**Measured** (macOS 26, one display at 2x, 120 Hz; `ylog` of `FPUI_GLASS_SEQ`, a trackpad's swipe fed through the host,
+`hptr:swipeup`; a clip at mpv's `trace` level so the report has its full tails):
+- The sheet's frames while it scrolls: p50 21.3 ms, p95 42.2 with the report in its box (one text node, about a quarter
+  of a megabyte), 8.3 and 9.4 with the box hidden in the same run. With the verbose log on, 201 and 312 ms: the box
+  holds a megabyte per log then, and the verbose switch also let Skathi's style engine log at debug — `parcel_selectors`
+  writes a line for every selector tried on every element, 405 528 lines in a 30 s run, which alone kept the frames at
+  44 ms (box hidden) and would have filled the log tail the report carries.
+- A swipe started over the sheet: the sheet moved 44 px, then the box arrived under the still pointer and took the rest
+  (670 px). Skathi gives every wheel event to the innermost box under the pointer, where a browser keeps a gesture on
+  the box it started over.
+- The send (from source): the host's request had a 60 s timeout and no other bound; the page waited for the host's
+  answer with none at all, on the network runtime that casting and the torrent session share with two workers, and
+  nothing was written to the log before the request went out, so a send that never ended left no line. Why the
+  viewer's did not end is not known: no log of it reached us.
+
+**Fixed.** The report is drawn in blocks of 40 lines (`textBlocks`, report-text.ts, tested; joined they are the text
+every button acts on): p50 8.3, p95 9.5 with the box in place, as with it hidden; with the verbose log on, 8.3 and 9.4
+(one long frame, 167-247 ms, at the first scroll after a collection). The verbose log keeps the style engine's crates
+at warn (`NOT_VERBOSE`, logs.rs): 0 debug lines from them. The wheel is latched by the page (`WheelLatch`, wheel.ts,
+tested; ReportDialog): an event that lands on the other box is cancelled and paid to the gesture's box a frame later,
+as the rail's (69). After: a swipe started over the sheet takes it to its end while the box passes under the pointer
+and stays at 0; one started on the box moves only the box. The send has its own thread and runtime
+(`catalog_module.rs`), a 10 s connect timeout inside 45 s in all (`feedback.rs`, a loopback test against a server that
+never answers), and the page gives up after 60 s with `no_answer` (`host/catalog.ts`); every outcome is a line of the
+log, on both sides (`[feedback]`, `[report] send:`), with the kind and the size and never the words, the address or
+the reference. The button says "Try again" after a failure.
+
+**Upstream** (not filed): the latching — a wheel gesture over nested scroll boxes should stay on the box it started
+over until the gesture ends (macOS gives the phases; with none, a pause), and the inner box should take over only for
+a gesture that starts over it. The slow scroll — a scroll of an ancestor costs per frame as much as the text node it
+moves, about 13 ms for a quarter of a megabyte, as if the whole run were laid out or drawn again rather than clipped.
+
+## 102. The mini player's controls came and went while the pointer moved in the settings' window (both systems' page; measured on the Mac)
 
 **Seen** (the owner, beta.85): in the mini player, with the settings open in their own window (`settings-place.ts`
 always puts them there for the mini player), moving the pointer inside the settings brought the mini player's

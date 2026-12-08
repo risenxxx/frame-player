@@ -370,3 +370,25 @@ export class RailWheel {
     return { way: this.axis, by: this.axis === 'across' ? this.x : this.y };
   }
 }
+
+/**
+ * Which of two nested scroll boxes a wheel gesture moves: the one it started over, to its end, as a
+ * browser latches it. Skathi gives each event to the innermost box under the pointer, so a page
+ * scrolled under a still pointer handed the rest of the gesture to a box that arrived under it (the
+ * report's log, beta.85). A new gesture — no event for `RAIL_GESTURE_GAP_MS` — starts over the box
+ * the pointer is on.
+ */
+export class WheelLatch<T> {
+  private owner: T | null = null;
+  private last = -Infinity;
+  /// The event just routed began a gesture.
+  started = false;
+
+  route(over: T, now: number): T {
+    const owner = this.owner === null || now - this.last > RAIL_GESTURE_GAP_MS ? over : this.owner;
+    this.started = owner !== this.owner || now - this.last > RAIL_GESTURE_GAP_MS;
+    this.owner = owner;
+    this.last = now;
+    return owner;
+  }
+}

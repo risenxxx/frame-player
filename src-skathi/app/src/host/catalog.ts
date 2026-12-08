@@ -38,23 +38,42 @@ const ABSENT = 'no catalog in this host';
  * A call the host answers later. `neutral` is what a host without the module answers: a value, or
  * `ABSENT` as a refusal for the calls whose answer the page reads fields of.
  */
-function job<R>(id: string, start: (module: Module, job: number) => void, neutral: unknown = null): Promise<R> {
+function job<R>(
+  id: string,
+  start: (module: Module, job: number) => void,
+  neutral: unknown = null,
+  /** How long the page waits for `done` before it gives up with `no_answer`; unset, it waits. */
+  timeoutMs?: number,
+): Promise<R> {
   return call(id, () => {
     const module = catalog;
     if (!module) return neutral === ABSENT ? Promise.reject(ABSENT) : (neutral as R);
     listen(module);
     const n = ++nextJob;
     return new Promise<R>((resolve, reject) => {
-      waiting.set(n, { resolve: resolve as (value: unknown) => void, reject });
+      let timer = 0;
+      const settle = (f: () => void) => {
+        clearTimeout(timer);
+        waiting.delete(n);
+        f();
+      };
+      waiting.set(n, {
+        resolve: (value) => settle(() => resolve(value as R)),
+        reject: (message) => settle(() => reject(message)),
+      });
+      // A late `done` finds nothing waiting and is dropped, as one for a page that reloaded.
+      if (timeoutMs !== undefined) timer = setTimeout(() => settle(() => reject(NO_ANSWER)), timeoutMs);
       try {
         start(module, n);
       } catch (e) {
-        waiting.delete(n);
-        reject(e instanceof Error ? e.message : String(e));
+        settle(() => reject(e instanceof Error ? e.message : String(e)));
       }
     });
   });
 }
+
+/** What a call the host did not answer in time is refused with. */
+export const NO_ANSWER = 'no_answer';
 
 /** What the release search is asked. */
 interface ReleaseQuery {
@@ -106,8 +125,16 @@ export function catalogTorrent<R>(arg: { url: string }): Promise<R> {
  * A problem report or a feature request, sent to the player's own intake (`feedback.rs`, in
  * `native:catalog` because that is the module whose calls are requests to a server). `body` is the
  * JSON the dialog built from what the viewer read; the answer is the short id they can quote, and an
- * error one of `too_many`, `too_large`, `refused`, `unreachable`, `unconfirmed`.
+ * error one of `too_many`, `too_large`, `refused`, `unreachable`, `unconfirmed`, or `no_answer` when
+ * the host said nothing in `FEEDBACK_WAIT_MS`.
  */
 export function feedbackSend(arg: { body: string }): Promise<{ id: string }> {
-  return job('feedback.send', (m, n) => m.feedbackSend(n, arg.body), ABSENT);
+  return job('feedback.send', (m, n) => m.feedbackSend(n, arg.body), ABSENT, FEEDBACK_WAIT_MS);
 }
+
+/**
+ * The host gives a report 45 s (`feedback.rs`, packing and the whole request) and answers with its
+ * own word; the page waits a little longer, so that a send is never "Sending…" for ever even when
+ * no answer comes at all.
+ */
+export const FEEDBACK_WAIT_MS = 60_000;
