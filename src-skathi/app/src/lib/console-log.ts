@@ -45,6 +45,11 @@ export function resizeLoopCount(): number {
   return resizeLoops;
 }
 
+/// Whether the verbose log is on, for lines that are written only then (`menu-log.ts`).
+export function verboseConsole(): boolean {
+  return verbose;
+}
+
 export function setVerboseConsole(on: boolean) {
   verbose = on;
   trim();

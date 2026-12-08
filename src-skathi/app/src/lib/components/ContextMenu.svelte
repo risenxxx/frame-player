@@ -23,6 +23,7 @@
   import { keepFocusInView, blockContextMenu, holdSlider } from '$lib/dom';
   import { dismissAdjustConflict, type AdjustParam } from '$lib/picture-adjust.svelte';
   import { chrome } from '$lib/chrome.svelte';
+  import { firstMenuOfSession, menuLog, menuLogOn } from '$lib/menu-log';
 
   interface Props {
     /// Where the right-click landed. The menu places itself from it. `sub`
@@ -73,6 +74,11 @@
   /// The keyboard goes into the menu, to the menu itself (no ring), and back
   /// where it was when the menu leaves: Tab is then the menu's rows.
   onMount(() => {
+    // The verbose log (menu-log.ts, issue #140): the menu inside the player's window.
+    if (menuLogOn()) {
+      if (firstMenuOfSession()) menuLog(`session: menu inside the player's window, fullscreen ${fullscreen}`);
+      menuLog('level top shown in the page');
+    }
     const before = document.activeElement as HTMLElement | null;
     ctxEl?.focus({ preventScroll: true });
     return () => {

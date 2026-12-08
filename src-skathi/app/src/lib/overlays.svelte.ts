@@ -21,6 +21,7 @@ import { chrome, exitFullscreen } from './chrome.svelte';
 import { dismissEnd, endOfFile } from './endscreen.svelte';
 import { home, unwindHome } from './home.svelte';
 import { opening } from './open.svelte';
+import { menuLog } from './menu-log';
 import { loadChapters, loadTracks } from './player.svelte';
 import { ensureQueueTitles, loadPlaylist } from './playlist.svelte';
 import { choosePlace } from './settings-place';
@@ -285,7 +286,7 @@ export function closeTopmost() {
     return;
   }
   if (overlays.ctxAt) {
-    overlays.ctxAt = null;
+    closeContextMenu('escape (page)');
     return;
   }
   if (overlays.menu) {
@@ -319,7 +320,7 @@ export function dismissOnOutsideClick(target: HTMLElement | null): boolean {
   // `.popmenu`: a level of the menu in a window of its own (PopupContextMenu): a press there is in
   // the same document.
   if (overlays.ctxAt && !target?.closest('.ctxmenu, .popmenu')) {
-    overlays.ctxAt = null;
+    closeContextMenu('press outside (page)');
     closed = true;
   }
   if (overlays.menu && !target?.closest('.menu') && !target?.closest('.menu-toggle')) {
@@ -336,8 +337,8 @@ export function dismissOnOutsideClick(target: HTMLElement | null): boolean {
  * menus, not the dialogs — a dialog holds work (a search, a form) that a
  * glance at another window must not throw away.
  */
-export function dismissMenus() {
-  overlays.ctxAt = null;
+export function dismissMenus(reason = 'dismissed') {
+  if (overlays.ctxAt) closeContextMenu(reason);
   overlays.menu = null;
 }
 
@@ -347,7 +348,7 @@ export function dismissMenus() {
  */
 export function dismissTopmostOnClick(): boolean {
   if (overlays.ctxAt) {
-    overlays.ctxAt = null;
+    closeContextMenu('click on the picture');
     return true;
   }
   if (overlays.menu) {
@@ -355,4 +356,14 @@ export function dismissTopmostOnClick(): boolean {
     return true;
   }
   return false;
+}
+
+/**
+ * The context menu closes, and the verbose log says why (`menu-log.ts`, issue #140). Every way the page closes
+ * it goes through here; the engine closing a level of its own accord is said by `PopupContextMenu`.
+ */
+export function closeContextMenu(reason: string) {
+  if (!overlays.ctxAt) return;
+  menuLog(`close: ${reason}`);
+  overlays.ctxAt = null;
 }

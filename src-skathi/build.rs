@@ -65,6 +65,9 @@ fn macos() {
     println!("cargo:rerun-if-changed=src/macos/default_app.m");
     cc::Build::new().file("src/macos/default_app.m").flag("-fobjc-arc").compile("fp_default_app");
     println!("cargo:rustc-link-lib=framework=UniformTypeIdentifiers");
+    // The verbose log's view of activation and presses while a context menu is open (menu_watch.rs).
+    println!("cargo:rerun-if-changed=src/macos/menu_watch.m");
+    cc::Build::new().file("src/macos/menu_watch.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_menu_watch");
     println!("cargo:rerun-if-changed=src/macos/quit.m");
     cc::Build::new().file("src/macos/quit.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_quit");
     // The overlay's un-premultiply pass (Metal compute between mpv's release and Skathi's copy).

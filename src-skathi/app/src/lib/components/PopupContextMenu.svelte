@@ -19,7 +19,9 @@
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import ContextRows, { type CtxSub, type MenuActions } from '$lib/components/ContextRows.svelte';
   import Glyph, { type GlyphName } from '$lib/components/start/Glyph.svelte';
-  import { popupLevel, popupMaterialShown, popupSubmenuTrigger } from '$host/popup-menu';
+  import { popupLevel, popupMaterialShown, popupSubmenuTrigger, popupWatch } from '$host/popup-menu';
+  import { firstMenuOfSession, menuLog, menuLogOn, noteMenuCause, recentCauses, rowOfTarget } from '$lib/menu-log';
+  import { popupMenu } from '$lib/popup-menu.svelte';
   import { appearance } from '$lib/appearance.svelte';
   import { chrome } from '$lib/chrome.svelte';
   import { blockContextMenu, holdSlider } from '$lib/dom';
@@ -28,14 +30,15 @@
   import { player } from '$lib/player.svelte';
   import { arrowValue, plateFill, popupMaterial } from '$lib/popup-material';
   import { IS_WINDOWS } from '$lib/platform';
-  import { mini } from '$lib/window-prefs.svelte';
+  import { mini, windowPrefs } from '$lib/window-prefs.svelte';
 
   interface Props {
     /// Where the right click landed, in the player's window. `sub` opens with a
     /// submenu already out (the picture panel's key).
     at: { x: number; y: number; sub?: 'picture' };
     fullscreen: boolean;
-    close: () => void;
+    /// `reason` is for the verbose log (`menu-log.ts`): a row closing it gives none.
+    close: (reason?: string) => void;
     actions: MenuActions;
   }
 
@@ -60,17 +63,76 @@
   let moving = false;
   const top = popupLevel(
     () => material.backdrop,
-    (open) => {
+    (open, asked) => {
       topShown = open;
-      if (!open && !moving) close();
+      said('top', open, asked);
+      if (open) watch(true);
+      if (!open && !moving) {
+        watch(false);
+        // Not asked for by the page: the engine took it down (a press outside every level, Escape, the
+        // player no longer the active window). What the page saw just before is the log's clue (issue #140).
+        close(asked ? 'top level closed' : `the engine closed it (page saw: ${recentCauses()})`);
+      }
     },
   );
   const levels = Object.fromEntries(
     SUBS.map((key) => [
       key,
-      popupLevel(() => material.backdrop, (open) => (subShown[key] = open), key),
+      popupLevel(
+        () => material.backdrop,
+        (open, asked) => {
+          subShown[key] = open;
+          said(key, open, asked);
+        },
+        key,
+      ),
     ]),
   ) as Record<CtxSub, ReturnType<typeof popupLevel>>;
+
+  /// The verbose log's lines (`menu-log.ts`, issue #140). Nothing while it is off, nothing per pointer move.
+  function said(level: string, open: boolean, asked: boolean) {
+    if (!menuLogOn()) return;
+    if (open) {
+      if (level === 'top' && firstMenuOfSession()) {
+        menuLog(
+          `session: menu in windows of its own (fp.popupMenu ${popupMenu.wanted ? 'on' : 'off'}), mini ${mini.on}, fullscreen ${fullscreen}, always on top ${windowPrefs.alwaysOnTop}`,
+        );
+      }
+      const again = level === 'top' && topEver;
+      if (level === 'top') topEver = true;
+      menuLog(`level ${level} shown in its own window${again ? ' (moved to a new point)' : ''}`);
+    } else {
+      menuLog(`level ${level} gone, ${asked ? 'asked by the page' : `by the engine (page saw: ${recentCauses()})`}`);
+    }
+  }
+  let topEver = false;
+  /// The host's view of activation and presses (`menu_watch.m`) for as long as the menu is up.
+  let watching = false;
+  function watch(on: boolean) {
+    if (on === watching || (on && !menuLogOn())) return;
+    watching = on;
+    popupWatch(on);
+  }
+  /// The last row pressed or clicked, for the close a row asks for.
+  let lastRow: string | null = null;
+  function rowEvent(level: string) {
+    return (e: Event) => {
+      if (!menuLogOn()) return;
+      const row = rowOfTarget(e.target, e.currentTarget as Element, level);
+      if (row) lastRow = row;
+      noteMenuCause(`${e.type} in ${level}`);
+      menuLog(`${e.type} on ${row ?? 'no row'} in level ${level} (hasFocus ${document.hasFocus()})`);
+    };
+  }
+  function listenRows(el: HTMLElement, level: string) {
+    const on = rowEvent(level);
+    for (const type of ['pointerdown', 'pointerup', 'click']) el.addEventListener(type, on, true);
+    return () => {
+      for (const type of ['pointerdown', 'pointerup', 'click']) el.removeEventListener(type, on, true);
+    };
+  }
+  /// A row's own close: the log names the row.
+  const closeByRow = () => close(`row chosen ${lastRow ?? '(row unknown)'}`);
 
   const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
@@ -82,6 +144,7 @@
       // What the menu hangs from only says which window it belongs to.
       const anchor = document.querySelector('main.player') ?? document.body;
       moving = true;
+      if (topShown) noteMenuCause('moved to a new point');
       top.openAt(anchor, point.x, point.y);
       moving = false;
       if (point.sub) void openFromKey(point.sub);
@@ -124,13 +187,22 @@
   /// What the menu was opened over is no longer what is there: it closes.
   const born = untrack(() => ({ theme, file: player.filePath, fullscreen, mini: mini.on }));
   $effect(() => {
-    if (appearance.look.theme !== born.theme || player.filePath !== born.file || fullscreen !== born.fullscreen || mini.on !== born.mini) close();
+    if (appearance.look.theme !== born.theme || player.filePath !== born.file || fullscreen !== born.fullscreen || mini.on !== born.mini) {
+      const what = [
+        appearance.look.theme !== born.theme && 'theme',
+        player.filePath !== born.file && 'file',
+        fullscreen !== born.fullscreen && 'fullscreen',
+        mini.on !== born.mini && 'mini player',
+      ].filter(Boolean);
+      close(`what it was opened over changed: ${what.join(', ')}`);
+    }
   });
 
   /// An arrow to the side on a picture slider's row is the slider's: before the
   /// engine's own handler (a capture on the document), which would take the
   /// left arrow for "leave this submenu".
   function onKey(e: KeyboardEvent) {
+    if (e.key === 'Escape') noteMenuCause('escape');
     if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.altKey || e.metaKey || e.ctrlKey) return;
     const row = document.querySelector<HTMLElement>('.popmenu [data-adjust][data-active]');
     const k = row?.dataset.adjust as AdjustParam | undefined;
@@ -146,6 +218,7 @@
     return () => window.removeEventListener('keydown', onKey, true);
   });
   onDestroy(() => {
+    watch(false);
     moving = true;
     top.close();
     popupMaterialShown(true);
@@ -180,6 +253,7 @@
 
   function attachTop(el: HTMLElement) {
     top.attach(el);
+    const unlisten = listenRows(el, 'top');
     el.addEventListener('mousemove', onTopPointer);
     el.addEventListener('mouseover', onTopPointer);
     el.addEventListener('mouseleave', leaveTop);
@@ -189,6 +263,7 @@
       el.removeEventListener('mouseover', onTopPointer);
       el.removeEventListener('mouseleave', leaveTop);
       window.removeEventListener('keydown', leaveTop, true);
+      unlisten();
       leaveTop();
       top.attach(null);
     };
@@ -197,7 +272,9 @@
     return (el: HTMLElement) => {
       subEls[key] = el;
       levels[key].attach(el);
+      const unlisten = listenRows(el, key);
       return () => {
+        unlisten();
         levels[key].attach(null);
         if (subEls[key] === el) delete subEls[key];
       };
@@ -237,7 +314,7 @@
     ondblclick={(e) => e.stopPropagation()}
     oncontextmenu={blockContextMenu}
   >
-    <ContextRows part="top" roles {close} {actions} {head} {peeking} onpeek={startPeek} closeSubmenu={() => {}} />
+    <ContextRows part="top" roles close={closeByRow} {actions} {head} {peeking} onpeek={startPeek} closeSubmenu={() => {}} />
   </div>
 {/if}
 
@@ -263,7 +340,7 @@
       ondblclick={(e) => e.stopPropagation()}
       oncontextmenu={blockContextMenu}
     >
-      <ContextRows part={key} roles {close} {actions} {peeking} onpeek={startPeek} closeSubmenu={() => levels[key].close()} />
+      <ContextRows part={key} roles close={closeByRow} {actions} {peeking} onpeek={startPeek} closeSubmenu={() => levels[key].close()} />
     </div>
   {/if}
 {/each}
