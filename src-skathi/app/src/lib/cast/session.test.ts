@@ -60,9 +60,18 @@ vi.mock('$host/cast', async (orig) => ({
   transportStatus: vi.fn(async () => ({ state: 'buffering', time: 0, duration: 0, volume: 1, muted: false, volume_known: true, volume_fixed: false, error: null, fetches: 1 })),
   transportControl: vi.fn(async () => undefined),
   transportDisconnect: vi.fn(async () => 0),
+  castServeTorrent: vi.fn(async () => 'http://127.0.0.9:1/stream'),
+  dlnaLoadUrl: vi.fn(async () => 'video/x-matroska'),
+}));
+
+vi.mock('$host/torrents', async (orig) => ({
+  ...(await orig<typeof import('$host/torrents')>()),
+  torrentLocalPath: vi.fn(async () => null),
+  torrentStatus: vi.fn(async () => ({ file_done: 100, file_size: 100 })),
 }));
 
 import * as hostCast from '$host/cast';
+import * as hostTorrents from '$host/torrents';
 import * as mpv from '$host/mpv';
 
 import { setLocale, t } from '../i18n.svelte';
@@ -884,5 +893,61 @@ describe('a conversion begun in place of something else', () => {
     load('video/mp2t');
     expect(await restarted).toBe(false);
     expect(mpv.command).toHaveBeenCalledWith('seek', [120, 'absolute']);
+  });
+});
+
+describe('a torrent still downloading, cast as a stream', () => {
+  const hash = 'a'.repeat(40);
+  const tv: TvDevice = { ...renderer, key: 's', dlna: { ...renderer.dlna!, mimes: ['video/x-matroska'] } };
+
+  afterEach(() => {
+    history.prefs = { enabled: true, excluded: [] };
+  });
+
+  it('is private by the folder its download lies in, which the URL mpv holds does not name', async () => {
+    history.prefs = { enabled: true, excluded: ['/private'] };
+    player.filePath = `http://127.0.0.1:3030/t/${hash}/0/film.mkv`;
+    vi.mocked(hostTorrents.torrentLocalPath).mockResolvedValueOnce({ path: '/private/dl/film.mkv', complete: false });
+    expect(await castCurrentFile(tv)).toBe(true);
+    // Served through the torrent server, never from the file the pieces are still written to.
+    expect(hostCast.castServeTorrent).toHaveBeenCalledWith(expect.objectContaining({ infoHash: hash, hidden: true }));
+    expect(hostCast.dlnaLoadUrl).toHaveBeenCalledWith(expect.objectContaining({ title: null }));
+    expect(session.castSrcPath).toBeNull();
+    expect(session.castDiskPath).toBe('/private/dl/film.mkv');
+    await endCast({ osd: '', resumeLocal: false });
+    expect(session.castDiskPath).toBeNull();
+  });
+
+  it('a public download keeps its title', async () => {
+    history.prefs = { enabled: true, excluded: ['/private'] };
+    player.filePath = `http://127.0.0.1:3030/t/${hash}/0/film.mkv`;
+    vi.mocked(hostTorrents.torrentLocalPath).mockResolvedValueOnce({ path: '/dl/film.mkv', complete: false });
+    expect(await castCurrentFile(tv)).toBe(true);
+    expect(hostCast.castServeTorrent).toHaveBeenCalledWith(expect.objectContaining({ hidden: false }));
+  });
+});
+
+describe('the end of a session and the television still attached', () => {
+  it('stays closing until the transport is let go, after the window stops being a remote', async () => {
+    expect(await castCurrentFile(renderer)).toBe(true);
+    let release!: () => void;
+    vi.mocked(hostCast.transportDisconnect).mockImplementationOnce(() => new Promise((r) => (release = () => r(0))));
+    const ending = endCast({ osd: '', resumeLocal: false });
+    await settle();
+    expect(cast.active).toBe(false);
+    expect(cast.closing).toBe(1);
+    // What the session resolved is still there for the veil to ask.
+    expect(session.castSrcPath).toBe('/f/film.avi');
+    release();
+    await ending;
+    expect(cast.closing).toBe(0);
+    expect(session.castSrcPath).toBeNull();
+  });
+
+  it('is lowered even when the disconnect fails', async () => {
+    expect(await castCurrentFile(renderer)).toBe(true);
+    vi.mocked(hostCast.transportDisconnect).mockRejectedValueOnce(new Error('gone'));
+    await endCast({ osd: '', resumeLocal: false });
+    expect(cast.closing).toBe(0);
   });
 });

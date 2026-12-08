@@ -196,6 +196,11 @@ class Cast {
 
   /// A session exists, from connect until disconnect — the window is a remote.
   active = $state(false);
+  /// Ends under way whose connection is still being let go (`endCast`): `active` is already false
+  /// — the window is no longer a remote — but the television, an AirPlay route above all, may
+  /// still be attached. Read only by what must stay hidden from it until it is not (the Now
+  /// Playing veil). A count, since two ends can overlap.
+  closing = $state(0);
   deviceName = $state<string | null>(null);
   /// The session's device as its row drew it, for the same icon over the
   /// disconnect button. AirPlay's mark until the chosen set is known as a row.
@@ -292,6 +297,10 @@ class Session {
   /// switch re-prepares. The *served* path may be a prepared copy; this is the
   /// original (for a torrent: its resolved file on disk).
   castSrcPath: string | null = null;
+  /// A torrent still downloading, cast as a stream: its file on disk, which nothing reads or serves
+  /// (a hole in it reads as zeros) — kept only so the privacy checks see the folder it lies in, as
+  /// `castSrcPath` lets them see a complete one's. Null for every other source.
+  castDiskPath: string | null = null;
   /// What the receiver was told the film is called (`receiverTitle`), read with the path when the
   /// start admitted it: a reload inside the session (another sound track, a subtitle) says the same,
   /// never the title of whatever the player has open by then. Null for a private source.

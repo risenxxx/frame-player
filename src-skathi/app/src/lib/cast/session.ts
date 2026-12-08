@@ -203,6 +203,7 @@ export async function castCurrentFile(
   // through it. The casting screen stays down during 'preparing' for the same
   // reason (the page gates on it).
   session.castSrcPath = src;
+  session.castDiskPath = null;
   const hidden = isPrivatePath(src);
   session.castTitle = hidden ? null : title;
   const mode = castMode();
@@ -287,7 +288,7 @@ const STREAM_LEAD_TIMEOUT_MS = 45_000;
  */
 async function castTorrentStream(
   device: TvDevice,
-  stream: { infoHash: string; index: number; name: string; ext: string },
+  stream: { infoHash: string; index: number; name: string; ext: string; diskPath: string | null },
   keep: boolean,
   path: string,
   title: string | null,
@@ -347,8 +348,9 @@ async function castTorrentStream(
     if (!live(mine)) return false;
     session.resumeUnpaused = !player.paused;
   }
-  // The file this start admitted, not whatever the player has open after the lead and the connect.
-  const hidden = isPrivatePath(path);
+  // The file this start admitted, not whatever the player has open after the lead and the connect —
+  // and the folder its download lies in, which the loopback URL does not name.
+  const hidden = isPrivatePath(path) || (!!stream.diskPath && isPrivatePath(stream.diskPath));
   let url: string;
   try {
     url = await castServeTorrent<string>({
@@ -374,6 +376,7 @@ async function castTorrentStream(
   cast.duration = player.duration;
   sawPlayback = false;
   session.castSrcPath = null;
+  session.castDiskPath = stream.diskPath;
   session.castTitle = hidden ? null : title;
   session.sessionHls = null;
 
@@ -465,6 +468,7 @@ async function castOverDlna(device: TvDevice, src: string, keep: boolean, mine: 
   cast.duration = player.duration;
   sawPlayback = false;
   session.castSrcPath = src;
+  session.castDiskPath = null;
   session.sessionHls = null;
 
   await setProperty('pause', true).catch(() => {});
@@ -570,6 +574,7 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
   cast.duration = player.duration;
   sawPlayback = false;
   session.castSrcPath = src;
+  session.castDiskPath = null;
   session.sessionHls = null;
 
   const hidden = isPrivatePath(src);
@@ -1153,6 +1158,7 @@ async function castConverted(
   cast.duration = player.duration;
   sawPlayback = false;
   session.castSrcPath = src;
+  session.castDiskPath = null;
   session.sessionHls = null;
   // DLNA cannot seek a stream that is being made: a seek begins it again at the target. Set before
   // the first wait and kept through a restart, so a second seek while one is starting begins yet

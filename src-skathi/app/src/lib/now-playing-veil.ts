@@ -8,9 +8,14 @@
  * line, version 1's #125). Local playback is not veiled: Now Playing stays on
  * this machine, like the window's title.
  *
- * Both paths are asked: the one mpv holds and the one the cast session resolved
- * (`session.castSrcPath`) — for a torrent the first is a loopback URL and only
- * the second says where the file lies on disk.
+ * Every path is asked: the one mpv holds, the one the cast session resolved
+ * (`session.castSrcPath`) and, for a torrent still downloading, the file it is
+ * being written to (`session.castDiskPath`) — for a torrent the first is a
+ * loopback URL and only the others say where the file lies on disk.
+ *
+ * `casting` holds until the session's transport has been let go, not only
+ * while the window is a remote: an AirPlay route still attached can show what
+ * Now Playing says.
  */
 export function nowPlayingVeiled(
   casting: boolean,

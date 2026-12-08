@@ -56,6 +56,9 @@ export async function endCast(opts: {
   // Chained: two ends under way at once are both waited for.
   ending = new Promise<void>((resolve) => (ended = resolve)).then(() => previous);
   const wasActive = cast.active;
+  // Raised before `active` falls, lowered once the transport is let go: what this session hid
+  // from the television stays hidden while it can still show it.
+  cast.closing++;
   cast.active = false;
   cast.state = 'idle';
   cast.deviceName = null;
@@ -65,8 +68,13 @@ export async function endCast(opts: {
   // …and so does a conversion, a start still reading its file included. Awaited: a stop that
   // reached the host after the next start (a conversion offered and accepted right after this)
   // would end that one instead.
-  await castConvertStop().catch(() => {});
-  const reported = await transportDisconnect(cast.transport).catch(() => 0);
+  let reported = 0;
+  try {
+    await castConvertStop().catch(() => {});
+    reported = await transportDisconnect(cast.transport).catch(() => 0);
+  } finally {
+    cast.closing--;
+  }
   // A converted DLNA stream begins at zero where the conversion began: its clock is relative.
   const lastTime = reported > 0 ? reported + session.convertOffset : 0;
   session.conversion = null;
@@ -84,6 +92,7 @@ export async function endCast(opts: {
   session.preparedPath = null;
   session.preparedHidden = false;
   session.castSrcPath = null;
+  session.castDiskPath = null;
   session.castTitle = null;
   session.sessionHls = null;
   session.dlnaSubPath = null;

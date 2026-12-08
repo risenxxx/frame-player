@@ -123,9 +123,16 @@ export function initNowPlaying() {
     }
     const paused = playback.paused;
     // A private file on a television: no title, no tags, no cover (see
-    // `now-playing-veil.ts`). `session.castSrcPath` is not reactive; the
-    // position this effect reads brings it round again within a second.
-    const veiled = nowPlayingVeiled(cast.active, [player.filePath, session.castSrcPath], isPrivatePath);
+    // `now-playing-veil.ts`) — until the end of the session has let the
+    // television go (`cast.closing`), not merely stopped being a remote. The
+    // session's paths are not reactive; the position this effect reads brings
+    // them round again within a second, and they are cleared only after the
+    // disconnect.
+    const veiled = nowPlayingVeiled(
+      cast.active || cast.closing > 0,
+      [player.filePath, session.castSrcPath, session.castDiskPath],
+      isPrivatePath,
+    );
     const tags = audioScreen.on && !veiled;
     const info: Report = {
       playing: true,

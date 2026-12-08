@@ -131,7 +131,7 @@ export function airplaySummary(): string[] {
 /// downloading (which only the DLNA rung can take — see `castOverDlna`).
 type CastSource =
   | { src: string }
-  | { stream: { infoHash: string; index: number; name: string; ext: string } }
+  | { stream: { infoHash: string; index: number; name: string; ext: string; diskPath: string | null } }
   | { refuse: string };
 
 export async function resolveCastSource(path: string): Promise<CastSource> {
@@ -150,6 +150,9 @@ export async function resolveCastSource(path: string): Promise<CastSource> {
         index: torrent.index,
         name,
         ext: name.split('.').pop()?.toLowerCase() ?? '',
+        // Never served from: only asked whether it is private (`isPrivatePath`), since the URL mpv
+        // holds says nothing about the folder the download lies in.
+        diskPath: local?.path ?? null,
       },
     };
   }
