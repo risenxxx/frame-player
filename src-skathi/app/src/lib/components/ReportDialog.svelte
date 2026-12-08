@@ -35,7 +35,8 @@
     setDebugLog,
     type Report,
   } from '$lib/report.svelte';
-  import type { FeedbackKind } from '$lib/report-text';
+  import { textBlocks, type FeedbackKind } from '$lib/report-text';
+  import { WheelLatch } from '$lib/wheel';
 
   interface Props {
     onclose: () => void;
@@ -131,14 +132,57 @@
       sentId = id ? readableId(id) : '';
       showOsd(sentId ? t('report.sent', { id: sentId }) : t('report.sent_plain'));
     } catch (e) {
-      console.warn('report send failed:', e);
+      // `sendFeedback` has logged it.
       sendError = String(e);
       // Said out loud too, for a dialog closed before the answer came.
-      showOsd(t(sendError === 'unconfirmed' ? 'report.send_unconfirmed' : 'report.send_failed_short'));
+      showOsd(t(unconfirmed(sendError) ? 'report.send_unconfirmed' : 'report.send_failed_short'));
     } finally {
       outbox.sending = false;
     }
   }
+
+  /// The host's word for a send that may have arrived: its request timed out after the body went
+  /// out, or it did not answer at all in the page's own time (`no_answer`, `host/catalog.ts`).
+  function unconfirmed(word: string): boolean {
+    return word === 'unconfirmed' || word === 'no_answer';
+  }
+
+  /// The log box scrolls inside the dialog's body, and a gesture keeps the box it started over, as in
+  /// a browser: Skathi gives each wheel event to the innermost box under the pointer, so the body
+  /// scrolled under a still pointer handed the rest of the swipe to the log as it arrived there
+  /// (beta.85). `WheelLatch` says whose gesture it is; an event that lands on the other box is
+  /// cancelled and its delta paid to the owner a frame later — Skathi puts the boxes under the
+  /// pointer back after a cancelled wheel, so a write during the event would be undone (KNOWN-ISSUES
+  /// 69, the rail's wheel). A gesture that starts over the log is the log's, to its end.
+  let logBox = $state<HTMLElement | null>(null);
+  $effect(() => {
+    const body = logBox?.closest<HTMLElement>('.settings-body');
+    const log = logBox;
+    if (!body || !log) return;
+    const latch = new WheelLatch<HTMLElement>();
+    const owed = new Map<HTMLElement, number>();
+    let paying = 0;
+    const pay = () => {
+      paying = 0;
+      for (const [box, dy] of owed) box.scrollTop += dy;
+      owed.clear();
+    };
+    const onwheel = (e: WheelEvent) => {
+      if (e.ctrlKey) return;
+      const over = log.contains(e.target as Node) ? log : body;
+      const owner = latch.route(over, performance.now());
+      if (owner === over) return;
+      e.preventDefault();
+      const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? owner.clientHeight : 1;
+      owed.set(owner, (owed.get(owner) ?? 0) + e.deltaY * k);
+      if (!paying) paying = requestAnimationFrame(pay);
+    };
+    body.addEventListener('wheel', onwheel, { passive: false });
+    return () => {
+      body.removeEventListener('wheel', onwheel);
+      if (paying) cancelAnimationFrame(paying);
+    };
+  });
 
   /// Typing goes to the field, not to the player's hotkeys; Escape still closes, and Tab reaches
   /// the dialog, which keeps focus inside it.
@@ -165,6 +209,8 @@
     if (!report?.logFile) return;
     void revealItemInDir(report.logFile).catch((e) => console.warn('open log folder failed:', e));
   }
+
+  const blocks = $derived(report ? textBlocks(report.text) : []);
 
   const sinceLabel = $derived(
     debugLog.since
@@ -222,7 +268,7 @@
       <Glyph name="warn" />{t(
         sendError === 'too_many'
           ? 'report.send_too_many'
-          : sendError === 'unconfirmed'
+          : unconfirmed(sendError)
             ? 'report.send_unconfirmed'
             : problem
             ? 'report.send_failed'
@@ -231,26 +277,11 @@
     </div>
   {/if}
 
+  <p class="report-note report-send-note">{t('report.send_note')}</p>
+
+  <!-- The switches and the buttons first, the long text last (the owner, beta.85): what a viewer acts
+       on stays near the top of the sheet rather than under several screens of log. -->
   {#if problem}
-  <p class="report-intro">{t('report.intro')}</p>
-
-  {#if report}
-    {#if !report.logs}
-      <div class="note wait report-part"><Glyph name="info" />{t('report.partial')}</div>
-    {/if}
-    <pre class="report-text" data-selectable class:stale={busy}>{report.text}</pre>
-  {:else if failed}
-    <div class="note bad report-part" role="alert"><Glyph name="warn" />{t('report.failed')}</div>
-  {:else}
-    <p class="report-intro" role="status">{t('report.collecting')}</p>
-  {/if}
-
-  <p class="report-note">{t('report.privacy')}</p>
-  {/if}
-  <p class="report-note">{t('report.send_note')}</p>
-
-  {#if problem}
-
   <div class="row-toggle report-verbose">
     <div class="row-text">
       <div class="setting-label">{t('report.verbose')}</div>
@@ -295,6 +326,25 @@
     <p class="report-note">{t('report.attach', { file: savedAs })}</p>
   {/if}
 
+  {#if problem}
+  <p class="report-intro report-text-intro">{t('report.intro')}</p>
+
+  {#if report}
+    {#if !report.logs}
+      <div class="note wait report-part"><Glyph name="info" />{t('report.partial')}</div>
+    {/if}
+    <!-- In blocks of lines (`textBlocks`): one run of the whole text was drawn on every frame of a
+         scroll. The blocks joined are `report.text`, what every button acts on. -->
+    <div class="report-text" data-selectable class:stale={busy} bind:this={logBox}>{#each blocks as block, i (i)}<div class="report-lines">{block}</div>{/each}</div>
+  {:else if failed}
+    <div class="note bad report-part" role="alert"><Glyph name="warn" />{t('report.failed')}</div>
+  {:else}
+    <p class="report-intro" role="status">{t('report.collecting')}</p>
+  {/if}
+
+  <p class="report-note">{t('report.privacy')}</p>
+  {/if}
+
   {#snippet footer()}
     {#if problem}
     <button
@@ -319,7 +369,7 @@
       {/if}
     {/if}
     <button class="primary" disabled={!canSend} onclick={() => void send()}>
-      {t(sending ? 'report.sending' : 'report.send')}
+      {t(sending ? 'report.sending' : sendError && sendError !== 'too_many' ? 'report.send_again' : 'report.send')}
     </button>
   {/snippet}
 </Dialog>
@@ -356,7 +406,8 @@
 
   /* The licenses' text box, for the same reasons: selectable (the page turns
      selection off), wrapped anywhere (a URL or a JSON line has no spaces to
-     break at), and a height of its own under several megabytes of log. */
+     break at), and a height of its own under several megabytes of log. Its
+     text is in blocks (`.report-lines`). */
   .report-text {
     margin: 0;
     padding: 12px;
@@ -374,6 +425,12 @@
     -webkit-user-select: text;
   }
 
+  /* Said on the block too, not only inherited: each is a run of its own. */
+  .report-lines {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
   .report-text.stale {
     opacity: 0.5;
   }
@@ -388,5 +445,13 @@
   .report-verbose,
   .report-logs {
     margin-top: 14px;
+  }
+
+  .report-send-note {
+    margin-top: 0;
+  }
+
+  .report-text-intro {
+    margin-top: 18px;
   }
 </style>

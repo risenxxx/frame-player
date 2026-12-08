@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { assemble, describeValue, feedbackBody, settingsLines, splitCompat } from './report-text';
+import { assemble, describeValue, feedbackBody, settingsLines, splitCompat, textBlocks } from './report-text';
 
 describe('settings in a report', () => {
   it('prints choices and hides anything shaped like an address, a path or a credential', () => {
@@ -171,5 +171,20 @@ describe('what Send posts', () => {
 
   it('sends an email only when one was typed', () => {
     expect(JSON.parse(feedbackBody({ ...base, kind: 'problem', email: ' a@b.co ' })).email).toBe('a@b.co');
+  });
+});
+
+describe('textBlocks', () => {
+  it('splits by whole lines and joins back to the same text', () => {
+    const text = Array.from({ length: 95 }, (_, i) => (i % 7 === 0 ? '' : `line ${i}`)).join('\n') + '\n';
+    const blocks = textBlocks(text, 40);
+    expect(blocks).toHaveLength(3);
+    expect(blocks.join('\n')).toBe(text);
+    expect(blocks[0].split('\n')).toHaveLength(40);
+  });
+
+  it('keeps a short or empty text whole', () => {
+    expect(textBlocks('one\ntwo')).toEqual(['one\ntwo']);
+    expect(textBlocks('')).toEqual(['']);
   });
 });
