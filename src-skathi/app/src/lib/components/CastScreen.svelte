@@ -12,6 +12,7 @@
   import { formatTime } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
   import { cast, disconnectCast, castStateLabel } from '$lib/cast.svelte';
+  import { seek } from '$lib/seek.svelte';
   import { mini } from '$lib/window-prefs.svelte';
   import CastIcon from './CastIcon.svelte';
   import Parts from './Parts.svelte';
@@ -57,13 +58,16 @@
          in the middle, the seekbar along the bottom. This adds the television on a line between the two top
          corners, the title under it where the height leaves room above play, and ending the cast in the
          free top right corner, fading with the other corners. -->
-    <div class="cs-mini-head" data-drag-surface>
-      <span class="cs-mini-device">
-        <CastIcon kind={cast.kind ?? 'tv'} size={14} />
-        <span class="cs-mini-name">{cast.deviceName ?? ''}</span>
-      </span>
-      <span class="cs-mini-title">{title}</span>
-    </div>
+    <!-- Away while the seekbar is held: the finer drag's hint (PreciseHint.svelte) stands in the same place. -->
+    {#if !seek.dragging}
+      <div class="cs-mini-head" data-drag-surface>
+        <span class="cs-mini-device">
+          <CastIcon kind={cast.kind ?? 'tv'} size={14} />
+          <span class="cs-mini-name">{cast.deviceName ?? ''}</span>
+        </span>
+        <span class="cs-mini-title">{title}</span>
+      </div>
+    {/if}
     <button
       class="cs-mini-end"
       data-tip={t('cast.disconnect')}
