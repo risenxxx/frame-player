@@ -490,6 +490,13 @@ jobs:
           cp "dist/osx-arm64/installers/Frame Player 2.dmg" "release/Frame.Player.2-$VERSION.dmg"
           cp "dist/osx-arm64/installers/Frame Player 2.pkg" "release/Frame.Player.2-$VERSION.pkg"
           cp dist/win-x64/installers/FramePlayer2-win-Setup.exe "release/FramePlayer2-$VERSION-win-x64-Setup.exe"
+          # This version's packages, under the names the feed gives them: an installed copy asks the
+          # release for each one first and the bucket only when that fails (src-skathi/src/update.rs,
+          # "The packages come from the GitHub release first"). Some networks cut long transfers
+          # from the bucket's host and let the feed through, so the bucket alone left them with an
+          # update they could see and not download. Velopack's names carry the version and the
+          # platform, so the two platforms' files cannot collide.
+          cp dist/osx-arm64/packages/*.nupkg dist/win-x64/packages/*.nupkg release/
           (cd release && sha256sum -- * > SHA256SUMS.txt)
           notes="$RUNNER_TEMP/notes.md"
           if [ -f "changelog-v2/$VERSION.md" ]; then cp "changelog-v2/$VERSION.md" "$notes"; else : > "$notes"; fi
@@ -504,6 +511,7 @@ jobs:
             echo "| \`Frame.Player.2-$VERSION.dmg\` | macOS (Apple Silicon): drag to Applications |"
             echo "| \`Frame.Player.2-$VERSION.pkg\` | macOS (Apple Silicon): installs for this user |"
             echo "| \`FramePlayer2-$VERSION-win-x64-Setup.exe\` | Windows 10/11 x64. Not signed yet: SmartScreen asks, More info, then Run anyway |"
+            echo "| \`*.nupkg\` | What the installed player downloads to update itself; not for installing by hand |"
             echo
             echo "SHA-256:"
             echo

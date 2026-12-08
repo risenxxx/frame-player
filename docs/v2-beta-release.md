@@ -447,7 +447,12 @@ build with `FP_VERSION` (no clippy and no tests: `rust-v2.yml` runs both on each
 it), `vpk pack`, the installers → `publish`, on Linux, only when both built: trim each feed to its
 newest three versions, sign, upload packages (`immutable`, a year), installers (`no-cache`), feeds and
 signatures last (`no-cache`), read the public feeds back and verify them, the GitHub pre-release with
-the dmg, the pkg, Setup.exe and `SHA256SUMS.txt` (which creates the tag), and the prune. Nothing is
+the dmg, the pkg, Setup.exe, this version's `.nupkg` packages and `SHA256SUMS.txt` (which creates the tag), and the prune.
+An installed copy downloads each package from that release first (`RELEASES_BASE`/`v<version>`/the
+feed's file name) and from the bucket only when that fails, every attempt held to the signed feed's size
+and SHA-256: some networks cut long transfers from the bucket's host while the feed, a few kilobytes,
+gets through. The feed stays in the bucket — its address is compiled in, and file names in it may not
+be URLs (velopack#1135) — so a copy built before this change keeps downloading from the bucket. Nothing is
 uploaded until both platforms built, so a failed platform leaves the bucket and the tags as they were.
 
 Where it differs from "CI" above:
