@@ -679,6 +679,27 @@ describe('a sound track switched while the television plays a prepared copy', ()
     player.filename = null;
   });
 
+  it('a private MP4 copy finished for a session that already ended is let go', async () => {
+    history.prefs = { enabled: true, excluded: ['/f'] };
+    player.filePath = '/f/film.mkv';
+    player.filename = 'film.mkv';
+    props['video-format'] = 'h264';
+    expect(await castCurrentFile(chromecast)).toBe(true);
+    session.castSrcPath = '/f/film.mkv';
+    session.sessionHls = null;
+    player.audioTracks = [track(1, 'English'), track(2, 'Russian')];
+    let made!: (path: string) => void;
+    vi.mocked(hostCast.castPrepare).mockImplementationOnce(() => new Promise((r) => (made = r)));
+    vi.mocked(hostCast.castForgetPrepared).mockClear();
+    const switched = castSwitchAudio(player.audioTracks[1]);
+    await settle();
+    await endCast({ osd: '', resumeLocal: false });
+    made('/c/film-russian.mp4');
+    await switched;
+    expect(hostCast.castForgetPrepared).toHaveBeenCalledWith({ path: '/c/film-russian.mp4' });
+    player.filename = null;
+  });
+
   it('a private MP4 copy is let go when an HLS session replaces this one during its load', async () => {
     history.prefs = { enabled: true, excluded: ['/f'] };
     player.filePath = '/f/film.mkv';

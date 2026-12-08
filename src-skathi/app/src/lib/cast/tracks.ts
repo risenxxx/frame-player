@@ -80,7 +80,11 @@ export async function castSwitchAudio(track: Track): Promise<void> {
     const prepared = session.sessionHls
       ? await prepareHls(src, transcode, audioIndex, channels, session.sessionHls === 'fmp4')
       : await prepareForCast(src, transcode, audioIndex, channels);
-    if (!cast.active || session.attempt !== mine) return;
+    if (!cast.active || session.attempt !== mine) {
+      // Made for a session that is gone: a private copy is not left in the cache.
+      if (progressive && hidden) void castForgetPrepared({ path: prepared }).catch(() => {});
+      return;
+    }
     await castLoad({
       path: prepared,
       position: cast.time,
