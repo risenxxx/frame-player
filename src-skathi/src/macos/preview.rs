@@ -781,6 +781,8 @@ fn control_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, settings: Settin
     // Opening is the first flight: its answer is the first frame.
     let mut flight = Some(Flight { pos: 0.0, asked: shared.base, sent: shared.base, restart: None, outstanding: 1, step: None });
     let mut hdr = settings.hdr;
+    // The file is PQ or HLG (read once it has loaded); `hdr` is what is drawn, which the viewer's choice decides too.
+    let mut file_hdr = false;
     let mut hwdec = String::new();
     // The decoder timing: the file's kind, whether there is anything left to decide, whether `hwdec` is
     // `no` by our hand, the hardware decoder's time, the last answered hover, and the starts so far.
@@ -805,6 +807,17 @@ fn control_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, settings: Settin
             let event = &*(api.wait_event)(mpv.0, if flight.is_some() { 0.01 } else { 0.25 });
             if shared.stop.load(Ordering::Relaxed) || event.event_id == 1 {
                 break;
+            }
+            // The viewer's HDR output choice, switched while this core is open: the frame shown is drawn
+            // again for the new target, as playback's is (at most one wait, 250 ms, after the switch).
+            if loaded && (file_hdr && !crate::hdr_choice::sdr()) != hdr {
+                hdr = !hdr;
+                for (k, v) in target(hdr) {
+                    set(&api, mpv, k, &v);
+                }
+                shared.want_hdr.store(hdr, Ordering::Relaxed);
+                shared.kick.store(true, Ordering::Release);
+                shared.wake_render();
             }
             match event.event_id {
                 // COMMAND_REPLY: the newest seek is in mpv's hands; its start is the next `seek` event.
@@ -838,9 +851,10 @@ fn control_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, settings: Settin
                         // then an HDR file is tone-mapped to SDR here as playback draws it (`HDR_NOW`), and
                         // the exact frame matches the played one. And the file's shape.
                         let gamma = get_string(&api, mpv, c"video-params/gamma");
-                        let file_hdr = (gamma == "pq" || gamma == "hlg") && !crate::hdr_choice::sdr();
-                        if file_hdr != hdr {
-                            hdr = file_hdr;
+                        file_hdr = gamma == "pq" || gamma == "hlg";
+                        let drawn_hdr = file_hdr && !crate::hdr_choice::sdr();
+                        if drawn_hdr != hdr {
+                            hdr = drawn_hdr;
                             for (k, v) in target(hdr) {
                                 set(&api, mpv, k, &v);
                             }
