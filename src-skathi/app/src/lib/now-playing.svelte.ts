@@ -24,7 +24,11 @@
 import { demo } from './demo.svelte';
 import { type RemoteCommand, nowPlayingSet, nowPlayingStart, onRemoteCommand } from '$host/now-playing';
 
+import { APP_NAME } from './app-name';
 import { audioScreen } from './audio-screen.svelte';
+import { cast, session } from './cast/state.svelte';
+import { isPrivatePath } from './history.svelte';
+import { nowPlayingVeiled } from './now-playing-veil';
 import { advance, playback, seekFraction, togglePause } from './playback.svelte';
 import { isNetworkSource, player } from './player.svelte';
 import { IS_MAC } from './platform';
@@ -118,9 +122,14 @@ export function initNowPlaying() {
       return;
     }
     const paused = playback.paused;
+    // A private file on a television: no title, no tags, no cover (see
+    // `now-playing-veil.ts`). `session.castSrcPath` is not reactive; the
+    // position this effect reads brings it round again within a second.
+    const veiled = nowPlayingVeiled(cast.active, [player.filePath, session.castSrcPath], isPrivatePath);
+    const tags = audioScreen.on && !veiled;
     const info: Report = {
       playing: true,
-      title: player.displayTitle,
+      title: veiled ? APP_NAME : player.displayTitle,
       duration: playback.duration,
       position: playback.position,
       rate: paused ? 0 : player.speed,
@@ -128,9 +137,9 @@ export function initNowPlaying() {
       next: player.playlistPos < player.playlistCount - 1,
       previous: player.playlistPos > 0,
       audio: audioScreen.on,
-      artist: audioScreen.on ? audioScreen.tags.artist : null,
-      album: audioScreen.on ? audioScreen.tags.album : null,
-      artwork: audioScreen.on && !isNetworkSource(player.filePath) ? player.filePath : null,
+      artist: tags ? audioScreen.tags.artist : null,
+      album: tags ? audioScreen.tags.album : null,
+      artwork: tags && !isNetworkSource(player.filePath) ? player.filePath : null,
     };
     const last = sent;
     if (last?.playing) {
