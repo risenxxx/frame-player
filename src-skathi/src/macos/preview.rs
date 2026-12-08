@@ -834,9 +834,11 @@ fn control_thread(api: Arc<Api>, mpv: Raw, shared: Arc<Shared>, settings: Settin
                     hwdec = get_string(&api, mpv, c"hwdec-current");
                     if !loaded {
                         loaded = true;
-                        // The file's own word on HDR, and its shape.
+                        // The file's own word on HDR, unless the viewer chose SDR output (hdr_choice.rs):
+                        // then an HDR file is tone-mapped to SDR here as playback draws it (`HDR_NOW`), and
+                        // the exact frame matches the played one. And the file's shape.
                         let gamma = get_string(&api, mpv, c"video-params/gamma");
-                        let file_hdr = gamma == "pq" || gamma == "hlg";
+                        let file_hdr = (gamma == "pq" || gamma == "hlg") && !crate::hdr_choice::sdr();
                         if file_hdr != hdr {
                             hdr = file_hdr;
                             for (k, v) in target(hdr) {
