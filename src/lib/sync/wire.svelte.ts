@@ -610,18 +610,30 @@ function open(index = 0) {
   }
   socket = sock;
   let opened = false;
-  const dial = next
-    ? setTimeout(() => {
-        if (socket !== sock || opened) return;
-        socket = null;
-        try {
-          sock.close();
-        } catch {
-          // never opened
-        }
-        if (wantJoin) next();
-      }, Math.min(DIAL_MS * (attempt + 1), DIAL_MAX_MS))
-    : undefined;
+  // Every road of a pair gets the deadline, the last one too: a last road that
+  // stalls instead of refusing would otherwise hold the retry for as long as
+  // the system's own connect timeout. A relay of one's own (one road) keeps
+  // the system's timeout, as it always had.
+  const dial =
+    urls.length > 1
+      ? setTimeout(() => {
+          if (socket !== sock || opened) return;
+          socket = null;
+          try {
+            sock.close();
+          } catch {
+            // never opened
+          }
+          if (!wantJoin) return;
+          if (next) {
+            next();
+            return;
+          }
+          if (wire.phase === 'joined') wire.reconnecting = true;
+          wire.phase = 'connecting';
+          retry();
+        }, Math.min(DIAL_MS * (attempt + 1), DIAL_MAX_MS))
+      : undefined;
 
   sock.onopen = async () => {
     clearTimeout(dial);
