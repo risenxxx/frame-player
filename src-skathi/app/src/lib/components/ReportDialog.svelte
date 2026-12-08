@@ -162,6 +162,8 @@
     const latch = new WheelLatch<HTMLElement>();
     const owed = new Map<HTMLElement, number>();
     let paying = 0;
+    /// This gesture began over the log already at its end: it scrolls the body.
+    let chained = false;
     const pay = () => {
       paying = 0;
       for (const [box, dy] of owed) box.scrollTop += dy;
@@ -170,7 +172,15 @@
     const onwheel = (e: WheelEvent) => {
       if (e.ctrlKey) return;
       const over = log.contains(e.target as Node) ? log : body;
-      const owner = latch.route(over, performance.now());
+      let owner = latch.route(over, performance.now());
+      if (owner === log) {
+        // The log at its end in the swipe's direction: the engine would hand the rest to the body
+        // (it chains at a boundary), which a browser does only for a gesture that began there.
+        const atEnd = e.deltaY > 0 ? log.scrollTop + log.clientHeight >= log.scrollHeight - 1 : log.scrollTop <= 0;
+        if (latch.started) chained = atEnd;
+        if (chained) owner = body;
+        else if (atEnd) return e.preventDefault();
+      }
       if (owner === over) return;
       e.preventDefault();
       const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? owner.clientHeight : 1;

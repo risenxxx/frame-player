@@ -381,10 +381,14 @@ export class RailWheel {
 export class WheelLatch<T> {
   private owner: T | null = null;
   private last = -Infinity;
+  /// The event just routed began a gesture.
+  started = false;
 
   route(over: T, now: number): T {
-    if (this.owner === null || now - this.last > RAIL_GESTURE_GAP_MS) this.owner = over;
+    const owner = this.owner === null || now - this.last > RAIL_GESTURE_GAP_MS ? over : this.owner;
+    this.started = owner !== this.owner || now - this.last > RAIL_GESTURE_GAP_MS;
+    this.owner = owner;
     this.last = now;
-    return this.owner;
+    return owner;
   }
 }

@@ -374,4 +374,14 @@ describe('WheelLatch', () => {
     // …and holds it there when the pointer leaves the log mid-gesture.
     expect(latch.route('page', 10 + RAIL_GESTURE_GAP_MS)).toBe('log');
   });
+
+  it('says which event began a gesture', () => {
+    const latch = new WheelLatch<'page' | 'log'>();
+    latch.route('log', 0);
+    expect(latch.started).toBe(true);
+    latch.route('log', 8);
+    expect(latch.started).toBe(false);
+    latch.route('page', 9 + RAIL_GESTURE_GAP_MS);
+    expect(latch.started).toBe(true);
+  });
 });
