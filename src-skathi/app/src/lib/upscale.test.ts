@@ -18,7 +18,7 @@ vi.mock('$host/mpv', async (orig) => ({
 }));
 /// What the host says the driver and the display have; a test sets it before `initUpscale`.
 const machine = {
-  caps: { rtx: false, rtxHdr: false, intel: false, apple: false },
+  caps: { rtx: false, rtxHdr: false, intel: false, apple: false, appleMax: null } as SystemUpscalers,
   display: { supported: false, enabled: false },
   hint: 'auto',
 };
@@ -37,6 +37,8 @@ vi.mock('$host/paths', async (orig) => ({
 }));
 
 import { flushSync } from 'svelte';
+import type { SystemUpscalers } from './upscale-plan';
+import { t } from './i18n.svelte';
 import { renderBusy } from '$host/mpv';
 import { demo } from './demo.svelte';
 import { history, upscaleScopes } from './history.svelte';
@@ -54,6 +56,7 @@ import {
   upscale,
   upscaleNote,
   upscaleSourceChanged,
+  upscaleStatus,
 } from './upscale.svelte';
 
 const A = '/Films/Show/e01.mkv';
@@ -92,7 +95,7 @@ const HDR_ONLY = '@fpvpp:d3d11vpp=nvidia-true-hdr';
 /// …on a 4K display, playing 720p.
 async function rtxMachine() {
   player.decoded = { w: 1280, h: 720, dw: 1280, dh: 720, rotate: 0 };
-  machine.caps = { rtx: true, rtxHdr: true, intel: false, apple: false };
+  machine.caps = { rtx: true, rtxHdr: true, intel: false, apple: false, appleMax: null };
   machine.display = { supported: true, enabled: true };
   initUpscale('/res/shaders');
   await settle();
@@ -108,7 +111,7 @@ beforeEach(async () => {
   player.decoded = { w: 0, h: 0, dw: 0, dh: 0, rotate: 0 };
   player.sourceTransfer = 'bt.1886';
   player.voRotate = 0;
-  machine.caps = { rtx: false, rtxHdr: false, intel: false, apple: false };
+  machine.caps = { rtx: false, rtxHdr: false, intel: false, apple: false, appleMax: null };
   machine.display = { supported: false, enabled: false };
   machine.hint = 'auto';
   upscale.display = { hdrCapable: false, hdrOutput: false, w: 0, h: 0 };
@@ -262,7 +265,7 @@ describe('the driver’s own upscaler', () => {
     await open(A);
     setUpscale('rtx');
     await settle();
-    upscale.caps = { rtx: false, rtxHdr: false, intel: false, apple: false };
+    upscale.caps = { rtx: false, rtxHdr: false, intel: false, apple: false, appleMax: null };
     await open(A);
     expect(upscale.chosen).toBe('rtx');
     expect(upscale.mode).toBe('off');
@@ -301,6 +304,59 @@ describe('the driver’s own upscaler and the source', () => {
     await settle();
     expect(filter()).toBeNull();
     expect(upscale.mode).toBe('rtx');
+  });
+});
+
+/// A Mac whose libmpv carries `vtsuperres`, on macOS 26 (960x960 at most).
+async function appleMachine() {
+  machine.caps = { rtx: false, rtxHdr: false, intel: false, apple: true, appleMax: { w: 960, h: 960 } };
+  initUpscale('/res/shaders');
+  await settle();
+  await settle();
+  calls.length = 0;
+}
+
+const SIZE = (w: number, h: number) => ({ w, h, dw: w, dh: h, rotate: 0 });
+
+describe('VideoToolbox’s scaler', () => {
+  it('is our filter for a source it takes, and a season keeps it between episodes', async () => {
+    await appleMachine();
+    player.decoded = SIZE(854, 480);
+    await open(A);
+    setUpscale('apple');
+    setUpscaleScope('folder');
+    await settle();
+    expect(filter()).toBe('@fpvpp:vtsuperres');
+    expect(shaders()).toEqual([]);
+    // The next episode, before its size is known: the filter is left as it is.
+    calls.length = 0;
+    player.decoded = SIZE(0, 0);
+    await open(B);
+    expect(calls.filter(([name]) => name === 'vf')).toEqual([]);
+    player.decoded = SIZE(854, 480);
+    upscaleSourceChanged();
+    await settle();
+    expect(calls.filter(([name]) => name === 'vf')).toEqual([]);
+  });
+
+  it('steps aside above its limit and for HDR, and says why', async () => {
+    await appleMachine();
+    player.decoded = SIZE(854, 480);
+    await open(A);
+    setUpscale('apple');
+    await settle();
+    expect(filter()).toBe('@fpvpp:vtsuperres');
+    player.decoded = SIZE(1280, 720);
+    upscaleSourceChanged();
+    await settle();
+    expect(filter()).toBeNull();
+    expect(upscaleStatus(false)).toBe(t('upscale.apple_too_large', { size: '960×960' }));
+    player.decoded = SIZE(854, 480);
+    player.sourceTransfer = 'pq';
+    upscaleSourceChanged();
+    await settle();
+    expect(filter()).toBeNull();
+    expect(upscaleStatus(false)).toBe(t('upscale.apple_hdr'));
   });
 });
 

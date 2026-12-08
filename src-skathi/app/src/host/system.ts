@@ -56,13 +56,21 @@ export async function hdrStatus(): Promise<{ supported: boolean; enabled: boolea
  * RTX Video HDR, Intel Video Super Resolution; macOS: VideoToolbox's super resolution, `apple`). A capability of the card and its driver, not of the display. All
  * false where the host has none or the call failed: nothing is offered that may not be there.
  */
-export async function systemUpscalers(): Promise<{ rtx: boolean; rtxHdr: boolean; intel: boolean; apple: boolean }> {
+export async function systemUpscalers(): Promise<{
+  rtx: boolean;
+  rtxHdr: boolean;
+  intel: boolean;
+  apple: boolean;
+  appleMax: { w: number; h: number } | null;
+}> {
   count('system.systemUpscalers');
   try {
     const caps = await mpv.systemUpscalers();
-    return { rtx: !!caps?.rtx, rtxHdr: !!caps?.rtxHdr, intel: !!caps?.intel, apple: !!caps?.apple };
+    const max = caps?.appleMax;
+    const appleMax = max && max.w > 0 && max.h > 0 ? { w: max.w, h: max.h } : null;
+    return { rtx: !!caps?.rtx, rtxHdr: !!caps?.rtxHdr, intel: !!caps?.intel, apple: !!caps?.apple && !!appleMax, appleMax };
   } catch {
-    return { rtx: false, rtxHdr: false, intel: false, apple: false };
+    return { rtx: false, rtxHdr: false, intel: false, apple: false, appleMax: null };
   }
 }
 
