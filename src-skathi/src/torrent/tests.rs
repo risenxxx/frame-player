@@ -794,3 +794,53 @@ fn forget_removes_a_restored_torrent_from_the_store() {
         let _ = std::fs::remove_dir_all(&base);
     });
 }
+
+/// A torrent's folder is known before any of its files are: a cast asks it
+/// whether the download is private (an excluded folder) at the moment the file
+/// may not exist yet. Only a folder that is there is answered: a guessed one
+/// would name the current root for data written somewhere else.
+#[test]
+fn torrent_folder_is_the_one_on_disk_or_not_known() {
+    use super::commands::torrent_folder_in;
+    use std::path::PathBuf;
+    const HASH: &str = "08ada5a7a6183aae1e09d831df6748d566095a10";
+    /// Removed when the test ends, a failed assertion included.
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let base = std::env::temp_dir().join(format!("frameplayer-torrent-folder-{}-{nanos}", std::process::id()));
+    // Made here and by nobody else: the guard removes only a directory this run created.
+    std::fs::create_dir(&base).unwrap();
+    let base = Scratch(base);
+    let old = base.0.join("old");
+    let root = base.0.join("root");
+    let state = base.0.join("state");
+    for d in [&old, &root, &state] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let dirs = Dirs {
+        state: state.clone(),
+        root: root.clone(),
+        roots: vec![root.clone(), old.clone(), state.clone()],
+    };
+
+    // Nothing on disk yet: not known, which the page reads as private. A torrent
+    // added without a hash lies under its own name in `state`, not in `root`.
+    std::fs::create_dir_all(state.join("Some Film")).unwrap();
+    assert_eq!(torrent_folder_in(&dirs, HASH), None);
+
+    // Data written before the root changed stays where it is, and is found
+    // there — an excluded old root must not read as the public new one.
+    let moved = old.join(format!("Some Film [{}]", HASH.to_ascii_uppercase()));
+    std::fs::create_dir_all(&moved).unwrap();
+    assert_eq!(PathBuf::from(torrent_folder_in(&dirs, HASH).unwrap()), moved);
+
+    // Not a hash: no folder.
+    assert_eq!(torrent_folder_in(&dirs, "../etc"), None);
+}

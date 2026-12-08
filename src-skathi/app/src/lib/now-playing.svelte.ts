@@ -24,7 +24,11 @@
 import { demo } from './demo.svelte';
 import { type RemoteCommand, nowPlayingSet, nowPlayingStart, onRemoteCommand } from '$host/now-playing';
 
+import { APP_NAME } from './app-name';
 import { audioScreen } from './audio-screen.svelte';
+import { castPrivacy } from './cast.svelte';
+import { isPrivatePath } from './history.svelte';
+import { nowPlayingVeiled } from './now-playing-veil';
 import { advance, playback, seekFraction, togglePause } from './playback.svelte';
 import { isNetworkSource, player } from './player.svelte';
 import { IS_MAC } from './platform';
@@ -118,9 +122,26 @@ export function initNowPlaying() {
       return;
     }
     const paused = playback.paused;
+    // A private file on a television: no title, no tags, no cover (see
+    // `now-playing-veil.ts`) — until the end of the session has let the
+    // television go, not merely stopped being a remote. The session's paths
+    // are not reactive; the position this effect reads brings them round again
+    // within a second, and they are cleared only after the disconnect. What
+    // ends the veil on its own — the session letting go, the queue's last move
+    // ending — is (`castPrivacy`).
+    const privacy = castPrivacy();
+    const veiled = nowPlayingVeiled(
+      privacy.casting,
+      [player.filePath, ...privacy.paths],
+      isPrivatePath,
+      // The queue moving on (the title this effect was woken by is the next file's, and the
+      // session does not know yet where that file lies), or a torrent whose folder is unknown.
+      privacy.unknown,
+    );
+    const tags = audioScreen.on && !veiled;
     const info: Report = {
       playing: true,
-      title: player.displayTitle,
+      title: veiled ? APP_NAME : player.displayTitle,
       duration: playback.duration,
       position: playback.position,
       rate: paused ? 0 : player.speed,
@@ -128,9 +149,9 @@ export function initNowPlaying() {
       next: player.playlistPos < player.playlistCount - 1,
       previous: player.playlistPos > 0,
       audio: audioScreen.on,
-      artist: audioScreen.on ? audioScreen.tags.artist : null,
-      album: audioScreen.on ? audioScreen.tags.album : null,
-      artwork: audioScreen.on && !isNetworkSource(player.filePath) ? player.filePath : null,
+      artist: tags ? audioScreen.tags.artist : null,
+      album: tags ? audioScreen.tags.album : null,
+      artwork: tags && !isNetworkSource(player.filePath) ? player.filePath : null,
     };
     const last = sent;
     if (last?.playing) {

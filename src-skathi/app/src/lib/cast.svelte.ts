@@ -33,6 +33,7 @@
 export {
   AIRPLAY_DEVICE,
   cast,
+  castPrivacy,
   type Anchor,
   type CastDevice,
   type CastVerdict,
