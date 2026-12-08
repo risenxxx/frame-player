@@ -207,6 +207,12 @@ impl MpvModule {
         sys::edr_headroom().map_or(Value::Null, |(supported, enabled)| serde_json::json!({ "supported": supported, "enabled": enabled }))
     }
 
+    /// The driver's own video upscalers and its SDR-to-HDR conversion (ROADMAP-v2 V2-28): what the Windows host
+    /// asks of the D3D11 video processor. macOS has none that mpv reaches, so nothing is offered here.
+    pub fn system_upscalers(&self) -> Value {
+        serde_json::json!({ "rtx": false, "rtxHdr": false, "intel": false, "apple": false })
+    }
+
     /// FPUI_PTR_TEST=1 (ptrtest.m): a pointer event at that point of the window (CSS px), handed to
     /// the view's own handler in process, and the cursor the window takes after it on stderr.
     /// `kind`: 0 move, 1 press, 2 release, 3 a move while pressed, 4 the pointer leaves.

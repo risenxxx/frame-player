@@ -139,6 +139,7 @@
     mini,
   } from '$lib/window-prefs.svelte';
   import {
+    initUpscaleDisplayWatch,
     initUpscaleWatch,
     upscale,
   } from '$lib/upscale.svelte';
@@ -251,6 +252,9 @@
   // Says so while mpv compiles the upscaler, which stops the picture for
   // seconds the first time on Windows — see upscale.svelte.ts.
   initUpscaleWatch();
+  // Follows Windows HDR being switched under the player while the SDR-to-HDR
+  // conversion is on.
+  initUpscaleDisplayWatch();
   // Restores the remembered audio/subtitle choice as the track list fills up —
   // a standing effect, not a one-shot, because external subtitles arrive after
   // `file-loaded`.

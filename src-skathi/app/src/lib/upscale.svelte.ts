@@ -1,10 +1,14 @@
 /**
- * The upscaler: a neural-network shader that mpv runs over the picture when it
- * is drawn larger than it was decoded, chosen from the context menu's picture
- * panel or stepped through by an unbound hotkey. Three of them: one that
- * reconstructs filmed video, one for animation, and a generative one that
- * draws detail in and is only offered for sources up to 720p (upscale-plan.ts
- * says what each costs and why).
+ * The upscaler: what enlarges the picture when it is drawn larger than it was
+ * decoded, chosen from the context menu's picture panel or stepped through by
+ * an unbound hotkey. A neural-network shader of ours that mpv runs (one that
+ * reconstructs filmed video, and for animation a light one or a generative one
+ * that draws detail in, upscale-plan.ts says what each costs and why), or, on a
+ * machine whose graphics driver has one, the driver's own video upscaler (RTX
+ * Video Super Resolution, Intel Video Super Resolution), which mpv reaches
+ * through its `d3d11vpp` filter. Beside it, as a switch of its own because it
+ * is not an upscaler and runs with any of them: RTX Video HDR, the driver
+ * turning an SDR picture into HDR.
  *
  * **Two scopes, and the narrower wins.** A mode is kept for this file or for
  * its playlist (the folder, or the torrent — the key the picture adjustments
@@ -19,20 +23,32 @@
  * gets. Moving back to "this file" pins the mode on screen to this file and
  * leaves the playlist's record for the other episodes.
  *
- * **`glsl-shaders` is an option, so it leaks across `loadfile`** like the
- * equalizer: every file gets the list it should have, an empty one included —
- * but only sent when it changes, because changing it makes libplacebo rebuild
- * the pass list. A list from the viewer's own mpv.conf is theirs, and the
- * switch steps aside for it (`userShaders`) rather than replacing it.
+ * **Two things are the player's and not a source's**: which model `anime` runs
+ * (a taste, chosen once) and the SDR-to-HDR switch (a property of the display
+ * and of the viewer). Both are kept in one place for every file.
  *
- * **Whether anything runs is the shader's decision**, made per frame from the
+ * **What the machine has is asked, never assumed.** The host says what the
+ * driver accepts (`systemUpscalers`), the panel lists a system upscaler and the
+ * HDR switch only where it does, and a record that names one this machine
+ * lacks plays with nothing (`modeInForce`).
+ *
+ * **`glsl-shaders` and `vf` are options, so they leak across `loadfile`** like
+ * the equalizer: every file gets the list it should have, an empty one
+ * included — but only sent when it changes, because changing either makes mpv
+ * rebuild the passes or the filter chain. A shader list from the viewer's own
+ * mpv.conf is theirs, and the shader modes step aside for it (`userShaders`)
+ * rather than replacing it. Our filter carries a label (`VPP_LABEL`), so a
+ * filter of the viewer's is never touched.
+ *
+ * **Whether a shader runs is the shader's decision**, made per frame from the
  * size on screen — see upscale-plan.ts. `engaged` repeats it here so the panel
  * can say "not needed at this size" instead of looking broken.
  */
 
 import { demo } from './demo.svelte';
 import { join } from '$host/paths';
-import { command, onRenderBusy } from '$host/mpv';
+import { command, getProperty, onRenderBusy } from '$host/mpv';
+import { hdrStatus, systemUpscalers } from '$host/system';
 
 import { upscaleScopes, writeUpscale, type UpscaleScope } from './history.svelte';
 import { locale, t } from './i18n.svelte';
@@ -40,44 +56,100 @@ import { showOsd } from './osd.svelte';
 import { player, userConfOptionNames } from './player.svelte';
 import {
   fileRecord,
+  hdrConversionWanted,
+  isSystemMode,
+  modeInForce,
   nextUpscale,
+  NO_SYSTEM_UPSCALERS,
+  offeredModes,
   resolveUpscale,
   shaderFor,
   shaderToSend,
   UPSCALE_SHADERS,
   upscaleEngaged,
   upscaleRatio,
+  VPP_LABEL,
+  vppFilter,
+  type AnimeModel,
   type ShaderMode,
+  type SystemUpscalers,
   type UpscaleMode,
 } from './upscale-plan';
 
-export type { UpscaleMode, UpscaleScope };
+export type { AnimeModel, UpscaleMode, UpscaleScope };
+
+/// The anime model and the SDR-to-HDR switch: the player's, not a source's.
+const MODEL_KEY = 'frameplayer.upscale.animeModel';
+const HDR_KEY = 'frameplayer.upscale.rtxHdr';
+
+function stored(key: string): string | null {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function store(key: string, value: string) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // A choice that is not kept is still in force until the player closes.
+  }
+}
 
 class Upscale {
-  /// The mode in force on the file playing now.
-  mode = $state<UpscaleMode>('off');
-  /// Where `mode` came from, and where a change in the panel goes.
+  /// The mode chosen for the file playing now (its record, or its playlist's).
+  chosen = $state<UpscaleMode>('off');
+  /// Where `chosen` came from, and where a change in the panel goes.
   scope = $state<UpscaleScope>('file');
   /// A link has no playlist scope to offer.
   hasFolder = $state(true);
-  /// The viewer's mpv.conf sets shaders of its own; the switch stays out of
-  /// their way.
+  /// The viewer's mpv.conf sets shaders of its own; the shader modes stay out
+  /// of their way.
   userShaders = $state(false);
+  /// The network `anime` runs.
+  model = $state<AnimeModel>(stored(MODEL_KEY) === 'detail' ? 'detail' : 'fast');
+  /// What the driver has, as the host answered; nothing until it has.
+  caps = $state<SystemUpscalers>(NO_SYSTEM_UPSCALERS);
+  /// The SDR-to-HDR switch, as the viewer left it.
+  hdr = $state(stored(HDR_KEY) === '1');
+  /// The display the window is on: whether it can show HDR at all, and whether
+  /// the picture goes out as HDR now (Windows HDR on, and the viewer's HDR
+  /// output not set to SDR). Read when a file loads, when the panel opens, and
+  /// on a timer while the switch is on.
+  display = $state({ hdrCapable: false, hdrOutput: false });
+
+  /// The mode in force: `chosen`, unless it names a system upscaler this
+  /// machine lacks.
+  get mode(): UpscaleMode {
+    return modeInForce(this.chosen, this.caps);
+  }
+
+  /// The modes the panel lists and the hotkey walks.
+  get offered(): UpscaleMode[] {
+    return offeredModes(this.caps);
+  }
 
   /// How far the picture is enlarged on screen, as the shaders measure it.
   get ratio(): { x: number; y: number } | null {
     return upscaleRatio(player.osd, player.decoded, player.voRotate);
   }
 
-  /// The shader the mode puts in for this source: `strong` is `video` above
-  /// 720p (`STRONG_MAX`).
+  /// The shader the mode puts in for this source: `anime` with the generative
+  /// model is the light one above 720p (`DETAIL_MAX`).
   get shader(): ShaderMode | null {
-    return shaderFor(this.mode, player.decoded);
+    return shaderFor(this.mode, this.model, player.decoded);
   }
 
   /// That shader is actually running at this size.
   get engaged(): boolean {
     return upscaleEngaged(this.shader, this.ratio);
+  }
+
+  /// The driver is converting this picture to HDR now.
+  get hdrActive(): boolean {
+    return hdrConversionWanted(this.hdr, this.caps, this.display.hdrOutput, player.sourceTransfer);
   }
 
   /// The shader in mpv's list, as of the last change to it that mpv took —
@@ -106,15 +178,24 @@ let shaderDir: string | null = null;
 /// sends nothing. Undefined when unknown: before the first send, and after one
 /// that failed.
 let sent: ShaderMode | null | undefined;
+/// The same for our video-processor filter.
+let sentFilter: string | null | undefined;
 
-/// Called once mpv is up: the shader directory (`resource_dir/shaders`), and
-/// whether the viewer's own configuration already owns the option.
+/// Called once mpv is up: the shader directory (`resource_dir/shaders`),
+/// whether the viewer's own configuration already owns the option, and what
+/// the driver has.
 export function initUpscale(dir: string) {
   shaderDir = dir;
   sent = undefined;
+  sentFilter = undefined;
   upscale.userShaders = userConfOptionNames().some((n) => n.startsWith('glsl-shader'));
   // A file that finished loading before the directory was known.
   if (player.hasFile) void apply();
+  void systemUpscalers().then((caps) => {
+    upscale.caps = caps;
+    void refreshUpscaleDisplay();
+    if (player.hasFile) void apply();
+  });
 }
 
 /// Where a shader shipped with the player is, or null before the resource
@@ -130,17 +211,56 @@ export function upscaleForget() {
   upscale.given = null;
 }
 
+/// The last read of the display started and the last taken: the Windows host
+/// answers from a task, so a slow read may finish after a newer one.
+let displayAsked = 0;
+let displayTaken = 0;
+
+/**
+ * Read the display's HDR state, for the SDR-to-HDR switch. Nothing is asked on
+ * a machine whose driver lacks the conversion: the switch is not shown there.
+ * The viewer's "HDR output" setting is mpv's `target-colorspace-hint`, which
+ * the host reads as that choice (`no` is SDR on any display).
+ */
+export async function refreshUpscaleDisplay() {
+  if (!upscale.caps.rtxHdr) return;
+  const seq = ++displayAsked;
+  const [st, hint] = await Promise.all([
+    hdrStatus(),
+    getProperty('target-colorspace-hint', 'string').catch(() => null),
+  ]);
+  if (seq < displayTaken || !st) return;
+  displayTaken = seq;
+  const next = { hdrCapable: st.supported, hdrOutput: st.enabled && hint !== 'no' };
+  if (next.hdrCapable === upscale.display.hdrCapable && next.hdrOutput === upscale.display.hdrOutput) return;
+  upscale.display = next;
+  if (player.hasFile) void apply();
+}
+
+/// How often the display is asked while the switch is on and a file plays:
+/// Windows HDR can be turned on and off under the player (Win+Alt+B), and a
+/// conversion left in for an SDR display is a picture drawn for the wrong one.
+const DISPLAY_POLL_MS = 3000;
+
+/// Started by the page; returns the stop.
+export function initUpscaleDisplayWatch(): () => void {
+  const timer = setInterval(() => {
+    if (upscale.hdr && upscale.caps.rtxHdr && player.hasFile) void refreshUpscaleDisplay();
+  }, DISPLAY_POLL_MS);
+  return () => clearInterval(timer);
+}
+
 /**
  * Give mpv the shader list the mode calls for on this source. `clr` then
  * `append` rather than one `set`, because `set` splits its value on the
  * platform's path separator and `append` takes one path whole, whatever it
  * contains.
  */
-async function apply() {
-  // `strong` is decided by the frame's size, which is 0x0 until the decoder
-  // has said: until then the list is empty, so the first frame compiles
-  // nothing that the real size would replace a moment later.
-  const shader = shaderToSend(upscale.mode, player.decoded);
+async function applyShader() {
+  // The generative model is decided by the frame's size, which is 0x0 until
+  // the decoder has said: until then the list is empty, so the first frame
+  // compiles nothing that the real size would replace a moment later.
+  const shader = shaderToSend(upscale.mode, upscale.model, player.decoded);
   // A demo's shader list is its own (demo.svelte.ts): the backdrop is drawn by it.
   if (demo.on) return;
   if (upscale.userShaders || !shaderDir || sent === shader) return;
@@ -156,6 +276,43 @@ async function apply() {
     sent = undefined;
     console.warn('upscaler: mpv refused the shader list:', e);
   }
+}
+
+/**
+ * Give mpv the video-processor filter the mode and the HDR switch call for.
+ * `vf add` with a label replaces the filter that carries it, so a change of
+ * mode is one rebuild of the chain; `vf remove` of a label that is not there
+ * is harmless.
+ */
+async function applyFilter() {
+  const filter = vppFilter(upscale.mode, upscale.hdrActive);
+  if (sentFilter === filter) return;
+  // Nothing of ours was ever put in on a machine that has neither.
+  if (sentFilter === undefined && !filter && !upscale.caps.rtx && !upscale.caps.intel && !upscale.caps.rtxHdr && !upscale.caps.apple) {
+    sentFilter = null;
+    return;
+  }
+  sentFilter = filter;
+  try {
+    await command('vf', filter ? ['add', filter] : ['remove', `@${VPP_LABEL}`]);
+  } catch (e) {
+    sentFilter = undefined;
+    console.warn('upscaler: mpv refused the video-processor filter:', e);
+  }
+}
+
+/// One change at a time. A send is several awaited commands, and a second
+/// change begun while the first is between its `clr` and its `append` would
+/// have its own `clr` land first: the list would end with the first change's
+/// shader while `sent` says the second's.
+let queue: Promise<void> = Promise.resolve();
+
+function apply(): Promise<void> {
+  queue = queue.then(async () => {
+    await applyShader();
+    await applyFilter();
+  });
+  return queue;
 }
 
 /**
@@ -177,19 +334,21 @@ export function initUpscaleWatch(): () => void {
   });
 }
 
-/// The decoder reported the frame's size, which decides what `strong` puts in.
-/// From the page's `property` hook, on `video-params/w` and `/h`.
+/// The decoder reported the frame's size, which decides what the generative
+/// model puts in, or its transfer, which decides whether there is anything to
+/// convert to HDR. From the page's `property` hook, on `video-params/w`, `/h`
+/// and `/gamma`.
 export function upscaleSourceChanged() {
-  if (upscale.mode === 'strong' && player.hasFile) void apply();
+  if (player.hasFile) void apply();
 }
 
 /// Write the mode on screen to the scope on screen.
 function save(path: string) {
   if (upscale.scope === 'folder') {
     writeUpscale(path, 'file', null);
-    writeUpscale(path, 'folder', upscale.mode === 'off' ? null : upscale.mode);
+    writeUpscale(path, 'folder', upscale.chosen === 'off' ? null : upscale.chosen);
   } else {
-    writeUpscale(path, 'file', fileRecord(upscale.mode, upscaleScopes(path).folder));
+    writeUpscale(path, 'file', fileRecord(upscale.chosen, upscaleScopes(path).folder));
   }
 }
 
@@ -201,17 +360,38 @@ export function restoreUpscale() {
   const s = upscaleScopes(path);
   const r = resolveUpscale(s.file, s.folder);
   upscale.hasFolder = s.hasFolder;
-  upscale.mode = r.mode;
+  upscale.chosen = r.mode;
   upscale.scope = r.scope;
+  void refreshUpscaleDisplay();
   void apply();
 }
 
 export function setUpscale(mode: UpscaleMode) {
   const path = player.filePath;
-  if (!player.hasFile || !path || upscale.userShaders) return;
-  upscale.mode = mode;
+  if (!player.hasFile || !path) return;
+  // The shader list is the viewer's own; a system upscaler is not a shader.
+  if (upscale.userShaders && !isSystemMode(mode) && mode !== 'off') return;
+  if (!upscale.offered.includes(mode)) return;
+  upscale.chosen = mode;
   void apply();
   save(path);
+}
+
+/// Which network `anime` runs, for every file.
+export function setAnimeModel(model: AnimeModel) {
+  if (model === upscale.model) return;
+  upscale.model = model;
+  store(MODEL_KEY, model);
+  if (player.hasFile) void apply();
+}
+
+/// The SDR-to-HDR switch, for every file.
+export function setRtxHdr(on: boolean) {
+  if (!upscale.caps.rtxHdr || on === upscale.hdr) return;
+  upscale.hdr = on;
+  store(HDR_KEY, on ? '1' : '0');
+  void refreshUpscaleDisplay();
+  if (player.hasFile) void apply();
 }
 
 /// Move the mode on screen to another scope.
@@ -238,26 +418,40 @@ function factor(ratio: { x: number; y: number }): string {
  * engage it), or the video is already as large as the surface it is drawn on.
  */
 export function upscaleStatus(fullscreen: boolean): string {
+  if (isSystemMode(upscale.mode)) return t(`upscale.${upscale.mode}_note`);
   const ratio = upscale.ratio;
   if (upscale.engaged && ratio) return t('upscale.engaged', { ratio: factor(ratio) });
   return t(fullscreen ? 'upscale.idle_screen' : 'upscale.idle_window');
 }
 
-/// Said beside the status when `strong` is standing in as `video`, null
-/// otherwise.
+/// Said beside the status when the generative model is standing in as the
+/// light one, null otherwise.
 export function upscaleNote(): string | null {
-  return upscale.mode === 'strong' && upscale.shader === 'video' ? t('upscale.strong_fallback') : null;
+  return upscale.mode === 'anime' && upscale.model === 'detail' && upscale.shader === 'anime'
+    ? t('upscale.detail_fallback')
+    : null;
+}
+
+/// What the SDR-to-HDR row says under itself: converting, or why not.
+export function rtxHdrStatus(): string | null {
+  if (!upscale.hdr) return null;
+  if (!upscale.display.hdrOutput) return t(upscale.display.hdrCapable ? 'upscale.hdr_needs_output' : 'upscale.hdr_needs_display');
+  const trc = player.sourceTransfer;
+  if (trc === 'pq' || trc === 'hlg') return t('upscale.hdr_source_hdr');
+  return null;
 }
 
 /// The hotkey: the next mode, and a popup saying which and whether it runs.
 export function cycleUpscale() {
   if (!player.hasFile) return;
-  if (upscale.userShaders) {
+  // With the shader list the viewer's own, the hotkey walks what is left.
+  const offered = upscale.userShaders ? upscale.offered.filter((m) => m === 'off' || isSystemMode(m)) : upscale.offered;
+  if (offered.length < 2) {
     showOsd(t('upscale.title'), { sub: t('upscale.user_conf') });
     return;
   }
-  setUpscale(nextUpscale(upscale.mode));
+  setUpscale(nextUpscale(upscale.mode, offered));
   const label = upscaleModeLabel(upscale.mode);
-  const idle = upscale.mode !== 'off' && !upscale.engaged;
+  const idle = !!upscale.shader && !upscale.engaged;
   showOsd(t('upscale.title'), { sub: idle ? t('upscale.osd_idle', { mode: label }) : label });
 }

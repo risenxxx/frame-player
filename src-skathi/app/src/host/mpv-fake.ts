@@ -37,6 +37,7 @@ export const fake = {
   doubleClickTime: none(500),
   systemAccent: none<string | null>(null),
   hdrStatus: none({ supported: false, enabled: false }),
+  systemUpscalers: none({ rtx: false, rtxHdr: false, intel: false, apple: false }),
   debugLogState: () => DEBUG,
   debugLogSet: (_on: boolean) => DEBUG,
   zoomPan(_z: number, _x: number, _y: number) {},

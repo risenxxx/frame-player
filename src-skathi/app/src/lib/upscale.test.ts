@@ -13,8 +13,19 @@ vi.mock('$host/mpv', async (orig) => ({
   command: vi.fn(async (name: string, args: string[]) => {
     calls.push([name, ...args]);
   }),
-  getProperty: vi.fn(async () => null),
+  getProperty: vi.fn(async (name: string) => (name === 'target-colorspace-hint' ? machine.hint : null)),
   setProperty: vi.fn(async () => undefined),
+}));
+/// What the host says the driver and the display have; a test sets it before `initUpscale`.
+const machine = {
+  caps: { rtx: false, rtxHdr: false, intel: false, apple: false },
+  display: { supported: false, enabled: false },
+  hint: 'auto',
+};
+vi.mock('$host/system', async (orig) => ({
+  ...(await orig<typeof import('$host/system')>()),
+  systemUpscalers: vi.fn(async () => machine.caps),
+  hdrStatus: vi.fn(async () => machine.display),
 }));
 vi.mock('$host/paths', async (orig) => ({
   ...(await orig<typeof import('$host/paths')>()),
@@ -29,7 +40,11 @@ import { player } from './player.svelte';
 import {
   initUpscale,
   initUpscaleWatch,
+  refreshUpscaleDisplay,
   restoreUpscale,
+  rtxHdrStatus,
+  setAnimeModel,
+  setRtxHdr,
   setUpscale,
   setUpscaleScope,
   upscale,
@@ -54,8 +69,25 @@ async function open(path: string) {
 /// The shader list the last send left mpv with.
 function shaders(): string[] {
   let list: string[] = [];
-  for (const [, , op, value] of calls) list = op === 'clr' ? [] : [...list, value];
+  for (const [name, , op, value] of calls) if (name === 'change-list') list = op === 'clr' ? [] : [...list, value];
   return list;
+}
+
+/// Our video-processor filter as the last send left it, null for none.
+function filter(): string | null {
+  let f: string | null = null;
+  for (const [name, op, value] of calls) if (name === 'vf') f = op === 'add' ? value : null;
+  return f;
+}
+
+/// A machine with an RTX card on an HDR display, with Windows HDR on.
+async function rtxMachine() {
+  machine.caps = { rtx: true, rtxHdr: true, intel: false, apple: false };
+  machine.display = { supported: true, enabled: true };
+  initUpscale('/res/shaders');
+  await settle();
+  await settle();
+  calls.length = 0;
 }
 
 beforeEach(async () => {
@@ -64,7 +96,15 @@ beforeEach(async () => {
   player.filePath = null;
   player.filename = null;
   player.decoded = { w: 0, h: 0, dw: 0, dh: 0, rotate: 0 };
+  player.sourceTransfer = 'bt.1886';
+  machine.caps = { rtx: false, rtxHdr: false, intel: false, apple: false };
+  machine.display = { supported: false, enabled: false };
+  machine.hint = 'auto';
+  upscale.display = { hdrCapable: false, hdrOutput: false };
+  upscale.hdr = false;
+  upscale.model = 'fast';
   initUpscale('/res/shaders');
+  await settle();
   calls.length = 0;
   await open(OTHER);
 });
@@ -140,23 +180,151 @@ describe('the upscaler', () => {
     expect(upscale.scope).toBe('file');
   });
 
-  it('waits for the size in strong mode, stands in with the video shader above 720p, and re-decides', async () => {
+  it('waits for the size with the generative model, stands in with the light one above 720p, and re-decides', async () => {
     await open(A);
-    setUpscale('strong');
+    setUpscale('anime');
+    setAnimeModel('detail');
     await settle();
     // Held until the decoder says the size: nothing compiles against 0x0.
     expect(shaders()).toEqual([]);
     player.decoded = { w: 1920, h: 1080, dw: 1920, dh: 1080, rotate: 0 };
     upscaleSourceChanged();
     await settle();
-    expect(shaders()).toEqual(['/res/shaders/ArtCNN_C4F16_DS.glsl']);
-    expect(upscale.mode).toBe('strong');
+    expect(shaders()).toEqual(['/res/shaders/Anime4K_Upscale_CNN_x2_M.glsl']);
+    expect(upscale.mode).toBe('anime');
     expect(upscaleNote()).not.toBeNull();
     player.decoded = { w: 854, h: 480, dw: 854, dh: 480, rotate: 0 };
     upscaleSourceChanged();
     await settle();
     expect(shaders()).toEqual(['/res/shaders/Anime4K_Upscale_GAN_x2_M.glsl']);
     expect(upscaleNote()).toBeNull();
+  });
+
+  it('keeps the anime model for every file, apart from the mode', async () => {
+    await open(A);
+    setUpscale('anime');
+    setAnimeModel('detail');
+    expect(localStorage.getItem('frameplayer.upscale.animeModel')).toBe('detail');
+    // The record names the mode only: the model is the player's.
+    expect(upscaleScopes(A).file).toBe('anime');
+    player.decoded = { w: 854, h: 480, dw: 854, dh: 480, rotate: 0 };
+    await open(OTHER);
+    setUpscale('anime');
+    await settle();
+    expect(shaders()).toEqual(['/res/shaders/Anime4K_Upscale_GAN_x2_M.glsl']);
+  });
+
+  it('opens a record of the old generative mode as anime', async () => {
+    localStorage.setItem('frameplayer.tracks', JSON.stringify({ [A]: { upscale: 'strong', ts: 1 } }));
+    expect(upscaleScopes(A).file).toBe('anime');
+  });
+});
+
+describe('the driver’s own upscaler', () => {
+  it('is not offered, and not sent, on a machine without one', async () => {
+    await open(A);
+    expect(upscale.offered).toEqual(['off', 'video', 'anime']);
+    setUpscale('rtx');
+    await settle();
+    expect(upscale.mode).toBe('off');
+    expect(calls.filter(([name]) => name === 'vf')).toEqual([]);
+  });
+
+  it('is a filter in place of the shaders, and leaves with the mode', async () => {
+    await rtxMachine();
+    await open(A);
+    setUpscale('video');
+    await settle();
+    setUpscale('rtx');
+    await settle();
+    expect(shaders()).toEqual([]);
+    expect(filter()).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia');
+    // `vf` outlives `loadfile`: the next file, which has no record, gets it taken out.
+    await open(OTHER);
+    expect(filter()).toBeNull();
+    await open(A);
+    expect(filter()).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia');
+  });
+
+  it('plays a record made on a machine that had it with nothing here', async () => {
+    await rtxMachine();
+    await open(A);
+    setUpscale('rtx');
+    await settle();
+    upscale.caps = { rtx: false, rtxHdr: false, intel: false, apple: false };
+    await open(A);
+    expect(upscale.chosen).toBe('rtx');
+    expect(upscale.mode).toBe('off');
+    expect(filter()).toBeNull();
+    expect(upscaleScopes(A).file).toBe('rtx');
+  });
+
+  it('stays in reach beside shaders set in mpv.conf, which the shader modes are not', async () => {
+    await rtxMachine();
+    await open(A);
+    upscale.userShaders = true;
+    setUpscale('video');
+    expect(upscale.mode).toBe('off');
+    setUpscale('rtx');
+    await settle();
+    expect(filter()).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia');
+    expect(shaders()).toEqual([]);
+    upscale.userShaders = false;
+  });
+});
+
+describe('SDR to HDR', () => {
+  it('converts an SDR file for every file, with or without an upscaler', async () => {
+    await rtxMachine();
+    await open(A);
+    setRtxHdr(true);
+    await settle();
+    expect(upscale.hdrActive).toBe(true);
+    expect(filter()).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr=yes');
+    setUpscale('rtx');
+    await settle();
+    expect(filter()).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia:nvidia-true-hdr=yes');
+    await open(OTHER);
+    expect(filter()).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr=yes');
+    expect(localStorage.getItem('frameplayer.upscale.rtxHdr')).toBe('1');
+  });
+
+  it('steps aside for a file that is HDR already, and says so', async () => {
+    await rtxMachine();
+    await open(A);
+    setRtxHdr(true);
+    await settle();
+    player.sourceTransfer = 'pq';
+    upscaleSourceChanged();
+    await settle();
+    expect(filter()).toBeNull();
+    expect(rtxHdrStatus()).not.toBeNull();
+  });
+
+  it('follows the display: out while Windows HDR is off or the output is set to SDR', async () => {
+    await rtxMachine();
+    await open(A);
+    setRtxHdr(true);
+    await settle();
+    machine.display = { supported: true, enabled: false };
+    await refreshUpscaleDisplay();
+    await settle();
+    expect(filter()).toBeNull();
+    expect(rtxHdrStatus()).not.toBeNull();
+    machine.display = { supported: true, enabled: true };
+    await refreshUpscaleDisplay();
+    await settle();
+    expect(filter()).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr=yes');
+    machine.hint = 'no';
+    await refreshUpscaleDisplay();
+    await settle();
+    expect(filter()).toBeNull();
+  });
+
+  it('cannot be switched on where the driver lacks it', async () => {
+    await open(A);
+    setRtxHdr(true);
+    expect(upscale.hdr).toBe(false);
   });
 });
 

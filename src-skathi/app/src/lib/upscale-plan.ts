@@ -28,18 +28,74 @@
  * the margins, and a margin goes negative when the picture overflows.
  */
 
-/// Which shader enlarges the picture: none, the one for filmed video, the one
-/// for drawn animation, or the generative one that draws detail in.
-export type UpscaleMode = 'off' | 'video' | 'anime' | 'strong';
+/// What enlarges the picture: nothing, a shader of ours (the one for filmed
+/// video, the ones for drawn animation), or the graphics driver's own video
+/// upscaler, which only some machines have (`SystemUpscalers`).
+export type UpscaleMode = 'off' | 'video' | 'anime' | 'rtx' | 'intel' | 'apple';
 
-/// A mode that puts a shader in.
-export type ShaderMode = Exclude<UpscaleMode, 'off'>;
+/// A mode the system carries out: the graphics driver through mpv's
+/// `d3d11vpp` filter on Windows, VideoToolbox's super resolution through a
+/// filter of our own libmpv (`vtsuperres`) on macOS.
+export type SystemMode = 'rtx' | 'intel' | 'apple';
 
-export const UPSCALE_MODES: readonly UpscaleMode[] = ['off', 'video', 'anime', 'strong'];
+/// Which network `anime` runs: the light one that reconstructs lines, or the
+/// generative one that draws detail in. One preference for the whole player,
+/// not a record per file: it says which look the viewer likes, and the mode
+/// (which a file or a playlist does keep) says where it is wanted.
+export type AnimeModel = 'fast' | 'detail';
+
+/// A shader of ours.
+export type ShaderMode = 'video' | 'anime' | 'animeDetail';
+
+export const ANIME_MODELS: readonly AnimeModel[] = ['fast', 'detail'];
 
 /**
- * The shader for each mode and the factor its `//!WHEN` lines demand, copied
- * from the files in `src-tauri/shaders/`.
+ * What the driver of the adapter the picture is drawn on accepts, asked of the
+ * host once (`systemUpscalers`): RTX Video Super Resolution, RTX Video HDR
+ * (SDR into HDR; whether the display is in HDR now is another question, the
+ * display's), Intel Video Super Resolution; on macOS, VideoToolbox's super
+ * resolution (Apple silicon, macOS 26, and a libmpv that carries our filter).
+ */
+export interface SystemUpscalers {
+  rtx: boolean;
+  rtxHdr: boolean;
+  intel: boolean;
+  apple: boolean;
+}
+
+export const NO_SYSTEM_UPSCALERS: SystemUpscalers = { rtx: false, rtxHdr: false, intel: false, apple: false };
+
+/// The modes this machine offers, in the order the panel and the hotkey walk
+/// them. A system upscaler is listed only where the driver has it.
+export function offeredModes(caps: SystemUpscalers): UpscaleMode[] {
+  return ['off', 'video', 'anime', ...(caps.rtx ? (['rtx'] as const) : []), ...(caps.intel ? (['intel'] as const) : []), ...(caps.apple ? (['apple'] as const) : [])];
+}
+
+export function isSystemMode(mode: UpscaleMode): mode is SystemMode {
+  return mode === 'rtx' || mode === 'intel' || mode === 'apple';
+}
+
+/**
+ * A stored record as a mode, or null for none. Records written before the
+ * anime mode had models hold `strong` (the generative network as a mode of its
+ * own): that is `anime` now, and the model is the preference's.
+ */
+export function storedMode(value: unknown): UpscaleMode | null {
+  if (value === 'strong') return 'anime';
+  return value === 'off' || value === 'video' || value === 'anime' || value === 'rtx' || value === 'intel' || value === 'apple' ? value : null;
+}
+
+/// The mode in force here for a mode that was chosen: a record that names a
+/// system upscaler this machine does not have (another graphics card, another
+/// computer's history) plays with nothing rather than with a filter the driver
+/// would ignore. The record itself is left as it is.
+export function modeInForce(mode: UpscaleMode, caps: SystemUpscalers): UpscaleMode {
+  return isSystemMode(mode) && !caps[mode] ? 'off' : mode;
+}
+
+/**
+ * The shader for each network and the factor its `//!WHEN` lines demand, copied
+ * from the files in `src-skathi/shaders/`.
  *
  * All three are ×2 networks. Measured on an M3 Max into 3400×2000, the GPU time
  * per frame (`vo-passes`, the sum of the averages), for a 720p and a 1080p
@@ -50,50 +106,90 @@ export const UPSCALE_MODES: readonly UpscaleMode[] = ['off', 'video', 'anime', '
  * there is, and an integrated GPU has a fraction of its cores.
  *
  * `video` is the DS variant (trained to denoise and sharpen as it enlarges):
- * the same cost as plain C4F16 and visibly crisper. `strong` is the only one
- * that invents texture rather than reconstructing edges, which is what reads as
- * detail across the whole frame — and it pays for it twice: faces pick up
- * artifacts, since the network was trained on animation, and the invented
+ * the same cost as plain C4F16 and visibly crisper. `animeDetail` is the only
+ * one that invents texture rather than reconstructing edges, which is what
+ * reads as detail across the whole frame — and it pays for it twice: faces pick
+ * up artifacts, since the network was trained on animation, and the invented
  * texture differs from frame to frame (two consecutive frames of a 480p film
- * were 35.4 dB apart in PSNR plain, 33.9 dB with it). Hence `STRONG_MAX`.
+ * were 35.4 dB apart in PSNR plain, 33.9 dB with it). Hence `DETAIL_MAX`.
  */
 export const UPSCALE_SHADERS: Record<ShaderMode, { file: string; threshold: number }> = {
   video: { file: 'ArtCNN_C4F16_DS.glsl', threshold: 1.3 },
   anime: { file: 'Anime4K_Upscale_CNN_x2_M.glsl', threshold: 1.2 },
-  strong: { file: 'Anime4K_Upscale_GAN_x2_M.glsl', threshold: 1.2 },
+  animeDetail: { file: 'Anime4K_Upscale_GAN_x2_M.glsl', threshold: 1.2 },
 };
 
 /**
- * The largest source the generative mode runs on, by its long and its short
+ * The largest source the generative model runs on, by its long and its short
  * side. Its cost follows the source's pixels, 20.7 ms a frame at 1080p on the
  * fastest Mac, and a picture that large has the least to gain from invented
- * detail; above this the mode falls back to `video`, so that a playlist set to
- * it mixes 720p and 1080p episodes without either dropping frames or losing
- * the upscaler.
+ * detail; above this `anime` runs its light model, so that a playlist mixes
+ * 720p and 1080p episodes without either dropping frames or losing the
+ * upscaler.
  */
-export const STRONG_MAX = { long: 1280, short: 720 };
+export const DETAIL_MAX = { long: 1280, short: 720 };
 
 /**
- * The shader a mode puts in for this source, or null for none. A source not
- * measured yet (`w`/`h` zero) takes the mode as asked: they arrive from the
- * codec before the first frame, and a later report re-decides.
+ * The shader a mode puts in for this source, or null for none (off, and the
+ * system upscalers, which are a filter). A source not measured yet (`w`/`h`
+ * zero) takes the model as asked: they arrive from the codec before the first
+ * frame, and a later report re-decides.
  */
-export function shaderFor(mode: UpscaleMode, plane: { w: number; h: number }): ShaderMode | null {
-  if (mode === 'off') return null;
-  if (mode !== 'strong') return mode;
+export function shaderFor(mode: UpscaleMode, model: AnimeModel, plane: { w: number; h: number }): ShaderMode | null {
+  if (mode === 'video') return 'video';
+  if (mode !== 'anime') return null;
+  if (model !== 'detail') return 'anime';
   const long = Math.max(plane.w, plane.h);
   const short = Math.min(plane.w, plane.h);
-  return long > STRONG_MAX.long || short > STRONG_MAX.short ? 'video' : 'strong';
+  return long > DETAIL_MAX.long || short > DETAIL_MAX.short ? 'anime' : 'animeDetail';
 }
 
 /**
- * The shader to put in mpv's list now. `strong` waits for the decoded size:
- * `shaderFor` takes a 0x0 plane as small enough, and sending `strong` then
- * `video` once the size arrives would compile two networks for one file.
+ * The shader to put in mpv's list now. The generative model waits for the
+ * decoded size: `shaderFor` takes a 0x0 plane as small enough, and sending it
+ * and then the light one once the size arrives would compile two networks for
+ * one file.
  */
-export function shaderToSend(mode: UpscaleMode, plane: { w: number; h: number }): ShaderMode | null {
-  if (mode === 'strong' && (plane.w <= 0 || plane.h <= 0)) return null;
-  return shaderFor(mode, plane);
+export function shaderToSend(mode: UpscaleMode, model: AnimeModel, plane: { w: number; h: number }): ShaderMode | null {
+  if (mode === 'anime' && model === 'detail' && (plane.w <= 0 || plane.h <= 0)) return null;
+  return shaderFor(mode, model, plane);
+}
+
+/// The label our `d3d11vpp` instance carries in mpv's filter list, so that it
+/// can be replaced and removed without touching a filter of the viewer's.
+export const VPP_LABEL = 'fpvpp';
+
+/**
+ * The video-processor filter for a system upscaler and for RTX Video HDR, or
+ * null for neither. One instance carries both: they are two extensions of the
+ * same driver video processor, and two instances would be two copies of every
+ * frame.
+ */
+export function vppFilter(mode: UpscaleMode, hdr: boolean): string | null {
+  // VideoToolbox's scaler is a filter of its own, and there is no conversion to pair it with.
+  if (mode === 'apple') return `@${VPP_LABEL}:vtsuperres`;
+  const parts: string[] = [];
+  if (mode === 'rtx') parts.push('scale=2', 'scaling-mode=nvidia');
+  else if (mode === 'intel') parts.push('scale=2', 'scaling-mode=intel');
+  if (hdr) parts.push('nvidia-true-hdr=yes');
+  return parts.length ? `@${VPP_LABEL}:d3d11vpp=${parts.join(':')}` : null;
+}
+
+/**
+ * Whether RTX Video HDR has anything to do: the switch is on, the driver has
+ * it, the picture is going out as HDR (Windows HDR on, and the viewer's HDR
+ * output not set to SDR), and the source is not HDR already (`transfer` is
+ * mpv's `video-params/gamma`; unknown until the first frame, and nothing is
+ * added before it is known).
+ */
+export function hdrConversionWanted(
+  on: boolean,
+  caps: SystemUpscalers,
+  hdrOutput: boolean,
+  transfer: string | null,
+): boolean {
+  if (!on || !caps.rtxHdr || !hdrOutput || !transfer) return false;
+  return transfer !== 'pq' && transfer !== 'hlg';
 }
 
 /// `osd-dimensions/{w,h,ml,mr,mt,mb}`: the VO's surface in device pixels and
@@ -153,7 +249,9 @@ export function fileRecord(mode: UpscaleMode, folder: UpscaleMode | null): Upsca
   return mode === 'off' && (folder ?? 'off') === 'off' ? null : mode;
 }
 
-/// The next mode for the hotkey, wrapping round to off.
-export function nextUpscale(mode: UpscaleMode): UpscaleMode {
-  return UPSCALE_MODES[(UPSCALE_MODES.indexOf(mode) + 1) % UPSCALE_MODES.length];
+/// The next mode for the hotkey among those this machine offers, wrapping
+/// round to off. A mode that is not offered here steps to off.
+export function nextUpscale(mode: UpscaleMode, offered: readonly UpscaleMode[]): UpscaleMode {
+  const i = offered.indexOf(mode);
+  return i < 0 ? 'off' : offered[(i + 1) % offered.length];
 }

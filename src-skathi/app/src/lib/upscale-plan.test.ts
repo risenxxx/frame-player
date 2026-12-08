@@ -8,14 +8,22 @@ import { describe, expect, it } from 'vitest';
 
 import {
   fileRecord,
+  hdrConversionWanted,
+  modeInForce,
   nextUpscale,
+  NO_SYSTEM_UPSCALERS,
+  offeredModes,
   resolveUpscale,
   shaderFor,
   shaderToSend,
+  storedMode,
   upscaleEngaged,
   upscaleRatio,
+  vppFilter,
   type OsdBox,
 } from './upscale-plan';
+
+const RTX = { rtx: true, rtxHdr: true, intel: false, apple: false };
 
 const box = (w: number, h: number, mx = 0, my = 0): OsdBox => ({ w, h, ml: mx, mr: mx, mt: my, mb: my });
 
@@ -63,7 +71,7 @@ describe('upscaleEngaged', () => {
     expect(upscaleEngaged('video', { x: 1.25, y: 1.25 })).toBe(false);
     expect(upscaleEngaged('video', { x: 1.375, y: 1.375 })).toBe(true);
     expect(upscaleEngaged('anime', { x: 1.25, y: 1.25 })).toBe(true);
-    expect(upscaleEngaged('strong', { x: 1.25, y: 1.25 })).toBe(true);
+    expect(upscaleEngaged('animeDetail', { x: 1.25, y: 1.25 })).toBe(true);
     expect(upscaleEngaged(null, { x: 3, y: 3 })).toBe(false);
   });
 });
@@ -82,41 +90,92 @@ describe('scopes', () => {
     expect(fileRecord('video', 'video')).toBe('video');
   });
 
-  it('cycles through every mode back to off', () => {
-    expect(['off', 'video', 'anime', 'strong'].map((m) => nextUpscale(m as never))).toEqual([
-      'video',
-      'anime',
-      'strong',
-      'off',
-    ]);
+  it('cycles through the modes this machine offers, back to off', () => {
+    const plain = offeredModes(NO_SYSTEM_UPSCALERS);
+    expect(plain).toEqual(['off', 'video', 'anime']);
+    expect(plain.map((m) => nextUpscale(m, plain))).toEqual(['video', 'anime', 'off']);
+    const rtx = offeredModes(RTX);
+    expect(rtx).toEqual(['off', 'video', 'anime', 'rtx']);
+    expect(nextUpscale('anime', rtx)).toBe('rtx');
+    expect(nextUpscale('rtx', rtx)).toBe('off');
+    // A mode this machine does not offer steps to off, not to a neighbour.
+    expect(nextUpscale('intel', rtx)).toBe('off');
+  });
+});
+
+describe('what the machine has', () => {
+  it('offers a system upscaler only where the driver has it', () => {
+    expect(offeredModes({ rtx: false, rtxHdr: false, intel: true, apple: false })).toEqual(['off', 'video', 'anime', 'intel']);
+    expect(offeredModes({ ...NO_SYSTEM_UPSCALERS, apple: true })).toEqual(['off', 'video', 'anime', 'apple']);
+  });
+
+  it('plays a record that names an upscaler this machine lacks with nothing', () => {
+    expect(modeInForce('rtx', NO_SYSTEM_UPSCALERS)).toBe('off');
+    expect(modeInForce('rtx', RTX)).toBe('rtx');
+    expect(modeInForce('intel', RTX)).toBe('off');
+    expect(modeInForce('anime', NO_SYSTEM_UPSCALERS)).toBe('anime');
+  });
+
+  it('reads the generative mode of older records as anime', () => {
+    expect(storedMode('strong')).toBe('anime');
+    expect(storedMode('rtx')).toBe('rtx');
+    expect(storedMode(undefined)).toBeNull();
+    expect(storedMode('nonsense')).toBeNull();
+  });
+});
+
+describe('the video-processor filter', () => {
+  it('is one labelled instance for the upscaler and the conversion together', () => {
+    expect(vppFilter('off', false)).toBeNull();
+    expect(vppFilter('video', false)).toBeNull();
+    expect(vppFilter('rtx', false)).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia');
+    expect(vppFilter('intel', false)).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=intel');
+    expect(vppFilter('apple', false)).toBe('@fpvpp:vtsuperres');
+    expect(vppFilter('anime', true)).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr=yes');
+    expect(vppFilter('rtx', true)).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia:nvidia-true-hdr=yes');
+  });
+
+  it('converts to HDR only an SDR picture going out as HDR', () => {
+    expect(hdrConversionWanted(true, RTX, true, 'bt.1886')).toBe(true);
+    expect(hdrConversionWanted(false, RTX, true, 'bt.1886')).toBe(false);
+    // Windows HDR off, or the viewer's HDR output set to SDR.
+    expect(hdrConversionWanted(true, RTX, false, 'bt.1886')).toBe(false);
+    expect(hdrConversionWanted(true, RTX, true, 'pq')).toBe(false);
+    expect(hdrConversionWanted(true, RTX, true, 'hlg')).toBe(false);
+    // Not before the first frame says what the source is.
+    expect(hdrConversionWanted(true, RTX, true, null)).toBe(false);
+    expect(hdrConversionWanted(true, NO_SYSTEM_UPSCALERS, true, 'bt.1886')).toBe(false);
   });
 });
 
 describe('shaderFor', () => {
-  it('runs the generative shader only on sources up to 720p', () => {
-    expect(shaderFor('strong', { w: 854, h: 480 })).toBe('strong');
-    expect(shaderFor('strong', { w: 1280, h: 720 })).toBe('strong');
+  it('runs the generative model only on sources up to 720p', () => {
+    expect(shaderFor('anime', 'detail', { w: 854, h: 480 })).toBe('animeDetail');
+    expect(shaderFor('anime', 'detail', { w: 1280, h: 720 })).toBe('animeDetail');
     // Phone video, upright: the long side is the height.
-    expect(shaderFor('strong', { w: 720, h: 1280 })).toBe('strong');
-    expect(shaderFor('strong', { w: 1920, h: 1080 })).toBe('video');
-    expect(shaderFor('strong', { w: 1440, h: 720 })).toBe('video');
+    expect(shaderFor('anime', 'detail', { w: 720, h: 1280 })).toBe('animeDetail');
+    expect(shaderFor('anime', 'detail', { w: 1920, h: 1080 })).toBe('anime');
+    expect(shaderFor('anime', 'detail', { w: 1440, h: 720 })).toBe('anime');
   });
 
-  it('takes the mode as asked before the source is measured', () => {
-    expect(shaderFor('strong', { w: 0, h: 0 })).toBe('strong');
+  it('takes the model as asked before the source is measured', () => {
+    expect(shaderFor('anime', 'detail', { w: 0, h: 0 })).toBe('animeDetail');
   });
 
-  it('sends nothing for strong before the source is measured, so one file compiles one network', () => {
-    expect(shaderToSend('strong', { w: 0, h: 0 })).toBeNull();
-    expect(shaderToSend('strong', { w: 854, h: 480 })).toBe('strong');
-    expect(shaderToSend('strong', { w: 1920, h: 1080 })).toBe('video');
-    expect(shaderToSend('video', { w: 0, h: 0 })).toBe('video');
-    expect(shaderToSend('off', { w: 0, h: 0 })).toBeNull();
+  it('sends nothing for the generative model before the source is measured, so one file compiles one network', () => {
+    expect(shaderToSend('anime', 'detail', { w: 0, h: 0 })).toBeNull();
+    expect(shaderToSend('anime', 'detail', { w: 854, h: 480 })).toBe('animeDetail');
+    expect(shaderToSend('anime', 'detail', { w: 1920, h: 1080 })).toBe('anime');
+    expect(shaderToSend('anime', 'fast', { w: 0, h: 0 })).toBe('anime');
+    expect(shaderToSend('video', 'detail', { w: 0, h: 0 })).toBe('video');
+    expect(shaderToSend('off', 'fast', { w: 0, h: 0 })).toBeNull();
   });
 
-  it('leaves the other modes alone', () => {
-    expect(shaderFor('off', { w: 854, h: 480 })).toBeNull();
-    expect(shaderFor('video', { w: 3840, h: 2160 })).toBe('video');
-    expect(shaderFor('anime', { w: 854, h: 480 })).toBe('anime');
+  it('puts no shader in for the other modes', () => {
+    expect(shaderFor('off', 'fast', { w: 854, h: 480 })).toBeNull();
+    expect(shaderFor('video', 'fast', { w: 3840, h: 2160 })).toBe('video');
+    expect(shaderFor('anime', 'fast', { w: 854, h: 480 })).toBe('anime');
+    expect(shaderFor('rtx', 'detail', { w: 854, h: 480 })).toBeNull();
+    expect(shaderFor('intel', 'fast', { w: 854, h: 480 })).toBeNull();
   });
 });

@@ -731,7 +731,7 @@ export function installSeq(): void {
           else if (act.startsWith('exactlimit:')) void import('$lib/thumbs.svelte').then((m) => m.setExactLimit(Number(act.slice(11))));
           else if (act === 'exact' || act.startsWith('exact:'))
             void import('$lib/thumbs.svelte').then((m) => m.setExactMode(act === 'exact' ? 'always' : (act.slice(6) as never)));
-          // upscale:<off|video|anime|strong>: the upscaler's mode, as the picture panel sets it (this file's
+          // upscale:<off|video|anime|rtx|intel>: the upscaler's mode, as the picture panel sets it (this file's
           // scope). From the first such step on, every report of a long render call and its end is an
           // `[upscale] busy` / `[upscale] done` line (render_watch.rs), the first with the call's start, the
           // second with how long the plate was up; both with the epoch clock of `Date.now()`.
@@ -747,6 +747,12 @@ export function installSeq(): void {
             }
             m.setUpscale(act.slice(8) as never);
             console.log(`[upscale] mode ${m.upscale.mode} shader ${m.upscale.shader ?? '-'} engaged ${m.upscale.engaged} at=${Date.now()}`);
+          });
+          // animemodel:<fast|detail>: the network the anime mode runs. rtxhdr:<on|off>: the SDR-to-HDR switch.
+          else if (act.startsWith('animemodel:')) void import('$lib/upscale.svelte').then((m) => m.setAnimeModel(act.slice(11) as never));
+          else if (act.startsWith('rtxhdr:')) void import('$lib/upscale.svelte').then((m) => {
+            m.setRtxHdr(act.slice(7) === 'on');
+            console.log(`[upscale] hdr ${m.upscale.hdr} active ${m.upscale.hdrActive} caps ${JSON.stringify(m.upscale.caps)} display ${JSON.stringify(m.upscale.display)}`);
           });
           else if (act === 'unhover') {
             document.documentElement.removeAttribute('data-seek-hover');

@@ -50,6 +50,22 @@ export async function hdrStatus(): Promise<{ supported: boolean; enabled: boolea
   }
 }
 
+/**
+ * What the graphics driver of the adapter the picture is drawn on can do to video by itself (Windows: the vendor
+ * extensions of the D3D11 video processor, which mpv's `d3d11vpp` filter switches on): RTX Video Super Resolution,
+ * RTX Video HDR, Intel Video Super Resolution; macOS: VideoToolbox's super resolution, `apple`). A capability of the card and its driver, not of the display. All
+ * false where the host has none or the call failed: nothing is offered that may not be there.
+ */
+export async function systemUpscalers(): Promise<{ rtx: boolean; rtxHdr: boolean; intel: boolean; apple: boolean }> {
+  count('system.systemUpscalers');
+  try {
+    const caps = await mpv.systemUpscalers();
+    return { rtx: !!caps?.rtx, rtxHdr: !!caps?.rtxHdr, intel: !!caps?.intel, apple: !!caps?.apple };
+  } catch {
+    return { rtx: false, rtxHdr: false, intel: false, apple: false };
+  }
+}
+
 /** Feature `audioOutput`. */
 export function audioOutputDefault<R>(): Promise<R> {
   return notYet('audioOutput', 'system.audioOutputDefault');
