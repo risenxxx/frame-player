@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  appleFits,
   fileRecord,
   hdrConversionWanted,
   modeInForce,
@@ -24,7 +25,8 @@ import {
   type OsdBox,
 } from './upscale-plan';
 
-const RTX = { rtx: true, rtxHdr: true, intel: false, apple: false };
+const RTX = { rtx: true, rtxHdr: true, intel: false, apple: false, appleMax: null };
+const APPLE = { ...NO_SYSTEM_UPSCALERS, apple: true, appleMax: { w: 960, h: 960 } };
 
 const box = (w: number, h: number, mx = 0, my = 0): OsdBox => ({ w, h, ml: mx, mr: mx, mt: my, mb: my });
 
@@ -106,7 +108,7 @@ describe('scopes', () => {
 
 describe('what the machine has', () => {
   it('offers a system upscaler only where the driver has it', () => {
-    expect(offeredModes({ rtx: false, rtxHdr: false, intel: true, apple: false })).toEqual(['off', 'video', 'anime', 'intel']);
+    expect(offeredModes({ ...NO_SYSTEM_UPSCALERS, intel: true })).toEqual(['off', 'video', 'anime', 'intel']);
     expect(offeredModes({ ...NO_SYSTEM_UPSCALERS, apple: true })).toEqual(['off', 'video', 'anime', 'apple']);
   });
 
@@ -134,6 +136,7 @@ describe('the video-processor filter', () => {
     expect(vppFilter('rtx', false, 3, SDR)).toBe('@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia:format=x2bgr10');
     expect(vppFilter('intel', false, 1.5, SDR)).toBe('@fpvpp:d3d11vpp=scale=1.5:scaling-mode=intel:format=x2bgr10');
     expect(vppFilter('apple', false, null, SDR)).toBe('@fpvpp:vtsuperres');
+    expect(vppFilter('apple', false, null, SDR, false)).toBeNull();
     expect(vppFilter('anime', true, null, SDR)).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr');
     expect(vppFilter('rtx', true, 2, SDR)).toBe('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia:nvidia-true-hdr');
   });
@@ -205,5 +208,18 @@ describe('shaderFor', () => {
     expect(shaderFor('anime', 'fast', { w: 854, h: 480 })).toBe('anime');
     expect(shaderFor('rtx', 'detail', { w: 854, h: 480 })).toBeNull();
     expect(shaderFor('intel', 'fast', { w: 854, h: 480 })).toBeNull();
+  });
+});
+
+describe('VideoToolbox’s scaler', () => {
+  it('takes a source up to the system’s limit, SDR only, and waits for the size', () => {
+    expect(appleFits(APPLE, { w: 854, h: 480 }, 'bt.1886')).toBe(true);
+    expect(appleFits(APPLE, { w: 720, h: 576 }, null)).toBe(true);
+    expect(appleFits(APPLE, { w: 960, h: 960 }, 'bt.1886')).toBe(true);
+    expect(appleFits(APPLE, { w: 1280, h: 720 }, 'bt.1886')).toBe(false);
+    expect(appleFits(APPLE, { w: 854, h: 480 }, 'pq')).toBe(false);
+    expect(appleFits(APPLE, { w: 854, h: 480 }, 'hlg')).toBe(false);
+    expect(appleFits(APPLE, { w: 0, h: 0 }, null)).toBeNull();
+    expect(appleFits(NO_SYSTEM_UPSCALERS, { w: 854, h: 480 }, 'bt.1886')).toBe(false);
   });
 });

@@ -1,0 +1,1043 @@
+diff --git a/filters/f_output_chain.c b/filters/f_output_chain.c
+index e42c7a1..dc9e6f6 100644
+--- a/filters/f_output_chain.c
++++ b/filters/f_output_chain.c
+@@ -522,6 +522,20 @@ bool mp_output_chain_command(struct mp_output_chain *c, const char *target,
+     return mp_filter_command(f->f, cmd);
+ }
+ 
++// Tell every user filter where an hr-seek is going (MP_FILTER_COMMAND_SET_START_PTS).
++void mp_output_chain_set_start_pts(struct mp_output_chain *c, double pts)
++{
++    struct chain *p = c->f->priv;
++
++    for (int n = 0; n < p->num_user_filters; n++) {
++        struct mp_filter_command cmd = {
++            .type = MP_FILTER_COMMAND_SET_START_PTS,
++            .start_pts = pts,
++        };
++        mp_filter_command(p->user_filters[n]->f, &cmd);
++    }
++}
++
+ // Set the speed on the last filter in the chain that supports it. If a filter
+ // supports it, reset *speed, then keep setting the speed on the other filters.
+ // The purpose of this is to make sure only 1 filter changes speed.
+diff --git a/filters/f_output_chain.h b/filters/f_output_chain.h
+index a9c0227..3fbe946 100644
+--- a/filters/f_output_chain.h
++++ b/filters/f_output_chain.h
+@@ -65,6 +65,9 @@ void mp_output_chain_set_ao(struct mp_output_chain *p, struct ao *ao);
+ bool mp_output_chain_command(struct mp_output_chain *p, const char *target,
+                              struct mp_filter_command *cmd);
+ 
++// Tell the user filters the target of an hr-seek (MP_FILTER_COMMAND_SET_START_PTS).
++void mp_output_chain_set_start_pts(struct mp_output_chain *p, double pts);
++
+ // Perform a seek reset _and_ reset all filter failure states, so that future
+ // filtering continues normally.
+ void mp_output_chain_reset_harder(struct mp_output_chain *p);
+diff --git a/filters/filter.h b/filters/filter.h
+index 5bf1e48..697723c 100644
+--- a/filters/filter.h
++++ b/filters/filter.h
+@@ -372,6 +372,10 @@ enum mp_filter_command_type {
+     MP_FILTER_COMMAND_SET_SPEED_RESAMPLE,
+     MP_FILTER_COMMAND_SET_SPEED_DROP,
+     MP_FILTER_COMMAND_IS_ACTIVE,
++    // The player is skipping to an hr-seek target: frames before it will not
++    // be shown (except the last one before it, for a backstep). Sent after the
++    // filters were reset for the seek; MP_NOPTS_VALUE for none.
++    MP_FILTER_COMMAND_SET_START_PTS,
+ };
+ 
+ struct mp_filter_command {
+@@ -390,6 +394,9 @@ struct mp_filter_command {
+ 
+     // For MP_FILTER_COMMAND_IS_ACTIVE
+     bool is_active;
++
++    // For MP_FILTER_COMMAND_SET_START_PTS
++    double start_pts;
+ };
+ 
+ // Run a command on the filter. Returns success. For libavfilter.
+diff --git a/filters/user_filters.c b/filters/user_filters.c
+index ea7b69c..1cfbc1a 100644
+--- a/filters/user_filters.c
++++ b/filters/user_filters.c
+@@ -104,6 +104,9 @@ const struct mp_user_filter_entry *vf_list[] = {
+ #if HAVE_AMF
+     &vf_amf_frc,
+ #endif
++#if HAVE_VTSUPERRES
++    &vf_vtsuperres,
++#endif
+ #if (HAVE_GL && HAVE_EGL) || HAVE_VULKAN
+     &vf_gpu,
+ #endif
+diff --git a/filters/user_filters.h b/filters/user_filters.h
+index f2c31ef..5d64391 100644
+--- a/filters/user_filters.h
++++ b/filters/user_filters.h
+@@ -37,5 +37,6 @@ extern const struct mp_user_filter_entry vf_vdpaupp;
+ extern const struct mp_user_filter_entry vf_vavpp;
+ extern const struct mp_user_filter_entry vf_d3d11vpp;
+ extern const struct mp_user_filter_entry vf_amf_frc;
++extern const struct mp_user_filter_entry vf_vtsuperres;
+ extern const struct mp_user_filter_entry vf_fingerprint;
+ extern const struct mp_user_filter_entry vf_gpu;
+diff --git a/meson.build b/meson.build
+index cbe7881..da7e64d 100644
+--- a/meson.build
++++ b/meson.build
+@@ -1577,6 +1577,23 @@ if features['videotoolbox-pl']
+     sources += files('video/out/hwdec/hwdec_vt_pl.m')
+ endif
+ 
++# VideoToolbox's low-latency super resolution (macOS 26) as a video filter.
++# Built against any SDK that has the class; guarded at run time, so the
++# library still loads on older systems and the filter passes frames there.
++vtsuperres_deps = dependency('appleframeworks',
++    modules: ['Foundation', 'CoreMedia', 'CoreVideo', 'VideoToolbox'],
++    required: get_option('vtsuperres').require(darwin))
++vtsuperres = get_option('vtsuperres').require(
++    features['videotoolbox-pl'] and vtsuperres_deps.found() and
++    cc.has_header('VideoToolbox/VTFrameProcessor_LowLatencySuperResolutionScaler.h'),
++    error_message: 'videotoolbox-pl or the VideoToolbox frame processor headers were not found!',
++)
++features += {'vtsuperres': vtsuperres.allowed()}
++if features['vtsuperres']
++    dependencies += vtsuperres_deps
++    sources += files('video/filter/vf_vtsuperres.m')
++endif
++
+ 
+ # macOS features
+ macos_sdk_version_py = ''
+diff --git a/meson.options b/meson.options
+index 3211082..98be4f5 100644
+--- a/meson.options
++++ b/meson.options
+@@ -107,6 +107,7 @@ option('gl-dxinterop-d3d9', type: 'feature', value: 'auto', description: 'OpenGL
+ option('ios-gl', type: 'feature', value: 'auto', description: 'iOS OpenGL ES interop support')
+ option('videotoolbox-gl', type: 'feature', value: 'auto', description: 'Videotoolbox with OpenGL')
+ option('videotoolbox-pl', type: 'feature', value: 'auto', description: 'Videotoolbox with libplacebo')
++option('vtsuperres', type: 'feature', value: 'auto', description: 'VideoToolbox low-latency super resolution video filter')
+ 
+ # macOS features
+ option('macos-10-15-4-features', type: 'feature', value: 'auto', description: 'macOS 10.15.4 SDK Features')
+diff --git a/player/playloop.c b/player/playloop.c
+index 84bbaa3..7350314 100644
+--- a/player/playloop.c
++++ b/player/playloop.c
+@@ -36,6 +36,7 @@
+ #include "demux/demux.h"
+ #include "demux/packet_pool.h"
+ #include "filters/f_decoder_wrapper.h"
++#include "filters/f_output_chain.h"
+ #include "filters/filter_internal.h"
+ #include "input/input.h"
+ #include "misc/dispatch.h"
+@@ -437,6 +438,10 @@ static void mp_seek(MPContext *mpctx, struct seek_params seek)
+             if (dec && hrseek_framedrop)
+                 mp_decoder_wrapper_set_start_pts(dec, mpctx->hrseek_pts);
+         }
++
++        // Video filters may spare the frames the skip will drop.
++        if (mpctx->vo_chain && mpctx->play_dir > 0)
++            mp_output_chain_set_start_pts(mpctx->vo_chain->filter, mpctx->hrseek_pts);
+     }
+ 
+     if (mpctx->stop_play == AT_END_OF_FILE)
+diff --git a/video/filter/vf_vtsuperres.m b/video/filter/vf_vtsuperres.m
+new file mode 100644
+index 0000000..b5be259
+--- /dev/null
++++ b/video/filter/vf_vtsuperres.m
+@@ -0,0 +1,885 @@
++/*
++ * VideoToolbox's low-latency super resolution as a video filter.
++ *
++ * This file is part of mpv.
++ *
++ * mpv is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU Lesser General Public
++ * License as published by the Free Software Foundation; either
++ * version 2.1 of the License, or (at your option) any later version.
++ *
++ * mpv is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU Lesser General Public License for more details.
++ *
++ * You should have received a copy of the GNU Lesser General Public
++ * License along with mpv.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++/*
++ * VTLowLatencySuperResolutionScaler (macOS 26) enlarges a frame by a whole
++ * factor with a model the system ships: no download, unlike the full
++ * VTSuperResolutionScaler, which on macOS 26 offers only x4 and costs a few
++ * hundred milliseconds a frame. It takes 8-bit video-range NV12 ('420v') only,
++ * and only up to the size the class reports (960x960 on macOS 26.5).
++ *
++ * The filter never refuses a frame: whatever it cannot enlarge (a larger
++ * source, HDR, a format it cannot convert, a system without the processor,
++ * a session that is still starting) goes out as it came in, and the reason is
++ * in its metadata (vf-metadata/<label>/state and /reason). A session is
++ * started on a queue of its own, because the first one on a machine loads
++ * the model and takes over a second; frames pass through meanwhile.
++ *
++ * Input: VideoToolbox frames are used as they are when they are '420v' with
++ * the padding the processor asks for, else converted on the GPU with a
++ * VTPixelTransferSession (another 4:2:0 format, full range, 10-bit SDR).
++ * Software frames (yuv420p, nv12, and their 10-bit forms) are copied into a
++ * pixel buffer. Output: IMGFMT_VIDEOTOOLBOX, an IOSurface the renderer maps
++ * without a copy.
++ */
++
++#include <math.h>
++
++#import <Foundation/Foundation.h>
++#import <CoreVideo/CoreVideo.h>
++#import <CoreMedia/CoreMedia.h>
++#import <VideoToolbox/VideoToolbox.h>
++#import <VideoToolbox/VTFrameProcessor.h>
++#import <VideoToolbox/VTFrameProcessor_LowLatencySuperResolutionScaler.h>
++
++#include <libavutil/hwcontext.h>
++#include <libavutil/frame.h>
++
++#include "common/common.h"
++#include "common/msg.h"
++#include "common/tags.h"
++#include "filters/filter.h"
++#include "filters/filter_internal.h"
++#include "filters/user_filters.h"
++#include "options/m_option.h"
++#include "osdep/threads.h"
++#include "osdep/timer.h"
++#include "video/fmt-conversion.h"
++#include "video/hwdec.h"
++#include "video/mp_image.h"
++
++#include "mpv/client.h"
++
++#if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
++#define HAVE_VTSR_SDK 1
++#else
++#define HAVE_VTSR_SDK 0
++#endif
++
++struct opts {
++    float scale;
++};
++
++enum state {
++    ST_OFF,         // nothing tried yet
++    ST_STARTING,    // a session is being started on the queue
++    ST_ACTIVE,      // frames are enlarged
++    ST_PASS,        // frames pass through; `reason` says why
++};
++
++struct priv {
++    struct opts *opts;
++    dispatch_queue_t queue;
++
++    mp_mutex lock;              // guards the session fields the queue writes
++    int generation;             // bumped whenever the session is dropped
++    bool session_ready;
++    bool session_failed;
++    char session_error[160];
++    double session_start_ms;
++    id processor;               // VTFrameProcessor, retained
++    id config;                  // VTLowLatencySuperResolutionScalerConfiguration, retained
++
++    // Owned by the filter thread.
++    int sess_w, sess_h;         // the source size the session is for (0: none)
++    CVPixelBufferPoolRef src_pool, dst_pool;
++    VTPixelTransferSessionRef xfer;
++    AVBufferRef *hw_device, *hw_frames;
++    int out_w, out_h;
++
++    enum state state;
++    const char *reason;         // static string, NULL when active
++    int in_w, in_h;
++    int fit_w, fit_h;           // the last size asked of the processor
++    bool fit;                   // and its answer
++    int64_t frames, passed, errors, consec_errors, skipped;
++    double start_pts;           // the hr-seek's target (MP_NOPTS_VALUE: none)
++    struct mp_image *held;      // a frame before it, waiting to know if it is the last
++    struct mp_image *last_out;  // the last frame enlarged, which stands in for a dropped one
++    double ms_sum, ms_max, ms_last;
++    const char *path;           // "direct", "transfer", "upload"
++};
++
++static Class llsr_class(void)
++{
++#if HAVE_VTSR_SDK
++    if (@available(macOS 26.0, *))
++        return NSClassFromString(@"VTLowLatencySuperResolutionScalerConfiguration");
++#endif
++    return Nil;
++}
++
++// Asked once: neither the system nor the hardware changes under a process.
++static bool llsr_supported(void)
++{
++    static dispatch_once_t once;
++    static bool supported;
++    dispatch_once(&once, ^{
++#if HAVE_VTSR_SDK
++        if (@available(macOS 26.0, *)) {
++            Class c = llsr_class();
++            supported = c && NSClassFromString(@"VTFrameProcessor") && [(id)c isSupported];
++        }
++#endif
++    });
++    return supported;
++}
++
++// Whether the processor takes this source size at this factor.
++static bool llsr_size_ok(int w, int h, float scale)
++{
++#if HAVE_VTSR_SDK
++    if (@available(macOS 26.0, *)) {
++        Class c = llsr_class();
++        if (!c)
++            return false;
++        @autoreleasepool {
++            NSArray<NSNumber *> *f = [(id)c supportedScaleFactorsForFrameWidth:w frameHeight:h];
++            for (NSNumber *n in f) {
++                if (fabsf(n.floatValue - scale) < 0.001f)
++                    return true;
++            }
++        }
++    }
++#endif
++    return false;
++}
++
++/*
++ * For the host: 1 when the processor runs on this machine, 0 when not (an
++ * older macOS, an Intel Mac); the largest source it takes at x2 in *max_w and
++ * *max_h. Its presence in the library says the filter is there.
++ */
++MPV_EXPORT int mpv_fp_vtsuperres_support(int *max_w, int *max_h);
++int mpv_fp_vtsuperres_support(int *max_w, int *max_h)
++{
++    int w = 0, h = 0, ok = 0;
++#if HAVE_VTSR_SDK
++    if (@available(macOS 26.0, *)) {
++        if (llsr_supported()) {
++            CMVideoDimensions d = [(id)llsr_class() maximumDimensions];
++            w = d.width;
++            h = d.height;
++            ok = 1;
++        }
++    }
++#endif
++    if (max_w)
++        *max_w = w;
++    if (max_h)
++        *max_h = h;
++    return ok;
++}
++
++static void drop_session(struct priv *p)
++{
++    TA_FREEP(&p->last_out);
++    mp_mutex_lock(&p->lock);
++    p->generation++;
++    id proc = p->processor, cfg = p->config;
++    p->processor = nil;
++    p->config = nil;
++    p->session_ready = false;
++    p->session_failed = false;
++    mp_mutex_unlock(&p->lock);
++    if (proc || cfg) {
++        // Ended on the queue: after a start still running there.
++        dispatch_async(p->queue, ^{
++#if HAVE_VTSR_SDK
++            if (@available(macOS 26.0, *))
++                [(VTFrameProcessor *)proc endSession];
++#endif
++            [proc release];
++            [cfg release];
++        });
++    }
++    if (p->src_pool)
++        CVPixelBufferPoolRelease(p->src_pool);
++    if (p->dst_pool)
++        CVPixelBufferPoolRelease(p->dst_pool);
++    p->src_pool = p->dst_pool = NULL;
++    av_buffer_unref(&p->hw_frames);
++    p->sess_w = p->sess_h = 0;
++}
++
++static CVPixelBufferPoolRef make_pool(NSDictionary *attrs)
++{
++    NSMutableDictionary *a = [NSMutableDictionary dictionaryWithDictionary:attrs ?: @{}];
++    a[(id)kCVPixelBufferIOSurfacePropertiesKey] = @{};
++    a[(id)kCVPixelBufferMetalCompatibilityKey] = @YES;
++    CVPixelBufferPoolRef pool = NULL;
++    if (CVPixelBufferPoolCreate(NULL, NULL, (__bridge CFDictionaryRef)a, &pool) != kCVReturnSuccess)
++        return NULL;
++    return pool;
++}
++
++// Start a session for w x h on the queue; the filter passes frames meanwhile.
++static void start_session(struct mp_filter *f, int w, int h)
++{
++    struct priv *p = f->priv;
++    drop_session(p);
++    p->sess_w = w;
++    p->sess_h = h;
++    p->out_w = (int)lrintf(w * p->opts->scale);
++    p->out_h = (int)lrintf(h * p->opts->scale);
++
++    mp_mutex_lock(&p->lock);
++    int gen = p->generation;
++    mp_mutex_unlock(&p->lock);
++    float scale = p->opts->scale;
++    struct mp_log *log = f->log;
++    MP_VERBOSE(f, "starting a session for %dx%d x%g\n", w, h, scale);
++
++    dispatch_async(p->queue, ^{
++#if HAVE_VTSR_SDK
++        if (@available(macOS 26.0, *)) {
++            @autoreleasepool {
++                double t0 = (mp_time_sec() * 1e3);
++                VTLowLatencySuperResolutionScalerConfiguration *cfg =
++                    [[llsr_class() alloc] initWithFrameWidth:w frameHeight:h scaleFactor:scale];
++                VTFrameProcessor *proc = cfg ? [[NSClassFromString(@"VTFrameProcessor") alloc] init] : nil;
++                NSError *err = nil;
++                BOOL ok = proc && [proc startSessionWithConfiguration:cfg error:&err];
++                double ms = (mp_time_sec() * 1e3) - t0;
++                mp_mutex_lock(&p->lock);
++                if (gen != p->generation) {
++                    // Dropped while starting.
++                    mp_mutex_unlock(&p->lock);
++                    if (ok)
++                        [proc endSession];
++                    [proc release];
++                    [cfg release];
++                    return;
++                }
++                p->session_start_ms = ms;
++                if (ok) {
++                    p->processor = proc;
++                    p->config = cfg;
++                    p->session_ready = true;
++                } else {
++                    snprintf(p->session_error, sizeof(p->session_error), "%s",
++                             err ? err.localizedDescription.UTF8String : "no configuration");
++                    p->session_failed = true;
++                    [proc release];
++                    [cfg release];
++                }
++                mp_mutex_unlock(&p->lock);
++                mp_msg(log, ok ? MSGL_V : MSGL_WARN, "session %s in %.1f ms\n",
++                       ok ? "started" : "failed", ms);
++                mp_filter_wakeup(f);
++            }
++            return;
++        }
++#endif
++        mp_mutex_lock(&p->lock);
++        if (gen == p->generation)
++            p->session_failed = true;
++        mp_mutex_unlock(&p->lock);
++        mp_filter_wakeup(f);
++    });
++}
++
++// Whether a session is usable now; makes the pools on the first ready frame.
++static bool session_usable(struct mp_filter *f)
++{
++    struct priv *p = f->priv;
++    mp_mutex_lock(&p->lock);
++    bool ready = p->session_ready, failed = p->session_failed;
++    id cfg = p->config;
++    mp_mutex_unlock(&p->lock);
++    if (failed) {
++        p->state = ST_PASS;
++        p->reason = "session";
++        return false;
++    }
++    if (!ready) {
++        p->state = ST_STARTING;
++        p->reason = "starting";
++        return false;
++    }
++    if (!p->dst_pool) {
++#if HAVE_VTSR_SDK
++        if (@available(macOS 26.0, *)) {
++            VTLowLatencySuperResolutionScalerConfiguration *c = cfg;
++            p->src_pool = make_pool(c.sourcePixelBufferAttributes);
++            p->dst_pool = make_pool(c.destinationPixelBufferAttributes);
++        }
++#endif
++        if (!p->src_pool || !p->dst_pool) {
++            p->state = ST_PASS;
++            p->reason = "pool";
++            return false;
++        }
++        if (!p->hw_device &&
++            av_hwdevice_ctx_create(&p->hw_device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, NULL, NULL, 0) < 0)
++        {
++            p->state = ST_PASS;
++            p->reason = "device";
++            return false;
++        }
++        p->hw_frames = av_hwframe_ctx_alloc(p->hw_device);
++        if (p->hw_frames) {
++            AVHWFramesContext *fc = (void *)p->hw_frames->data;
++            fc->format = AV_PIX_FMT_VIDEOTOOLBOX;
++            fc->sw_format = AV_PIX_FMT_NV12;
++            fc->width = p->out_w;
++            fc->height = p->out_h;
++            if (av_hwframe_ctx_init(p->hw_frames) < 0)
++                av_buffer_unref(&p->hw_frames);
++        }
++        if (!p->hw_frames) {
++            p->state = ST_PASS;
++            p->reason = "device";
++            return false;
++        }
++    }
++    return true;
++}
++
++// The padding the processor's buffers carry, filled with the edge pixels so
++// the model does not see a black border past the picture.
++static void fill_padding(CVPixelBufferRef pb, int w, int h)
++{
++    size_t l, r, t, b;
++    CVPixelBufferGetExtendedPixels(pb, &l, &r, &t, &b);
++    if (!r && !b)
++        return;
++    for (int plane = 0; plane < 2; plane++) {
++        uint8_t *base = CVPixelBufferGetBaseAddressOfPlane(pb, plane);
++        size_t stride = CVPixelBufferGetBytesPerRowOfPlane(pb, plane);
++        int pw = plane ? (w + 1) / 2 : w, ph = plane ? (h + 1) / 2 : h;
++        int pr = plane ? (int)(r + 1) / 2 : (int)r, pb_ = plane ? (int)(b + 1) / 2 : (int)b;
++        int bpp = plane ? 2 : 1;
++        if ((size_t)(pw + pr) * bpp > stride)
++            pr = (int)(stride / bpp) - pw;
++        for (int y = 0; y < ph && pr > 0; y++) {
++            uint8_t *row = base + y * stride;
++            for (int x = pw; x < pw + pr; x++)
++                memcpy(row + x * bpp, row + (pw - 1) * bpp, bpp);
++        }
++        size_t rows = CVPixelBufferGetHeightOfPlane(pb, plane);
++        for (int y = ph; y < ph + pb_ && (size_t)y < rows; y++)
++            memcpy(base + y * stride, base + (ph - 1) * stride, (pw + MPMAX(pr, 0)) * bpp);
++    }
++}
++
++// A software frame into a '420v' buffer of the source pool; false for a
++// format this does not copy.
++static bool upload(struct priv *p, struct mp_image *mpi, CVPixelBufferRef dst)
++{
++    enum AVPixelFormat fmt = imgfmt2pixfmt(mpi->imgfmt);
++    int w = mpi->w, h = mpi->h, cw = (w + 1) / 2, ch = (h + 1) / 2;
++    if (fmt != AV_PIX_FMT_YUV420P && fmt != AV_PIX_FMT_NV12 &&
++        fmt != AV_PIX_FMT_YUV420P10 && fmt != AV_PIX_FMT_P010)
++        return false;
++    if (CVPixelBufferLockBaseAddress(dst, 0) != kCVReturnSuccess)
++        return false;
++    uint8_t *y = CVPixelBufferGetBaseAddressOfPlane(dst, 0);
++    uint8_t *uv = CVPixelBufferGetBaseAddressOfPlane(dst, 1);
++    size_t ys = CVPixelBufferGetBytesPerRowOfPlane(dst, 0);
++    size_t uvs = CVPixelBufferGetBytesPerRowOfPlane(dst, 1);
++    for (int r = 0; r < h; r++) {
++        uint8_t *o = y + r * ys;
++        if (fmt == AV_PIX_FMT_YUV420P || fmt == AV_PIX_FMT_NV12) {
++            memcpy(o, mpi->planes[0] + r * mpi->stride[0], w);
++        } else {
++            const uint16_t *i = (const uint16_t *)(mpi->planes[0] + r * mpi->stride[0]);
++            int shift = fmt == AV_PIX_FMT_P010 ? 8 : 2;
++            for (int x = 0; x < w; x++)
++                o[x] = MPMIN((i[x] + (1 << (shift - 1))) >> shift, 255);
++        }
++    }
++    for (int r = 0; r < ch; r++) {
++        uint8_t *o = uv + r * uvs;
++        switch (fmt) {
++        case AV_PIX_FMT_NV12:
++            memcpy(o, mpi->planes[1] + r * mpi->stride[1], cw * 2);
++            break;
++        case AV_PIX_FMT_YUV420P: {
++            const uint8_t *u = mpi->planes[1] + r * mpi->stride[1];
++            const uint8_t *v = mpi->planes[2] + r * mpi->stride[2];
++            for (int x = 0; x < cw; x++) {
++                o[2 * x] = u[x];
++                o[2 * x + 1] = v[x];
++            }
++            break;
++        }
++        case AV_PIX_FMT_YUV420P10: {
++            const uint16_t *u = (const uint16_t *)(mpi->planes[1] + r * mpi->stride[1]);
++            const uint16_t *v = (const uint16_t *)(mpi->planes[2] + r * mpi->stride[2]);
++            for (int x = 0; x < cw; x++) {
++                o[2 * x] = MPMIN((u[x] + 2) >> 2, 255);
++                o[2 * x + 1] = MPMIN((v[x] + 2) >> 2, 255);
++            }
++            break;
++        }
++        default: { // P010
++            const uint16_t *i = (const uint16_t *)(mpi->planes[1] + r * mpi->stride[1]);
++            for (int x = 0; x < cw * 2; x++)
++                o[x] = MPMIN((i[x] + 128) >> 8, 255);
++        }
++        }
++    }
++    fill_padding(dst, w, h);
++    CVPixelBufferUnlockBaseAddress(dst, 0);
++    return true;
++}
++
++// A VideoToolbox frame the processor takes as it is.
++static bool direct_ok(CVPixelBufferRef pb, int w, int h)
++{
++    if (CVPixelBufferGetPixelFormatType(pb) != kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
++        return false;
++    if ((int)CVPixelBufferGetWidth(pb) != w || (int)CVPixelBufferGetHeight(pb) != h)
++        return false;
++    size_t l, r, t, b;
++    CVPixelBufferGetExtendedPixels(pb, &l, &r, &t, &b);
++    return (size_t)MP_ALIGN_UP(w, 16) <= w + r && (size_t)MP_ALIGN_UP(h, 16) <= h + b;
++}
++
++static void wrap_free(void *opaque, uint8_t *data)
++{
++    CVPixelBufferRelease((CVPixelBufferRef)data);
++}
++
++// The output pixel buffer as an mp_image with the input's attributes.
++static struct mp_image *wrap(struct priv *p, CVPixelBufferRef pb, struct mp_image *src)
++{
++    AVFrame *fr = av_frame_alloc();
++    if (!fr) {
++        CVPixelBufferRelease(pb);
++        return NULL;
++    }
++    fr->format = AV_PIX_FMT_VIDEOTOOLBOX;
++    fr->width = p->out_w;
++    fr->height = p->out_h;
++    fr->data[3] = (uint8_t *)pb;
++    fr->buf[0] = av_buffer_create((uint8_t *)pb, 1, wrap_free, NULL, AV_BUFFER_FLAG_READONLY);
++    fr->hw_frames_ctx = av_buffer_ref(p->hw_frames);
++    if (!fr->buf[0] || !fr->hw_frames_ctx) {
++        if (!fr->buf[0])
++            CVPixelBufferRelease(pb);
++        av_frame_free(&fr);
++        return NULL;
++    }
++    struct mp_image *out = mp_image_from_av_frame(fr);
++    av_frame_free(&fr);
++    if (!out)
++        return NULL;
++    mp_image_copy_attributes(out, src);
++    float s = p->opts->scale;
++    struct mp_rect c = src->params.crop;
++    if (c.x1 > c.x0 && c.y1 > c.y0) {
++        out->params.crop = (struct mp_rect){
++            lrintf(c.x0 * s), lrintf(c.y0 * s), lrintf(c.x1 * s), lrintf(c.y1 * s),
++        };
++    }
++    out->params.repr.levels = PL_COLOR_LEVELS_LIMITED;
++    out->params.repr.bits = (struct pl_bit_encoding){0};
++    out->params.repr.alpha = PL_ALPHA_UNKNOWN;
++    return out;
++}
++
++// Why this frame cannot be enlarged, or NULL.
++static const char *refuse(struct priv *p, struct mp_image *mpi)
++{
++    if (!llsr_supported())
++        return "unsupported";
++    enum pl_color_transfer trc = mpi->params.color.transfer;
++    if (trc == PL_COLOR_TRC_PQ || trc == PL_COLOR_TRC_HLG || mpi->dovi ||
++        mpi->params.repr.sys == PL_COLOR_SYSTEM_DOLBYVISION)
++        return "hdr";
++    if (mpi->imgfmt == IMGFMT_VIDEOTOOLBOX) {
++        // Converted on the GPU when it is not '420v' already.
++    } else {
++        enum AVPixelFormat fmt = imgfmt2pixfmt(mpi->imgfmt);
++        if (fmt != AV_PIX_FMT_YUV420P && fmt != AV_PIX_FMT_NV12 &&
++            fmt != AV_PIX_FMT_YUV420P10 && fmt != AV_PIX_FMT_P010)
++            return "format";
++        if (mpi->params.repr.levels == PL_COLOR_LEVELS_FULL)
++            return "format";
++    }
++    if (mpi->w != p->fit_w || mpi->h != p->fit_h) {
++        p->fit_w = mpi->w;
++        p->fit_h = mpi->h;
++        p->fit = llsr_size_ok(mpi->w, mpi->h, p->opts->scale);
++    }
++    if (!p->fit)
++        return "size";
++    return NULL;
++}
++
++static struct mp_image *enlarge(struct mp_filter *f, struct mp_image *mpi)
++{
++    struct priv *p = f->priv;
++    CVPixelBufferRef src = NULL, dst = NULL;
++    struct mp_image *out = NULL;
++    p->reason = NULL;
++
++    if (mpi->imgfmt == IMGFMT_VIDEOTOOLBOX) {
++        CVPixelBufferRef in = (CVPixelBufferRef)mpi->planes[3];
++        if (direct_ok(in, mpi->w, mpi->h)) {
++            src = CVPixelBufferRetain(in);
++            p->path = "direct";
++        } else {
++            if (!p->path || strcmp(p->path, "transfer")) {
++                size_t l, r, t, b;
++                CVPixelBufferGetExtendedPixels(in, &l, &r, &t, &b);
++                OSType fmt = CVPixelBufferGetPixelFormatType(in);
++                MP_VERBOSE(f, "decoded buffer %zux%zu '%c%c%c%c' padding right %zu bottom %zu: converted\n",
++                           CVPixelBufferGetWidth(in), CVPixelBufferGetHeight(in),
++                           (char)(fmt >> 24), (char)(fmt >> 16), (char)(fmt >> 8), (char)fmt, r, b);
++            }
++            if (!p->xfer && VTPixelTransferSessionCreate(NULL, &p->xfer) != noErr) {
++                p->reason = "transfer";
++                return NULL;
++            }
++            if (CVPixelBufferPoolCreatePixelBuffer(NULL, p->src_pool, &src) != kCVReturnSuccess)
++                return NULL;
++            CVBufferPropagateAttachments(in, src);
++            if (VTPixelTransferSessionTransferImage(p->xfer, in, src) != noErr) {
++                CVPixelBufferRelease(src);
++                p->reason = "transfer";
++                return NULL;
++            }
++            if (CVPixelBufferLockBaseAddress(src, 0) == kCVReturnSuccess) {
++                fill_padding(src, mpi->w, mpi->h);
++                CVPixelBufferUnlockBaseAddress(src, 0);
++            }
++            p->path = "transfer";
++        }
++    } else {
++        if (CVPixelBufferPoolCreatePixelBuffer(NULL, p->src_pool, &src) != kCVReturnSuccess)
++            return NULL;
++        if (!upload(p, mpi, src)) {
++            CVPixelBufferRelease(src);
++            p->reason = "format";
++            return NULL;
++        }
++        p->path = "upload";
++    }
++
++    if (CVPixelBufferPoolCreatePixelBuffer(NULL, p->dst_pool, &dst) != kCVReturnSuccess) {
++        CVPixelBufferRelease(src);
++        return NULL;
++    }
++    CVBufferPropagateAttachments(src, dst);
++
++    bool ok = false;
++#if HAVE_VTSR_SDK
++    if (@available(macOS 26.0, *)) {
++        @autoreleasepool {
++            CMTime pts = mpi->pts == MP_NOPTS_VALUE ? kCMTimeInvalid
++                                                    : CMTimeMakeWithSeconds(mpi->pts, 90000);
++            VTFrameProcessorFrame *sf = [[[VTFrameProcessorFrame alloc] initWithBuffer:src presentationTimeStamp:pts] autorelease];
++            VTFrameProcessorFrame *df = [[[VTFrameProcessorFrame alloc] initWithBuffer:dst presentationTimeStamp:pts] autorelease];
++            VTLowLatencySuperResolutionScalerParameters *par = nil;
++            if (sf && df) {
++                par = [[[NSClassFromString(@"VTLowLatencySuperResolutionScalerParameters") alloc]
++                        initWithSourceFrame:sf destinationFrame:df] autorelease];
++            }
++            mp_mutex_lock(&p->lock);
++            VTFrameProcessor *proc = [[p->processor retain] autorelease];
++            mp_mutex_unlock(&p->lock);
++            NSError *err = nil;
++            double t0 = (mp_time_sec() * 1e3);
++            ok = par && proc && [proc processWithParameters:par error:&err];
++            double ms = (mp_time_sec() * 1e3) - t0;
++            if (ok) {
++                p->ms_last = ms;
++                p->ms_sum += ms;
++                p->ms_max = MPMAX(p->ms_max, ms);
++            } else if (p->consec_errors < 3) {
++                MP_WARN(f, "processing failed: %s\n",
++                        err ? err.localizedDescription.UTF8String : "no parameters");
++            }
++        }
++    }
++#endif
++    CVPixelBufferRelease(src);
++    if (!ok) {
++        CVPixelBufferRelease(dst);
++        p->reason = "process";
++        return NULL;
++    }
++    out = wrap(p, dst, mpi); // takes dst
++    if (!out)
++        p->reason = "wrap";
++    return out;
++}
++
++// Whether a frame is before the hr-seek's target, where the player drops it
++// (video.c, the same tolerance).
++static bool before_target(struct priv *p, struct mp_image *mpi)
++{
++    return p->start_pts != MP_NOPTS_VALUE && mpi->pts != MP_NOPTS_VALUE &&
++           mpi->pts < p->start_pts - .005;
++}
++
++// Enlarge a frame, or hand it on as it is with the reason; takes mpi.
++static void emit(struct mp_filter *f, struct mp_image *mpi)
++{
++    struct priv *p = f->priv;
++    p->in_w = mpi->w;
++    p->in_h = mpi->h;
++
++    const char *why = refuse(p, mpi);
++    if (!why && p->consec_errors >= 3 && mpi->w == p->sess_w && mpi->h == p->sess_h)
++        why = "process";
++    if (why) {
++        // A size that changes back into range starts anew.
++        if (p->sess_w && (mpi->w != p->sess_w || mpi->h != p->sess_h))
++            drop_session(p);
++        p->state = ST_PASS;
++        p->reason = why;
++        p->passed++;
++        mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_VIDEO, mpi));
++        return;
++    }
++
++    if (mpi->w != p->sess_w || mpi->h != p->sess_h) {
++        p->consec_errors = 0;
++        start_session(f, mpi->w, mpi->h);
++    }
++
++    if (!session_usable(f)) {
++        p->passed++;
++        mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_VIDEO, mpi));
++        return;
++    }
++
++    struct mp_image *out = enlarge(f, mpi);
++    if (!out) {
++        p->errors++;
++        p->consec_errors++;
++        p->state = ST_PASS;
++        if (!p->reason)
++            p->reason = "process";
++        p->passed++;
++        mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_VIDEO, mpi));
++        return;
++    }
++    p->consec_errors = 0;
++    p->state = ST_ACTIVE;
++    p->reason = NULL;
++    p->frames++;
++    talloc_free(mpi);
++    talloc_free(p->last_out);
++    p->last_out = mp_image_new_ref(out);
++    mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_VIDEO, out));
++}
++
++// What goes out for a frame the hr-seek drops: the last picture enlarged, under
++// the dropped frame's time. The player discards it after the filters, so it is
++// never drawn; it keeps the output's size, so the renderer is not reconfigured,
++// and it costs neither a buffer nor the model.
++static struct mp_image *standin(struct priv *p, struct mp_image *mpi)
++{
++    if (!p->last_out || p->last_out->w != p->out_w || p->last_out->h != p->out_h)
++        return NULL;
++    struct mp_image *out = mp_image_new_ref(p->last_out);
++    if (!out)
++        return NULL;
++    out->pts = mpi->pts;
++    out->dts = mpi->dts;
++    out->pkt_duration = mpi->pkt_duration;
++    return out;
++}
++
++/*
++ * An hr-seek (an exact seek, a frame-back-step, a change of crop or rotation
++ * that refreshes the frame) decodes from the keyframe before its target, and
++ * the player drops what comes before the target only after the filters: a
++ * hundred frames and more through the model for one picture. So a frame
++ * before the target is held until the next one arrives. If that one is still
++ * before the target, the held one is dropped by the player whatever it holds
++ * (it is neither the frame shown nor, for a backstep, the one before the
++ * target) and goes out as a stand-in of the right size; otherwise, and at the
++ * end of the stream (an hr-seek past the end shows the last frame), it is
++ * enlarged as any other.
++ */
++static void f_process(struct mp_filter *f)
++{
++    struct priv *p = f->priv;
++
++    if (!mp_pin_can_transfer_data(f->ppins[1], f->ppins[0]))
++        return;
++
++    struct mp_frame frame = mp_pin_out_read(f->ppins[0]);
++
++    if (p->held) {
++        struct mp_image *held = p->held;
++        p->held = NULL;
++        bool dropped = frame.type == MP_FRAME_VIDEO && before_target(p, frame.data);
++        mp_pin_out_unread(f->ppins[0], frame);
++        mp_filter_internal_mark_progress(f);
++        struct mp_image *out = dropped ? standin(p, held) : NULL;
++        if (out) {
++            p->skipped++;
++            talloc_free(held);
++            mp_pin_in_write(f->ppins[1], MAKE_FRAME(MP_FRAME_VIDEO, out));
++        } else {
++            emit(f, held);
++        }
++        return;
++    }
++
++    if (frame.type != MP_FRAME_VIDEO) {
++        mp_pin_in_write(f->ppins[1], frame);
++        return;
++    }
++
++    struct mp_image *mpi = frame.data;
++    if (before_target(p, mpi) && !refuse(p, mpi) &&
++        mpi->w == p->sess_w && mpi->h == p->sess_h && p->last_out)
++    {
++        p->held = mpi;
++        mp_filter_internal_mark_progress(f);
++        return;
++    }
++    if (!before_target(p, mpi))
++        p->start_pts = MP_NOPTS_VALUE;
++    emit(f, mpi);
++}
++
++static const char *state_name(enum state s)
++{
++    switch (s) {
++    case ST_STARTING: return "starting";
++    case ST_ACTIVE:   return "active";
++    case ST_PASS:     return "passthrough";
++    default:          return "idle";
++    }
++}
++
++static void f_reset(struct mp_filter *f)
++{
++    struct priv *p = f->priv;
++    p->start_pts = MP_NOPTS_VALUE;
++    TA_FREEP(&p->held);
++}
++
++static bool f_command(struct mp_filter *f, struct mp_filter_command *cmd)
++{
++    struct priv *p = f->priv;
++    if (cmd->type == MP_FILTER_COMMAND_SET_START_PTS) {
++        p->start_pts = cmd->start_pts;
++        return true;
++    }
++    if (cmd->type != MP_FILTER_COMMAND_GET_META)
++        return false;
++    struct mp_tags *t = talloc_zero(NULL, struct mp_tags);
++    mp_tags_set_str(t, "state", state_name(p->state));
++    mp_tags_set_str(t, "reason", p->reason ? p->reason : "");
++    mp_tags_set_str(t, "in", mp_tprintf(40, "%dx%d", p->in_w, p->in_h));
++    mp_tags_set_str(t, "out", p->state == ST_ACTIVE
++                    ? mp_tprintf(40, "%dx%d", p->out_w, p->out_h) : "");
++    mp_tags_set_str(t, "path", p->path ? p->path : "");
++    mp_tags_set_str(t, "frames", mp_tprintf(40, "%lld", (long long)p->frames));
++    mp_tags_set_str(t, "passed", mp_tprintf(40, "%lld", (long long)p->passed));
++    mp_tags_set_str(t, "errors", mp_tprintf(40, "%lld", (long long)p->errors));
++    mp_tags_set_str(t, "skipped", mp_tprintf(40, "%lld", (long long)p->skipped));
++    mp_tags_set_str(t, "ms", mp_tprintf(40, "%.2f", p->frames ? p->ms_sum / p->frames : 0.0));
++    mp_tags_set_str(t, "ms-max", mp_tprintf(40, "%.2f", p->ms_max));
++    mp_tags_set_str(t, "ms-last", mp_tprintf(40, "%.2f", p->ms_last));
++    mp_mutex_lock(&p->lock);
++    mp_tags_set_str(t, "start-ms", mp_tprintf(40, "%.1f", p->session_start_ms));
++    if (p->session_failed)
++        mp_tags_set_str(t, "error", p->session_error);
++    mp_mutex_unlock(&p->lock);
++    *(struct mp_tags **)cmd->res = t;
++    return true;
++}
++
++static void f_destroy(struct mp_filter *f)
++{
++    struct priv *p = f->priv;
++    TA_FREEP(&p->held);
++    drop_session(p);
++    // The queue ends the session; wait for it so nothing outlives the filter.
++    dispatch_sync(p->queue, ^{});
++    dispatch_release(p->queue);
++    if (p->xfer) {
++        VTPixelTransferSessionInvalidate(p->xfer);
++        CFRelease(p->xfer);
++    }
++    av_buffer_unref(&p->hw_device);
++    mp_mutex_destroy(&p->lock);
++}
++
++static const struct mp_filter_info vf_vtsuperres_filter = {
++    .name = "vtsuperres",
++    .process = f_process,
++    .command = f_command,
++    .reset = f_reset,
++    .destroy = f_destroy,
++    .priv_size = sizeof(struct priv),
++};
++
++static struct mp_filter *vf_vtsuperres_create(struct mp_filter *parent, void *options)
++{
++    struct mp_filter *f = mp_filter_create(parent, &vf_vtsuperres_filter);
++    if (!f) {
++        talloc_free(options);
++        return NULL;
++    }
++    mp_filter_add_pin(f, MP_PIN_IN, "in");
++    mp_filter_add_pin(f, MP_PIN_OUT, "out");
++
++    struct priv *p = f->priv;
++    p->opts = talloc_steal(p, options);
++    p->start_pts = MP_NOPTS_VALUE;
++    mp_mutex_init(&p->lock);
++    p->queue = dispatch_queue_create("mpv.vtsuperres", DISPATCH_QUEUE_SERIAL);
++
++    // The renderer loads its VideoToolbox interop when a decoder asks for it;
++    // a software-decoded file never does, so the filter asks, and takes the
++    // renderer's own device for its output frames.
++    struct mp_stream_info *info = mp_filter_find_stream_info(f);
++    if (info && info->hwdec_devs) {
++        struct hwdec_imgfmt_request req = {.imgfmt = IMGFMT_VIDEOTOOLBOX};
++        hwdec_devices_request_for_img_fmt(info->hwdec_devs, &req);
++        struct mp_hwdec_ctx *hwctx = hwdec_devices_get_by_imgfmt_and_type(
++            info->hwdec_devs, IMGFMT_VIDEOTOOLBOX, AV_HWDEVICE_TYPE_VIDEOTOOLBOX);
++        if (hwctx && hwctx->av_device_ref)
++            p->hw_device = av_buffer_ref(hwctx->av_device_ref);
++    }
++    if (!llsr_supported())
++        MP_WARN(f, "VideoToolbox super resolution is not available here; frames pass through.\n");
++    return f;
++}
++
++#define OPT_BASE_STRUCT struct opts
++static const m_option_t vf_opts_fields[] = {
++    {"scale", OPT_FLOAT(scale), M_RANGE(1, 8)},
++    {0}
++};
++
++const struct mp_user_filter_entry vf_vtsuperres = {
++    .desc = {
++        .description = "VideoToolbox low-latency super resolution",
++        .name = "vtsuperres",
++        .priv_size = sizeof(OPT_BASE_STRUCT),
++        .priv_defaults = &(const OPT_BASE_STRUCT) {
++            .scale = 2,
++        },
++        .options = vf_opts_fields,
++    },
++    .create = vf_vtsuperres_create,
++};

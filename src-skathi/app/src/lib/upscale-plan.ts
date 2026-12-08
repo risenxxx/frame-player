@@ -61,9 +61,12 @@ export interface SystemUpscalers {
   rtxHdr: boolean;
   intel: boolean;
   apple: boolean;
+  /// The largest source VideoToolbox's scaler takes, as the system says
+  /// (960x960 on macOS 26); null where there is none.
+  appleMax: { w: number; h: number } | null;
 }
 
-export const NO_SYSTEM_UPSCALERS: SystemUpscalers = { rtx: false, rtxHdr: false, intel: false, apple: false };
+export const NO_SYSTEM_UPSCALERS: SystemUpscalers = { rtx: false, rtxHdr: false, intel: false, apple: false, appleMax: null };
 
 /// The modes this machine offers, in the order the panel and the hotkey walk
 /// them. A system upscaler is listed only where the driver has it.
@@ -155,6 +158,26 @@ export function shaderToSend(mode: UpscaleMode, model: AnimeModel, plane: { w: n
   return shaderFor(mode, model, plane);
 }
 
+/**
+ * Whether VideoToolbox's scaler takes this source: null while the decoder has
+ * not said (size 0x0), false for a source larger than the system's limit or
+ * an HDR one. Measured on an M3 Max with macOS 26.5: the low-latency scaler,
+ * the only one fast enough to play (2-3.5 ms a frame in the player; the full
+ * one is x4 only and 156-590 ms), doubles 8-bit SDR video up to 960x960 and nothing
+ * larger, so it is for DVD-class sources: 480p, 576p, 540p. Above that the
+ * mode steps aside, the filter is not put in, and the panel says why.
+ */
+export function appleFits(
+  caps: SystemUpscalers,
+  plane: { w: number; h: number },
+  transfer: string | null,
+): boolean | null {
+  if (!caps.apple || !caps.appleMax) return false;
+  if (isHdrTransfer(transfer)) return false;
+  if (plane.w <= 0 || plane.h <= 0) return null;
+  return plane.w <= caps.appleMax.w && plane.h <= caps.appleMax.h;
+}
+
 /// The label our `d3d11vpp` instance carries in mpv's filter list, so that it
 /// can be replaced and removed without touching a filter of the viewer's.
 export const VPP_LABEL = 'fpvpp';
@@ -205,9 +228,17 @@ export function isHdrTransfer(transfer: string | null): boolean {
  * zeros for an HDR10 source (a green picture), in every scaling mode. With the
  * conversion on, mpv picks the output format itself.
  */
-export function vppFilter(mode: UpscaleMode, hdr: boolean, scale: number | null, transfer: string | null): string | null {
-  // VideoToolbox's scaler is a filter of its own, and there is no conversion to pair it with.
-  if (mode === 'apple') return `@${VPP_LABEL}:vtsuperres`;
+export function vppFilter(
+  mode: UpscaleMode,
+  hdr: boolean,
+  scale: number | null,
+  transfer: string | null,
+  appleOn = true,
+): string | null {
+  // VideoToolbox's scaler is a filter of its own (`vtsuperres`, our libmpv's: x2 by
+  // default), and there is no conversion to pair it with. A source it does
+  // not take gets no filter at all (`appleFits`).
+  if (mode === 'apple') return appleOn ? `@${VPP_LABEL}:vtsuperres` : null;
   const parts: string[] = [];
   if ((mode === 'rtx' || mode === 'intel') && scale && !isHdrTransfer(transfer)) {
     parts.push(`scale=${scale}`, `scaling-mode=${mode === 'rtx' ? 'nvidia' : 'intel'}`);

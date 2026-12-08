@@ -37,7 +37,7 @@ declare module 'native:mpv' {
    * What the driver of the adapter the picture is drawn on accepts: RTX Video Super Resolution, RTX Video HDR, Intel
    * Video Super Resolution (ROADMAP-v2 V2-28). Asked once. `apple`: VideoToolbox's super resolution, macOS only.
    */
-  export function systemUpscalers(): { rtx: boolean; rtxHdr: boolean; intel: boolean; apple?: boolean } | null | Promise<{ rtx: boolean; rtxHdr: boolean; intel: boolean; apple?: boolean } | null>;
+  export function systemUpscalers(): { rtx: boolean; rtxHdr: boolean; intel: boolean; apple?: boolean; appleMax?: { w: number; h: number } | null } | null | Promise<{ rtx: boolean; rtxHdr: boolean; intel: boolean; apple?: boolean; appleMax?: { w: number; h: number } | null } | null>;
   /** Whether the driver applies each now, from a test frame (Windows; absent elsewhere). Null: could not tell. */
   export const systemUpscalersActive: undefined | (() => { rtx: boolean | null; rtxHdr: boolean | null } | null | Promise<{ rtx: boolean | null; rtxHdr: boolean | null } | null>);
   export function debugLogState(): { verbose: boolean; since: number | null; from_env: boolean };

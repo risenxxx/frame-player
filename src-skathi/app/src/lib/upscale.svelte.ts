@@ -56,6 +56,7 @@ import { locale, t } from './i18n.svelte';
 import { showOsd } from './osd.svelte';
 import { player, userConfOptionNames } from './player.svelte';
 import {
+  appleFits,
   fileRecord,
   hdrConversionWanted,
   isHdrTransfer,
@@ -115,6 +116,11 @@ class Upscale {
   model = $state<AnimeModel>(stored(MODEL_KEY) === 'detail' ? 'detail' : 'fast');
   /// What the driver has, as the host answered; nothing until it has.
   caps = $state<SystemUpscalers>(NO_SYSTEM_UPSCALERS);
+  /// What our VideoToolbox filter says it is doing (`vf-metadata/fpvpp`), read
+  /// while the Apple mode is in force: `active`, `starting` (its session is
+  /// being made, the first one on a Mac loads the model for over a second),
+  /// `passthrough` with a reason, or nothing yet.
+  apple = $state<{ state: string; reason: string }>({ state: '', reason: '' });
   /// The SDR-to-HDR switch, as the viewer left it.
   hdr = $state(stored(HDR_KEY) === '1');
   /// The display the window is on: whether it can show HDR at all, and whether
@@ -163,6 +169,11 @@ class Upscale {
     if (this.mode !== 'rtx' && this.mode !== 'intel') return null;
     if (isHdrTransfer(player.sourceTransfer)) return null;
     return vppScale(player.decoded, player.voRotate, this.display);
+  }
+
+  /// VideoToolbox's scaler takes this source: null until the decoder has said.
+  get appleFits(): boolean | null {
+    return appleFits(this.caps, player.decoded, player.sourceTransfer);
   }
 
   /// The driver is converting this picture to HDR now.
@@ -287,12 +298,37 @@ export async function refreshUpscaleApplied() {
 /// conversion left in for an SDR display is a picture drawn for the wrong one.
 const DISPLAY_POLL_MS = 3000;
 
+/// How often our VideoToolbox filter is asked what it is doing while the Apple
+/// mode is in force: it starts its session off the decoder's thread and passes
+/// frames meanwhile, and it can give up on a file (an error from the system).
+const APPLE_POLL_MS = 1000;
+
+/// Read `vf-metadata/fpvpp`: the filter's state and why it passes frames.
+async function refreshApple() {
+  if (upscale.mode !== 'apple' || !player.hasFile || !sentFilter) {
+    if (upscale.apple.state) upscale.apple = { state: '', reason: '' };
+    return;
+  }
+  const [state, reason] = await Promise.all([
+    getProperty(`vf-metadata/${VPP_LABEL}/state`, 'string').catch(() => null),
+    getProperty(`vf-metadata/${VPP_LABEL}/reason`, 'string').catch(() => null),
+  ]);
+  const next = { state: state ?? '', reason: reason ?? '' };
+  if (next.state !== upscale.apple.state || next.reason !== upscale.apple.reason) upscale.apple = next;
+}
+
 /// Started by the page; returns the stop.
 export function initUpscaleDisplayWatch(): () => void {
   const timer = setInterval(() => {
     if (upscale.hdr && upscale.caps.rtxHdr && player.hasFile) void refreshUpscaleDisplay();
   }, DISPLAY_POLL_MS);
-  return () => clearInterval(timer);
+  const apple = setInterval(() => {
+    if (upscale.caps.apple) void refreshApple();
+  }, APPLE_POLL_MS);
+  return () => {
+    clearInterval(timer);
+    clearInterval(apple);
+  };
 }
 
 /**
@@ -330,7 +366,12 @@ async function applyShader() {
  * is harmless.
  */
 async function applyFilter() {
-  const filter = vppFilter(upscale.mode, upscale.hdrActive, upscale.systemScale, player.sourceTransfer);
+  // VideoToolbox's scaler waits for the size like the generative model: a file
+  // whose size is not known yet keeps what the last one had (`vf` outlives
+  // `loadfile`), so a season of 480p episodes is never rebuilt between two.
+  const fits = upscale.mode === 'apple' ? upscale.appleFits : true;
+  if (fits === null && sentFilter !== undefined) return;
+  const filter = vppFilter(upscale.mode, upscale.hdrActive, upscale.systemScale, player.sourceTransfer, fits ?? true);
   if (sentFilter === filter) return;
   // Nothing of ours was ever put in on a machine that has neither.
   if (sentFilter === undefined && !filter && !upscale.caps.rtx && !upscale.caps.intel && !upscale.caps.rtxHdr && !upscale.caps.apple) {
@@ -466,7 +507,7 @@ function factor(ratio: { x: number; y: number }): string {
  */
 export function upscaleStatus(fullscreen: boolean): string {
   const mode = upscale.mode;
-  if (mode === 'apple') return t('upscale.apple_note');
+  if (mode === 'apple') return appleStatus();
   if (mode === 'rtx' || mode === 'intel') {
     if (isHdrTransfer(player.sourceTransfer)) return t('upscale.system_hdr_source');
     if (!upscale.systemScale) return t('upscale.idle_screen');
@@ -476,6 +517,24 @@ export function upscaleStatus(fullscreen: boolean): string {
   const ratio = upscale.ratio;
   if (upscale.engaged && ratio) return t('upscale.engaged', { ratio: factor(ratio) });
   return t(fullscreen ? 'upscale.idle_screen' : 'upscale.idle_window');
+}
+
+/// The Apple mode's line: what the filter says, or why it was left out.
+function appleStatus(): string {
+  const max = upscale.caps.appleMax;
+  const trc = player.sourceTransfer;
+  if (trc === 'pq' || trc === 'hlg') return t('upscale.apple_hdr');
+  if (upscale.appleFits === false && max) return t('upscale.apple_too_large', { size: `${max.w}×${max.h}` });
+  const { state, reason } = upscale.apple;
+  if (state === 'active') return t('upscale.apple_active');
+  if (state === 'starting') return t('upscale.apple_starting');
+  if (state === 'passthrough') {
+    if (reason === 'hdr') return t('upscale.apple_hdr');
+    if (reason === 'size' && max) return t('upscale.apple_too_large', { size: `${max.w}×${max.h}` });
+    if (reason === 'format') return t('upscale.apple_format');
+    return t('upscale.apple_failed');
+  }
+  return t('upscale.apple_note');
 }
 
 /// Said beside the status when the generative model is standing in as the

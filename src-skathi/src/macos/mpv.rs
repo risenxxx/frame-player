@@ -221,6 +221,8 @@ struct Api {
     // glass3 (FPUI_BENCH): the next frame's target time, mpv's clock.
     render_get_info: unsafe extern "C" fn(Handle, RenderParam) -> c_int,
     get_time_ns: unsafe extern "C" fn(Handle) -> i64,
+    /// `vf_vtsuperres.m` of `patches/mpv-vtsuperres.diff`: absent from a libmpv without the filter.
+    vtsuperres_support: Option<unsafe extern "C" fn(*mut c_int, *mut c_int) -> c_int>,
 }
 
 unsafe impl Send for Api {}
@@ -293,6 +295,7 @@ impl Api {
                 render_set_parameter: sym!("mpv_render_context_set_parameter"),
                 render_get_info: sym!("mpv_render_context_get_info"),
                 get_time_ns: sym!("mpv_get_time_ns"),
+                vtsuperres_support: lib.get(b"mpv_fp_vtsuperres_support\0").ok().map(|f| *f),
                 _lib: lib,
             })
         }
@@ -1635,6 +1638,21 @@ pub struct Core {
 impl Core {
     pub fn new(lib_dir: String, mute: bool, route: Route) -> Self {
         Self { lib_dir, mute, route, ui: OnceLock::new(), surface: OnceLock::new(), overlay: OnceLock::new(), live: Mutex::new(None), halting: Mutex::new(None), preview: preview_host::Host::default() }
+    }
+
+    /// VideoToolbox's super resolution (ROADMAP-v2 V2-28): the largest source it takes, when the loaded
+    /// libmpv carries the `vtsuperres` filter and the system can run it (Apple silicon, macOS 26: the
+    /// filter asks the processor's own `isSupported`). None otherwise, and before mpv is up.
+    pub fn vtsuperres(&self) -> Option<(i32, i32)> {
+        let (api, _) = self.handle().ok()?;
+        let probe = api.vtsuperres_support?;
+        let (mut w, mut h) = (0, 0);
+        (unsafe { probe(&raw mut w, &raw mut h) } == 1 && w > 0 && h > 0).then_some((w, h))
+    }
+
+    /// mpv has been initialized (the library is loaded).
+    pub fn is_up(&self) -> bool {
+        self.live.lock().unwrap().is_some()
     }
 
     fn handle(&self) -> Result<(Arc<Api>, Raw), String> {

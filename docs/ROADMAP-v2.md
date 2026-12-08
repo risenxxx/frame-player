@@ -1142,10 +1142,13 @@ before mpv's scaler is what the viewer sees):
 - **Intel Video Super Resolution** (Windows, Arc and recent integrated graphics): the same filter, `scaling-mode=intel`.
 - **NVIDIA RTX Video HDR** (Windows, RTX, an HDR display): `d3d11vpp`'s `nvidia-true-hdr`. Not an upscaler: it
   turns an SDR picture into HDR. It can run with or without the upscaler, so it is its own switch, not a mode.
-- **Apple VideoToolbox super resolution** (`VTFrameProcessor` with `VTSuperResolutionScalerConfiguration` or its
-  low-latency sibling, macOS 26, Apple silicon). mpv has nothing for it: it would be a video filter of our own in the
-  patched libmpv of version 2, working on the `CVPixelBuffer`s VideoToolbox decodes into. The model is downloaded by the system on
-  first use (`downloadConfigurationModel`), and the input is limited (reportedly 1920 wide for video; to confirm).
+- **Apple VideoToolbox super resolution** (macOS 26, Apple silicon; prototyped 2026-12-09). The filter is ours,
+  `vtsuperres` in version 2's libmpv (`src-skathi/patches/mpv-vtsuperres.diff`, measurements in that folder's
+  README), on the low-latency scaler (`VTLowLatencySuperResolutionScalerConfiguration`): x2 only, 8-bit and 10-bit
+  SDR 4:2:0 up to 960×960, no model to download, 2–3.5 ms a frame on an M3 Max with nothing dropped. The full
+  `VTSuperResolutionScalerConfiguration` was measured and left out: x4 only on macOS 26.5, and 156 ms a frame at
+  480p, 590 ms at 1080p. So the Apple choice serves SD sources (DVD, old episodes): 720p and HDR get no filter,
+  and the row's note says why (`appleFits`, `upscale.apple_*`).
 
 **What each prototype answers.** Whether it runs in our process on our device at all; what it costs (GPU time per
 frame, power on a laptop, memory) at 480p, 720p and 1080p into a 4K window; whether it can be told apart from the

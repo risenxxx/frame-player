@@ -91,7 +91,11 @@ export MACOSX_DEPLOYMENT_TARGET="$MACOS_MIN"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 out_lib="$repo_root/src-skathi/lib"
 out_ff="$repo_root/src-skathi/ffmpeg-macos"
-mpv_patches=("$repo_root"/src-skathi/patches/mpv-vulkan-render-api.diff)
+# Applied in this order (each written against the tree the one before it leaves).
+mpv_patches=(
+  "$repo_root"/src-skathi/patches/mpv-vulkan-render-api.diff
+  "$repo_root"/src-skathi/patches/mpv-vtsuperres.diff
+)
 
 case "$(uname -m)" in
   arm64)  arch=arm64 ;;

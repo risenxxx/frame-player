@@ -207,10 +207,20 @@ impl MpvModule {
         sys::edr_headroom().map_or(Value::Null, |(supported, enabled)| serde_json::json!({ "supported": supported, "enabled": enabled }))
     }
 
-    /// The driver's own video upscalers and its SDR-to-HDR conversion (ROADMAP-v2 V2-28): what the Windows host
-    /// asks of the D3D11 video processor. macOS has none that mpv reaches, so nothing is offered here.
+    /// The system's own video upscalers (ROADMAP-v2 V2-28). On macOS: VideoToolbox's low-latency super
+    /// resolution, through the `vtsuperres` filter of our libmpv, with the largest source it takes
+    /// (`appleMax`, 960x960 on macOS 26). Asked of the loaded library once mpv is up and kept: neither the
+    /// library nor the system changes under a running player.
     pub fn system_upscalers(&self) -> Value {
-        serde_json::json!({ "rtx": false, "rtxHdr": false, "intel": false, "apple": false })
+        static APPLE: std::sync::OnceLock<Option<(i32, i32)>> = std::sync::OnceLock::new();
+        let apple = match APPLE.get() {
+            Some(v) => *v,
+            // Not cached before mpv is up: the library is not loaded yet.
+            None if !self.core.is_up() => None,
+            None => *APPLE.get_or_init(|| if cfg!(target_arch = "aarch64") { self.core.vtsuperres() } else { None }),
+        };
+        let max = apple.map_or(Value::Null, |(w, h)| serde_json::json!({ "w": w, "h": h }));
+        serde_json::json!({ "rtx": false, "rtxHdr": false, "intel": false, "apple": apple.is_some(), "appleMax": max })
     }
 
     /// FPUI_PTR_TEST=1 (ptrtest.m): a pointer event at that point of the window (CSS px), handed to
