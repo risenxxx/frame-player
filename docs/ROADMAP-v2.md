@@ -1479,16 +1479,19 @@ Steps:
    on a real zip: its name and where it sits relative to `current/`), and in
    that mode return a folder beside the executable from `data_dir()` and
    `cache_dir()`: one of version 2's own name, not version 1's `.data` (step 3;
-   the name is to settle, and [v2-beta-release.md](v2-beta-release.md), which
-   says `.data`, follows it).
+   the name is to settle).
    Everything that finds its own folder goes through those two; the log file
    and the preview verdicts are the ones to check by hand. The data folder sits
    outside `current/`, which an update replaces.
-2. File types and the link protocol. Only Velopack's install hook registers
-   them, and a portable copy never runs it. Port version 1's rule: registered
-   at launch only when the viewer asks (a row in the settings), with what was
-   displaced backed up and restored on "unregister", and re-pointed when the
-   folder has moved.
+2. File types and the link protocol. Two paths register them today: Velopack's
+   install hook, which a portable copy never runs, and `shell::refresh()` at
+   every start, which asks only whether the payload lies beside the executable
+   (`commands::installed()`) and so registers a portable copy without being
+   asked. Both follow version 1's rule: a portable copy registers at launch
+   only when the viewer asks (a row in the settings), so `refresh()` has to
+   tell the two kinds of copy apart and do nothing for a portable one that has
+   not opted in; what was displaced is backed up and restored on "unregister",
+   and re-pointed when the folder has moved.
 3. Beside a version 1 portable copy. Nothing moves one: version 2 installs
    beside version 1 and its onboarding imports by copying
    ([v2-beta-release.md](v2-beta-release.md); the staged cutover described
