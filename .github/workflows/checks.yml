@@ -60,25 +60,9 @@ jobs:
         with:
           auto-install: true
 
-      # fetch-skathi.mjs reads the pinned Skathi checkout through cargo and builds sk check's CSS
-      # checker for wasm32; the toolchain is src-skathi/rust-toolchain.toml's, as release-v2.yml's.
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: '1.100.0'
-          targets: wasm32-unknown-unknown
-
-      - name: Rust cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-skathi
-          key: page-v2
-
-      - name: Skathi's packages
-        run: |
-          set -euo pipefail
-          node src-skathi/scripts/fetch-skathi.mjs
-          (cd src-skathi/app && bun install --frozen-lockfile)
+      # Skathi's packages come from npm at the version of the crate (src-skathi/app/package.json).
+      - name: The page's packages
+        run: (cd src-skathi/app && bun install --frozen-lockfile)
 
       - name: The page's gates
         run: |

@@ -6,8 +6,8 @@
 //
 //   node src-skathi/scripts/check-payload.mjs [path/to/app.skpk]
 //
-// Exits 1 when the payload's runtime version differs from the `skathi` version Cargo.lock holds for
-// the pinned commit, or from the @skathi-native/runtime installed in app/node_modules.
+// Exits 1 when the payload's runtime version differs from the `skathi` version Cargo.lock holds, or
+// from the @skathi-native/runtime installed in app/node_modules.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -19,13 +19,10 @@ if (!existsSync(skpk)) {
   process.exit(1);
 }
 
-// A Windows checkout (core.autocrlf) has CRLF line ends; the patterns below are written for LF.
-const cargo = readFileSync(join(root, 'Cargo.toml'), 'utf8').replace(/\r\n/g, '\n');
-const pin = /^skathi\s*=\s*\{[^}]*rev\s*=\s*"([0-9a-f]{40})"/m.exec(cargo)?.[1];
-if (!pin) throw new Error('src-skathi/Cargo.toml: no `skathi = { git = …, rev = "<40 hex>" }` line');
+// A Windows checkout (core.autocrlf) has CRLF line ends; the pattern below is written for LF.
 const lock = readFileSync(join(root, 'Cargo.lock'), 'utf8').replace(/\r\n/g, '\n');
-const crate = new RegExp(`\\[\\[package\\]\\]\\nname = "skathi"\\nversion = "([^"]+)"\\nsource = "git\\+[^"]*#${pin.slice(0, 8)}`).exec(lock)?.[1];
-if (!crate) throw new Error(`Cargo.lock: no skathi package at ${pin.slice(0, 8)}`);
+const crate = /\[\[package\]\]\nname = "skathi"\nversion = "([^"]+)"\n/.exec(lock)?.[1];
+if (!crate) throw new Error('Cargo.lock: no skathi package');
 
 // The manifest is stored uncompressed in the pack.
 const text = readFileSync(skpk).toString('latin1');
@@ -41,7 +38,7 @@ const installed = existsSync(installedPath) ? JSON.parse(readFileSync(installedP
 
 let bad = 0;
 if (version !== crate) {
-  console.error(`check-payload: the payload was built with @skathi-native/runtime ${version}, the skathi crate at ${pin.slice(0, 8)} is ${crate}`);
+  console.error(`check-payload: the payload was built with @skathi-native/runtime ${version}, the skathi crate is ${crate}`);
   bad++;
 }
 if (installed && installed !== version) {
@@ -49,7 +46,7 @@ if (installed && installed !== version) {
   bad++;
 }
 if (bad) {
-  console.error('check-payload: rebuild the payload from this pin (node src-skathi/scripts/fetch-skathi.mjs --force; bun install --frozen-lockfile; bun run payload)');
+  console.error('check-payload: rebuild the payload (bun install --frozen-lockfile; bun run payload), with app/package.json naming the version of the skathi crate');
   process.exit(1);
 }
-console.log(`check-payload: runtime ${version} (protocol ${protocol}) = skathi ${crate} at ${pin.slice(0, 8)}`);
+console.log(`check-payload: runtime ${version} (protocol ${protocol}) = skathi ${crate}`);

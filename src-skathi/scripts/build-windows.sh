@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds version 2 on Windows (Git Bash): Skathi's JS packages (once per pin), the payload, the executable.
+# Builds version 2 on Windows (Git Bash): the page's packages, the payload, the executable.
 #   src-skathi/scripts/build-windows.sh            payload + exe (release)
 #   src-skathi/scripts/build-windows.sh exe        the exe only
 #   src-skathi/scripts/build-windows.sh payload    the payload only
@@ -15,7 +15,6 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 what=${1:-all}
 
 if [ "$what" != exe ]; then
-  node "$here/scripts/fetch-skathi.mjs"
   (cd "$here/app" && bun install --frozen-lockfile && bun run payload)
   node "$here/scripts/check-payload.mjs"
 fi

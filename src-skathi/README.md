@@ -42,21 +42,25 @@ library build under `../scripts`, `../scripts/dmg-settings.py`, and `../.prototo
 | `src/windows/` | The same module, libmpv with the D3D11 producer and the swap-chain layer routes, Win32 glue |
 | `patches/` | The mpv patches the default routes need (see its README) |
 | `lua/`, `shaders/`, `icons/`, `dmg/` | mpv's scripts (`zoompan.lua`, `sublines.lua`); the upscaler shaders with the onboarding backdrop's shaders and loop; `icon.png` (`app/sk.config.json`), `icon.ico` (the Windows exe, `src/windows/app.rc`) and `icon.icns` (the bundle and the disk image); the disk image's background. The artwork's masters, and the scripts that render them, are version 1's |
-| `scripts/` | `fetch-skathi.mjs` (Skathi's JS packages at the pinned commit), `stage.mjs` (the public directory and the resources, laid out for the payload and the host), `build-macos.sh`, `build-windows.sh`, `run-macos.sh`, the bundling and disk-image scripts, the two checks |
+| `scripts/` | `stage.mjs` (the public directory and the resources, laid out for the payload and the host), `build-macos.sh`, `build-windows.sh`, `run-macos.sh`, the bundling and disk-image scripts, the two checks |
 
 ## Skathi
 
-One pin, `rev` on the `skathi` line of `Cargo.toml`. The Rust crate comes from it as a git
-dependency; `scripts/fetch-skathi.mjs` packs `@skathi-native/cli` and `/runtime` from
-cargo's own checkout of the same commit into `app/.skathi/` and builds the CLI's CSS
-checker there. To move the pin: change `rev` on the two `skathi` lines and on the `sk-app` line (and
-`skathi-taffy` under `[patch.crates-io]` to Skathi's `vendor/taffy` submodule commit, when that
-moved: it did at `1b22a3a3`, to taffy 0.16.1), run
-`cargo metadata` and, for each locked crate the new Skathi asks newer, `cargo update <crate>@<locked
-version>` (sha2 and embed-resource at the move to 0.10, none at the move to `1b22a3a3`), run the script with `--force
---update-lock`, then `bun install` in `app/`, and `node scripts/gen-notices.mjs --refresh-v2` at the
-repository root; commit `Cargo.lock`, `bun.lock`, the two `licenses/v2-*.json` snapshots and
-`THIRD-PARTY-NOTICES.md`. The pin is Skathi 0.11: upstream's master at `6f14643a` (2026-12-05; before it
+Skathi 0.12.0 from the registries: `skathi = "0.12"` on the two `skathi` lines of `Cargo.toml`
+(crates.io) and `@skathi-native/runtime` and `@skathi-native/cli` at `0.12.0` in `app/package.json`
+(npm; the CLI ships its CSS checker). The host refuses a payload another Skathi version built, so the
+two numbers move together, and the build scripts hold them to each other (`skathi-version.mjs`,
+`check-payload.mjs`). To move: the version on both `skathi` lines and in `package.json`, `cargo update
+-p skathi` (and, for each locked crate the new Skathi asks newer, `cargo update <crate>@<locked version>`),
+`bun install` in `app/`, `bunx sk check` there for new findings, and `node scripts/gen-notices.mjs
+--refresh-v2` at the repository root; commit `Cargo.lock`, `bun.lock`, the two `licenses/v2-*.json`
+snapshots and `THIRD-PARTY-NOTICES.md`. `[patch.crates-io]` carries Skathi's own `async-task` patch, as
+its embedding guide asks; the `skathi-taffy` patch went with the git pin (crates.io's 0.16.1 is the
+same source as the fork's commit it named).
+
+Until 2026-12-09 Skathi was a git dependency pinned to upstream's master, and `scripts/fetch-skathi.mjs`
+packed the two JS packages from cargo's checkout of the same commit (and built the CSS checker for
+them); both went when 0.12.0 carried everything the pin did. The last pin was `b2e5f22b`; upstream's master at `6f14643a` (2026-12-05; before it
 `2bd4c632`, `9d8757e3` and `44b05b55` from 2026-12-04, `06671c4e` from 2026-12-03, `fcc2a198` from 2026-12-02, `1b22a3a3` from 2026-12-01
 and `6fad6815` from 2026-11-30; no crate asked newer and `vendor/taffy` unchanged at the last move). Since `fcc2a198` a
 context menu's level takes its look as an object (backdrop, corner, shadow) rather than a backdrop: `host/popup-menu.ts`.
@@ -74,18 +78,16 @@ submenu whose first frame did not reach the screen is no longer left empty (KNOW
 
 Four things of 0.10 that an embedder has to know, as they are here:
 
-- **The desktop services are Cargo features of `sk-app`, and the `skathi` crate does not hand them
-  on.** Since Skathi's `6db0a254` the tray, notifications, the dialogs (file pickers, native
-  questions, the permission prompt), sharing, passkeys, `navigator.mediaSession`, capture,
-  `navigator.connection` with `skathi:network`, the badge with `appWindow.setProgressBar`, and the
-  power profile with the wake lock are each a feature of Skathi's `sk-app` crate, on by default
-  there. The `skathi` crate depends on `sk-app` without its defaults and forwards none of them, and
-  it does not compile with `tray` off (it re-exports `sk_app::tray`; measured, `E0432`). So
-  `Cargo.toml` has a third line at the same `rev`, a dependency on `sk-app` that no code names, for
-  its features: the nine services the host was built with before the change. `badge` is left out on
-  purpose: with it `appWindow.setProgressBar` works, and the page already calls it (below). What a
-  build has is printed by `frameplayer --sk-host-info` (`features`), and the page can read
-  `runtime.features` of `skathi:runtime`. A draft for upstream exists and is not filed.
+- **The desktop services are Cargo features, off without the crate's defaults.** The tray,
+  notifications, the dialogs (file pickers, native questions, the permission prompt), sharing,
+  passkeys, `navigator.mediaSession`, capture, `navigator.connection` with `skathi:network`, the
+  badge with `appWindow.setProgressBar`, and the power profile with the wake lock are each a feature.
+  Since 0.12 the `skathi` crate forwards them (argon-chat/skathi#216), and the `skathi` line of
+  `Cargo.toml` names the nine the host is built with; up to the last git pin a third line depended on
+  Skathi's inner crate for them, because the facade forwarded none. `badge` is left out on purpose:
+  with it `appWindow.setProgressBar` works, and the page already calls it (below). What a build has
+  is printed by `frameplayer --sk-host-info` (`features`), and the page can read `runtime.features`
+  of `skathi:runtime`.
 
 - **The payload is ES modules, and a SkBank archive.** The page's sources were modules already;
   `main.ts` still imports the runtime before the shell, and the order of static imports is the
@@ -164,15 +166,15 @@ Not taken, and why:
 | `folderEntries`, `pathsExist`, mpv.conf, the notices: Rust | `fs` and `dirs` of `skathi:fs`: read, write (atomic), list, walk, stat, streams, `watch` | There since 0.10, behind the Cargo feature `fs` on the `skathi` line, which this build does not turn on (every call then rejects with `ENOTSUP`). `dirs.config` is `<data folder>/config`, where `mpv.conf` already is, and the app's own folders need no permission; a film's folder does, by `Builder::allow_fs_read` with an absolute path or `$HOME`, `$DOCUMENTS`, `$DOWNLOADS`, `$DESKTOP` (an embedder's list is the builder's; the payload's is not read), and a film can be on any volume. Planned: mpv.conf and the notices first; the folder listing when it is decided what is allowed |
 | The open panel in Rust: no title, no filters, no starting folder | `showOpenFilePicker`, `showDirectoryPicker` | It has the filters. There since `1b22a3a3` (from source): `startIn` as an absolute path, of a folder or of a file in it, and a `title` (argon-chat/skathi#192, closed). The user's gesture is still required, and what counts as one is wider: an opened file, a media key, a tray click and a hotkey grant it, and a native module of ours can with `js::grant_user_activation(cx)` before it calls the page (argon-chat/skathi#193, closed as that, not as an option to open one without); a key's action after an `await` is inside the five seconds an activation lasts. Needs the `dialogs` feature, which this build has. Not adopted: the Rust panel stays until the page's call is measured from each place that opens one. A save panel is `showSaveFilePicker`, for when the issue report is ported |
 | The display as `main` at 0,0 (`currentMonitor`) | `window.screen`, and since `1b22a3a3` `window.getScreenDetails()` | There since `1b22a3a3` (argon-chat/skathi#189, closed; from source): `screens` and `currentScreen`, each with `left`, `top`, the work area, `devicePixelRatio`, `label`, `isPrimary`, `isInternal`, and the `screenschange` / `currentscreenchange` events, in `appWindow.getBounds()`'s coordinates. Not adopted. **With the same change a macOS window's position is global** (0,0 the primary display's top-left corner) where it was relative to the display the window is on: `getBounds()`, the `move` event, `setBounds()` and `window.screen`'s `availLeft` / `availTop` moved together (from source), so a position the page reads and writes back lands where it was, and a position saved on a second display by an older build is off by that display's origin once. Nothing changes on one display (measured) or on Windows (from source); a Mac with two displays has not been run |
-| Progress on the taskbar button and the Dock icon | `appWindow.setProgressBar({ status, progress })` since `1b22a3a3` (argon-chat/skathi#188, closed) | Behind `sk-app`'s `badge` feature, which this build leaves out: the page's `setProgressBar` (`host/window.ts`, called from `bridge.svelte.ts` on every tick of a film) throws `NotSupportedError` and is ignored, as the missing method was. To adopt: `badge` on the `sk-app` line, `progress` as 0..1 (the page gives 0..100), and a look at the Dock icon, which Skathi redraws with a bar across it |
+| Progress on the taskbar button and the Dock icon | `appWindow.setProgressBar({ status, progress })` since `1b22a3a3` (argon-chat/skathi#188, closed) | Behind the `badge` feature of the `skathi` crate, which this build leaves out: the page's `setProgressBar` (`host/window.ts`, called from `bridge.svelte.ts` on every tick of a film) throws `NotSupportedError` and is ignored, as the missing method was. To adopt: `badge` on the `skathi` line, `progress` as 0..1 (the page gives 0..100), and a look at the Dock icon, which Skathi redraws with a bar across it |
 | A frame on the clipboard, in Rust | `navigator.clipboard.write` with `image/png` | There on macOS since `1b22a3a3` (argon-chat/skathi#190, closed; from source: `public.png` on the general pasteboard beside text and HTML), as on Windows. Not adopted: ours renders the frame and writes it in one Rust call; the page's would need the PNG's bytes in JS first |
 | The system's double-click time, whether the primary button is down | `os.doubleClickInterval` of `skathi:os`; `moveend` and `resizeend` of `appWindow` (both since `1b22a3a3`) | The interval is there (argon-chat/skathi#194, closed; from source, the system's setting in ms); `doubleClickTime` in Rust can go for it, on its own. The pressed buttons are not exposed (argon-chat/skathi#195, closed with the events instead): `moveend` / `resizeend` fire when the system's own move or resize loop of the window ends, which is what the page asked the button's state for. On Windows Skathi hears that through a subclass of the main window of its own, beside ours in `windows/rz.rs`: to be seen there before either is relied on. `SkKeyMap`'s `doubleClickMs` now defaults to the system's interval |
 | The settings in a window of their own (`app/src/host/settings-window.ts`, `SettingsHost.svelte`) | `SkWindow` of `@skathi-native/runtime/svelte`: a part of the page painted by a second system window, with the system's title bar | Taken, since `1b22a3a3` (measured on macOS). By hand around it: the window's position (it reports its size only: read from `__sk_window_popouts`), bringing it to the front (no `focus()`), putting it in front again after the mini player's window swap (it is not the player's child: KNOWN-ISSUES 103), and the opening position, read as the frame's corner on macOS and as the content's when changed live (KNOWN-ISSUES 62). Each has a `TODO(skathi-api)` |
 | The context menu: the page's own (`ContextMenu.svelte`) inside the window, where the host cannot open a window for it or the viewer turned that off | `SkContextMenu`, `SkSubmenu`, `SkMenuItem` of `@skathi-native/runtime/svelte`: each level a popup window of the player's that can hang past its edge | The engine's popups are used, on by default on macOS and on Windows (`DEFAULT_ON` in `lib/popup-menu.svelte.ts`; the stored key `fp.popupMenu` "0" or "1" is the viewer's switch either way, `FPUI_GLASS_MENU=window` or `popup` a run's): `PopupContextMenu.svelte` shows the same rows (`ContextRows.svelte`) through `host/popup-menu.ts`, which takes the machinery under the components (`contextMenuRenderer` of the runtime: a level's markup is then the page's own, with its glyphs, sliders and pills). The engine places a level (at the point, beside its row, flipped and clamped to the work area of the screen), opens a submenu on hover and holds it on the way there, walks the rows with the arrows and closes on Escape, a press outside and the player's deactivation. The page adds what the engine lacks (KNOWN-ISSUES 61): the material's change while a picture slider is dragged (a host call, `popupMaterial`, macOS), a side arrow on a slider's row, the page's font on each level's root. Windows (KNOWN-ISSUES 61): the host hides the acrylic for a slider's drag (`windows/sys.rs`); on by default since the pin `fcc2a198`, which reuses a closed menu window and shares the GPU pipelines (argon-chat/skathi#213) and makes a popup topmost over a topmost owner (#214): measured, the cost of openings fell from ~800 % of a core and 2.4 GB to under 60 % and 760 MB |
 | Key hints as text from a table of codes (`keys.svelte.ts` `hint()`) | `SkKbd` (draws a shortcut with the platform's symbols and the layout's letters), `SkKeyMap` (chords, sequences, double clicks, gamepad buttons) | New in 0.10 and not tried. The table of actions stays the page's (the editor stores codes); `SkKbd` is a candidate for how a hint is drawn |
 | No notifications | `appNotifications` (0.10): a native notification with buttons and a reply | Nothing in the player notifies today (version 1 has none either). A candidate for "the download finished" of a torrent |
-| Now Playing and the media keys: `now_playing.rs` on macOS, nothing on Windows | `navigator.mediaSession` | Planned: it takes the place of the now-playing code. It is in this build (the `media-session` feature of the `sk-app` line), and gives Windows the media keys. Artwork, position and seeking are compared with `now_playing.rs` as it is ported |
-| Nothing keeps the display awake while a film plays, nor the system while a television plays one | `navigator.wakeLock` (the `power` feature of the `sk-app` line) | Planned: a wake lock held while a film plays, which is new behaviour for the player. Not while a cast is live (decided 2026-12-02): the system's own sleep settings decide, as in version 1, and a Mac that sleeps takes the LAN server (and AirPlay's player) with it. The host has no mechanism of its own for either |
+| Now Playing and the media keys: `now_playing.rs` on macOS, nothing on Windows | `navigator.mediaSession` | Planned: it takes the place of the now-playing code. It is in this build (the `media-session` feature of the `skathi` line), and gives Windows the media keys. Artwork, position and seeking are compared with `now_playing.rs` as it is ported |
+| Nothing keeps the display awake while a film plays, nor the system while a television plays one | `navigator.wakeLock` (the `power` feature of the `skathi` line) | Planned: a wake lock held while a film plays, which is new behaviour for the player. Not while a cast is live (decided 2026-12-02): the system's own sleep settings decide, as in version 1, and a Mac that sleeps takes the LAN server (and AirPlay's player) with it. The host has no mechanism of its own for either |
 | The system's accent colour: `systemAccent` and the `accent` event (`src/macos/accent.rs`, `src/windows/accent.rs`) | the CSS keyword `AccentColor` | System colours are not supported (its CSS reference says so), and no API says the colour (looked at on `1b22a3a3`) |
 | On battery? (`power.rs`) | `navigator.getBattery` | Asked by the Rust storyboard pass, not by the page |
 | The language of Skathi's own dialogs | `appLocale.language` | Planned: set to follow the interface's language (`ru`, `zh-Hans` exist). Not set today. The page's dictionaries stay the page's |
@@ -189,7 +191,7 @@ Windows' and Wayland's; a Mac reports no touch points and its trackpad arrives a
 
 ## Build and run (macOS)
 
-Needs Rust from `rust-toolchain.toml` (with the wasm32 target), bun and Node from the
+Needs Rust from `rust-toolchain.toml`, bun and Node from the
 repository's `.prototools`, and the library set:
 
 ```sh
@@ -224,7 +226,7 @@ data in `src-skathi/runs/NAME/data`. Anything that starts the app for a test set
 `patches/` (Vulkan render API); `FPUI_ROUTE=gl` runs on a stock libmpv, such as version 1's set (`MPV_LIB_DIR`).
 
 Devtools: `cargo build --release --no-default-features --features devtools` with
-`SK_DEVTOOLS_BUNDLE` pointing at a devtools bundle built from the same Skathi commit
+`SK_DEVTOOLS_BUNDLE` pointing at a devtools bundle built from the same Skathi version (its `v0.12.0` tag)
 (`apps/devtools` in Skathi's repository); the payload then needs `publishDevtools: true`.
 
 ## Where version 2 keeps things
@@ -471,13 +473,10 @@ JavaScriptCore's MAP_JIT alike (the file says how that was measured).
 Compiled and run on Windows for the first time on 2026-11-24 (beta.3). The crate built with no
 error and no warning; `cargo clippy` warns 8 times (KNOWN-ISSUES.md).
 
-1. `node src-skathi/scripts/fetch-skathi.mjs` (Windows' own `tar.exe`, `C:\Windows\System32`,
-   first on `PATH`: Git Bash's GNU tar has no `--uid`). On Windows the script rewrites the
-   tarballs' modes to the Mac's 0644/0755.
-2. `bun install --frozen-lockfile` and `FP_VERSION=2.0.0-beta.N bun run payload` in `app/` ("The
-   version of a build" above; nothing is installed at the
-   repository root for it: the page and its `tsconfig` are the app's own). The tarball hashes did **not** match the Mac's `bun.lock` on the
-   first Windows build (KNOWN-ISSUES.md).
+1. `bun install --frozen-lockfile` in `app/`: the page's packages, Skathi's from npm at the crate's
+   version. (Until 0.12 they were packed from a git pin by `fetch-skathi.mjs`, KNOWN-ISSUES 5.)
+2. `FP_VERSION=2.0.0-beta.N bun run payload` in `app/` ("The version of a build" above; nothing is
+   installed at the repository root for it: the page and its `tsconfig` are the app's own).
 3. `cargo build --release` in `src-skathi/`, with clang-cl on `PATH` for Skathi's C++ parts. The
    FFmpeg SDK (`include`, `lib`) is looked for in `src-skathi/ffmpeg` and `libclang.dll` in
    `src-skathi/tools` (`.cargo/config.toml`); `FFMPEG_DIR` and `LIBCLANG_PATH` in the environment
@@ -559,8 +558,8 @@ Still to check on Windows:
    - The exe starts on the build machine and on the oldest CPU at hand: it is compiled for baseline
      x86-64 ("Skathi" above); `dumpbin /disasm` or a run on a CPU without AVX2 is the proof nobody
      has yet.
-   - The page starts ("Interface: Skathi 0.10.0"), and `fetch-skathi.mjs` leaves `bun.lock`
-     untouched: the two tarballs must pack to the hashes the Mac wrote (KNOWN-ISSUES 5).
+   - The page starts ("Interface: Skathi 0.10.0"). (`bun.lock` against the packed tarballs,
+     KNOWN-ISSUES 5, went with the git pin at 0.12.)
    - Form controls look as in beta.57. Skathi's default control styles are taken off by
      `Overrides.svelte` (KNOWN-ISSUES 52); with `FPUI_GLASS_SEQ=…,forms@<ms>` the boxes of two
      builds are compared line by line, as on macOS. Look at: the start screen's three buttons
@@ -594,13 +593,12 @@ Still to check on Windows:
     `src/windows/` changed, and no public item of the embedder API was removed between the two
     pins (from source). To check:
     - `cargo build --release --locked` and `cargo clippy --locked --all-targets -- -D warnings`:
-      the `sk-app` line of `Cargo.toml` is new, and `sk-app`'s `tray`, `notifications`, `dialogs`,
-      `share`, `webauthn`, `media-session`, `capture`, `network` and `power` features are what the
-      exe had before. The crates the two systems build went from 567 to 562 (`const-random`,
+      the desktop services' line of `Cargo.toml` is new (on the `skathi` line since 0.12), and its
+      `tray`, `notifications`, `dialogs`, `share`, `webauthn`, `media-session`, `capture`, `network`
+      and `power` features are what the exe had before. The crates the two systems build went from 567 to 562 (`const-random`,
       `const-random-macro`, `crunchy`, `rand_chacha` and `tiny-keccak` left; the other fifty-one
       that left the lock were never in a macOS or Windows build). `frameplayer.exe --sk-host-info`
       lists the features.
-    - `fetch-skathi.mjs` leaves `bun.lock` untouched (the tarballs pack to the Mac's hashes).
     - Skathi now subclasses the main window itself (`WM_ENTERSIZEMOVE`, `WM_SIZING`,
       `WM_EXITSIZEMOVE`, for `moveend` / `resizeend`), beside `windows/rz.rs`'s subclass: a live
       resize by every edge (`FPUI_RZ_DRIVE=edge=all`), the top border's press (`FPUI_NC_DRIVE`),

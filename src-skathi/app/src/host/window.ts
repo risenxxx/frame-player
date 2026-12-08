@@ -264,7 +264,7 @@ export const mainWindow = {
     }),
   /**
    * Feature `taskbarProgress`. Skathi's window has the method since the pin 1b22a3a3 (argon-chat/skathi#188), behind the
-   * Cargo feature `badge` of its `sk-app` crate, which this host is built without: the call throws `NotSupportedError`
+   * Cargo feature `badge` of the `skathi` crate, which this host is built without: the call throws `NotSupportedError`
    * where it threw a `TypeError` before, and the page's caller ignores either (bridge.svelte.ts).
    * TODO(skathi-api): to adopt it, the host needs `badge` (README, "Skathi's own APIs") and `progress` here is 0..100
    * where Skathi's is 0..1.

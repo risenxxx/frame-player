@@ -383,8 +383,6 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           components: clippy
-          # wasm32: fetch-skathi.mjs builds sk check's CSS checker.
-          targets: wasm32-unknown-unknown
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -432,12 +430,11 @@ jobs:
       - name: Build (as the release does)
         run: |
           set -euo pipefail
-          PATH="/c/Windows/System32:$PATH" node src-skathi/scripts/fetch-skathi.mjs
           (cd src-skathi/app && bun install --frozen-lockfile)
           FP_VERSION="$(tr -d "[:space:]" < src-skathi/VERSION)"; export FP_VERSION
           src-skathi/scripts/build-windows.sh
 
-      # After the build, as the release used to run them: fetch-skathi has put Skathi's packages in place.
+      # After the build, as the release used to run them.
       - name: Clippy
         working-directory: src-skathi
         run: cargo clippy --locked --all-targets -- -D warnings
