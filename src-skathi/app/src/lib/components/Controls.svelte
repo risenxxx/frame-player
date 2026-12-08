@@ -97,24 +97,34 @@
   /// What each tag measured itself at; zero until it has been laid out.
   let audioTagWidth = $state(0);
   let subTagWidth = $state(0);
+  /// The glyph each tag stands on, as laid out: 20px on the minimal bar, 22 on a panel
+  /// (`Overrides.svelte`). Zero until laid out, and the hole waits for it.
+  let audioGlyph = $state(0);
+  let subGlyph = $state(0);
 
   /// The hole a corner tag leaves in its glyph, in the glyph's 24-unit box: the
   /// tag's rectangle grown by `CUT_GAP` on every side, so the picture shows
-  /// between the two instead of a drawn rim. Written against the layout — the
-  /// 36x34 button with its 20px glyph centred, and the tag's `right: 0; bottom:
-  /// 2px`, 12px tall, 3px corners (TrackTag.svelte). Change one of those and the
-  /// hole slides off the tag, which is at least impossible to miss.
+  /// between the two instead of a drawn rim. Counted from the glyph's own box,
+  /// which the tag is pinned to (`.glyphbox` here, `.tag.corner` in
+  /// TrackTag.svelte: its right edge `TAG_OUT_X` past the glyph's, its bottom
+  /// `TAG_OUT_Y` under it, 12px tall, 3px corners), so it holds for a glyph of
+  /// any size. It was once counted from the 36x34 button of the minimal bar,
+  /// and on a panel bar's 42x36 button with its 22px glyph the tag stood 2px
+  /// further right and the hole 3px beside it. Change one of those numbers and
+  /// the hole slides off the tag, which is at least impossible to miss.
   const CUT_GAP = 1.5;
-  const GLYPH_UNIT = 24 / 20;
-  function tagCut(tagWidth: number) {
-    const left = 36 - (36 - 20) / 2 - tagWidth - CUT_GAP;
-    const top = 34 - (34 - 20) / 2 - 2 - 12 - CUT_GAP;
+  const TAG_OUT_X = 8;
+  const TAG_OUT_Y = 5;
+  function tagCut(tagWidth: number, glyph: number) {
+    const unit = 24 / glyph;
+    const left = glyph + TAG_OUT_X - tagWidth - CUT_GAP;
+    const top = glyph + TAG_OUT_Y - 12 - CUT_GAP;
     return {
-      x: left * GLYPH_UNIT,
-      y: top * GLYPH_UNIT,
-      width: (tagWidth + 2 * CUT_GAP) * GLYPH_UNIT,
-      height: (12 + 2 * CUT_GAP) * GLYPH_UNIT,
-      rx: (3 + CUT_GAP) * GLYPH_UNIT,
+      x: left * unit,
+      y: top * unit,
+      width: (tagWidth + 2 * CUT_GAP) * unit,
+      height: (12 + 2 * CUT_GAP) * unit,
+      rx: (3 + CUT_GAP) * unit,
     };
   }
 
@@ -567,17 +577,17 @@
 
 <!-- A track button's glyph, with the hole its tag sits in once the tag has a
      width. The mask ids are fixed because this row exists once. -->
-{#snippet tagged(id: string, tagWidth: number, d: string)}
+{#snippet tagged(id: string, tagWidth: number, glyph: number, d: string)}
   <svg viewBox="0 0 24 24">
-    {#if tagWidth > 0}
+    {#if tagWidth > 0 && glyph > 0}
       <defs>
         <mask {id} maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
           <rect width="24" height="24" fill="#fff" />
-          <rect {...tagCut(tagWidth)} fill="#000" />
+          <rect {...tagCut(tagWidth, glyph)} fill="#000" />
         </mask>
       </defs>
     {/if}
-    <path fill="currentColor" mask={tagWidth > 0 ? `url(#${id})` : undefined} {d} />
+    <path fill="currentColor" mask={tagWidth > 0 && glyph > 0 ? `url(#${id})` : undefined} {d} />
   </svg>
 {/snippet}
 
@@ -884,14 +894,18 @@
     {/if}
     {#if showAudio}
       <button class="menu-toggle tagged" data-tip={audioTip} aria-label={audioTip} class:active={openMenu === 'audio'} onclick={() => onToggleMenu('audio')}>
-        {@render tagged('fp-cut-audio', audioTag ? audioTagWidth : 0, 'M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 1 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z')}
+        <span class="glyphbox" bind:offsetWidth={audioGlyph}>
+        {@render tagged('fp-cut-audio', audioTag ? audioTagWidth : 0, audioGlyph, 'M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 1 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z')}
         {#if audioTag}<TrackTag badge={audioTag} corner bind:width={audioTagWidth} />{/if}
+        </span>
       </button>
     {/if}
     {#if showSubs}
       <button class="menu-toggle tagged" data-tip={subTip} aria-label={subTip} class:active={openMenu === 'sub'} onclick={() => onToggleMenu('sub')}>
-        {@render tagged('fp-cut-sub', subTag ? subTagWidth : 0, 'M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM6 10h2v2H6v-2zm8 6H6v-2h8v2zm4 0h-2v-2h2v2zm0-4H10v-2h8v2z')}
+        <span class="glyphbox" bind:offsetWidth={subGlyph}>
+        {@render tagged('fp-cut-sub', subTag ? subTagWidth : 0, subGlyph, 'M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM6 10h2v2H6v-2zm8 6H6v-2h8v2zm4 0h-2v-2h2v2zm0-4H10v-2h8v2z')}
         {#if subTag}<TrackTag badge={subTag} corner bind:width={subTagWidth} />{/if}
+        </span>
       </button>
     {/if}
     {#if showCast}
@@ -1023,9 +1037,11 @@
     background: rgba(255, 255, 255, 0.2);
   }
 
-  /* The box the track tag's corner is measured from. */
-  .controls button.tagged {
+  /* The box the track tag's corner is measured from: the glyph's own, whatever size a bar gives it,
+     not the button's, which is wider on a panel bar than on the minimal one. */
+  .controls button.tagged .glyphbox {
     position: relative;
+    display: grid;
   }
 
   /* The time readouts' look (SeekBar.svelte `.time`; on a panel bar Overrides.svelte's), at 1× as at

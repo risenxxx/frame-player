@@ -6,7 +6,7 @@
 
   interface Props {
     badge: TrackBadge;
-    /// Pinned to the lower-right corner of the button it sits in, rather than
+    /// Pinned to the lower-right corner of the glyph it stands on, rather than
     /// in the flow of a menu row.
     corner?: boolean;
     /// The tag's own width, for the glyph that has to make room for it.
@@ -42,15 +42,18 @@
     color: var(--on-accent);
   }
 
-  /* Over the glyph's lower-right corner. Absolutely positioned, so it adds
+  /* Over the glyph's lower-right corner, measured from the glyph's box (the
+     `.glyphbox` around it in Controls.svelte), so a bar that makes the button
+     or the glyph larger keeps it on the corner. Absolutely positioned, so it adds
      nothing to the button's width — the arithmetic that folds the right cluster
      never sees it. What keeps it apart from the glyph is not a rim drawn round
      it (a dark ring read as a frame, worst over a bright picture) but a hole
      the glyph leaves for it, so the gap shows the picture itself: `tagCut` in
-     Controls.svelte, which is written against these three numbers. */
+     Controls.svelte, which is written against these numbers (`TAG_OUT_X`,
+     `TAG_OUT_Y`, the height and the corner). */
   .tag.corner {
     position: absolute;
-    right: 0;
-    bottom: 2px;
+    right: -8px;
+    bottom: -5px;
   }
 </style>
