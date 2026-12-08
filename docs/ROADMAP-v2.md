@@ -270,6 +270,16 @@ the one a viewer is interacting with.
 5. HDR content behind the glass. Backdrop values above 1.0 (scRGB or EDR)
    would make the glass glow, so the shader has to tone-map what it samples.
 
+**Measured, 2026-12-09 (item 2's GPU side, macOS, Apple Silicon, on mains power):** the
+process's GPU time (IORegistry's `accumulatedGPUTime` of its Metal clients, over 15 s of playback,
+three runs, medians) with the glass bar held shown against hidden: 1080p24 184 against 88 ms of GPU
+per second, 2160p24 HDR10 244 against 133. `liquid-plus` now declares `[SkQuality]` and reads fewer
+taps below the full tier (`FPUI_GLASS_QUALITY` fixes one for a run): reduced 174 and 230, minimal 161
+and 224 — under a fifth of what the bar adds, and inside the runs' spread (one full run measured 104).
+Most of the bar's cost is therefore the whole-window backdrop snapshot, not the shader's taps; the
+region-limited snapshot asked of Skathi below is the lever. Power on battery (4.) is still not
+measured: it needs `powermetrics`, which needs root, on a machine off its charger.
+
 **Decision rule:** if cadence with the panels shown matches cadence without
 them, Glass is the default on macOS 26 and later. Otherwise the default is
 frost, and Glass stays an option.

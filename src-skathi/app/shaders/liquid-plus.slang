@@ -113,6 +113,13 @@ struct LiquidPlus : IEffect
     [SkDefault("2")] [SkRange(0.0, 2.0)]
     float isolate;
 
+    // Skathi's quality tier (Overrides.svelte, `effect-quality: auto`): 0 full, 1 reduced (fair CPU pressure,
+    // the system's energy saving, or on battery), 2 minimal (serious or critical pressure). Full is the bar as
+    // it was drawn before the slot existed, the same code; the lower tiers read fewer taps of the three loops
+    // (the edge-aware field 16 -> 8 -> 4, the bar's level 9 -> 4, the ring 16 -> 8 -> 4), with the same
+    // weights in total, so the look stays the same and only gets coarser.
+    [SkQuality] float quality;
+
     float4 bd(EffectInput input, float2 px)
     {
         float2 m = 3.0 / sk_viewport_size;
@@ -248,16 +255,36 @@ struct LiquidPlus : IEffect
 
             // `[loop]` here and below, not `[unroll]`: only the HLSL differs (Metal and WGSL are the same text), and
             // FXC builds the loops in 659 ms where unrolled took 1586, on the bar's first frame (KNOWN-ISSUES 100).
-            [loop] for (int k = 0; k < 16; k++)
+            if (quality < 0.5)
             {
-                float t = k * 0.392699 + 0.19635;
-                float rr = (k % 2 == 0) ? r0 : r0 * 0.5;
-                float v = lum(bd(input, at + float2(cos(t), sin(t)) * rr));
-                float d = (v - lc) / 0.12;
-                float wt = exp(-d * d);
-                sum += v * wt;
-                wsum += wt;
-                if (k % 2 == 1) nearMax = max(nearMax, v); else farMax = max(farMax, v);
+                [loop] for (int k = 0; k < 16; k++)
+                {
+                    float t = k * 0.392699 + 0.19635;
+                    float rr = (k % 2 == 0) ? r0 : r0 * 0.5;
+                    float v = lum(bd(input, at + float2(cos(t), sin(t)) * rr));
+                    float d = (v - lc) / 0.12;
+                    float wt = exp(-d * d);
+                    sum += v * wt;
+                    wsum += wt;
+                    if (k % 2 == 1) nearMax = max(nearMax, v); else farMax = max(farMax, v);
+                }
+            }
+            else
+            {
+                // The same two rings, every second (reduced) or fourth (minimal) angle of them.
+                int n = quality < 1.5 ? 8 : 4;
+                float step = 6.283185 / n;
+                [loop] for (int k = 0; k < n; k++)
+                {
+                    float t = k * step + 0.19635;
+                    float rr = (k % 2 == 0) ? r0 : r0 * 0.5;
+                    float v = lum(bd(input, at + float2(cos(t), sin(t)) * rr));
+                    float d = (v - lc) / 0.12;
+                    float wt = exp(-d * d);
+                    sum += v * wt;
+                    wsum += wt;
+                    if (k % 2 == 1) nearMax = max(nearMax, v); else farMax = max(farMax, v);
+                }
             }
             around = lerp(around, sum / wsum, edgeAware);
             if (isolate > 0.5)
@@ -300,14 +327,30 @@ struct LiquidPlus : IEffect
         {
             float mean = 0.0;
             float top = 0.0;
-            [loop] for (int q = 0; q < 9; q++)
+            float count = 9.0;
+            if (quality < 0.5)
             {
-                float2 f = float2((q % 3) * 0.35 + 0.15, (q / 3) * 0.35 + 0.15);
-                float v = lum(soft(input, f * input.size));
-                mean += v;
-                top = max(top, v);
+                [loop] for (int q = 0; q < 9; q++)
+                {
+                    float2 f = float2((q % 3) * 0.35 + 0.15, (q / 3) * 0.35 + 0.15);
+                    float v = lum(soft(input, f * input.size));
+                    mean += v;
+                    top = max(top, v);
+                }
             }
-            around = lerp(around, mean / 9.0, spread);
+            else
+            {
+                // A 2x2 grid over the bar in place of 3x3.
+                count = 4.0;
+                [loop] for (int q = 0; q < 4; q++)
+                {
+                    float2 f = float2((q % 2) * 0.5 + 0.25, (q / 2) * 0.5 + 0.25);
+                    float v = lum(soft(input, f * input.size));
+                    mean += v;
+                    top = max(top, v);
+                }
+            }
+            around = lerp(around, mean / count, spread);
             // The bar's level: the darkening eased toward one level from the brightest region, so a
             // large bright area does not darken as a blotch with its own edges. An isolated bright
             // feature may keep its own darkening where that is more (`isolate`).
@@ -322,12 +365,35 @@ struct LiquidPlus : IEffect
         if (r > 0.0)
         {
             float4 ring = c * 0.2;
-            [loop] for (int i = 0; i < 8; i++)
+            if (quality < 0.5)
             {
-                float t = i * 0.785398 + 0.3927;
-                float2 d = float2(cos(t), sin(t));
-                ring += bd(input, at + d * r) * 0.05;
-                ring += bd(input, at + d * (0.5 * r)) * 0.05;
+                [loop] for (int i = 0; i < 8; i++)
+                {
+                    float t = i * 0.785398 + 0.3927;
+                    float2 d = float2(cos(t), sin(t));
+                    ring += bd(input, at + d * r) * 0.05;
+                    ring += bd(input, at + d * (0.5 * r)) * 0.05;
+                }
+            }
+            else if (quality < 1.5)
+            {
+                // Four directions at both radii, each tap weighing twice as much.
+                [loop] for (int i = 0; i < 4; i++)
+                {
+                    float t = i * 1.570796 + 0.3927;
+                    float2 d = float2(cos(t), sin(t));
+                    ring += bd(input, at + d * r) * 0.1;
+                    ring += bd(input, at + d * (0.5 * r)) * 0.1;
+                }
+            }
+            else
+            {
+                // Four directions at the mean of the two radii.
+                [loop] for (int i = 0; i < 4; i++)
+                {
+                    float t = i * 1.570796 + 0.3927;
+                    ring += bd(input, at + float2(cos(t), sin(t)) * (0.75 * r)) * 0.2;
+                }
             }
             c = ring;
         }

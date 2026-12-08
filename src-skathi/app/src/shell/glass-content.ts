@@ -29,6 +29,10 @@
 // disc is then 1.0-1.1:1); 1 as it was until 2026-11-28 (it put dark holes into white subtitles
 // under the bar); 2 (default) decided by the blurred picture, which leaves a line of text alone and
 // dims a lone blob evenly.
+//
+// FPUI_GLASS_QUALITY=full|reduced|minimal fixes the effect's quality tier for a run (measurements); unset
+// it is `auto`, Skathi's choice from the power scheme, the battery and the CPU's pressure, which the
+// shader reads through its `[SkQuality]` slot (fewer taps in the lower tiers).
 
 import { IS_WINDOWS } from '$host/platform';
 
@@ -74,6 +78,11 @@ export function withIsolate(template: string): string {
   return count === 20 ? `liquid-plus(${m[1].trimEnd()}, @isolate)` : template;
 }
 
+/** FPUI_GLASS_QUALITY as the `effect-quality` value: `full`, `reduced` or `minimal`; anything else is `auto`. */
+export function qualityArg(env: string): string {
+  return env === 'full' || env === 'reduced' || env === 'minimal' ? env : 'auto';
+}
+
 interface MpvLike {
   getProperty(name: string, format: string): unknown;
   on(event: 'event', f: (payload: { event?: string; name?: string; data?: unknown }) => void): unknown;
@@ -95,7 +104,8 @@ function barBox(el: Element | null): { left: number; top: number } | undefined {
 }
 
 /** Keeps the bar's `--shading` in step with the picture. `selector` picks the rule's elements. */
-export function startGlassContent(mpv: MpvLike, override: string, selector: string, isolate = ''): void {
+export function startGlassContent(mpv: MpvLike, override: string, selector: string, isolate = '', quality = ''): void {
+  const tier = qualityArg(quality);
   const template = withIsolate(override || GLASS_BASE).replace('@isolate', isolateArg(isolate));
   const style = document.createElement('style');
   document.head.appendChild(style);
@@ -129,7 +139,7 @@ export function startGlassContent(mpv: MpvLike, override: string, selector: stri
     const args = have && box
       ? contentArgs(osd as unknown as Osd, box, { width: window.innerWidth, height: window.innerHeight })
       : CONTENT_ALL;
-    const text = `${selector} { --shading: ${template.replace('@content', args)}; }`;
+    const text = `${selector} { --shading: ${template.replace('@content', args)}; effect-quality: ${tier}; }`;
     if (text === last) return;
     last = text;
     style.textContent = text;
