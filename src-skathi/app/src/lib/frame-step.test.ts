@@ -240,6 +240,8 @@ describe('a step back', () => {
     const step = frameStepBy(-1);
     await new Promise((r) => setTimeout(r, 10));
     open('/films/next-episode.webm');
+    // Far from the old step's target, so an unguarded step would correct it.
+    props['time-pos'] = 120;
     hold = null;
     release();
     await step;
