@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   frameDuration,
   stretchInBands,
+  bandAround,
   landedRight,
   reversalBudget,
   reversalNeed,
@@ -115,6 +116,19 @@ describe('landedRight', () => {
 
   it('treats a missing reading as a bad landing', () => {
     expect(landedRight(10, null, frame)).toBe(false);
+  });
+});
+
+describe('bandAround', () => {
+  it('answers the band holding the position, narrowed by the margin, and whole at the file’s ends', () => {
+    expect(bandAround([[0, 0.5]], 0.2)).toEqual([0, 0.496]);
+    const mid = bandAround([[0.3, 0.6], [0.7, 1]], 0.8);
+    expect(mid).toEqual([0.704, 1]);
+  });
+
+  it('answers nothing for a position in a hole or within the margin of an edge', () => {
+    expect(bandAround([[0, 0.5]], 0.6)).toBeNull();
+    expect(bandAround([[0.3, 0.6]], 0.302)).toBeNull();
   });
 });
 

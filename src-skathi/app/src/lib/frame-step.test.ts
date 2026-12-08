@@ -57,7 +57,9 @@ vi.mock('$host/mpv', async (orig) => ({
   }),
 }));
 
-const probes: Array<{ path: string; pos: number }> = [];
+const probes: Array<{ path: string; pos: number; within: [number, number] | null }> = [];
+/// When set, the probe answers only once this settles.
+let probeGate: Promise<void> | null = null;
 /// What `torrent_local_path` answers for the torrent below.
 let torrentFile: { path: string; complete: boolean } | null = null;
 vi.mock('$host/torrents', async (orig) => ({
@@ -66,8 +68,9 @@ vi.mock('$host/torrents', async (orig) => ({
 }));
 vi.mock('$host/step-engine', async (orig) => ({
   ...(await orig<typeof import('$host/step-engine')>()),
-  frameStepProbe: vi.fn(async (args: { path: string; pos: number }) => {
+  frameStepProbe: vi.fn(async (args: { path: string; pos: number; within: [number, number] | null }) => {
     probes.push(args);
+    if (probeGate) await probeGate;
     return { start: 30, next: 40, prev: 20, longest: 10, ram: 36 * 1024 ** 3 };
   }),
 }));
@@ -126,6 +129,7 @@ beforeEach(() => {
   hold = null;
   heldMoves = true;
   seekGate = null;
+  probeGate = null;
   swallowSteps = 0;
   torrentState.buffered = [];
   frameStep.enabled = true;
@@ -138,7 +142,7 @@ describe('a step back', () => {
   it('takes the decoder to software before the first seek, and only once', async () => {
     await frameStepBy(-1);
     expect(sent.slice(0, 2)).toEqual(['set file-local-options/hwdec=no', 'cmd frame-back-step']);
-    expect(probes).toEqual([{ path: '/films/long-gop.webm', pos: 34.5 }]);
+    expect(probes).toEqual([{ path: '/films/long-gop.webm', pos: 34.5, within: null }]);
   });
 
   it('decodes backward from the second press on a slow file', async () => {
@@ -187,11 +191,38 @@ describe('a step back', () => {
     expect(sent.filter((s) => s === 'cmd frame-back-step')).toHaveLength(2);
   });
 
-  it('stays native when the viewer switched it off', async () => {
+  it('stays native when the viewer switched it off, and reads nothing for it', async () => {
     frameStep.enabled = false;
     await frameStepBy(-1);
     await frameStepBy(-1);
     expect(frameStep.reverse).toBe(false);
+    expect(probes).toEqual([]);
+  });
+
+  it('steps natively rather than wait long for the probe, and uses it at the next press', async () => {
+    let answer!: () => void;
+    probeGate = new Promise((r) => (answer = r));
+    await frameStepBy(-1);
+    sent.length = 0;
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent).toContain('cmd frame-back-step');
+    answer();
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+  });
+
+  it('does nothing to a new file with the probe of the old one', async () => {
+    let answer!: () => void;
+    probeGate = new Promise((r) => (answer = r));
+    await frameStepBy(-1);
+    const second = frameStepBy(-1);
+    await new Promise((r) => setTimeout(r, 50));
+    open('/films/next-episode.webm');
+    answer();
+    await second;
+    expect(frameStep.reverse).toBe(false);
+    expect(sent).toEqual([]);
   });
 
   it('never probes or reverses a stream', async () => {
@@ -215,7 +246,7 @@ describe('a step back', () => {
     open(TORRENT);
     await frameStepBy(-1);
     await frameStepBy(-1);
-    expect(probes).toEqual([{ path: '/cache/torrents/x/episode.mkv', pos: 34.5 }]);
+    expect(probes).toEqual([{ path: '/cache/torrents/x/episode.mkv', pos: 34.5, within: null }]);
     expect(frameStep.reverse).toBe(true);
   });
 
@@ -242,6 +273,9 @@ describe('a step back', () => {
     await frameStepBy(-1);
     await frameStepBy(-1);
     expect(probes).toHaveLength(1);
+    // The probe reads only inside the band that has arrived, less the margin.
+    expect(probes[0].within?.[0]).toBe(0);
+    expect(probes[0].within?.[1]).toBeCloseTo((0.5 - 0.004) * 3600);
     expect(frameStep.reverse).toBe(true);
   });
 

@@ -25,11 +25,14 @@ use ffmpeg_the_third as ffmpeg;
 /// Stop reading after this much of the file past the position: a group longer
 /// than this is not one backward playback should hold anyway.
 const MAX_SCAN_SECS: f64 = 120.0;
-/// …and after this many video packets, for a stream with broken timestamps.
-const MAX_SCAN_PACKETS: usize = 20_000;
+/// …and after this many packets of any stream, for a stream with broken
+/// timestamps (a packet without one, or another stream's, counts all the same).
+const MAX_SCAN_PACKETS: usize = 50_000;
 const PTS_EPS: f64 = 0.0005;
 /// `group_from`'s answer when the demuxer put it past the position.
 const LANDED_AFTER: &str = "seek landed after the position";
+/// `group_from`'s answer when the next keyframe lies past what may be read.
+const PAST_BOUND: &str = "the group runs past what has arrived";
 
 #[derive(serde::Serialize, Debug)]
 pub struct GopProbe {
@@ -51,10 +54,16 @@ struct Probe {
     stream_index: usize,
     time_base: f64,
     start_offset: f64,
+    /// The stretch of the file, in seconds, that may be read: a torrent still
+    /// downloading is sparse and a hole reads back as zeros, not as an error,
+    /// so the caller names the stretch that has arrived and nothing outside it
+    /// is sought to or scanned. Unbounded for a file that is all there.
+    lo: f64,
+    hi: f64,
 }
 
 impl Probe {
-    fn open(path: &str) -> Result<Self, String> {
+    fn open(path: &str, lo: f64, hi: f64) -> Result<Self, String> {
         let ictx = ffmpeg::format::input(path).map_err(|e| format!("open: {e}"))?;
         let stream = ictx
             .streams()
@@ -65,7 +74,7 @@ impl Probe {
         let time_base = tb.numerator() as f64 / tb.denominator() as f64;
         let st = stream.start_time();
         let start_offset = if st == i64::MIN { 0.0 } else { st as f64 * time_base };
-        Ok(Probe { ictx, stream_index, time_base, start_offset })
+        Ok(Probe { ictx, stream_index, time_base, start_offset, lo, hi })
     }
 
     /// The keyframe at or before `t` and the one after it.
@@ -83,9 +92,11 @@ impl Probe {
     fn group_at(&mut self, t: f64) -> Result<(f64, Option<f64>), String> {
         let mut last = Err(String::new());
         for back in [0.0, 1.0, 5.0, 30.0] {
-            last = self.group_from(t, t - back);
+            // Never from before what may be read; once there, no further back.
+            let from = (t - back).max(self.lo);
+            last = self.group_from(t, from);
             match &last {
-                Err(e) if e == LANDED_AFTER && t - back > 0.0 => continue,
+                Err(e) if e == LANDED_AFTER && from > 0.0 && from > self.lo => continue,
                 _ => break,
             }
         }
@@ -100,13 +111,23 @@ impl Probe {
         let mut start: Option<f64> = None;
         let mut read = 0usize;
         for res in self.ictx.packets() {
-            let Ok((stream, packet)) = res else { break };
+            // A read error is an answer, not the end of the file: a scan cut
+            // short would report the last group as running to the position.
+            let (stream, packet) = res.map_err(|e| format!("read: {e}"))?;
+            read += 1;
+            if read > MAX_SCAN_PACKETS {
+                break;
+            }
             if stream.index() != self.stream_index {
                 continue;
             }
-            read += 1;
             let Some(raw) = packet.pts().or(packet.dts()) else { continue };
             let at = raw as f64 * self.time_base - self.start_offset;
+            if at > self.hi {
+                // Past what has arrived before the next keyframe was seen: the
+                // group's length is not known yet.
+                return Err(PAST_BOUND.into());
+            }
             if packet.is_key() {
                 if at <= t + PTS_EPS {
                     start = Some(at);
@@ -118,7 +139,7 @@ impl Probe {
                     return Err(LANDED_AFTER.into());
                 }
             }
-            if read >= MAX_SCAN_PACKETS || at > t + MAX_SCAN_SECS {
+            if at > t + MAX_SCAN_SECS {
                 break;
             }
         }
@@ -126,8 +147,8 @@ impl Probe {
     }
 }
 
-fn probe(path: &str, pos: f64) -> Result<GopProbe, String> {
-    let mut p = Probe::open(path)?;
+fn probe(path: &str, pos: f64, lo: f64, hi: f64) -> Result<GopProbe, String> {
+    let mut p = Probe::open(path, lo, hi)?;
     let (start, next) = p.group_at(pos)?;
     // Backing off by a millisecond is enough when the demuxer seeks exactly; a
     // container whose index is coarse can land on `start` again, which only
@@ -154,8 +175,12 @@ fn probe(path: &str, pos: f64) -> Result<GopProbe, String> {
 }
 
 /// Blocking: reads the container's packets. Called from a `#[task]`.
-pub fn frame_step_probe(path: String, pos: f64) -> Result<GopProbe, String> {
-    probe(&path, pos)
+///
+/// `within`: the stretch, in seconds of the file, that has arrived on disk (a
+/// torrent still downloading); `None` for a file that is all there.
+pub fn frame_step_probe(path: String, pos: f64, within: Option<(f64, f64)>) -> Result<GopProbe, String> {
+    let (lo, hi) = within.unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
+    probe(&path, pos, lo, hi)
 }
 
 #[cfg(target_os = "macos")]
@@ -208,7 +233,7 @@ mod tests {
         };
         let _ = ffmpeg::init();
         for pos in [0.5, 12.3, 30.0, 34.9] {
-            let g = probe(&path, pos).expect("probe");
+            let g = probe(&path, pos, f64::NEG_INFINITY, f64::INFINITY).expect("probe");
             println!("pos {pos}: {g:?}");
             assert!(g.start <= pos + PTS_EPS, "the group must begin at or before the position");
             if let Some(n) = g.next {
@@ -220,6 +245,13 @@ mod tests {
             if g.start > 0.01 {
                 assert!(g.prev.is_some_and(|p| p < g.start), "the previous keyframe must be found");
             }
+        }
+        // Bounded to an arrived stretch that ends before the next keyframe:
+        // no answer rather than a short one.
+        let whole = probe(&path, 12.3, f64::NEG_INFINITY, f64::INFINITY).expect("probe");
+        if whole.next.is_some_and(|n| n > 15.0) {
+            let cut = probe(&path, 12.3, 5.0, 15.0);
+            assert!(cut.is_err(), "a group running past the stretch must not be measured: {cut:?}");
         }
         assert!(physical_memory() > 0, "this platform reports its memory");
     }

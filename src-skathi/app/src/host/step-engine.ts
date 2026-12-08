@@ -32,7 +32,12 @@ export function stepMove<R>(_arg: { delta: number }): Promise<R> {
 export function stepExit<R = void>(): Promise<R> {
   return notYet('frameStep', 'stepEngine.exit');
 }
-/** Reads packets only (the index and the key flags), never a frame: milliseconds on a local file. */
-export function frameStepProbe(arg: { path: string; pos: number }): Promise<GopProbe> {
-  return call('stepEngine.probe', () => mpv.frameStepProbe(String(arg.path ?? ''), Number(arg.pos) || 0));
+/**
+ * Reads packets only (the index and the key flags), never a frame: milliseconds on a local file.
+ * `within` is the stretch, in seconds, that has arrived on disk (a torrent still downloading):
+ * nothing outside it is read, and a group that runs past it is an error, not a short answer.
+ */
+export function frameStepProbe(arg: { path: string; pos: number; within: [number, number] | null }): Promise<GopProbe> {
+  const [from, to] = arg.within ?? [null, null];
+  return call('stepEngine.probe', () => mpv.frameStepProbe(String(arg.path ?? ''), Number(arg.pos) || 0, from, to));
 }

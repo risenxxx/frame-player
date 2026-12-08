@@ -103,6 +103,19 @@ export function shouldReverse(i: ReverseInputs): boolean {
 export const BUFFER_MARGIN = 0.004;
 
 /**
+ * The arrived band holding `at` (a fraction of the file), narrowed by BUFFER_MARGIN at each end
+ * — the stretch around it that may be read — or null when `at` is not inside one.
+ */
+export function bandAround(bands: [number, number][], at: number): [number, number] | null {
+  for (const [s, e] of bands) {
+    const a = s <= 0 ? 0 : s + BUFFER_MARGIN;
+    const b = e >= 1 ? 1 : e - BUFFER_MARGIN;
+    if (a <= at && at <= b) return [a, b];
+  }
+  return null;
+}
+
+/**
  * Whether one downloaded band covers the whole stretch `[from, to]`, both as
  * fractions of the file, widened by BUFFER_MARGIN at each end. One band, not a
  * union of several: the bands are already merged, so a stretch spanning two of

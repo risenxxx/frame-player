@@ -657,8 +657,9 @@ impl MpvModule {
     /// The keyframe groups around `pos` and this machine's memory, for the frame stepper's
     /// decision to decode backward (`frame_step.rs`).
     #[task]
-    pub fn frame_step_probe(&self, path: String, pos: f64) -> Result<Value, String> {
-        frame_step::frame_step_probe(path, pos).map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
+    pub fn frame_step_probe(&self, path: String, pos: f64, from: Option<f64>, to: Option<f64>) -> Result<Value, String> {
+        let within = from.zip(to);
+        frame_step::frame_step_probe(path, pos, within).map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
     }
 
     #[task]

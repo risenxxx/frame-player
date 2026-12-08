@@ -80,6 +80,6 @@ export const fake = {
   prunePosters: (_keep: string[]) => Promise.resolve(0),
   cropDetect: (_p: string, _pos: number[] | null) => Promise.resolve(null),
   containerTitles: (paths: string[]) => Promise.resolve(paths.map(() => null)),
-  frameStepProbe: fail('frame_step_probe') as (p: string, pos: number) => Promise<{ start: number; next: number | null; prev: number | null; longest: number; ram: number }>,
+  frameStepProbe: fail('frame_step_probe') as (p: string, pos: number, from: number | null, to: number | null) => Promise<{ start: number; next: number | null; prev: number | null; longest: number; ram: number }>,
   on: (_event: string, _handler: (e: never) => void) => () => {},
 };
