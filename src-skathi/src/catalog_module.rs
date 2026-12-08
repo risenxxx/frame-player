@@ -34,18 +34,26 @@ where
 {
     crate::net_runtime::spawn(async move {
         // A task of its own, so that a panic is an answer rather than a promise waited on forever.
-        let answer = match crate::net_runtime::spawn(work).await {
-            Ok(Ok(value)) => json!({ "id": id, "ok": true, "value": serde_json::to_value(value).unwrap_or(Value::Null) }),
-            Ok(Err(error)) => json!({ "id": id, "ok": false, "error": error }),
+        let result = match crate::net_runtime::spawn(work).await {
+            Ok(result) => result,
             Err(e) => {
                 eprintln!("[catalog] a call panicked: {e}");
-                json!({ "id": id, "ok": false, "error": format!("internal error: {e}") })
+                Err(format!("internal error: {e}"))
             }
         };
-        if let Some(ui) = UI.get() {
-            let _ = ui.emit_to("catalog", "done", &answer);
-        }
+        answer(id, result);
     });
+}
+
+/// The `done` event for the page's call `id`.
+fn answer<T: Serialize>(id: f64, result: Result<T, String>) {
+    let answer = match result {
+        Ok(value) => json!({ "id": id, "ok": true, "value": serde_json::to_value(value).unwrap_or(Value::Null) }),
+        Err(error) => json!({ "id": id, "ok": false, "error": error }),
+    };
+    if let Some(ui) = UI.get() {
+        let _ = ui.emit_to("catalog", "done", &answer);
+    }
 }
 
 /// A TMDB id as the page sends it (a JS number).
@@ -158,7 +166,29 @@ impl CatalogModule {
     /// A problem report or a feature request, sent to the player's own intake (`feedback.rs`):
     /// `body` is the JSON the page built from what the viewer read and pressed Send on. Here for
     /// the same reason as the rest: a request to a server, answered by `done` with `{id}`.
+    ///
+    /// Not on the network runtime the rest of this module shares with casting and the torrent
+    /// session: a thread and a runtime of its own, so that nothing busy there can hold a report — or
+    /// the timeout that bounds it — and the viewer's Send is answered whatever else is running. A
+    /// panic is answered too; the page bounds the wait as well (`host/catalog.ts`).
     pub fn feedback_send(&self, id: f64, body: String) {
-        job(id, crate::feedback::send(body));
+        let spawned = std::thread::Builder::new().name("fp-feedback".into()).spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .map_err(|e| e.to_string())
+                    .and_then(|rt| rt.block_on(crate::feedback::send(body)))
+            }))
+            .unwrap_or_else(|_| {
+                eprintln!("[feedback] not sent: the sending thread panicked");
+                Err("internal error".into())
+            });
+            answer(id, result);
+        });
+        if let Err(e) = spawned {
+            eprintln!("[feedback] not sent: no thread to send on: {e}");
+            answer::<()>(id, Err("internal error".into()));
+        }
     }
 }

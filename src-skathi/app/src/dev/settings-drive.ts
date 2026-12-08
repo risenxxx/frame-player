@@ -6,7 +6,10 @@
 // Steps: open[:<section>] (the page's one way in, `openSettings`), close, state, layers:<licenses|report|off>,
 // key:<code>[:meta][:shift][:ctrl] (a keydown on the focused element, as a key pressed in either window arrives),
 // focus:<selector>, click:<selector>, clickn:<n>:<selector>, type:<selector>=<text> (a field's value and its input
-// event), pdown:<selector> / pup:<selector> (a pointer press and release as events on the element), blur (the
+// event), pdown:<selector> / pup:<selector> (a pointer press and release as events on the element),
+// move:<x>:<y>[:menu|:player] (a mouse move posted to the settings' window, or the context menu's top level in a
+// window of its own, at that point of its content, as AppKit's own event, macOS only; with `player`, a mousemove of the page on the player's root: logs the page's mousemove events
+// it produced and the bars after it), blur (the
 // player window's blur event), counters, bench:<times>:<period ms> (openings and closings, timed),
 // tokens (the accent as the root, the settings and a menu level resolve it), audit[:<w>x<h>[;<w>x<h>…]] (every section in every language at the player's size, or at each size listed: what
 // is cut; the measurement behind SETTINGS_NEED, lib/settings/need.ts), forget (the stored place of the window).
@@ -239,6 +242,30 @@ export function installSettingsDrive(): void {
             }),
           );
           log(`${head} on ${name(target)}`);
+        } else if (head === 'move') {
+          const post = (globalThis as unknown as { __sk_window_post_mouse?: (n: number, x: number, y: number, k: string) => boolean })
+            .__sk_window_post_mouse;
+          const into = rest[2] === 'menu' ? document.querySelector('.popmenu') : at.settingsAt.root;
+          const node = (into as unknown as { __skId?: number } | null)?.__skId;
+          const seen: string[] = [];
+          const watch = (e: MouseEvent) => {
+            const inside = !!into?.contains(e.target as Node);
+            seen.push(`${name(e.target as Element)}@${Math.round(e.clientX)},${Math.round(e.clientY)}${inside ? ' (own window)' : ''}`);
+          };
+          document.addEventListener('mousemove', watch, true);
+          // The player's own window takes no posted move (measured: nothing reaches the page), so a move over it
+          // is the page's event on its root, which is what the window's own reports reach.
+          const main = document.querySelector('main.player');
+          const posted =
+            rest[2] === 'player'
+              ? !!main?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: Number(rest[0]), clientY: Number(rest[1]) }))
+              : node !== undefined && typeof post === 'function'
+                ? post(node, Number(rest[0]), Number(rest[1]), 'move')
+                : false;
+          void sleep(150).then(() => {
+            document.removeEventListener('mousemove', watch, true);
+            log(`moved ${rest[2] ?? 'settings'} posted ${posted} mousemove[${seen.join('; ') || '-'}] chrome[uiVisible ${c.chrome.uiVisible} idle ${c.chrome.idle} pointerIdle ${c.chrome.pointerIdle}]`);
+          });
         } else if (head === 'blur') window.dispatchEvent(new Event('blur'));
         else if (head === 'bench') void bench(Number(rest[0]) || 10, Number(rest[1]) || 800);
         else if (head === 'audit') void audit(arg);
