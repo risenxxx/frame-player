@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, child, commands, fullscreen, live_resize, mpv, now_playing, pinch, quit, subtitle_fonts, sys, thumbs, velo, vk};
+use crate::{accent, child, commands, frame_step, fullscreen, live_resize, mpv, now_playing, pinch, quit, subtitle_fonts, sys, thumbs, velo, vk};
 
 /// The memory levers measured as the final combination (`FPUI_LEAN=1`, the default with the
 /// `lean` feature). Each one stays overridable by its own variable.
@@ -647,6 +647,13 @@ impl MpvModule {
     #[task]
     pub fn crop_detect(&self, path: String, positions: Option<Vec<f64>>) -> Result<Value, String> {
         thumbs::crop_detect(path, positions).map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+    }
+
+    /// The keyframe groups around `pos` and this machine's memory, for the frame stepper's
+    /// decision to decode backward (`frame_step.rs`).
+    #[task]
+    pub fn frame_step_probe(&self, path: String, pos: f64) -> Result<Value, String> {
+        frame_step::frame_step_probe(path, pos).map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
     }
 
     #[task]

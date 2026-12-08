@@ -497,3 +497,37 @@ and nobody a 45-second freeze.
 film as on joining (a local film only from a copy open earlier). Check that a
 file mpv skips in a folder queue (the next entry loads) does not trigger the
 way back.
+
+## 16. Frame stepping: the keyframe probe finds the previous group
+
+**What.** `frame_step_probe` asks for the group before the current one with a
+seek a millisecond before the current keyframe. An MP4 seeks by decoding time,
+which runs ahead of the presentation time wherever there are B-frames (a
+keyframe shown at 10.000 is decoded at 9.967), so that seek lands on the
+current keyframe, `group_at` answers "seek landed after the position" and
+`prev` is always `None`. Version 2's copy (`src-skathi/src/frame_step.rs`,
+2026-12-09) seeks again from 1, 5 and 30 s further back when that happens.
+
+**Evidence.** Measured in version 2's probe test on synthetic 1080p60 H.264
+and HEVC files with ten-second groups and B-frames: `prev` was `None` at every
+position before the fix and the right keyframe after it. Version 1's
+`src-tauri/src/frame_step.rs` has the same `group_at`, not run.
+
+**Gain.** The memory estimate for backward decoding sees the group behind the
+position. Without it, in the last group of a file (no next keyframe) `longest`
+is only the distance from the keyframe to the position, which undercounts the
+group mpv starts decoding next; the landing check then ends backward decoding
+for the file after a bad step, instead of it never being entered.
+
+**Check before porting.** The smoke test (`FP_TEST_VIDEO=… cargo test
+frame_step_probe_smoke`) with a file that has B-frames; its new assertion
+fails on the old code.
+
+**Also in version 2's copy (from review).** A scan cut short by its packet or
+time limit, or a failed scan for the previous group, is an error rather than
+an answer without that keyframe; every packet of every stream counts toward
+the cap. And a torrent still downloading is not probed at all — version 1
+probes it once the 20 s behind the position has arrived, but the demuxer reads
+ahead of every packet and seeks where the index says, so nothing keeps it out
+of a hole, which reads back as zeros. Such a torrent steps natively until it is
+complete. Version 1 would trade backward decoding mid-download for that.
