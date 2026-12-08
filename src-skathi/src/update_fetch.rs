@@ -44,6 +44,12 @@ impl Default for Limits {
 
 const MAX_BACKOFF: Duration = Duration::from_secs(16);
 
+/// Times a download may throw away what it had and begin the file again (a server that ignores the
+/// range, answers another one, or sends more than the file). Bytes won back after such a restart
+/// reset the attempt count, so without this bound a server that does it every time would be retried
+/// for ever.
+const MAX_RESTARTS: u32 = 3;
+
 /// What the file must be: its size (0: unknown) and its SHA-256 in hex (empty: not checked).
 #[derive(Clone, Debug)]
 pub struct Expect {
@@ -141,13 +147,18 @@ async fn fetch_async(url: &str, partial: &Path, expect: &Expect, limits: &Limits
 
     let mut checked_once = false;
     let mut fails = 0u32;
+    let mut restarts = 0u32;
     loop {
         let before = have;
         let done = if expect.size != 0 && have == expect.size {
             Ok(())
         } else {
-            attempt(&client, url, partial, expect, &mut have, progress).await
+            attempt(&client, url, partial, expect, &mut have, &mut restarts, progress).await
         };
+        if restarts > MAX_RESTARTS {
+            discard(partial);
+            return Err(format!("{url}: the server made the download start over {restarts} times"));
+        }
         match done {
             Ok(()) => {
                 if whole(partial, expect)? {
@@ -189,8 +200,10 @@ async fn attempt(
     partial: &Path,
     expect: &Expect,
     have: &mut u64,
+    restarts: &mut u32,
     progress: &dyn Fn(u64),
 ) -> Result<(), Failure> {
+    let resumed = *have > 0;
     let mut req = client.get(url);
     if *have > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={}-", *have));
@@ -208,6 +221,7 @@ async fn attempt(
                 .and_then(|v| v.trim().parse::<u64>().ok());
             if start != Some(*have) {
                 // Not the range asked for: begin again, on the next attempt.
+                *restarts += 1;
                 *have = 0;
                 truncate(partial)?;
                 progress(0);
@@ -222,6 +236,7 @@ async fn attempt(
             if expect.size != 0 && *have >= expect.size {
                 return Ok(());
             }
+            *restarts += 1;
             *have = 0;
             truncate(partial)?;
             progress(0);
@@ -231,6 +246,9 @@ async fn attempt(
         _ => return Err(Failure::Stop(format!("{url}: {status}"))),
     };
     if !append {
+        if resumed {
+            *restarts += 1;
+        }
         *have = 0;
         progress(0);
     }
@@ -246,6 +264,7 @@ async fn attempt(
             Ok(Some(bytes)) => {
                 if expect.size != 0 && *have + bytes.len() as u64 > expect.size {
                     drop(file);
+                    *restarts += 1;
                     *have = 0;
                     truncate(partial)?;
                     progress(0);
@@ -291,6 +310,8 @@ mod tests {
         Stall(usize),
         /// Ignore the range: 200 and the whole file.
         IgnoreRange,
+        /// Ignore the range: 200, then this many bytes, then close.
+        IgnoreCut(usize),
         NotFound,
     }
 
@@ -336,7 +357,7 @@ mod tests {
 
     fn respond(mut conn: TcpStream, data: &[u8], range: Option<String>, how: Serve) {
         let start = match (how, &range) {
-            (Serve::IgnoreRange, _) | (_, None) => 0,
+            (Serve::IgnoreRange | Serve::IgnoreCut(_), _) | (_, None) => 0,
             (_, Some(r)) => r.trim_start_matches("bytes=").trim_end_matches('-').parse::<usize>().unwrap(),
         };
         if let Serve::NotFound = how {
@@ -357,7 +378,7 @@ mod tests {
         };
         let _ = conn.write_all(head.as_bytes());
         match how {
-            Serve::Cut(n) => {
+            Serve::Cut(n) | Serve::IgnoreCut(n) => {
                 let _ = conn.write_all(&rest[..n.min(rest.len())]);
                 let _ = conn.flush();
                 // Close without the rest: the client sees the body end early.
@@ -494,6 +515,20 @@ mod tests {
         let err = fetch(&s.url, &p, &expect(&d), &fast(), &|_| {}).unwrap_err();
         assert!(err.contains("after 4 attempts"), "{err}");
         assert_eq!(s.ranges.lock().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn a_server_that_always_makes_the_file_start_over_is_given_up_on() {
+        // Each connection ignores the range and sends a little more than the last before it cuts:
+        // every attempt brings bytes past the old mark (the attempt count starts over), and throws
+        // the old ones away.
+        let d = data(100_000);
+        let plan = std::iter::once(Serve::Cut(30_000)).chain((4..10).map(|k| Serve::IgnoreCut(k * 10_000))).collect();
+        let s = server(d.clone(), plan);
+        let p = tmp("restarts");
+        let err = fetch(&s.url, &p, &expect(&d), &fast(), &|_| {}).unwrap_err();
+        assert!(err.contains("start over"), "{err}");
+        assert!(s.ranges.lock().unwrap().len() <= 2 + MAX_RESTARTS as usize);
     }
 
     #[test]
