@@ -23,7 +23,7 @@
  * which a second set of the same model and name shares: a yes that wide must not pass to another
  * television, and a key that moved costs one question. There is no "this kind on any television": a
  * new set is asked about once.
- * A `device` yes takes the place of that television's `kind` ones. Settings → TV lists the remembered
+ * A `device` yes takes the place of the `kind` ones under that television's key. Settings → TV lists the remembered
  * answers and forgets them.
  */
 
@@ -165,7 +165,8 @@ export function conversionAllowed(device: Tv, sig: ConvertSignature): boolean {
 
 /// Remember a "yes" under `scope`. A `kind` entry for the same television and kind is replaced by the
 /// larger of the two sizes, so the list holds one line per kind; a signature with no known size is not
-/// remembered as a kind. A `device` entry replaces every entry of that television.
+/// remembered as a kind. A `device` entry replaces the entries under that television's key — not
+/// those matched by name and model, which may be another television's.
 export function allowConversion(device: Tv, sig: ConvertSignature, scope: ConvertScope = 'kind'): void {
   const all = loadAllowances();
   const who: AllowedDevice = { device: device.key, name: device.name, model: device.model };
