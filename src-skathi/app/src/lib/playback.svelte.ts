@@ -429,8 +429,13 @@ export async function stepFrame(delta: number) {
     stepRun = null;
     return;
   }
-  // Turned away: the step that is running publishes when it ends.
-  if (!accepted) return;
+  // Turned away: the step that is running publishes when it ends. With none
+  // running (no file) there is no run to keep — its baseline would outlive the
+  // press and turn away the publication of the next run, however much later.
+  if (!accepted) {
+    if (stepsInFlight === 0) stepRun = null;
+    return;
+  }
   const gen = ++stepGen;
   clearTimeout(stepShareTimer);
   holdFor(STEP_HOLD_MS);
