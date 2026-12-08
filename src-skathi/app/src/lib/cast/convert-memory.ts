@@ -19,7 +19,10 @@
  * The yes has a **scope**, picked in the dialog: this kind of file on this television (`kind`, all of
  * the above), or every file on this television (`device`: whatever it cannot show by itself is
  * converted, of any codec, container, shape or size — the conversion's own limits still hold, and an
- * unknown size is covered). There is no "this kind on any television": a new set is asked about once.
+ * unknown size is covered). It is matched by the television's key alone — never by name and model,
+ * which a second set of the same model and name shares: a yes that wide must not pass to another
+ * television, and a key that moved costs one question. There is no "this kind on any television": a
+ * new set is asked about once.
  * A `device` yes takes the place of that television's `kind` ones. Settings → TV lists the remembered
  * answers and forgets them.
  */
@@ -154,8 +157,8 @@ function sameKind(entry: ConvertSignature, sig: ConvertSignature): boolean {
 export function conversionAllowed(device: Tv, sig: ConvertSignature): boolean {
   const size = sig.size === null ? -1 : SIZE_ORDER.indexOf(sig.size);
   return loadAllowances().some((entry) => {
+    if (!isKind(entry)) return entry.device === device.key;
     if (!sameDevice(entry, device)) return false;
-    if (!isKind(entry)) return true;
     return size >= 0 && sameKind(entry, sig) && SIZE_ORDER.indexOf(entry.size) >= size;
   });
 }
@@ -167,13 +170,13 @@ export function allowConversion(device: Tv, sig: ConvertSignature, scope: Conver
   const all = loadAllowances();
   const who: AllowedDevice = { device: device.key, name: device.name, model: device.model };
   if (scope === 'device') {
-    save([...all.filter((entry) => !sameDevice(entry, device)), { ...who, scope: 'device' }]);
+    save([...all.filter((entry) => entry.device !== device.key), { ...who, scope: 'device' }]);
     return;
   }
   const known = sig.size;
   if (known === null) return;
   // Already covered by a yes for the whole television: nothing narrower is added beside it.
-  if (all.some((entry) => !isKind(entry) && sameDevice(entry, device))) return;
+  if (all.some((entry) => !isKind(entry) && entry.device === device.key)) return;
   const previous = all.find(
     (entry): entry is Extract<ConvertAllowance, ConvertSignature> => isKind(entry) && sameDevice(entry, device) && sameKind(entry, sig),
   );

@@ -170,6 +170,12 @@ describe('a yes for every file on a television', () => {
     expect(conversionAllowed(otherTv, mpeg4Avi())).toBe(false);
   });
 
+  it('is matched by the television\'s key alone, never by a set of the same name and model', () => {
+    allowConversion(tv, mpeg4Avi(), 'device');
+    const twin: TvDevice = { ...tv, key: 'cast-id-9', ip: '192.0.2.9' };
+    expect(conversionAllowed(twin, convertSignature('codec', 'hevc', 'mkv', 'hls', 1920, 1080))).toBe(false);
+  });
+
   it('takes the place of that television\'s kinds, and no kind is added beside it', () => {
     allowConversion(tv, mpeg4Avi());
     allowConversion(otherTv, mpeg4Avi());
