@@ -25,6 +25,8 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 
 import { audioScreen } from './audio-screen.svelte';
+import { cast } from './cast.svelte';
+import { isPrivatePath } from './history.svelte';
 import { advance, playback, seekFraction, togglePause } from './playback.svelte';
 import { isNetworkSource, player } from './player.svelte';
 import { IS_MAC } from './platform';
@@ -130,9 +132,14 @@ export function initNowPlaying() {
       return;
     }
     const paused = playback.paused;
+    // While a private file plays on a television, Now Playing names nothing:
+    // over AirPlay the system can show it on the receiver, and the television
+    // is the one place a private file's title never goes.
+    const veiled = cast.active && isPrivatePath(player.filePath ?? '');
+    const tags = audioScreen.on && !veiled;
     const info: Report = {
       playing: true,
-      title: player.displayTitle,
+      title: veiled ? 'Frame Player' : player.displayTitle,
       duration: playback.duration,
       position: playback.position,
       rate: paused ? 0 : player.speed,
@@ -140,9 +147,9 @@ export function initNowPlaying() {
       next: player.playlistPos < player.playlistCount - 1,
       previous: player.playlistPos > 0,
       audio: audioScreen.on,
-      artist: audioScreen.on ? audioScreen.tags.artist : null,
-      album: audioScreen.on ? audioScreen.tags.album : null,
-      artwork: audioScreen.on && !isNetworkSource(player.filePath) ? player.filePath : null,
+      artist: tags ? audioScreen.tags.artist : null,
+      album: tags ? audioScreen.tags.album : null,
+      artwork: tags && !isNetworkSource(player.filePath) ? player.filePath : null,
     };
     const last = sent;
     if (last?.playing) {

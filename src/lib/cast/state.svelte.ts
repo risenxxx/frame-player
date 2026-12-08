@@ -6,6 +6,7 @@
  */
 
 import type { PictureKind } from '../airplay-choice';
+import type { Admitted } from './admission';
 
 export interface CastDevice {
   id: string;
@@ -275,6 +276,22 @@ class Session {
   /// the TV keeps reporting the old session as ended for the second or two the
   /// handover takes.
   advancing = false;
+  /// The newest load's number (admission.ts). Every start takes the next one,
+  /// and so does the end of a session, so a load still waiting when a newer
+  /// one begins — or when the session ends — sends nothing after its wait.
+  loadSeq = 0;
+  /// The load the television is playing: its file, its private flag and its
+  /// title, as admitted before the first wait. What a track picked mid-session
+  /// sends, rather than whatever mpv holds by then.
+  admitted: Admitted | null = null;
+  /// The newest move along the queue; an older one still waiting for mpv to
+  /// land gives up rather than hand over whichever file is current by then.
+  followSeq = 0;
+}
+
+/// Begin a new load: its number, after which every older one is stale.
+export function nextLoad(): number {
+  return ++session.loadSeq;
 }
 
 export const session = new Session();

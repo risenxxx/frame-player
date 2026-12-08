@@ -282,3 +282,13 @@ fn hidden_name_is_the_token() {
     assert!(name.ends_with(".mkv"));
     assert_eq!(name.len(), 32 + 4);
 }
+
+/// A private load carries no title on any transport, whatever the frontend
+/// sent with it — the backend half of the rule the frontend keeps.
+#[test]
+fn private_load_carries_no_title() {
+    assert_eq!(title_for(true, Some("A Film".into())), None);
+    assert_eq!(title_for(true, None), None);
+    assert_eq!(title_for(false, Some("A Film".into())).as_deref(), Some("A Film"));
+    assert_eq!(title_for(false, None), None);
+}

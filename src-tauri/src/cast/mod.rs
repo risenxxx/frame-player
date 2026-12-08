@@ -186,6 +186,18 @@ pub fn cast_connect(
     Ok(())
 }
 
+/// What a television is told a file is called: nothing at all for a private
+/// one, whatever the frontend sent. Every transport entry point that takes a
+/// title passes it through here, so a private load cannot carry one even if
+/// the frontend got it wrong.
+pub(crate) fn title_for(hidden: bool, title: Option<String>) -> Option<String> {
+    if hidden {
+        None
+    } else {
+        title
+    }
+}
+
 /// Register the file with the LAN server and tell the TV to open it.
 ///
 /// `hidden` is the privacy gate: the URL carries the token instead of the
@@ -275,7 +287,7 @@ pub async fn cast_load(
         .send(Cmd::Load {
             url,
             mime,
-            title: if hidden { None } else { title },
+            title: title_for(hidden, title),
             position,
             hls_format: hls,
         })
@@ -297,6 +309,7 @@ pub async fn cast_load_url(
     name: String,
     position: f64,
     title: Option<String>,
+    hidden: bool,
 ) -> Result<(), String> {
     let cmd_tx = {
         let inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
@@ -306,7 +319,7 @@ pub async fn cast_load_url(
         .send(Cmd::Load {
             url,
             mime: cast_mime(&name),
-            title,
+            title: title_for(hidden, title),
             position,
             hls_format: None,
         })

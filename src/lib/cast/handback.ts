@@ -32,6 +32,10 @@ export async function endCast(opts: {
   resumePaused?: boolean;
 }): Promise<void> {
   stopPoll();
+  // A load still waiting (for the television, a prepare, a torrent's lead)
+  // must send nothing to a session that is over.
+  session.loadSeq++;
+  session.admitted = null;
   suspendThumbs(false);
   // A session that failed before its first poll still gets a record.
   if (!castRecord || castRecord.endedAt !== null) noteSession({ state: cast.state, error: null, fetches: 0 });

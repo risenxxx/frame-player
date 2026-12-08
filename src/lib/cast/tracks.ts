@@ -3,11 +3,10 @@
 import { invoke } from '@tauri-apps/api/core';
 
 import { isTextSub } from '../airplay-choice';
-import { isPrivatePath } from '../history.svelte';
 import { t } from '../i18n.svelte';
 import { showOsd } from '../osd.svelte';
 import { player, type Track } from '../player.svelte';
-import { airplaySwitch } from './airplay';
+import { airplaySwitch, reloadCurrent, reloadOfSession } from './airplay';
 import { endCast } from './handback';
 import { CAST_AUDIO_COPY } from './ladder';
 import { prepareForCast, prepareHls } from './prepare';
@@ -37,11 +36,15 @@ export async function castSwitchAudio(track: Track): Promise<void> {
     await airplaySwitch({ audio: track });
     return;
   }
+  // Bound to the load the television plays: during a move along the queue
+  // mpv's tracks and title are the next file's, and none of it is sent.
+  const a = reloadOfSession();
+  if (!a) return;
   const codec = track.codec?.toLowerCase() ?? null;
   const transcode = !(codec && CAST_AUDIO_COPY.includes(codec));
   const audioIndex = Math.max(0, player.audioTracks.indexOf(track));
   const channels = track.channels ?? 6;
-  const hidden = isPrivatePath(src);
+  const hidden = a.hidden;
   const previous = session.preparedPath;
   try {
     // The switch follows the session's transport: an HLS session gets a fresh
@@ -50,11 +53,11 @@ export async function castSwitchAudio(track: Track): Promise<void> {
     const prepared = session.sessionHls
       ? await prepareHls(src, transcode, audioIndex, channels, session.sessionHls === 'fmp4')
       : await prepareForCast(src, transcode, audioIndex, channels);
-    if (!cast.active) return;
+    if (!cast.active || !reloadCurrent(a)) return;
     await invoke('cast_load', {
       path: prepared,
       position: cast.time,
-      title: hidden ? null : player.displayTitle,
+      title: a.title,
       hidden,
       hls: session.sessionHls,
     });
@@ -105,7 +108,8 @@ async function dlnaSwitchSub(track: Track | null): Promise<void> {
     return;
   }
   if (next === session.dlnaSubPath) return;
-  const hidden = isPrivatePath(src);
+  const a = reloadOfSession();
+  if (!a) return;
   session.dlnaSubPath = next;
   // The load begins with a Stop, and the poll must not read that as the
   // viewer stopping the film — the same guard as moving to the next episode.
@@ -114,8 +118,8 @@ async function dlnaSwitchSub(track: Track | null): Promise<void> {
     await invoke('dlna_load', {
       path: src,
       position: cast.time,
-      title: hidden ? null : player.displayTitle,
-      hidden,
+      title: a.title,
+      hidden: a.hidden,
       subtitle: next,
     });
     showOsd(track!.label);
