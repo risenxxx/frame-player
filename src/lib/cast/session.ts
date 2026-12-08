@@ -139,7 +139,11 @@ export async function castCurrentFile(
   // and it is not a choice: nothing can be prepared from bytes that have not
   // arrived, and the segmenter would cost the release its codecs even if it
   // could. So it is DLNA or an honest refusal.
-  if ('stream' in resolved) return castTorrentStream(device, resolved.stream, a, keep);
+  if ('stream' in resolved) {
+    // Still downloading, but its folder may be a private one all the same.
+    if (resolved.stream.local) harden(a, resolved.stream.local);
+    return castTorrentStream(device, resolved.stream, a, keep);
+  }
   const src = resolved.src;
   harden(a, src);
   const transport = opts.forceTransport ?? transportFor(device, src);
