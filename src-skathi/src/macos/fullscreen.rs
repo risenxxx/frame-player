@@ -95,12 +95,11 @@ extern "C" {
 }
 
 /// A window of the page's own beside the player's (the settings'): `front` brings it forward with the
-/// keyboard, `rehang` makes it the child of the window the player has now (fullscreen.m
-/// `fpui_own_window`). On the main thread, after the caller's turn.
+/// keyboard, `raise` puts it in front of its level without the keyboard (fullscreen.m `fpui_own_window`). On the main thread, after the caller's turn.
 pub fn own_window(what: &str) -> bool {
     let what: c_int = match what {
         "front" => 1,
-        "rehang" => 2,
+        "raise" => 2,
         _ => return false,
     };
     on_main(Duration::ZERO, move || unsafe {

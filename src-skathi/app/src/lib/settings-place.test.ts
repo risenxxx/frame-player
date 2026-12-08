@@ -81,6 +81,14 @@ describe('choosePlace', () => {
     expect(choosePlace({ ...base, fullscreen: true, forced: 'window' })).toBe('window');
   });
 
+  it('keeps the sheet in fullscreen over a forced window where fullscreen wins (macOS)', () => {
+    const mac = { ...base, fullscreenWins: true };
+    expect(choosePlace({ ...mac, fullscreen: true, forced: 'window' })).toBe('sheet');
+    expect(choosePlace({ ...mac, forced: 'window' })).toBe('window');
+    expect(choosePlace({ ...mac, mini: true })).toBe('window');
+    expect(choosePlace({ ...mac, fullscreen: true, canWindow: false })).toBe('sheet');
+  });
+
   it('keeps the sheet in a player lower than the sheet over a control bar would have needed', () => {
     // 52 + 122 (a glass bar) + 12 + 414 = 600: under that the sheet used to give the bar way. The
     // bar is not counted any more, so 490 is enough, with a bar or without.
