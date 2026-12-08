@@ -1,0 +1,119 @@
+/**
+ * The remembered "convert without asking": keyed on the television and on what made the conversion
+ * necessary, never on the file; a larger picture or a different kind of conversion asks again; and
+ * nothing stored names a file.
+ */
+
+import { beforeEach, describe, expect, it } from 'vitest';
+
+import {
+  allowConversion,
+  conversionAllowed,
+  convertSignature,
+  forgetConversions,
+  loadAllowances,
+  sizeClass,
+} from './convert-memory';
+import type { TvDevice } from './state.svelte';
+
+const tv: TvDevice = { key: 'cast-id-1', name: 'Living room', model: 'Chromecast', ip: '192.0.2.2' };
+const otherTv: TvDevice = { key: 'cast-id-2', name: 'Bedroom', model: 'Chromecast', ip: '192.0.2.3' };
+
+const mpeg4Avi = (w = 1280, h = 720) => convertSignature('codec', 'mpeg4', 'avi', 'hls', w, h);
+
+beforeEach(() => forgetConversions());
+
+describe('sizeClass', () => {
+  it('sorts a picture by what converting it costs, portrait as landscape', () => {
+    expect(sizeClass(720, 576)).toBe('sd');
+    expect(sizeClass(1024, 576)).toBe('sd');
+    expect(sizeClass(1280, 720)).toBe('hd');
+    expect(sizeClass(720, 1280)).toBe('hd');
+    expect(sizeClass(1920, 1080)).toBe('fhd');
+    expect(sizeClass(1440, 1080)).toBe('fhd');
+  });
+});
+
+describe('convertSignature', () => {
+  it('leaves the container out where only the codec was refused', () => {
+    expect(mpeg4Avi().container).toBe('');
+    expect(convertSignature('refused', 'MPEG4', 'AVI', 'ts', 1280, 720)).toEqual({
+      why: 'refused',
+      codec: 'mpeg4',
+      container: 'avi',
+      target: 'ts',
+      size: 'hd',
+    });
+  });
+});
+
+describe('conversionAllowed', () => {
+  it('asks until a yes is remembered, then covers the next episode of the same kind', () => {
+    expect(conversionAllowed(tv, mpeg4Avi())).toBe(false);
+    allowConversion(tv, mpeg4Avi());
+    expect(conversionAllowed(tv, mpeg4Avi())).toBe(true);
+    // A Cast refusal is about the codec: the same codec in another container is the same question.
+    expect(conversionAllowed(tv, convertSignature('codec', 'mpeg4', 'mkv', 'hls', 1280, 720))).toBe(true);
+  });
+
+  it('covers a smaller picture and asks again for a larger one', () => {
+    allowConversion(tv, mpeg4Avi());
+    expect(conversionAllowed(tv, mpeg4Avi(720, 480))).toBe(true);
+    expect(conversionAllowed(tv, mpeg4Avi(1920, 1080))).toBe(false);
+  });
+
+  it('asks again for another television, codec, refusal or shape', () => {
+    allowConversion(tv, mpeg4Avi());
+    expect(conversionAllowed(otherTv, mpeg4Avi())).toBe(false);
+    expect(conversionAllowed(tv, convertSignature('codec', 'vc1', '', 'hls', 1280, 720))).toBe(false);
+    expect(conversionAllowed(tv, convertSignature('refused', 'mpeg4', 'avi', 'hls', 1280, 720))).toBe(false);
+    expect(conversionAllowed(tv, convertSignature('codec', 'mpeg4', '', 'ts', 1280, 720))).toBe(false);
+  });
+
+  it('takes a renderer’s refusal per container, since which part it choked on is not known', () => {
+    allowConversion(tv, convertSignature('refused', 'mpeg4', 'avi', 'ts', 1280, 720));
+    expect(conversionAllowed(tv, convertSignature('refused', 'mpeg4', 'avi', 'ts', 1280, 720))).toBe(true);
+    expect(conversionAllowed(tv, convertSignature('refused', 'mpeg4', 'mkv', 'ts', 1280, 720))).toBe(false);
+  });
+
+  it('finds the television by name and model when its key moved', () => {
+    allowConversion(tv, mpeg4Avi());
+    expect(conversionAllowed({ ...tv, key: 'new-udn' }, mpeg4Avi())).toBe(true);
+    expect(conversionAllowed({ ...tv, key: 'new-udn', model: 'Other' }, mpeg4Avi())).toBe(false);
+  });
+});
+
+describe('allowConversion', () => {
+  it('keeps one line per television and kind, at the larger size', () => {
+    allowConversion(tv, mpeg4Avi(1920, 1080));
+    allowConversion(tv, mpeg4Avi(720, 480));
+    const all = loadAllowances();
+    expect(all).toHaveLength(1);
+    expect(all[0].size).toBe('fhd');
+  });
+
+  it('stores the television and the signature, and nothing about the file', () => {
+    allowConversion(tv, convertSignature('refused', 'mpeg4', 'avi', 'ts', 1280, 720));
+    const raw = localStorage.getItem('frameplayer.cast-convert-allowed') ?? '';
+    expect(Object.keys(JSON.parse(raw)[0]).sort()).toEqual(
+      ['codec', 'container', 'device', 'model', 'name', 'size', 'target', 'why'].sort(),
+    );
+  });
+
+  it('forgets one or all', () => {
+    allowConversion(tv, mpeg4Avi());
+    allowConversion(otherTv, mpeg4Avi());
+    forgetConversions(0);
+    expect(conversionAllowed(tv, mpeg4Avi())).toBe(false);
+    expect(conversionAllowed(otherTv, mpeg4Avi())).toBe(true);
+    forgetConversions();
+    expect(loadAllowances()).toEqual([]);
+  });
+
+  it('reads past a damaged or foreign value', () => {
+    localStorage.setItem('frameplayer.cast-convert-allowed', '{not json');
+    expect(loadAllowances()).toEqual([]);
+    localStorage.setItem('frameplayer.cast-convert-allowed', JSON.stringify([{ device: 1 }, 'x']));
+    expect(loadAllowances()).toEqual([]);
+  });
+});

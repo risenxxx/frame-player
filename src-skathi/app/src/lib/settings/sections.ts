@@ -207,7 +207,10 @@ export const ROWS: readonly RowDef[] = [
     ['torrent.cache_clear', ['torrent.cache_hint']],
   ]),
 
-  ...card('tv', 'sec.cast', [['cast.set_cache', ['cast.cache_hint', 'cast.cache_clear']]]),
+  ...card('tv', 'sec.cast', [
+    ['cast.set_cache', ['cast.cache_hint', 'cast.cache_clear']],
+    ['cast.set_convert_allowed', ['cast.convert_allowed_hint', 'cast.convert_allowed_forget']],
+  ]),
 
   ...card('history', 'sec.history', [
     ['set.history', ['set.history_hint']],

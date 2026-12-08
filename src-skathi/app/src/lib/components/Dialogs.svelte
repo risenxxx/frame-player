@@ -227,7 +227,7 @@
     subtitles={player.subTracks.some((track) => track.selected || track.secondary)}
     ownAudio={player.audioTracks.some((track) => track.selected && track.external) ? player.audioTracks.filter((track) => !track.external) : []}
     onPickAudio={(track) => selectTrack('audio', track)}
-    onAnswer={(convert) => (convert ? void acceptConversion() : declineConversion())}
+    onAnswer={(convert, remember) => (convert ? void acceptConversion(remember) : declineConversion())}
   />
 {/if}
 

@@ -43,6 +43,7 @@ export {
 } from './cast/state.svelte';
 export { castCacheCapGb, castMode, setCastCacheCapGb, setCastMode, type CastMode } from './cast/prefs';
 export { codecName } from './cast/conversion';
+export { forgetConversions, loadAllowances, sizeLabel, type ConvertAllowance } from './cast/convert-memory';
 export { lastCastSession, type CastRecord } from './cast/record';
 export {
   castStateLabel,

@@ -8,6 +8,7 @@
 import type { ConvertInfo } from '$host/cast';
 
 import type { PictureKind } from '../airplay-choice';
+import type { ConvertSignature } from './convert-memory';
 
 export interface CastDevice {
   id: string;
@@ -109,6 +110,8 @@ export interface ConvertOffer {
   target: 'hls' | 'ts';
   /// The file it was offered for: a yes after the player moved to another file converts nothing.
   path: string;
+  /// What made it necessary, which a "don't ask again" remembers (`convert-memory.ts`).
+  signature: ConvertSignature;
 }
 
 class Cast {

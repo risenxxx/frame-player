@@ -76,6 +76,7 @@ import { lastCastSession } from './record';
 import { castSeek, castTogglePause } from './controls';
 import { endCast } from './handback';
 import { acceptConversion, castCurrentFile, castFollow, restartConversion } from './session';
+import { forgetConversions, loadAllowances } from './convert-memory';
 import { cast, session, type TvDevice } from './state.svelte';
 import { castSwitchAudio, castSwitchSub } from './tracks';
 
@@ -105,6 +106,9 @@ async function settle() {
   for (let i = 0; i < 20; i++) await flush();
 }
 
+/// What made an offer necessary; these tests are about the session, not about remembering it.
+const SIGNATURE = { why: 'codec', codec: 'mpeg4', container: '', target: 'hls', size: 'sd' } as const;
+
 function track(id: number, label: string): Track {
   return { id, label, selected: false } as unknown as Track;
 }
@@ -129,12 +133,12 @@ afterEach(async () => {
 
 describe('one attempt in charge', () => {
   it('a conversion start that was superseded does not end the session that replaced it', async () => {
-    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     const first = acceptConversion();
     await settle();
     expect(host.convertStart).toHaveLength(1);
     // A second yes on the same device, while the first is still encoding its first segment.
-    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     const second = acceptConversion();
     await settle();
     expect(host.convertStart).toHaveLength(2);
@@ -150,7 +154,7 @@ describe('one attempt in charge', () => {
   });
 
   it('a conversion made for a session that ended meanwhile is stopped, never loaded', async () => {
-    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     const started = acceptConversion();
     await settle();
     await endCast({ osd: 'stopped', resumeLocal: false });
@@ -164,14 +168,14 @@ describe('one attempt in charge', () => {
 
   it('a Cast conversion accepted inside a DLNA session connects over Cast', async () => {
     const both: TvDevice = { ...renderer, cast: chromecast.cast };
-    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const first = acceptConversion();
     await settle();
     host.convertStart[0].answer.resolve(info('ts', 30));
     expect(await first).toBe(true);
     expect(cast.transport).toBe('dlna');
     // The queue reached a file that only the Cast conversion takes.
-    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     const second = acceptConversion();
     await settle();
     expect(hostCast.castConnect).toHaveBeenCalledTimes(1);
@@ -181,7 +185,7 @@ describe('one attempt in charge', () => {
   });
 
   it('a start made while the last session is still being let go waits for it', async () => {
-    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const first = acceptConversion();
     await settle();
     host.convertStart[0].answer.resolve(info('ts', 30));
@@ -191,7 +195,7 @@ describe('one attempt in charge', () => {
     const ending = endCast({ osd: '', resumeLocal: false });
     await settle();
     // The menu allows another start the moment the session is no longer active.
-    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const second = acceptConversion();
     await settle();
     expect(host.convertStart).toHaveLength(1);
@@ -206,7 +210,7 @@ describe('one attempt in charge', () => {
   });
 
   it('a file changed while an earlier session is still being let go is not converted', async () => {
-    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const first = acceptConversion();
     await settle();
     host.convertStart[0].answer.resolve(info('ts', 30));
@@ -215,7 +219,7 @@ describe('one attempt in charge', () => {
     vi.mocked(hostCast.transportDisconnect).mockImplementationOnce(() => new Promise((r) => (release = () => r(0))));
     const ending = endCast({ osd: '', resumeLocal: false });
     await settle();
-    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const second = acceptConversion();
     await settle();
     // The player moves on while the start waits for the end of the last session.
@@ -230,14 +234,14 @@ describe('one attempt in charge', () => {
   it('a conversion accepted in place of a live session hands back to what was before that one', async () => {
     const both: TvDevice = { ...renderer, cast: chromecast.cast };
     player.paused = false;
-    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const first = acceptConversion();
     await settle();
     host.convertStart[0].answer.resolve(info('ts', 30));
     expect(await first).toBe(true);
     // The session paused mpv; the replacement must not read that as the viewer's pause.
     player.paused = true;
-    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     const second = acceptConversion();
     await settle();
     host.convertStart[1].answer.resolve(info('hls'));
@@ -246,7 +250,7 @@ describe('one attempt in charge', () => {
   });
 
   it('an offer is for the file it was made for, and a dropped one is said', async () => {
-    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     player.filePath = '/f/another.avi';
     expect(await acceptConversion()).toBe(false);
     expect(hostCast.castConvertStart).not.toHaveBeenCalled();
@@ -255,7 +259,7 @@ describe('one attempt in charge', () => {
   });
 
   it('an offer for another file is dropped before that file\'s dub is mentioned', async () => {
-    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     player.filePath = '/f/another.avi';
     player.audioTracks = [track(1, 'English'), { ...track(2, 'Dub'), external: true, selected: true } as unknown as Track];
     expect(await acceptConversion()).toBe(false);
@@ -264,7 +268,7 @@ describe('one attempt in charge', () => {
   });
 
   it('a file closed while an earlier session is still being let go is said too', async () => {
-    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const first = acceptConversion();
     await settle();
     host.convertStart[0].answer.resolve(info('ts', 30));
@@ -273,7 +277,7 @@ describe('one attempt in charge', () => {
     vi.mocked(hostCast.transportDisconnect).mockImplementationOnce(() => new Promise((r) => (release = () => r(0))));
     const ending = endCast({ osd: '', resumeLocal: false });
     await settle();
-    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const second = acceptConversion();
     await settle();
     player.filePath = null;
@@ -286,7 +290,7 @@ describe('one attempt in charge', () => {
 
   it('a file changed while the session it replaces ends is not converted either', async () => {
     const both: TvDevice = { ...renderer, cast: chromecast.cast };
-    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const first = acceptConversion();
     await settle();
     host.convertStart[0].answer.resolve(info('ts', 30));
@@ -298,7 +302,7 @@ describe('one attempt in charge', () => {
     };
     vi.mocked(hostCast.transportDisconnect).mockImplementationOnce(moveOn);
     vi.mocked(hostCast.dlnaDisconnect).mockImplementationOnce(moveOn);
-    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     expect(await acceptConversion()).toBe(false);
     expect(player.filePath).toBe('/f/another.avi');
     expect(host.convertStart).toHaveLength(1);
@@ -308,7 +312,7 @@ describe('one attempt in charge', () => {
 
   it('a second poll does not start while the first still waits', async () => {
     vi.useFakeTimers();
-    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     const started = acceptConversion();
     await vi.advanceTimersByTimeAsync(0);
     host.convertStart[0].answer.resolve(info('hls'));
@@ -367,7 +371,7 @@ describe('a DLNA load the renderer refuses', () => {
 
 describe('tracks while the picture is converted', () => {
   async function converting(device: TvDevice, target: 'hls' | 'ts') {
-    cast.offer = { device, reason: 'no', target, path: '/f/film.avi' };
+    cast.offer = { device, reason: 'no', target, path: '/f/film.avi', signature: SIGNATURE };
     const started = acceptConversion();
     await settle();
     host.convertStart.at(-1)!.answer.resolve(info(target, target === 'ts' ? 30 : 28));
@@ -434,7 +438,7 @@ describe('tracks while the picture is converted', () => {
 
   it('a dub from a separate file is refused at the start, and the offer stays', async () => {
     player.audioTracks = [track(1, 'English'), { ...track(2, 'Dub'), external: true, selected: true } as unknown as Track];
-    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     expect(await acceptConversion()).toBe(false);
     await settle();
     expect(host.convertStart).toHaveLength(0);
@@ -447,7 +451,7 @@ describe('tracks while the picture is converted', () => {
     // The conversion is accepted for the renderer: the Cast session ends first, slowly.
     const stopped = host.held<undefined>();
     vi.mocked(hostCast.castConvertStop).mockImplementationOnce(() => stopped.promise);
-    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const accepted = acceptConversion();
     await settle();
     const starts = host.convertStart.length;
@@ -600,7 +604,7 @@ describe('what reaches the television belongs to the file being cast', () => {
     // mpv is on the public file; its own title has not arrived yet.
     player.filePath = '/f/film.avi';
     player.filename = 'film.avi';
-    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     const started = acceptConversion();
     await settle();
     host.convertStart[0].answer.resolve(info('hls'));
@@ -612,7 +616,7 @@ describe('what reaches the television belongs to the file being cast', () => {
   it('a private file the player reaches while a conversion is made does not lend it its title', async () => {
     history.prefs = { enabled: true, excluded: ['/private'] };
     on('/f/film.avi', 'The film');
-    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     const started = acceptConversion();
     await settle();
     // A skip that was already on its way lands while the first segment is encoded.
@@ -627,7 +631,7 @@ describe('what reaches the television belongs to the file being cast', () => {
   it('nor does it over DLNA, and a reload in the session says the title it began with', async () => {
     history.prefs = { enabled: true, excluded: ['/private'] };
     on('/f/film.avi', 'The film');
-    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const started = acceptConversion();
     await settle();
     on('/private/secret.avi', 'Secret');
@@ -640,7 +644,7 @@ describe('what reaches the television belongs to the file being cast', () => {
   it('a private file sends no title at all', async () => {
     history.prefs = { enabled: true, excluded: ['/f'] };
     on('/f/film.avi', 'The film');
-    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     const started = acceptConversion();
     await settle();
     host.convertStart[0].answer.resolve(info('hls'));
@@ -777,7 +781,7 @@ describe('the end of a converted episode', () => {
     player.playlistPos = 0;
     playlist.autoAdvance = true;
     vi.useFakeTimers();
-    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: chromecast, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     const started = acceptConversion();
     await vi.advanceTimersByTimeAsync(10);
     host.convertStart[0].answer.resolve(info('hls'));
@@ -849,7 +853,7 @@ describe('a conversion begun in place of something else', () => {
   it('a connect that fails after a live session was ended for it hands the film back playing', async () => {
     const both: TvDevice = { ...renderer, key: 'h', cast: chromecast.cast };
     player.paused = false;
-    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: both, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const first = acceptConversion();
     await settle();
     host.convertStart[0].answer.resolve(info('ts', 30));
@@ -857,14 +861,14 @@ describe('a conversion begun in place of something else', () => {
     player.paused = true;
     vi.mocked(mpv.setProperty).mockClear();
     vi.mocked(hostCast.castConnect).mockRejectedValueOnce('timed out');
-    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi' };
+    cast.offer = { device: both, reason: 'no', target: 'hls', path: '/f/film.avi', signature: SIGNATURE };
     expect(await acceptConversion()).toBe(false);
     expect(cast.active).toBe(false);
     expect(mpv.setProperty).toHaveBeenCalledWith('pause', false);
   });
 
   it('an end while a DLNA restart is loaded hands back on the clock of the stream still playing', async () => {
-    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi' };
+    cast.offer = { device: renderer, reason: 'no', target: 'ts', path: '/f/film.avi', signature: SIGNATURE };
     const first = acceptConversion();
     await settle();
     host.convertStart[0].answer.resolve(info('ts', 100));
@@ -884,5 +888,52 @@ describe('a conversion begun in place of something else', () => {
     load('video/mp2t');
     expect(await restarted).toBe(false);
     expect(mpv.command).toHaveBeenCalledWith('seek', [120, 'absolute']);
+  });
+});
+
+describe('a remembered "convert without asking"', () => {
+  beforeEach(() => forgetConversions());
+  afterEach(() => forgetConversions());
+
+  it('asks at the first episode, remembers a yes given with the switch, and converts the next one without asking', async () => {
+    player.filePath = '/f/show-e01.avi';
+    expect(await castCurrentFile(chromecast)).toBe(false);
+    expect(cast.offer?.signature).toEqual({ why: 'codec', codec: 'mpeg4', container: '', target: 'hls', size: 'sd' });
+    void acceptConversion(true);
+    await settle();
+    expect(host.convertStart).toHaveLength(1);
+    // Nothing about the file is kept.
+    expect(JSON.stringify(loadAllowances())).not.toContain('show');
+    await endCast({ osd: '', resumeLocal: false });
+
+    player.filePath = '/f/show-e02.avi';
+    void castCurrentFile(chromecast);
+    await settle();
+    expect(cast.offer).toBeNull();
+    expect(host.convertStart).toHaveLength(2);
+    expect(host.convertStart[1].arg.path).toBe('/f/show-e02.avi');
+    expect(osd()?.text).toBe(t('cast.converting_remembered'));
+  });
+
+  it('a yes without the switch, and a no, are not remembered', async () => {
+    expect(await castCurrentFile(chromecast)).toBe(false);
+    void acceptConversion(false);
+    await settle();
+    expect(loadAllowances()).toEqual([]);
+    await endCast({ osd: '', resumeLocal: false });
+    expect(await castCurrentFile(chromecast)).toBe(false);
+    expect(cast.offer).not.toBeNull();
+  });
+
+  it('asks again for a larger picture', async () => {
+    expect(await castCurrentFile(chromecast)).toBe(false);
+    void acceptConversion(true);
+    await settle();
+    await endCast({ osd: '', resumeLocal: false });
+    props['video-params/w'] = '1920';
+    props['video-params/h'] = '1080';
+    expect(await castCurrentFile(chromecast)).toBe(false);
+    expect(cast.offer?.signature.size).toBe('fhd');
+    expect(host.convertStart).toHaveLength(1);
   });
 });

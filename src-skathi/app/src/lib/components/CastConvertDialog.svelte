@@ -8,6 +8,11 @@
   ///
   /// **Neither answer is the default button**: converting loads the machine and fills its disk,
   /// and a keystroke meant for something else must not start it.
+  ///
+  /// "Don't ask again for this TV and this kind of file" is a switch, off each time the dialog
+  /// opens, as the VPN question's "remember" is: a season cast to one television is asked about at
+  /// its first episode only when the viewer says so, never silently. It is about the yes alone — a
+  /// cancel is not remembered, so nothing ever stops a cast without a word.
   import Dialog from '$lib/components/Dialog.svelte';
   import Parts from '$lib/components/Parts.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
@@ -26,13 +31,15 @@
     /// since it holds the player's own track menu out of reach. Empty when no choice is needed.
     ownAudio: readonly Track[];
     onPickAudio: (track: Track) => void;
-    onAnswer: (convert: boolean) => void;
+    onAnswer: (convert: boolean, remember: boolean) => void;
   }
 
   let { device, reason, subtitles, ownAudio, onPickAudio, onAnswer }: Props = $props();
+
+  let remember = $state(false);
 </script>
 
-<Dialog title={t('cast.convert_title')} variant="link" onclose={() => onAnswer(false)}>
+<Dialog title={t('cast.convert_title')} variant="link" onclose={() => onAnswer(false, false)}>
   <div class="convert-device">{device}</div>
   <div class="convert-reason">{reason}</div>
   <div class="convert-body">{t('cast.convert_what')}</div>
@@ -46,10 +53,21 @@
     </div>
   {/if}
   <div class="note wait"><Glyph name="warn" />{t('cast.convert_cost')}</div>
+  <div class="convert-remember">
+    <button
+      class="switch"
+      class:on={remember}
+      role="switch"
+      aria-checked={remember}
+      aria-label={t('cast.convert_remember')}
+      onclick={() => (remember = !remember)}
+    ><span class="switch-knob"></span></button>
+    <span>{t('cast.convert_remember')}</span>
+  </div>
   {#snippet footer()}
-    <button class="btn-outline" onclick={() => onAnswer(false)}>{t('cast.convert_cancel')}</button>
+    <button class="btn-outline" onclick={() => onAnswer(false, false)}>{t('cast.convert_cancel')}</button>
     <span class="dlg-space"></span>
-    <button class="btn-fill" onclick={() => onAnswer(true)}>{t('cast.convert_accept')}</button>
+    <button class="btn-fill" onclick={() => onAnswer(true, remember)}>{t('cast.convert_accept')}</button>
   {/snippet}
 </Dialog>
 
@@ -72,6 +90,15 @@
     flex-wrap: wrap;
     gap: 6px;
     margin-bottom: 12px;
+  }
+
+  .convert-remember {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 14px;
+    color: var(--fg);
+    font-size: 13.5px;
   }
 
   .convert-body {

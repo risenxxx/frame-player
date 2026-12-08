@@ -51,6 +51,7 @@ import { airplayFallback, airplayNeedsCopy, airplaySelection, prepareAirPlayCopy
 import { deviceKind, dlnaRefusal, dlnaRefused, loadSuperseded, extensionOf, mimeAdvertised, refusedKey, transportFor } from './devices';
 import { endCast, endSettled, stopPoll } from './handback';
 import { cannotOpenText, convertAudioIndex, convertFailureText, convertTarget } from './conversion';
+import { allowConversion, conversionAllowed, convertSignature, type ConvertSignature } from './convert-memory';
 import { airplayVerdict, castVerdict, conversionLimit, resolveCastSource } from './ladder';
 import { castMode } from './prefs';
 import { dlnaSubtitle, hlsVariant, prepareForCast, prepareHls, selectedAudioParams } from './prepare';
@@ -140,6 +141,17 @@ export async function castCurrentFile(
     if (keep && session.conversion?.target === 'ts' && dlnaRefused.has(refusedKey(device, extensionOf(src)))) {
       return castConverted(device, 'ts', true);
     }
+    // A container this renderer already failed to open in this run, and a conversion the viewer
+    // allowed for this television and this kind of file: converted without a second failure first.
+    if (dlnaRefused.has(refusedKey(device, extensionOf(src)))) {
+      const sig = (await conversionLimit()) === null ? await signatureOf(device, 'refused', extensionOf(src)) : null;
+      if (!live(mine)) return false;
+      if (sig && conversionAllowed(device, sig)) {
+        const video = (await getProperty('video-format', 'string').catch(() => null)) ?? '';
+        if (!live(mine)) return false;
+        return offerConversion(device, cannotOpenText(video, extensionOf(src)), false, path, { why: 'refused', container: extensionOf(src) });
+      }
+    }
     await clearConversion();
     if (!live(mine)) return false;
     return castOverDlna(device, src, keep, mine, title);
@@ -156,7 +168,7 @@ export async function castCurrentFile(
       // the television is not left on the previous file while the viewer decides — and the file
       // open here is not sought to where that one was.
       if (keep && cast.active && !(await endKept(verdict.reason))) return false;
-      return offerConversion(device, verdict.reason, !keep, path);
+      return offerConversion(device, verdict.reason, !keep, path, { why: 'codec', container: extensionOf(src) });
     }
     return cannotStart(keep, verdict.reason);
   }
@@ -912,7 +924,7 @@ async function fallbackToCast(reason: 'refused' | 'silent'): Promise<boolean> {
     // waited has taken a newer one, and the old device's offer is not made over it.
     const ended = session.attempt + 1;
     await endCast({ osd: why, resumeLocal: true });
-    if (convertible && live(ended)) await offerConversion(device, why, false, file);
+    if (convertible && live(ended)) await offerConversion(device, why, false, file, { why: 'refused', container: extensionOf(src) });
     return true;
   }
 
@@ -973,12 +985,33 @@ export function receiverTitle(path: string): string | null {
 // ---- Converting the picture.
 
 /**
+ * What made the conversion necessary, as `convert-memory.ts` remembers it: the refusal, the source
+ * codec, the container (for a renderer's refusal), the shape and the picture's size — read from mpv,
+ * nothing about the file's name. `null` for a device with no transport for a conversion.
+ */
+async function signatureOf(device: TvDevice, why: ConvertSignature['why'], container: string): Promise<ConvertSignature | null> {
+  const target = convertTarget(device);
+  if (!target) return null;
+  const video = (await getProperty('video-format', 'string').catch(() => null)) ?? '';
+  const width = Number((await getProperty('video-params/w', 'int64').catch(() => null)) ?? 0);
+  const height = Number((await getProperty('video-params/h', 'int64').catch(() => null)) ?? 0);
+  return convertSignature(why, video, container, target, width, height);
+}
+
+/**
  * "Convert for the TV?" — the conversion offered for a device, with the sentence that says why.
  * Only where it can happen: a device with a transport for it, and a machine with a hardware
  * encoder (a computer without one is told so instead). `speak`: the reason is said on the OSD as
- * well, when nothing else said it.
+ * well, when nothing else said it. `kind`: what raised it, for the remembered answer — a viewer who
+ * allowed this kind of file on this television is not asked again, and the conversion starts.
  */
-async function offerConversion(device: TvDevice, reason: string, speak: boolean, file?: string | null): Promise<false> {
+async function offerConversion(
+  device: TvDevice,
+  reason: string,
+  speak: boolean,
+  file: string | null | undefined,
+  kind: { why: ConvertSignature['why']; container: string },
+): Promise<boolean> {
   const path = player.filePath;
   const target = convertTarget(device);
   // `file`: the file the reason is about, when the offer comes after a wait — another one open
@@ -992,14 +1025,21 @@ async function offerConversion(device: TvDevice, reason: string, speak: boolean,
     showOsd(target ? `${reason}. ${t('cast.convert_no_encoder')}` : reason);
     return false;
   }
+  const signature = await signatureOf(device, kind.why, kind.container);
+  if (!live(mine) || player.filePath !== path || !signature) return false;
+  cast.offer = { device, reason, target, path, signature };
+  // Allowed before for this television and this kind of file: no question. `acceptConversion`
+  // still leaves the dialog up when it cannot go ahead (a dub from a separate file is selected).
+  if (conversionAllowed(device, signature)) return acceptConversion(false, true);
   if (speak) showOsd(reason);
-  cast.offer = { device, reason, target, path };
   return false;
 }
 
 /// The viewer said yes: the session over the conversion — of the file it was asked about, and
-/// nothing if the player has moved to another since, which the viewer is told.
-export async function acceptConversion(): Promise<boolean> {
+/// nothing if the player has moved to another since, which the viewer is told. `remember`: the
+/// dialog's "don't ask again" was on, so this television and this kind of file are not asked about
+/// again (`convert-memory.ts`); `remembered`: no question was asked, because one was answered so.
+export async function acceptConversion(remember = false, remembered = false): Promise<boolean> {
   const offer = cast.offer;
   if (!offer) return false;
   const stale = () => {
@@ -1020,6 +1060,7 @@ export async function acceptConversion(): Promise<boolean> {
     return false;
   }
   cast.offer = null;
+  if (remember) allowConversion(offer.device, offer.signature);
   // Offered inside a live session (the queue reached a file the television cannot decode): the
   // connection it has is used when it is the one the conversion goes over, and ended when not.
   const over = offer.target === 'ts' ? 'dlna' : 'cast';
@@ -1035,7 +1076,7 @@ export async function acceptConversion(): Promise<boolean> {
     // The file may have changed while the session ended; `castConverted` reads the one open now.
     if (stale()) return false;
   }
-  return castConverted(offer.device, offer.target, same, { resumeUnpaused, offered: offer.path });
+  return castConverted(offer.device, offer.target, same, { resumeUnpaused, offered: offer.path, remembered });
 }
 
 /// The selected sound track as a conversion asks for it (`convertAudioIndex`): the film's first when
@@ -1090,7 +1131,7 @@ async function castConverted(
   device: TvDevice,
   target: 'hls' | 'ts',
   keep: boolean,
-  opts: { at?: number; audioIndex?: number; paused?: boolean; resumeUnpaused?: boolean; offered?: string } = {},
+  opts: { at?: number; audioIndex?: number; paused?: boolean; resumeUnpaused?: boolean; offered?: string; remembered?: boolean } = {},
 ): Promise<boolean> {
   const mine = beginAttempt();
   session.convertAttempt = mine;
@@ -1163,8 +1204,9 @@ async function castConverted(
   cast.time = position;
   noteSession({ state: cast.state, error: null, fetches: 0 });
 
-  // The local film goes on while the first seconds are encoded, as it does through a prepare.
-  showOsd(t('cast.converting'), { sticky: true });
+  // The local film goes on while the first seconds are encoded, as it does through a prepare. Started
+  // without a question, it says why there was none.
+  showOsd(t(opts.remembered ? 'cast.converting_remembered' : 'cast.converting'), { sticky: true });
   let info;
   try {
     info = await castConvertStart({ path: src, target, position, audioIndex });
