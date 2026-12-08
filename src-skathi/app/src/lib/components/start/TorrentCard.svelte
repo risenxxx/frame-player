@@ -6,15 +6,17 @@
   /// those hold episodes with positions, and an episode that was never started stands nowhere else.
   import { formatTime } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
-  import { TORRENT_H } from '$lib/home-layout';
+  import { TORRENT_H, TORRENT_PICTURE } from '$lib/home-layout';
   import type { TorrentRow } from '$lib/torrent.svelte';
   import { fmtSize } from '$lib/units';
+  import Blurred from '$lib/components/Blurred.svelte';
   import Glyph from './Glyph.svelte';
 
   interface Props {
     row: TorrentRow;
     width: number;
-    /// The last frame of it the player has, when it has one. Cropped: a poster is upright.
+    /// Its picture, when it has one: a frame of a film fills the 16:9 slot, an upright poster stands
+    /// whole in the middle of it, over a blurred copy of itself.
     poster: string | null;
     resume: { name: string; pos: number; dur: number } | null;
     /// The newer upload in the feed it came from.
@@ -33,6 +35,19 @@
 
   const name = $derived(row.name ?? t('start.torrent_unnamed'));
   const done = $derived(resume && resume.dur > 0 ? Math.min(1, resume.pos / resume.dur) : 0);
+
+  /// The picture's own size, once it has loaded: its shape is read from it, never from where the
+  /// picture came from. Until then the slot shows its ground, so a poster is never seen cropped.
+  let natural = $state<{ src: string; w: number; h: number } | null>(null);
+  const shape = $derived(poster && natural?.src === poster ? natural : null);
+  /// Narrower than the slot by more than a hair: shown whole, at the slot's height.
+  const upright = $derived(!!shape && shape.w / shape.h < 16 / 9 - 0.05);
+  const uprightW = $derived(shape ? Math.round((TORRENT_H * shape.w) / shape.h) : 0);
+
+  function measured(e: Event) {
+    const img = e.currentTarget as HTMLImageElement;
+    if (poster && img.naturalWidth > 0 && img.naturalHeight > 0) natural = { src: poster, w: img.naturalWidth, h: img.naturalHeight };
+  }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -41,7 +56,7 @@
   class:busy
   role="listitem"
   data-card
-  style="--w: {width}px; width: {width}px; height: {TORRENT_H}px"
+  style="--w: {width}px; --pic: {TORRENT_PICTURE}px; width: {width}px; height: {TORRENT_H}px"
   oncontextmenu={(e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -57,9 +72,21 @@
     data-tip-below
     onclick={onOpen}
   >
-    <span class="tcard-poster" style="width: {(TORRENT_H * 2) / 3}px">
+    <span class="tcard-poster" style="width: {TORRENT_PICTURE}px">
       {#if poster}
-        <img src={poster} alt="" draggable="false" />
+        {#if upright}
+          <!-- Baked, not filtered: a `filter: blur()` is drawn again with every frame. -->
+          <span class="tcard-wash"><Blurred src={poster} /><span class="tcard-dim"></span></span>
+        {/if}
+        <img
+          src={poster}
+          alt=""
+          draggable="false"
+          class:shown={!!shape}
+          class:upright
+          style={upright ? `width: ${uprightW}px` : ''}
+          onload={measured}
+        />
       {:else}
         <Glyph name="film" size={24} />
       {/if}
@@ -85,7 +112,7 @@
     </span>
   </button>
   {#if done > 0}
-    <span class="tcard-bar" style="left: {(TORRENT_H * 2) / 3}px"><span style="width: {done * 100}%"></span></span>
+    <span class="tcard-bar" style="left: {TORRENT_PICTURE}px"><span style="width: {done * 100}%"></span></span>
   {/if}
   <button
     class="card-more tcard-more"
@@ -140,6 +167,7 @@
   }
 
   .tcard-poster {
+    position: relative;
     flex: none;
     display: grid;
     place-items: center;
@@ -151,17 +179,43 @@
   }
 
   .tcard-poster img {
+    grid-area: 1 / 1;
     display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
+    opacity: 0;
+  }
+
+  .tcard-poster img.shown {
+    opacity: 1;
+  }
+
+  /* Its width is written from its own shape, so nothing of it is cut and no engine's `contain` is
+     relied on. */
+  .tcard-poster img.upright {
+    position: relative;
+    justify-self: center;
+  }
+
+  /* Under an upright poster: its own colours, far out of focus and a little darker, so the poster
+     reads as the thing in front. */
+  .tcard-wash {
+    position: absolute;
+    inset: 0;
+  }
+
+  .tcard-dim {
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 0.28);
   }
 
   /* Sized, not grown: a grown item keeps its width when its words change (KNOWN-ISSUES 56); and in the
      card's own px, not a share of it, which is kept when the card gets another width (60). */
   .tcard-text {
     flex: none;
-    width: calc(var(--w) - 72px);
+    width: calc(var(--w) - var(--pic));
     min-width: 0;
     display: flex;
     flex-direction: column;
@@ -177,7 +231,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     overflow-wrap: anywhere;
-    max-width: calc(var(--w) - 120px);
+    max-width: calc(var(--w) - var(--pic) - 48px);
     margin-bottom: 2px;
     font-size: 13.5px;
     line-height: 18px;
@@ -188,7 +242,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    max-width: calc(var(--w) - 96px);
+    max-width: calc(var(--w) - var(--pic) - 24px);
     overflow: hidden;
     color: var(--fg3);
     font-size: 12.5px;
