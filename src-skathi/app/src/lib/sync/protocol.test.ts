@@ -147,6 +147,9 @@ describe('positionAt', () => {
     expect(positionAt({ ...short, paused: true, position: 121.1 }, 0)).toBe(120);
     // A length nobody knows (a live stream, a torrent not yet read) bounds nothing.
     expect(positionAt({ ...playing, content: { ...content, duration: 0 } }, 1_010_000)).toBe(1100);
+    // Nor does a value that is not a length: content is opaque to the relay.
+    expect(positionAt({ ...playing, content: { ...content, duration: NaN } }, 1_010_000)).toBe(1100);
+    expect(positionAt({ ...playing, content: { ...content, duration: '9' as unknown as number } }, 1_010_000)).toBe(1100);
   });
 });
 

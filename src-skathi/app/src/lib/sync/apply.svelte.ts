@@ -47,7 +47,7 @@ import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
 import { addTorrent, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
 import { followRoomTrack } from '../tracks.svelte';
-import { parseTorrentUrl } from '../source';
+import { parseTorrentUrl, sourceId } from '../source';
 import { capFor, clientCaps } from './caps';
 import { compareLocal, contentOf, localOpen, restated, sameContent, type MatchVerdict } from './content';
 import { cannotOpen } from './panel';
@@ -980,7 +980,7 @@ export function syncNoteLoadFailed(path: string): (() => void) | null {
 function ownLoadFailed(room: ContentRef, path: string): (() => void) | null {
   // The room's own local film, reopened here, is what failed: that is this
   // player not opening the room's film, and there is nothing to go back to.
-  if (roomCopy?.src === path && restated(roomCopy.content, room)) {
+  if (room.kind === 'file' && roomCopy?.src === path && restated(roomCopy.content, room)) {
     roomCopy = null;
     reportOpenFailure('');
     return null;
@@ -990,7 +990,9 @@ function ownLoadFailed(room: ContentRef, path: string): (() => void) | null {
   return () => {
     // Anything opened since, the room left or moved to another film, or the
     // viewer went elsewhere: the way back is no longer this one.
-    if (fileLoadedAt > at || player.hasFile || !wire.on || wire.elsewhere) return;
+    // Nor while the room's film is already being opened again (a room that
+    // left and came back): a second open would make that one stale.
+    if (fileLoadedAt > at || player.hasFile || !wire.on || wire.elsewhere || sync.opening) return;
     if (!sameContent(wire.timeline.content, room) && !restated(wire.timeline.content, room)) return;
     sync.ownFailed = true;
     void backToRoom();
@@ -1000,7 +1002,9 @@ function ownLoadFailed(room: ContentRef, path: string): (() => void) | null {
 /// The source mpv was given is the room's film: its stream, or a file of its
 /// torrent (served from this player's own loopback address).
 function isRoomSource(c: ContentRef, path: string): boolean {
-  if (c.kind === 'url') return c.url === path;
+  // By the same identity the room compares links by (`sameContent`): the copy
+  // opened here may be the room's link said another way.
+  if (c.kind === 'url') return sourceId(c.url) === sourceId(path);
   if (c.kind !== 'torrent') return false;
   const open = parseTorrentUrl(path);
   // The file too: a failure of one file must not be charged to its neighbour

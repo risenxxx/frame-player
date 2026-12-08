@@ -248,7 +248,10 @@ export type RelayCap = 'ready-progress' | 'wait' | 'host' | 'member-app' | 'resu
  */
 export function positionAt(t: Timeline, nowMs: number): number {
   const c = t.content;
-  const end = c && c.kind !== 'hidden' && c.duration > 0 ? c.duration : Infinity;
+  // Content is opaque to the relay, so a length is only a length when it is
+  // a finite positive number.
+  const d = c && c.kind !== 'hidden' ? c.duration : 0;
+  const end = typeof d === 'number' && Number.isFinite(d) && d > 0 ? d : Infinity;
   if (t.paused || !c) return Math.min(t.position, end);
   return Math.max(0, Math.min(end, t.position + ((nowMs - t.at) / 1000) * t.speed));
 }
