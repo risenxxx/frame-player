@@ -218,13 +218,16 @@ textarea {
   cursor: text;
 }
 
-/* One file for every script, and no `unicode-range`: scripts/make-font.sh says why. */
+/* One file for every script, and no `unicode-range`: scripts/make-font.sh says why.
+   `block`: Skathi loads a payload face declared so with its stylesheet, before the first layout
+   (argon-chat/skathi#303). With `swap` it was asked for at the first frame tick, after the page's first
+   frames, which were drawn in the system's face: 167-217 ms of Segoe UI at every launch on Windows. */
 @font-face {
   font-family: 'Onest';
   src: url('/fonts/onest.woff2') format('woff2');
   font-weight: 300 700;
   font-style: normal;
-  font-display: swap;
+  font-display: block;
 }
 
 /* The other text faces the viewer may choose (Settings, Appearance, "Type"; `lib/face.svelte.ts`),
