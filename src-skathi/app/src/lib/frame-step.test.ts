@@ -345,6 +345,49 @@ describe('a step back', () => {
     ]);
   });
 
+  it('does not turn after somebody else resumed while the track was being switched off', async () => {
+    await frameStepBy(-1);
+    sent.length = 0;
+    onSet = (name, value) => {
+      if (name === 'file-local-options/aid' && value === 'no') {
+        onSet = null;
+        player.paused = false; // the room resumed, writing pause directly
+        props.pause = false;
+        frameStepNotePause();
+      }
+    };
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.some((c) => c.includes('play-direction=backward'))).toBe(false);
+    expect(sent).toContain('set file-local-options/aid=1');
+  });
+
+  it('steps natively, sound and all, when mpv refuses to turn backward', async () => {
+    await frameStepBy(-1);
+    sent.length = 0;
+    onSet = (name, value) => {
+      if (name === 'file-local-options/play-direction' && value === 'backward') throw new Error('refused');
+    };
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent).toContain('set file-local-options/aid=1');
+    expect(sent).toContain('cmd frame-back-step');
+    expect(sent.some((c) => c.startsWith('cmd frame-step'))).toBe(false);
+  });
+
+  it('never turns backward on a reversal buffer mpv refused', async () => {
+    await frameStepBy(-1);
+    sent.length = 0;
+    onSet = (name) => {
+      if (name === 'file-local-options/video-reversal-buffer') throw new Error('refused');
+    };
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.some((c) => c.includes('play-direction'))).toBe(false);
+    expect(sent.some((c) => c.startsWith('set file-local-options/aid'))).toBe(false);
+    expect(sent).toContain('cmd frame-back-step');
+  });
+
   it('does not step a new file that opened while the step turned forward', async () => {
     await frameStepBy(-1);
     await frameStepBy(-1);

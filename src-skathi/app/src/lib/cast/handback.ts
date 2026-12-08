@@ -3,7 +3,7 @@
 import { castConvertStop, castForgetPrepared, castPrepareCancel, transportDisconnect } from '$host/cast';
 import { command, setProperty } from '$host/mpv';
 
-import { frameStepBeforeSeek } from '../frame-step.svelte';
+import { frameStepBeforeSeek, frameStepLoadToken } from '../frame-step.svelte';
 import { showOsd } from '../osd.svelte';
 import { player } from '../player.svelte';
 import { suspendThumbs } from '../thumbs.svelte';
@@ -46,6 +46,8 @@ export async function endCast(opts: {
   // The file the session handed back belongs to: another opened while this end waits (for the
   // encoder, for the transport) is not sought to this one's place nor unpaused on its account.
   const file = player.filePath;
+  // …nor the same path opened again: the path alone cannot tell that apart.
+  const loaded = frameStepLoadToken();
   stopPoll();
   suspendThumbs(false);
   // A session that failed before its first poll still gets a record.
@@ -111,7 +113,8 @@ export async function endCast(opts: {
   cast.transport = 'cast';
   showOsd(opts.osd);
   try {
-    if (!wasActive || !opts.resumeLocal || !player.hasFile || player.filePath !== file) return;
+    const same = () => player.hasFile && player.filePath === file && frameStepLoadToken() === loaded;
+    if (!wasActive || !opts.resumeLocal || !same()) return;
     const target = lastTime > 0 ? lastTime : cast.time;
     // The frame stepper may have left mpv decoding backward when the cast began.
     // Refused, mpv is still backward: neither the seek nor the resume is sent,
@@ -120,10 +123,11 @@ export async function endCast(opts: {
       () => true,
       () => false,
     );
-    if (forward && target > 0 && Number.isFinite(target)) {
+    // Checked again after that wait, which a turn forward makes real.
+    if (forward && same() && target > 0 && Number.isFinite(target)) {
       await command('seek', [target, 'absolute']).catch(() => {});
     }
-    const unpause = forward && session.resumeUnpaused && !opts.resumePaused && player.filePath === file;
+    const unpause = forward && session.resumeUnpaused && !opts.resumePaused && same();
     if (unpause) {
       await setProperty('pause', false).catch(() => {});
     }

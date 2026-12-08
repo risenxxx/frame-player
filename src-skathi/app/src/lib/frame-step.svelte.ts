@@ -148,6 +148,15 @@ let session = 0;
 /// A step is waiting for the group probe, before anything of its own has
 /// touched mpv: an unpause now is somebody else's resume, not the step's.
 let probing = false;
+/// Moves on with every file mpv loads, the same path reopened included: what a
+/// caller holds to tell the file it checked from whatever replaced it.
+let loads = 0;
+
+/// The file mpv has loaded now, as a token: equal before and after a wait means
+/// nothing was opened in between (see `loads`).
+export function frameStepLoadToken(): number {
+  return loads;
+}
 
 function fileState(path: string): FileState {
   if (!file || file.path !== path) file = { path, slow: null, disk: null, probe: null, sized: null, longest: 0, broken: false };
@@ -499,14 +508,35 @@ async function reverseBudgetFor(f: FileState, here: number): Promise<number | nu
 }
 
 async function enterReverse(f: FileState, here: number, frame: number, budget: number, mine: number) {
-  await setProperty('file-local-options/video-reversal-buffer', String(budget)).catch(() => {});
-  await silenceTrack(f, mine);
+  // Until the turn is written nothing of the entry's own unpauses mpv, so an
+  // unpause meanwhile is somebody else's resume (see `frameStepNotePause`).
+  probing = true;
+  let playing = false;
+  let sized = false;
+  try {
+    // The budget is what the plan asked for, not what mpv installed: refused,
+    // backward decoding would run on mpv's default buffer, which the plan did
+    // not size — so the step stays native.
+    sized = await setProperty('file-local-options/video-reversal-buffer', String(budget)).then(
+      () => true,
+      () => false,
+    );
+    if (sized) await silenceTrack(f, mine);
+    // Read afresh: a resume whose event is still on the way is no time to turn.
+    if (sized && !lost(f, mine)) playing = (await getProperty('pause', 'flag').catch(() => true)) === false;
+  } finally {
+    probing = false;
+  }
   // Switched off, a resume, a seek, a new file while the buffer and the track
   // were being set: no turn — and the track this entry switched off comes back,
   // on the same file only (a new file has its own, and mpv already restored the
   // old one's file-local options). Nothing has turned, so it may come back now.
-  if (lost(f, mine) || !frameStep.enabled) {
+  if (lost(f, mine) || !frameStep.enabled || playing) {
     if (file === f) await restoreTrack();
+    return;
+  }
+  if (!sized) {
+    await nativeBack(f, here);
     return;
   }
   const settled = waitPlaybackSettled(ENTER_TIMEOUT_MS);
@@ -514,7 +544,19 @@ async function enterReverse(f: FileState, here: number, frame: number, budget: n
   // lands on the frame already shown, and the step proper follows. Marked
   // before the write, so a switch turned off meanwhile turns it back.
   frameStep.reverse = true;
-  await setProperty('file-local-options/play-direction', 'backward').catch(() => {});
+  const turned = await setProperty('file-local-options/play-direction', 'backward').then(
+    () => true,
+    () => false,
+  );
+  if (!turned) {
+    // Refused, mpv is still forward and no turn's seek is coming: waiting for
+    // one, then stepping as if backward, would step the wrong way.
+    frameStep.reverse = false;
+    if (file === f) await restoreTrack();
+    if (lost(f, mine)) return;
+    await nativeBack(f, here);
+    return;
+  }
   await settled;
   if (lost(f, mine)) return;
   const landed = await fresh('time-pos');
@@ -690,6 +732,7 @@ export function frameStepBeforePlay(): Promise<void> | null {
 /// A new file: mpv has already put the options back (they are file-local).
 export function frameStepFileChanged() {
   session++;
+  loads++;
   frameStep.reverse = false;
   swappedFrom = null;
   audioFrom = null;
