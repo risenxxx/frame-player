@@ -132,14 +132,14 @@ describe('allowConversion', () => {
     allowConversion(tv, mpeg4Avi(720, 480));
     const all = loadAllowances();
     expect(all).toHaveLength(1);
-    expect(all[0].size).toBe('fhd');
+    expect(all[0]).toMatchObject({ size: 'fhd' });
   });
 
   it('stores the television and the signature, and nothing about the file', () => {
     allowConversion(tv, convertSignature('refused', 'mpeg4', 'avi', 'ts', 1280, 720));
     const raw = localStorage.getItem('frameplayer.cast-convert-allowed') ?? '';
     expect(Object.keys(JSON.parse(raw)[0]).sort()).toEqual(
-      ['codec', 'container', 'device', 'model', 'name', 'size', 'target', 'why'].sort(),
+      ['codec', 'container', 'device', 'model', 'name', 'scope', 'size', 'target', 'why'].sort(),
     );
   });
 
@@ -158,5 +158,40 @@ describe('allowConversion', () => {
     expect(loadAllowances()).toEqual([]);
     localStorage.setItem('frameplayer.cast-convert-allowed', JSON.stringify([{ device: 1 }, 'x']));
     expect(loadAllowances()).toEqual([]);
+  });
+});
+
+describe('a yes for every file on a television', () => {
+  it('covers any kind and any size on that television, an unknown size included, and no other television', () => {
+    allowConversion(tv, mpeg4Avi(), 'device');
+    expect(conversionAllowed(tv, convertSignature('codec', 'hevc', 'mkv', 'hls', 1920, 1080))).toBe(true);
+    expect(conversionAllowed(tv, convertSignature('refused', 'vc1', 'wmv', 'ts', 720, 480))).toBe(true);
+    expect(conversionAllowed(tv, convertSignature('codec', 'mpeg4', 'avi', 'hls', null, null))).toBe(true);
+    expect(conversionAllowed(otherTv, mpeg4Avi())).toBe(false);
+  });
+
+  it('takes the place of that television\'s kinds, and no kind is added beside it', () => {
+    allowConversion(tv, mpeg4Avi());
+    allowConversion(otherTv, mpeg4Avi());
+    allowConversion(tv, mpeg4Avi(), 'device');
+    allowConversion(tv, convertSignature('codec', 'hevc', 'mkv', 'hls', 1280, 720));
+    const all = loadAllowances();
+    expect(all).toHaveLength(2);
+    expect(all.filter((entry) => entry.device === tv.key)).toEqual([{ device: tv.key, name: tv.name, model: tv.model, scope: 'device' }]);
+  });
+
+  it('a later kind for the television does not narrow it', () => {
+    allowConversion(tv, mpeg4Avi(), 'device');
+    allowConversion(tv, mpeg4Avi(1920, 1080), 'kind');
+    expect(conversionAllowed(tv, convertSignature('codec', 'hevc', 'mkv', 'hls', 1920, 1080))).toBe(true);
+  });
+
+  it('an answer stored before scopes existed is read as a kind', () => {
+    localStorage.setItem(
+      'frameplayer.cast-convert-allowed',
+      JSON.stringify([{ device: tv.key, name: tv.name, model: tv.model, why: 'codec', codec: 'mpeg4', container: '', target: 'hls', size: 'hd' }]),
+    );
+    expect(conversionAllowed(tv, mpeg4Avi())).toBe(true);
+    expect(conversionAllowed(tv, mpeg4Avi(1920, 1080))).toBe(false);
   });
 });
