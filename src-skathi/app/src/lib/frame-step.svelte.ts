@@ -366,6 +366,9 @@ async function stepBack(f: FileState, mine: number) {
       return;
     }
     await leaveReverse(true);
+    // Just decided against backward decoding here: native, with no second wait.
+    await nativeBack(f, here);
+    return;
   }
   const budget = backRun >= 2 ? await reverseBudgetFor(f, here) : null;
   if (lost(f, mine)) return;
@@ -373,6 +376,11 @@ async function stepBack(f: FileState, mine: number) {
     await enterReverse(f, here, frame, budget, mine);
     return;
   }
+  await nativeBack(f, here);
+}
+
+/// mpv's own step back, timed for the slow-file verdict.
+async function nativeBack(f: FileState, here: number) {
   // The group length is asked for once per file, beside the first step, so
   // that by the second press the decision has what it needs.
   // Not read at all while the switch is off.
@@ -486,10 +494,15 @@ async function reverseBudgetFor(f: FileState, here: number): Promise<number | nu
 
 async function enterReverse(f: FileState, here: number, frame: number, budget: number, mine: number) {
   await setProperty('file-local-options/video-reversal-buffer', String(budget)).catch(() => {});
-  await silenceTrack();
+  await silenceTrack(f, mine);
   // Switched off, a resume, a seek, a new file while the buffer and the track
-  // were being set: no turn.
-  if (lost(f, mine) || !frameStep.enabled) return;
+  // were being set: no turn — and the track this entry switched off comes back,
+  // on the same file only (a new file has its own, and mpv already restored the
+  // old one's file-local options). Nothing has turned, so it may come back now.
+  if (lost(f, mine) || !frameStep.enabled) {
+    if (file === f) await restoreTrack();
+    return;
+  }
   const settled = waitPlaybackSettled(ENTER_TIMEOUT_MS);
   // The turn is an exact seek to the current position, decoded backward: it
   // lands on the frame already shown, and the step proper follows. Marked
@@ -516,12 +529,14 @@ async function enterReverse(f: FileState, here: number, frame: number, budget: n
  * sent while one runs is undone — and comes back where the session ends: the
  * play controls, a seek, a resume by anyone (`restoreTrack`).
  */
-async function silenceTrack() {
+async function silenceTrack(f: FileState, mine: number) {
   if (audioFrom !== null) return;
   const aid = await getProperty('aid', 'string').catch(() => null);
-  if (!aid || aid === 'no') return;
-  await setProperty('file-local-options/aid', 'no').catch(() => {});
+  if (!aid || aid === 'no' || lost(f, mine)) return;
+  // Saved before the write, so a new file arriving during it clears it with
+  // the rest (`frameStepFileChanged`) rather than inheriting this file's track.
   audioFrom = aid;
+  await setProperty('file-local-options/aid', 'no').catch(() => {});
 }
 
 /**

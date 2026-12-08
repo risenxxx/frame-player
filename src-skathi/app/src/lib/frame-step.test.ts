@@ -20,6 +20,9 @@ const FRAME = 1 / 60;
 let hold: Promise<void> | null = null;
 /// When the next command is released, whether the position moved.
 let heldMoves = true;
+/// Called with every property write, as it is sent: something the viewer does
+/// at that moment.
+let onSet: ((name: string, value: string) => void) | null = null;
 /// While set, `playback-restart` waits for it: a seek still running.
 let seekGate: Promise<void> | null = null;
 /// How many of the next `frame-step`s a seek of mpv's own swallows: the frame
@@ -51,6 +54,7 @@ vi.mock('$host/mpv', async (orig) => ({
   getProperty: vi.fn(async (name: string) => props[name] ?? null),
   setProperty: vi.fn(async (name: string, value: string) => {
     sent.push(`set ${name}=${value}`);
+    onSet?.(name, value);
     const plain = name.replace('file-local-options/', '');
     props[plain] = value;
     if (plain === 'hwdec') props['hwdec-current'] = value === 'no' ? 'no' : 'videotoolbox';
@@ -135,6 +139,7 @@ beforeEach(() => {
   heldMoves = true;
   seekGate = null;
   probeGate = null;
+  onSet = null;
   swallowSteps = 0;
   torrentState.buffered = [];
   frameStep.enabled = true;
@@ -302,6 +307,42 @@ describe('a step back', () => {
     await second;
     expect(frameStep.reverse).toBe(false);
     expect(sent.some((c) => c.includes('play-direction=backward'))).toBe(false);
+  });
+
+  it('never switches the track off when a resume cancels the turn while it is being set up', async () => {
+    await frameStepBy(-1);
+    sent.length = 0;
+    onSet = (name) => {
+      if (name === 'file-local-options/video-reversal-buffer') {
+        onSet = null;
+        // Play, pressed before the track is switched off: nothing to give back yet.
+        void fs.frameStepBeforePlay();
+        player.paused = false;
+      }
+    };
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.some((c) => c.includes('play-direction=backward'))).toBe(false);
+    // The track is never switched off at all.
+    expect(sent.filter((c) => c.startsWith('set file-local-options/aid'))).toEqual([]);
+  });
+
+  it('gives the track back when the switch goes off as the track is switched off', async () => {
+    await frameStepBy(-1);
+    sent.length = 0;
+    onSet = (name, value) => {
+      if (name === 'file-local-options/aid' && value === 'no') {
+        onSet = null;
+        fs.setFastBackStep(false);
+      }
+    };
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.some((c) => c.includes('play-direction=backward'))).toBe(false);
+    expect(sent.filter((c) => c.startsWith('set file-local-options/aid'))).toEqual([
+      'set file-local-options/aid=no',
+      'set file-local-options/aid=1',
+    ]);
   });
 
   it('does nothing to a new file with the probe of the old one', async () => {
