@@ -10,13 +10,27 @@
 //! The answer is the intake's short id, which the dialog shows so the viewer can quote it; an
 //! error is a short word the page tells apart (`too_many`, `too_large`, `refused`, `unreachable`,
 //! `unconfirmed`).
+//!
+//! The intake has a second name that reaches the same worker by another way (`MIRROR_URL`), for a
+//! network that cuts the first: a send that gets no answer by one name is made by the other within
+//! the same 45 s, and the name that answered goes first for the next half hour (`Route`).
 use std::io::Write;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use flate2::write::GzEncoder;
 use flate2::Compression;
 
 const URL: &str = "https://frameplayer.app/api/feedback";
+/// The same intake by its other name, which some networks reach when they cut the first.
+const MIRROR_URL: &str = "https://mirror.frameplayer.app/api/feedback";
+
+/// How long the first name is given when the other is still to try: a connection 3 s, the whole
+/// request 20 s, which leaves the other name the rest of `TIMEOUT`.
+const FIRST_CONNECT: Duration = Duration::from_secs(3);
+const FIRST_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a verdict ("the other name works here") holds.
+const REMEMBER: Duration = Duration::from_secs(30 * 60);
 
 /// The whole request, from the first byte to the answer's last. A report is at most a couple of
 /// megabytes once packed (the intake's cap); 45 s is 45 KB/s for that, and the page waits a little
@@ -57,8 +71,64 @@ pub struct Sent {
     pub id: String,
 }
 
+/// Which of the intake's two names goes first: the mirror until the second this holds (Unix
+/// time), the primary otherwise. In memory: a player started again tries the primary first.
+struct Route(AtomicU64);
+
+impl Route {
+    fn now() -> u64 {
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    }
+
+    /// The two addresses, the one to try first first.
+    fn order(&self, now: u64) -> [&'static str; 2] {
+        if self.0.load(Ordering::Relaxed) > now {
+            [MIRROR_URL, URL]
+        } else {
+            [URL, MIRROR_URL]
+        }
+    }
+
+    /// `url` answered: it goes first for the next `REMEMBER`.
+    fn worked(&self, url: &str, now: u64) {
+        let until = if url == MIRROR_URL { now + REMEMBER.as_secs() } else { 0 };
+        self.0.store(until, Ordering::Relaxed);
+    }
+}
+
+static ROUTE: Route = Route(AtomicU64::new(0));
+
+/// Whether an error word is the network's, worth the other name: no connection, or no answer. A
+/// refusal is the intake's own and would be the same by either name. An `unconfirmed` first try
+/// may in rare cases have arrived whole, and the other name then delivers the report a second
+/// time; on a network that cuts the connection part-way it did not arrive, and that is the case
+/// this is for.
+fn worth_the_other(word: &str) -> bool {
+    matches!(word, "unreachable" | "unconfirmed")
+}
+
 pub async fn send(body: String) -> Result<Sent, String> {
-    send_to(&url(), body, TIMEOUT, CONNECT_TIMEOUT).await
+    let url = url();
+    if url != URL {
+        // A development intake has no other name.
+        return send_to(&url, body, TIMEOUT, CONNECT_TIMEOUT).await;
+    }
+    let started = Instant::now();
+    let [first, second] = ROUTE.order(Route::now());
+    match send_to(first, body.clone(), FIRST_TIMEOUT, FIRST_CONNECT).await {
+        Ok(sent) => {
+            ROUTE.worked(first, Route::now());
+            Ok(sent)
+        }
+        Err(word) if worth_the_other(&word) => {
+            eprintln!("[feedback] trying the intake's other address");
+            let left = TIMEOUT.saturating_sub(started.elapsed()).max(Duration::from_secs(5));
+            let sent = send_to(second, body, left, CONNECT_TIMEOUT.min(left)).await?;
+            ROUTE.worked(second, Route::now());
+            Ok(sent)
+        }
+        Err(word) => Err(word),
+    }
 }
 
 /// Every outcome is one line of the log, with its reason; what was sent, and the reference, never
@@ -172,6 +242,27 @@ mod tests {
         // The given-up connection lives in the runtime's tasks: dropping it closes the socket.
         drop(rt);
         held.join().unwrap();
+    }
+
+    #[test]
+    fn the_name_that_answered_goes_first_for_a_while() {
+        let route = Route(AtomicU64::new(0));
+        assert_eq!(route.order(1_000), [URL, MIRROR_URL]);
+        route.worked(MIRROR_URL, 1_000);
+        assert_eq!(route.order(1_001), [MIRROR_URL, URL]);
+        assert_eq!(route.order(1_000 + REMEMBER.as_secs() + 1), [URL, MIRROR_URL]);
+        route.worked(MIRROR_URL, 1_000);
+        route.worked(URL, 1_002);
+        assert_eq!(route.order(1_003), [URL, MIRROR_URL]);
+    }
+
+    #[test]
+    fn only_the_network_is_worth_the_other_name() {
+        assert!(worth_the_other("unreachable"));
+        assert!(worth_the_other("unconfirmed"));
+        assert!(!worth_the_other("too_many"));
+        assert!(!worth_the_other("too_large"));
+        assert!(!worth_the_other("refused"));
     }
 
     #[test]

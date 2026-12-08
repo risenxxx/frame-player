@@ -48,6 +48,7 @@ import {
   type Sample,
 } from './clock';
 import { LOST_AFTER_MS, netFigures, type LinkWord, type NetStats } from './quality';
+import { noteFailed, noteWorked, preferred, routes } from '../mirror';
 
 /**
  * The relay this build points at by default.
@@ -112,6 +113,17 @@ const PUBLISH_SETTLE_MS = 1500;
 const PING_MISSED_MS = 1500;
 const PING_SUSPECT_MS = 2000;
 const MISSED_TO_RECONNECT = 3;
+
+/**
+ * How long a socket to the built-in relay may take to open before the attempt
+ * is given up and the next one goes to its other name (`mirror.ts`): 3 s, one
+ * more for every second failed attempt, up to 15 s, so a merely slow network
+ * still gets through. A relay the viewer chose has no other name, and its
+ * sockets wait as long as the system lets them.
+ */
+export function openTimeoutMs(attempt: number): number {
+  return Math.min(15_000, 3000 * (1 + Math.floor(attempt / 2)));
+}
 /// When a ping is looked at again, to start the suspect cadence early.
 const PING_LOOK_MS = PING_MISSED_MS + 100;
 
@@ -151,6 +163,13 @@ export interface RoomEvent {
 
 class Wire {
   phase = $state<Phase>('off');
+  /**
+   * The relay's address this player reached it by (`https://…`, no path), or ''
+   * while not connected. The built-in relay has two names (`mirror.ts`); the
+   * invitation names the one that worked here. Both reach one relay, so guests
+   * who came by the other name are in the same room.
+   */
+  via = $state('');
   /// The room code, once the relay has answered. Never what was typed.
   room = $state('');
   me = $state('');
@@ -360,6 +379,9 @@ let pingTimer: ReturnType<typeof setTimeout> | undefined;
 let pingsSent = 0;
 /// The address the socket was opened with, for a reconnect.
 let wantUrl = '';
+/// The address the current socket was actually opened to: `wantUrl` or its mirror.
+let openedTo = '';
+let openTimer: ReturnType<typeof setTimeout> | undefined;
 /// The watchdog's beat (`WAKE_BEAT_MS`) and when it last ran.
 let wakeTimer: ReturnType<typeof setInterval> | undefined;
 let lastBeat = 0;
@@ -546,7 +568,7 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   // on, and the relay would keep the seat — and a host's controls — for the
   // whole resume window. Come back on a socket of its own just to say it.
   const live = socket !== null && socket.readyState === WebSocket.OPEN && wire.on;
-  if (!live && resume && wantUrl && wantRoom === resume.room) releaseSeat(wantUrl, resume.room, resume.token);
+  if (!live && resume && wantUrl && wantRoom === resume.room) releaseSeat(preferred(wantUrl), resume.room, resume.token);
   wantJoin = false;
   wantRoom = null;
   resume = null;
@@ -555,6 +577,7 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   lastMe = '';
   clearTimeout(retryTimer);
   clearTimeout(pingTimer);
+  clearTimeout(openTimer);
   stopWatch();
   const sock = socket;
   socket = null;
@@ -567,6 +590,7 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   }
   sock?.close();
   wire.phase = 'off';
+  wire.via = '';
   wire.room = '';
   wire.me = '';
   wire.host = '';
@@ -598,17 +622,34 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
 }
 
 function open(url: string) {
+  // The built-in relay's name that worked last, or its other one after a
+  // failure (`noteFailed` below): each attempt asks again.
+  const ways = routes(url);
+  const target = ways[0];
   let sock: WebSocket;
   try {
-    sock = new WebSocket(url);
+    sock = new WebSocket(target);
   } catch {
     fail('unreachable');
     return;
   }
   socket = sock;
+  openedTo = target;
+  clearTimeout(openTimer);
+  if (ways.length > 1) {
+    // A connection that never opens is closed here, and `onclose` moves on to
+    // the other name, rather than waiting out the system's own timeout.
+    openTimer = setTimeout(() => {
+      if (socket === sock && sock.readyState === WebSocket.CONNECTING) {
+        console.info(`[sync] no connection in ${openTimeoutMs(attempt)} ms, trying the other address`);
+        sock.close();
+      }
+    }, openTimeoutMs(attempt));
+  }
 
   sock.onopen = () => {
     if (socket !== sock) return;
+    clearTimeout(openTimer);
     const room = wantRoom ?? '';
     // A return to the room this player was in: the token brings the same member
     // back, and a relay that restarted is asked to make the room again under
@@ -648,6 +689,8 @@ function open(url: string) {
     if (socket !== sock) return;
     socket = null;
     clearTimeout(pingTimer);
+    clearTimeout(openTimer);
+    wire.via = '';
     // A refusal has already set the error and cleared `wantJoin`; anything else
     // is the network, and the network comes back.
     if (!wantJoin) {
@@ -655,6 +698,10 @@ function open(url: string) {
       return;
     }
     wire.phase = 'connecting';
+    // Lost or never made: the next attempt goes to the relay's other name, if
+    // it has one. Both are the same relay, so a drop that was the relay's own
+    // costs nothing by it.
+    noteFailed(target);
     retry(url);
   };
 
@@ -704,13 +751,18 @@ function fail(code: SyncError) {
  * The old socket is let go first, so whatever it says on its way out — a late
  * close, a late message — is not this session's (`socket !== sock`).
  */
-function reconnectNow(why: string) {
+function reconnectNow(why: string, lost = false) {
   if (!wantJoin || !wantUrl) return;
   console.info(`[sync] reconnecting: ${why}`);
+  // A socket gone silent is how a connection cut part-way through looks: the
+  // other name is tried. A wake from sleep says nothing about the address.
+  if (lost && openedTo) noteFailed(openedTo);
   const sock = socket;
   socket = null;
   clearTimeout(pingTimer);
   clearTimeout(retryTimer);
+  clearTimeout(openTimer);
+  wire.via = '';
   try {
     sock?.close();
   } catch {
@@ -796,6 +848,8 @@ function handle(msg: ServerMsg) {
   switch (msg.t) {
     case 'welcome': {
       attempt = 0;
+      noteWorked(openedTo);
+      wire.via = openedTo.replace(/^ws/i, 'http').replace(/\/ws$/, '');
       // What this player held before the socket went: a room the relay forgot
       // and has just made again is told it (`restore` below).
       const returning = beenIn !== '' && beenIn === msg.room;
@@ -1258,7 +1312,7 @@ function schedulePing(wait = PING_FAST_MS) {
     const c = Date.now();
     const missed = missedInARow(pings, c);
     if (missed >= MISSED_TO_RECONNECT) {
-      reconnectNow(`${missed} pings unanswered`);
+      reconnectNow(`${missed} pings unanswered`, true);
       return;
     }
     pingsSent += 1;

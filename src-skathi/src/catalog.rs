@@ -83,6 +83,27 @@ fn http() -> &'static reqwest::Client {
     })
 }
 
+/// The client for the metadata proxy: `http()` with short fuses.
+///
+/// The built-in proxy has a second name (`mirror.ts` in the page), tried when a call by the first
+/// fails, and a network that cuts the connection does it in one of two ways: it never lets it
+/// open, or it lets the first few kilobytes through and then nothing. So a connection gets 3 s and
+/// a silence in the middle of an answer 8 s, rather than the whole 15 s, before the page moves on
+/// to the other name. The proxy answers from TMDB or its cache, so neither is near a real answer's
+/// time. The indexer keeps `http()`: a search of a dozen trackers is slow in its first byte.
+fn tmdb_http() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(format!("FramePlayer/{}", env!("CARGO_PKG_VERSION")))
+            .timeout(TIMEOUT)
+            .connect_timeout(Duration::from_secs(3))
+            .read_timeout(Duration::from_secs(8))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
 /// Normalise the proxy's address: no trailing slash, and a scheme required.
 ///
 /// **Plaintext is refused off loopback**, the same rule `socketUrl` applies to
@@ -183,7 +204,7 @@ pub async fn catalog_ready(proxy: String) -> bool {
         return false;
     };
     matches!(
-        http()
+        tmdb_http()
             .get(format!("{base}/health"))
             .timeout(Duration::from_secs(4))
             .send()
@@ -218,7 +239,7 @@ async fn tmdb_get(
     let base = proxy_base(proxy)?;
     let url = reqwest::Url::parse_with_params(&format!("{base}/3{path}"), params)
         .map_err(|e| e.to_string())?;
-    let response = http().get(url).send().await.map_err(|e| e.to_string())?;
+    let response = tmdb_http().get(url).send().await.map_err(|e| e.to_string())?;
     if !response.status().is_success() {
         return Err(format!("http_{}", response.status().as_u16()));
     }
