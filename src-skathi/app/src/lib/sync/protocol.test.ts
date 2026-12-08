@@ -105,7 +105,7 @@ describe('normalizeCode', () => {
 // ---- the projection ---------------------------------------------------------
 
 describe('positionAt', () => {
-  const content: ContentRef = { kind: 'url', url: 'x', title: 'x', duration: 100 };
+  const content: ContentRef = { kind: 'url', url: 'x', title: 'x', duration: 7200 };
   const playing: Timeline = {
     content,
     tracks: null,
@@ -139,6 +139,14 @@ describe('positionAt', () => {
 
   it('never comes out negative, because the caller seeks to it', () => {
     expect(positionAt(playing, -999_000)).toBe(0);
+  });
+
+  it('stops at the film\'s length, which the relay does not know', () => {
+    const short = { ...playing, content: { ...content, duration: 120 } };
+    expect(positionAt(short, 999_000)).toBe(120);
+    expect(positionAt({ ...short, paused: true, position: 121.1 }, 0)).toBe(120);
+    // A length nobody knows (a live stream, a torrent not yet read) bounds nothing.
+    expect(positionAt({ ...playing, content: { ...content, duration: 0 } }, 1_010_000)).toBe(1100);
   });
 });
 

@@ -22,6 +22,7 @@ function guest(over: Partial<Readiness> = {}): Readiness {
     opening: false,
     resolving: false,
     failed: false,
+    ownFailed: false,
     unopenable: false,
     roomHasContent: true,
     elsewhere: false,
@@ -62,6 +63,22 @@ describe('holding the room up', () => {
     // evening to wait for something that is not coming — which is what it did,
     // for the rest of the session, until the relay stopped listening.
     expect(isBusy(guest({ hasFile: false, playing: false, failed: true }))).toBe(false);
+  });
+
+  it('stops at once when a file of the viewer\'s own could not be opened', () => {
+    // **The case an on-screen test found.** The host opened a broken file in a
+    // room: mpv was left with nothing, the room still had its film, and nothing
+    // the room had asked for had failed — so this said "opening" until the
+    // relay's grace ran out and the room named the host late. A failed load is
+    // an answer, not a wait.
+    expect(readinessOf(guest({ hasFile: false, playing: false, ownFailed: true }))).toEqual({
+      ready: true,
+      reason: 'failed',
+    });
+    // ...and it is over the moment anything is open again — the room's film,
+    // on the way back to it, is waited for as any open is.
+    expect(isBusy(guest({ playing: false, ownFailed: true }))).toBe(true);
+    expect(readinessOf(guest({ hasFile: false, opening: true, ownFailed: true })).reason).toBe('opening');
   });
 
   it('stops for something this player cannot open at all', () => {

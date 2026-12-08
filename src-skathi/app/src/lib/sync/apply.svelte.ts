@@ -128,6 +128,11 @@ class Sync {
   /// ninety seconds — indistinguishable from a bug in the player. Empty when
   /// the failure has nothing to add beyond `sync.open_failed`.
   failedReason = $state('');
+  /// A file this viewer opened themselves could not be opened, and mpv has
+  /// nothing: readiness says `failed` rather than "opening" (`ready.ts`), and the
+  /// player goes back to the room's film (`syncNoteLoadFailed`). Over when
+  /// anything loads, the room's film opens, or the room is left.
+  ownFailed = $state(false);
   /// The content this viewer said to go on with their own file for
   /// (`contentKey`), so that the panel does not ask again on every look at it.
   keptFor = $state('');
@@ -310,6 +315,7 @@ export function initSync() {
       opening: sync.opening,
       resolving,
       failed: sync.failed,
+      ownFailed: sync.ownFailed,
       unopenable: sync.unopenable !== null,
       roomHasContent: wire.timeline.content !== null,
       elsewhere: wire.elsewhere,
@@ -565,6 +571,7 @@ function onRoom(welcome: boolean) {
     sync.opening = false;
     sync.failed = false;
     sync.failedReason = '';
+    sync.ownFailed = false;
     sync.keptFor = '';
     endElsewhere();
     toldNotShared = false;
@@ -633,6 +640,7 @@ async function openContent(ref: ContentRef | null) {
   sync.unopenable = null;
   sync.failed = false;
   sync.failedReason = '';
+  sync.ownFailed = false;
 
   // A different film has different tracks, so whatever was followed for the
   // last one must not suppress the first choice made for this one.
@@ -888,6 +896,7 @@ export function syncNotePlaybackRestart() {
 export async function syncNoteFileLoaded() {
   loadedAt = fileLoadedAt = performance.now();
   void readFrame(player.filePath);
+  sync.ownFailed = false;
   if (!wire.on) return;
   // A failure said before this was provisional (`syncNoteLoadFailed`): the
   // room's own film has now opened — a stream slower than the grace to resolve.
@@ -928,10 +937,24 @@ async function readFrame(src: string | null) {
  * at "opening" for good: nothing is open, the room has a film, nothing failed as
  * far as anybody knew. Called from the page's `loadFailed` hook with what was
  * being opened.
+ *
+ * **A file of the viewer's own failing in a room is a definite state too**, and
+ * it was the same silence from the other side: mpv was left with nothing, the
+ * room still had its film, so the readiness said "opening" until the relay's
+ * grace ran out and the room named this viewer late — the host's own row read
+ * "Waiting for you" — while the start screen said nothing. Now the readiness
+ * says `failed` (`sync.ownFailed`) — at once for a file on disk, whose error is
+ * final; after the grace for a link, whose first error may be the ytdl hook's
+ * on the way to playing — and what comes back is what the page runs once it
+ * has said "could not open" the usual way (`reportLoadFailure`): the way back
+ * to the room's film, which the reconciler then brings to the room's position.
+ * Run after the message rather than beside it, because the return's own
+ * `beforeLoad` cancels a verdict still pending.
  */
-export function syncNoteLoadFailed(path: string) {
+export function syncNoteLoadFailed(path: string): (() => void) | null {
   const c = wire.timeline.content;
-  if (!wire.on || wire.elsewhere || !c || !isRoomSource(c, path)) return;
+  if (!wire.on || wire.elsewhere || !c || !path) return null;
+  if (!isRoomSource(c, path)) return ownLoadFailed(c, path);
   const at = performance.now();
   loadFailedAt = at;
   clearTimeout(loadFailTimer);
@@ -949,6 +972,29 @@ export function syncNoteLoadFailed(path: string) {
         : t('torrent.stream_failed'),
     );
   }, LOAD_FAIL_GRACE_MS);
+  return null;
+}
+
+/// See `syncNoteLoadFailed`: a file the viewer opened, not the room's stream or
+/// torrent, failed while the room is on `room`.
+function ownLoadFailed(room: ContentRef, path: string): (() => void) | null {
+  // The room's own local film, reopened here, is what failed: that is this
+  // player not opening the room's film, and there is nothing to go back to.
+  if (roomCopy?.src === path && restated(roomCopy.content, room)) {
+    roomCopy = null;
+    reportOpenFailure('');
+    return null;
+  }
+  const at = performance.now();
+  if (!isNetworkSource(path)) sync.ownFailed = true;
+  return () => {
+    // Anything opened since, the room left or moved to another film, or the
+    // viewer went elsewhere: the way back is no longer this one.
+    if (fileLoadedAt > at || player.hasFile || !wire.on || wire.elsewhere) return;
+    if (!sameContent(wire.timeline.content, room) && !restated(wire.timeline.content, room)) return;
+    sync.ownFailed = true;
+    void backToRoom();
+  };
 }
 
 /// The source mpv was given is the room's film: its stream, or a file of its

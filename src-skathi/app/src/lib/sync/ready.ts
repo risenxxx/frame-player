@@ -31,6 +31,12 @@ export interface Readiness {
   resolving: boolean;
   /// That attempt failed and nothing will retry it by itself.
   failed: boolean;
+  /// A file this viewer opened themselves, in the room, could not be opened:
+  /// mpv is left with nothing, and the player is on its way back to the room's
+  /// film. Not the room's film failing (`failed`), and not a wait either —
+  /// counted as one, the room froze for the 45 s grace and then named the
+  /// viewer late ("Waiting for you") over a load that had already ended.
+  ownFailed: boolean;
   /// The room is watching something this player cannot open at all — a local
   /// file, or one somebody has hidden.
   unopenable: boolean;
@@ -135,7 +141,7 @@ export function readinessOf(s: Readiness): { ready: boolean; reason: ReadyReason
     // the session after a swarm timed out on them.
     if (!s.roomHasContent) return { ready: true, reason: '' };
     if (s.unopenable) return { ready: true, reason: 'unopenable' };
-    if (s.failed) return { ready: true, reason: 'failed' };
+    if (s.failed || s.ownFailed) return { ready: true, reason: 'failed' };
     return { ready: false, reason: 'opening' };
   }
   // A file is open: busy until frames are coming, and busy again whenever they

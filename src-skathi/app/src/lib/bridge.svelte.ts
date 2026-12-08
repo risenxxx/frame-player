@@ -125,10 +125,12 @@ export const playerHooks: PlayerHooks = {
   // nothing: the failure is not one of anything the viewer opened.
   loadFailed: () => {
     // Read before `fileOpenFailed`, which is the end of the attempt. A room
-    // is told when what failed was its film.
-    syncNoteLoadFailed(opening.attempting);
+    // is told when what failed was its film — and when it was a file of the
+    // viewer's own, the way back to the room's film is run once the failure
+    // has been said (`syncNoteLoadFailed`).
+    const backToRoom = syncNoteLoadFailed(opening.attempting);
     fileOpenFailed();
-    if (!demoLoadFailed()) reportLoadFailure();
+    if (!demoLoadFailed()) reportLoadFailure(backToRoom ?? undefined);
   },
   openTorrentFile: (path) => void openTorrent(path),
   playbackRestart: () => {
