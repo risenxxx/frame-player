@@ -18,7 +18,7 @@ import { torrentLocalPath } from '$host/torrents';
 import { crop } from './crop.svelte';
 import { parseRect } from './crop-geometry';
 import { isDemoSource } from './demo.svelte';
-import { EXACT_LIMIT_DEFAULT, EXACT_LIMIT_MAX, EXACT_LIMIT_MIN, isAutoOff, isTransient, parseExactLimit, parseExactPrefs, type ExactMode } from './exact-mode';
+import { EXACT_LIMIT_DEFAULT, EXACT_LIMIT_MAX, EXACT_MODE_DEFAULT, EXACT_LIMIT_MIN, isAutoOff, isTransient, parseExactLimit, parseExactPrefs, type ExactMode } from './exact-mode';
 import { isNetworkSource, player } from './player.svelte';
 import { parseTorrentUrl } from './source';
 import { positionBuffered } from './torrent.svelte';
@@ -62,9 +62,10 @@ class Thumbs {
   /// frame (up to 5 s away on a long film) rather than the one a click would
   /// land on. That change of picture after the cursor stops is what some
   /// viewers read as a glitch, and neither answer is wrong, so it is theirs to
-  /// make. Auto, the default, leaves it to the host's measurements: on where
-  /// this machine answers a kind of file quickly and playback keeps its frames.
-  mode = $state<ExactMode>('auto');
+  /// make. Off is the default; Auto leaves it to the host's measurements: on
+  /// where this machine answers a kind of file quickly and playback keeps its
+  /// frames.
+  mode = $state<ExactMode>(EXACT_MODE_DEFAULT);
   /// Auto's limit on the time to the exact frame, ms: the viewer's own answer
   /// to how long a wait for the switch is too long (`exact-mode.ts`).
   limitMs = $state(EXACT_LIMIT_DEFAULT);
