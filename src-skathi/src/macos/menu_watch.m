@@ -22,6 +22,11 @@ static id g_global;
 static NSString *g_last;      // the last activation change while no menu was open
 static CFTimeInterval g_last_at;
 
+// Time that goes on through sleep (the media clock stops there): an age measured across one must not come out young.
+static CFTimeInterval fp_wall(void) {
+    return NSDate.timeIntervalSinceReferenceDate;
+}
+
 static void fp_say(NSString *s) {
     if (g_line) g_line(s.UTF8String);
 }
@@ -86,7 +91,7 @@ static void fp_activation(NSString *what) {
         fp_say([NSString stringWithFormat:@"host %@ (%@)", what, fp_state()]);
     } else {
         g_last = what;
-        g_last_at = CACurrentMediaTime();
+        g_last_at = fp_wall();
     }
 }
 
@@ -160,9 +165,9 @@ void fpui_menu_watch(int open, void (*line)(const char *)) {
         fp_observe();
         // Only a recent one: it is this menu's context when it happened just before it, and an old one (noted
         // while the verbose log was off, perhaps) is nobody's.
-        if (g_last && CACurrentMediaTime() - g_last_at < 5.0) {
+        if (g_last && fp_wall() - g_last_at < 5.0) {
             fp_say([NSString stringWithFormat:@"host last activation change before this menu: %@, %.0f ms ago", g_last,
-                                              (CACurrentMediaTime() - g_last_at) * 1000.0]);
+                                              (fp_wall() - g_last_at) * 1000.0]);
         }
         g_last = nil;
         g_open = YES;
