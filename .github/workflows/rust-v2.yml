@@ -33,6 +33,10 @@ on:
       - 'src-skathi/update-keys.txt'
       - 'src-skathi/patches/**'
       - 'src-skathi/scripts/libs-v2.mjs'
+      # The librqbit crates the crate patches in from the repository root (Cargo.toml, [patch]).
+      - 'vendor/librqbit/**'
+      - 'vendor/librqbit-dht/**'
+      - 'vendor/librqbit-dualstack-sockets/**'
       - 'scripts/build-macos-libs.sh'
       - 'scripts/build-macos-libs-v2.sh'
       - 'shared/path-under.txt'
@@ -40,15 +44,13 @@ on:
   pull_request:
     branches: [v2]
     paths: *paths
+  # No weekly schedule as rust.yml has: GitHub runs a schedule only from the default branch, where
+  # this file is not. A run by hand checks a runner image that moved under a quiet week.
   workflow_dispatch:
-  # Weekly whatever was pushed, as rust.yml: the runner images and the caches move underneath a
-  # week with no Rust change, and without this the first run to meet that is a release.
-  schedule:
-    - cron: '41 3 * * 1'
 
 concurrency:
   group: rust-v2-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -56,6 +58,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   CARGO_PROFILE_DEV_DEBUG: '0'
+  # The libs bucket the release and windows-libs-v2.yml read: a variable, not a secret, with the
+  # same default as libs-v2.mjs for a run that cannot see it.
+  FP_LIBS_URL: ${{ vars.R2_PUBLIC_URL_LIBS || 'https://libs.frameplayer.app' }}
   # src-skathi/rust-toolchain.toml's, installed explicitly as release-v2.yml does. Bumping it is a
   # commit that fixes what the new clippy finds.
   RUST_TOOLCHAIN: '1.100.0'
@@ -82,10 +87,14 @@ jobs:
         run: |
           set -euo pipefail
           name="$(node src-skathi/scripts/libs-v2.mjs key windows)"
-          if node src-skathi/scripts/libs-v2.mjs exists windows; then
+          rc=0; node src-skathi/scripts/libs-v2.mjs exists windows || rc=$?
+          if [ "$rc" = 0 ]; then
             node src-skathi/scripts/libs-v2.mjs fetch windows
             echo "libraries: \`$name\`" >> "$GITHUB_STEP_SUMMARY"
             echo "ready=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" != 1 ]; then
+            # Only a 404 is "not published"; a lookup that failed must not pass as a green skip.
+            echo "::error::could not ask the libs bucket whether $name is published"; exit 1
           else
             echo "::notice::the Windows set $name is not published: windows-libs-v2.yml builds it and runs the host's clippy and tests against it"
             echo "set \`$name\` not published: checked by windows-libs-v2.yml instead" >> "$GITHUB_STEP_SUMMARY"
@@ -174,8 +183,11 @@ jobs:
         run: |
           set -euo pipefail
           name="$(node src-skathi/scripts/libs-v2.mjs key macos)"
-          if node src-skathi/scripts/libs-v2.mjs exists macos; then
+          rc=0; node src-skathi/scripts/libs-v2.mjs exists macos || rc=$?
+          if [ "$rc" = 0 ]; then
             node src-skathi/scripts/libs-v2.mjs fetch macos
+          elif [ "$rc" != 1 ]; then
+            echo "::error::could not ask the libs bucket whether $name is published"; exit 1
           else
             echo "::notice::no published set $name: building it (not published from here)"
             echo "built \`$name\` from source" >> "$GITHUB_STEP_SUMMARY"
