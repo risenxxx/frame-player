@@ -141,6 +141,10 @@ class Cast {
   /// Raised as soon as a private load is admitted or hardened, lowered only
   /// when a public load takes over, so it is never looser than the session.
   veiled = $state(false);
+  /// The session is changing transport (DLNA refused, Cast takes over): no
+  /// longer active on the one, not yet on the other — still a session for
+  /// what the veil hides.
+  handover = $state(false);
   /// Bumped when the AirPlay settings or the receivers' memory change.
   airplayRevision = $state(0);
   /// A standing line on the casting screen for what the session gave up —

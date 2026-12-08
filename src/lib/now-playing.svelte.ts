@@ -138,7 +138,8 @@ export function initNowPlaying() {
     // `cast.veiled` is the session's own flag, made stricter by a resolved
     // source under a private root; the path check covers a file mpv moved to
     // before its load was admitted.
-    const veiled = cast.active && (cast.veiled || isPrivatePath(player.filePath ?? ''));
+    // A transport handover (DLNA to Cast) is still the session.
+    const veiled = (cast.active || cast.handover) && (cast.veiled || isPrivatePath(player.filePath ?? ''));
     const tags = audioScreen.on && !veiled;
     const info: Report = {
       playing: true,

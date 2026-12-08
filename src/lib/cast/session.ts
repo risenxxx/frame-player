@@ -836,11 +836,16 @@ async function fallbackToCast(reason: 'refused' | 'silent'): Promise<boolean> {
   console.warn(`cast: DLNA ${reason}, falling back to Chromecast`);
 
   stopPoll();
+  cast.handover = true;
   cast.active = false;
-  await invoke('dlna_disconnect').catch(() => {});
-  showOsd(t(reason === 'silent' ? 'cast.dlna_silent' : 'cast.dlna_refused'), { sticky: true });
-  const ok = await castCurrentFile(device, { forceTransport: 'cast' });
-  if (!ok) showOsd(t('cast.dlna_refused_failed'));
+  try {
+    await invoke('dlna_disconnect').catch(() => {});
+    showOsd(t(reason === 'silent' ? 'cast.dlna_silent' : 'cast.dlna_refused'), { sticky: true });
+    const ok = await castCurrentFile(device, { forceTransport: 'cast' });
+    if (!ok) showOsd(t('cast.dlna_refused_failed'));
+  } finally {
+    cast.handover = false;
+  }
   return true;
 }
 
