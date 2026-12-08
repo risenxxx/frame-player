@@ -1458,6 +1458,46 @@ page code version 1 uses. On Windows the server needs inbound connections, and a
 newly run executable can get **Block** firewall rules for the Public profile, so
 the installer or first run has to ask for an allow rule the way version 1's does.
 
+### V2-29. A portable copy on Windows (planned, 2026-12-08)
+
+V2-2 promises the portable zip as "a second, equal download". Today it is
+neither. `vpk pack` builds `FramePlayer2-win-Portable.zip` on every release and
+the workflow uploads it beside the feed, but it is not attached to the GitHub
+release, not listed in the checksums and not linked from the site. And it is
+not portable yet: `data_dir()` and `cache_dir()` (`src/commands.rs`) know
+nothing about where the executable is, so a copy unpacked onto a stick still
+writes its settings, history, logs and caches into the user's profile.
+
+What becomes easier than in version 1: there is no WebView2 to install, the
+C++ runtime ships in the layout, and Velopack updates a portable folder as a
+whole, so the "an update may not add a path" rule has nothing to guard. The
+`FPUI_DATA_DIR` override already runs the player out of one folder.
+
+Steps:
+
+1. Detect a portable copy from the marker Velopack's zip carries (to confirm
+   on a real zip: its name and where it sits relative to `current/`), and in
+   that mode return `<root>\.data\…` from `data_dir()` and `cache_dir()`.
+   Everything that finds its own folder goes through those two; the log file
+   and the preview verdicts are the ones to check by hand. The data folder sits
+   outside `current/`, which an update replaces.
+2. File types and the link protocol. Only Velopack's install hook registers
+   them, and a portable copy never runs it. Port version 1's rule: registered
+   at launch only when the viewer asks (a row in the settings), with what was
+   displaced backed up and restored on "unregister", and re-pointed when the
+   folder has moved.
+3. Version 1's portable copies arriving through the cutover (V2-2, "Moving
+   version 1 installations"): `.portable` and `.data` are moved out and back,
+   so the marker and the layout of step 1 have to accept what version 1 left,
+   or the migration renames it.
+4. Ship it: attach the zip to the release, add it to `SHA256SUMS` and the
+   notes, link it from the site as an equal download.
+5. Say in the settings what does not travel with the folder: the subtitle
+   service's password is in the system's credential store.
+6. Run on a PC: first start from a fresh folder writes nothing into the
+   profile; an update of the portable copy keeps `.data`; the copy moved to
+   another drive still opens its history.
+
 ### V2-13. One player, and "Open in a new window" as an option (planned, 2026-12-05)
 
 **Today every launch of version 2 is its own process** (`src-skathi/README.md`,
