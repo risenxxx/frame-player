@@ -175,7 +175,11 @@ every other peer.
   off this player for a second meanwhile — in a playing room it would otherwise
   unpause and seek back before the pause had reached anybody. A play or a seek
   inside those 250 ms supersedes the step's pause rather than being followed by
-  it. A paused room is met to the frame (`correctionFor`'s `frame`: more than
+  it — and so does one between two presses of a held key: what counts is what
+  happened since the run's first press, because the reconciler is off all along
+  and the frames stepped after another member's seek are counted from where the
+  room no longer is (measured: a held key put the room back from 20 s to 27.7 s,
+  undoing the other member's seek). A paused room is met to the frame (`correctionFor`'s `frame`: more than
   half a frame off, since neighbouring frames' times differ by a frame give or
   take rounding), **once per revision**: an exact
   seek lands on the first frame at or after its target, up to a frame away, and
