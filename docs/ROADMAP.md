@@ -362,9 +362,16 @@ any socket is open — and hibernation can evict the object from memory, so the
 room (timeline, members, rules, readiness) has to live in the object's storage
 or the sockets' attachments rather than in variables. Our `ping` carries the
 relay's clock, which a fixed auto-response cannot, so every ping wakes the
-object. A deploy still drops every socket, but with the room in storage the
-clients reconnect on their retry ladder and carry on — which is better than
-today, where a restart loses the room.
+object. A deploy no longer has to drop the sockets: code updates are deferred by
+default (since 2026-10-30), and an object that hibernates before the deadline
+(`max_delay`, 300 s unless set) takes the new code with its hibernatable sockets
+still open. A room in play rarely hibernates, though — the pings wake it — so it
+is reset at the deadline, and a runtime update can reset an object at any time.
+With the room in storage the members reconnect and carry on, which is better than
+today, where a restart loses the room. One client change comes with that: version
+1's player retries the room it created with an empty code (`wantRoom` is not set
+from `welcome` in `src/lib/sync/wire.svelte.ts`), which opens a new room instead;
+version 2's page already goes back to the room's code.
 
 Cost is not the question. At one ping per 10 s plus the occasional timeline,
 a viewer sends ~400 messages an hour; WebSocket messages bill at 20:1, so the
