@@ -594,3 +594,113 @@ func TestOverlappingResumesKeepTheWindow(t *testing.T) {
 		t.Fatal("overlapping resumes gave the seat a fresh window")
 	}
 }
+
+// A resume whose welcome has not been recorded yet is still inside the window
+// the member first went away in: a second resume presented after that window
+// does not get the seat, however recently the first one arrived. Nor does it
+// take the seat away from the pending one — that welcome may already have
+// reached the player, which saved the member and the token from it — or come
+// in as somebody new: it is refused, as an attempt to try again.
+func TestAPendingResumeKeepsTheDeadline(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	a := testClient(h, "a")
+	wa, _ := r.join(a, 16, now)
+	b := testClient(h, "b")
+	if _, err := r.join(b, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.drop(a, now)
+	a2 := testClient(h, "a")
+	killed := false
+	a2.cancel = func() { killed = true }
+	if _, err := r.join(a2, 16, now.Add(90*time.Second), wa.Resume); err != nil {
+		t.Fatal(err)
+	}
+	// a2's welcome is written but not yet recorded when a third connection
+	// arrives, past the window.
+	a3 := testClient(h, "a")
+	if _, err := r.join(a3, 16, now.Add(ResumeWindow+time.Second), wa.Resume); err != errRateLimited {
+		t.Fatalf("err = %v — a resume past the window was not refused while another was pending", err)
+	}
+	if killed {
+		t.Fatal("the late connection closed the pending resume")
+	}
+	if r.members[a.id] != a2 {
+		t.Fatal("the late connection took the pending resume's seat away")
+	}
+	if r.byToken[wa.Resume] != a.id {
+		t.Fatal("the late connection revoked the token the pending welcome handed out")
+	}
+	if r.size() != 2 {
+		t.Fatalf("size = %d — the late connection came in as somebody new", r.size())
+	}
+	r.welcomed(a2)
+	if _, pending := r.resuming[a.id]; pending || r.isAway(a.id) {
+		t.Fatal("the pending resume is not back after its welcome")
+	}
+}
+
+// The pending resume's welcome fails: the seat is away again with its original
+// absence, and an expired token frees it at once — even in a full room, before
+// the sweep — rather than finding the stale pending mark and refusing.
+func TestAFailedPendingResumeStillExpires(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	a := testClient(h, "a")
+	wa, _ := r.join(a, 2, now)
+	b := testClient(h, "b")
+	if _, err := r.join(b, 2, now); err != nil {
+		t.Fatal(err)
+	}
+	r.drop(a, now)
+	a2 := testClient(h, "a")
+	if _, err := r.join(a2, 2, now.Add(90*time.Second), wa.Resume); err != nil {
+		t.Fatal(err)
+	}
+	late := now.Add(ResumeWindow + time.Second)
+	r.drop(a2, late, a2.awaySince)
+	a3 := testClient(h, "a")
+	w, err := r.join(a3, 2, late, wa.Resume)
+	if err != nil {
+		t.Fatalf("err = %v — an expired seat whose resume failed still held the slot", err)
+	}
+	if w.Me == a.id {
+		t.Fatal("a resume past the window came back as the member")
+	}
+	if _, ok := r.byToken[wa.Resume]; ok {
+		t.Fatal("an expired seat's token is still good")
+	}
+}
+
+// Inside the window a second resume overlapping a pending one is still the
+// member — the deadline check must not refuse it.
+func TestAPendingResumeCanBeOvertakenInsideTheWindow(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	a := testClient(h, "a")
+	wa, _ := r.join(a, 16, now)
+	b := testClient(h, "b")
+	if _, err := r.join(b, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.drop(a, now)
+	a2 := testClient(h, "a")
+	if _, err := r.join(a2, 16, now.Add(60*time.Second), wa.Resume); err != nil {
+		t.Fatal(err)
+	}
+	a3 := testClient(h, "a")
+	w, err := r.join(a3, 16, now.Add(ResumeWindow-time.Second), wa.Resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Me != a.id {
+		t.Fatal("a resume inside the window was refused because another was pending")
+	}
+	if !a3.awaySince.Equal(now) {
+		t.Fatalf("awaySince = %v — the window moved", a3.awaySince)
+	}
+}

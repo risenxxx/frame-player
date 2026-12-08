@@ -676,6 +676,18 @@ function retry(url: string) {
   }, wait);
 }
 
+/**
+ * Whether a refusal before `welcome` is of this attempt rather than of the
+ * seat. On the way back into a room, `rate_limited` is: the relay answers it to
+ * too many joins at once and to a token presented while another resume of the
+ * same member is still being welcomed, and in both cases it holds the seat and
+ * the token is good on the next try. Ending the session there would send the
+ * viewer back to "join" while the relay keeps their place.
+ */
+export function refusalIsTransient(code: SyncError, returning: boolean): boolean {
+  return returning && code === 'rate_limited';
+}
+
 function fail(code: SyncError) {
   wire.error = code;
   wantJoin = false;
@@ -926,6 +938,9 @@ function handle(msg: ServerMsg) {
         wire.error = code;
         break;
       }
+      // The socket closes after the refusal and `onclose` takes the next step
+      // of the ladder, token and all.
+      if (refusalIsTransient(code, beenIn !== '' && beenIn === wantRoom)) break;
       fail(code);
       break;
     }

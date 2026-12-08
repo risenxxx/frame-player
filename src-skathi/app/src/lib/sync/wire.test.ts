@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { DEFAULT_RELAY, missedInARow, movesRoom, relayUrl, setRelayUrl, socketUrl } from './wire.svelte';
+import {
+  DEFAULT_RELAY,
+  missedInARow,
+  movesRoom,
+  refusalIsTransient,
+  relayUrl,
+  setRelayUrl,
+  socketUrl,
+} from './wire.svelte';
 import type { Timeline } from './protocol';
 
 // `socketUrl` turns a setting a person typed into the address a socket opens,
@@ -139,5 +147,20 @@ describe('another member moving the room', () => {
   it('in a paused room, is any change of position', () => {
     expect(movesRoom(tl({ paused: true }), tl({ paused: true, at: 1_000_500 }))).toBe(false);
     expect(movesRoom(tl({ paused: true }), tl({ paused: true, position: 30.04 }))).toBe(true);
+  });
+});
+
+describe('a refusal on the way back into a room', () => {
+  it('is only the attempt when the relay asks to slow down', () => {
+    expect(refusalIsTransient('rate_limited', true)).toBe(true);
+  });
+
+  it('ends a first join, whatever it says', () => {
+    expect(refusalIsTransient('rate_limited', false)).toBe(false);
+  });
+
+  it('ends the return for any other answer', () => {
+    expect(refusalIsTransient('room_full', true)).toBe(false);
+    expect(refusalIsTransient('no_room', true)).toBe(false);
   });
 });
