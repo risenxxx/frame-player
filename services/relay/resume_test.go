@@ -594,3 +594,66 @@ func TestOverlappingResumesKeepTheWindow(t *testing.T) {
 		t.Fatal("overlapping resumes gave the seat a fresh window")
 	}
 }
+
+// A resume whose welcome has not gone out yet is still inside the window the
+// member first went away in: a second resume presented after that window is
+// refused, however recently the first one arrived.
+func TestAPendingResumeKeepsTheDeadline(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	a := testClient(h, "a")
+	wa, _ := r.join(a, 16, now)
+	b := testClient(h, "b")
+	if _, err := r.join(b, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.drop(a, now)
+	a2 := testClient(h, "a")
+	if _, err := r.join(a2, 16, now.Add(90*time.Second), wa.Resume); err != nil {
+		t.Fatal(err)
+	}
+	// a2's welcome is still being written when a third connection arrives,
+	// past the window.
+	a3 := testClient(h, "a")
+	w, err := r.join(a3, 16, now.Add(ResumeWindow+time.Second), wa.Resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Me == a.id {
+		t.Fatal("a resume past the window came back as the member while another was pending")
+	}
+	if r.size() != 2 {
+		t.Fatalf("size = %d — the expired seat is still held", r.size())
+	}
+}
+
+// Inside the window a second resume overlapping a pending one is still the
+// member — the deadline check must not refuse it.
+func TestAPendingResumeCanBeOvertakenInsideTheWindow(t *testing.T) {
+	now := time.Now()
+	h := testHub()
+	r := newRoom("ABC123", now)
+	a := testClient(h, "a")
+	wa, _ := r.join(a, 16, now)
+	b := testClient(h, "b")
+	if _, err := r.join(b, 16, now); err != nil {
+		t.Fatal(err)
+	}
+	r.drop(a, now)
+	a2 := testClient(h, "a")
+	if _, err := r.join(a2, 16, now.Add(60*time.Second), wa.Resume); err != nil {
+		t.Fatal(err)
+	}
+	a3 := testClient(h, "a")
+	w, err := r.join(a3, 16, now.Add(ResumeWindow-time.Second), wa.Resume)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w.Me != a.id {
+		t.Fatal("a resume inside the window was refused because another was pending")
+	}
+	if !a3.awaySince.Equal(now) {
+		t.Fatalf("awaySince = %v — the window moved", a3.awaySince)
+	}
+}

@@ -218,8 +218,17 @@ func (r *room) join(c *client, maxMembers int, now time.Time, resume ...string) 
 		if id, ok := r.byToken[resume[0]]; ok {
 			// The window is enforced here, not only by the sweep that
 			// removes the member: a token is good for `ResumeWindow`, however
-			// late the sweep runs.
-			if since, away := r.away[id]; away && now.Sub(since) > ResumeWindow {
+			// late the sweep runs. A resume still waiting for its welcome has
+			// no `away` entry, so the window it is inside is `resuming`'s —
+			// otherwise a token presented while another resume is pending
+			// would never expire.
+			if since, gone := r.awaySinceLocked(id); gone && now.Sub(since) > ResumeWindow {
+				// The pending connection was let in inside the window; this
+				// one was not, and the seat goes. Close the one still
+				// handshaking, or it would hold a socket in a room it is not in.
+				if old := r.members[id]; old != nil {
+					old.kill()
+				}
 				r.removeLocked(id, now)
 			} else {
 				return r.resumeLocked(c, id, now), nil
@@ -366,6 +375,17 @@ func (r *room) drop(c *client, now time.Time, since ...time.Time) {
 	// not waited for.
 	r.reconcileReadyLocked(now)
 	r.broadcastMembersLocked(now)
+}
+
+// awaySinceLocked is when member `id` went away, and whether they are away
+// at all — counting a resume whose welcome has not reached them yet, which has
+// taken them out of `away` without bringing them back.
+func (r *room) awaySinceLocked(id string) (time.Time, bool) {
+	if t, ok := r.away[id]; ok {
+		return t, true
+	}
+	t, ok := r.resuming[id]
+	return t, ok
 }
 
 // welcomed: the welcome reached `c`, so a later drop of this member is a new
