@@ -5,6 +5,8 @@ import {
   SpeedWheel,
   WHEEL_SENS_STEPS,
   WheelGesture,
+  WheelLatch,
+  RAIL_GESTURE_GAP_MS,
   cleanSens,
   speedModHeld,
   systemInverted,
@@ -352,5 +354,34 @@ describe('the feel of a wheel', () => {
     expect(WHEEL_SENS_STEPS[wheelSensIndex(1)]).toBe(5);
     expect(WHEEL_SENS_STEPS[wheelSensIndex(130)]).toBe(120);
     expect(WHEEL_SENS_STEPS[wheelSensIndex(10_000)]).toBe(400);
+  });
+});
+
+describe('WheelLatch', () => {
+  it('keeps a gesture on the box it started over when another arrives under the pointer', () => {
+    const latch = new WheelLatch<'page' | 'log'>();
+    expect(latch.route('page', 0)).toBe('page');
+    expect(latch.route('page', 8)).toBe('page');
+    // The page scrolled the log under a still pointer: the rest of the swipe, momentum included, is the page's.
+    expect(latch.route('log', 16)).toBe('page');
+    expect(latch.route('log', 16 + RAIL_GESTURE_GAP_MS)).toBe('page');
+  });
+
+  it('gives a new gesture to the box under the pointer', () => {
+    const latch = new WheelLatch<'page' | 'log'>();
+    latch.route('page', 0);
+    expect(latch.route('log', 1 + RAIL_GESTURE_GAP_MS)).toBe('log');
+    // …and holds it there when the pointer leaves the log mid-gesture.
+    expect(latch.route('page', 10 + RAIL_GESTURE_GAP_MS)).toBe('log');
+  });
+
+  it('says which event began a gesture', () => {
+    const latch = new WheelLatch<'page' | 'log'>();
+    latch.route('log', 0);
+    expect(latch.started).toBe(true);
+    latch.route('log', 8);
+    expect(latch.started).toBe(false);
+    latch.route('page', 9 + RAIL_GESTURE_GAP_MS);
+    expect(latch.started).toBe(true);
   });
 });

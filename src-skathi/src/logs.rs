@@ -57,12 +57,22 @@ struct HostLog {
     installed: bool,
 }
 
+/// Crates whose debug lines are kept out even with the verbose log on: the style engine's selector
+/// matching writes a line for every selector it tries on every element, about 13 000 a second while
+/// a window is redrawn (measured: 405 528 lines in a 30 s run). Written to stderr that took the page
+/// from 8 ms frames to 44 ms, and they would fill the very log tail the report carries.
+const NOT_VERBOSE: &[&str] = &["parcel_selectors", "selectors", "lightningcss", "cssparser"];
+
+fn quiet_at_debug(target: &str) -> bool {
+    NOT_VERBOSE.iter().any(|c| target == *c || target.strip_prefix(c).is_some_and(|rest| rest.starts_with("::")))
+}
+
 impl log::Log for HostLog {
     fn enabled(&self, m: &log::Metadata) -> bool {
         if self.installed && m.target().starts_with("velopack") {
             return true;
         }
-        m.level() <= log::Level::Warn || (verbose() && m.level() <= log::Level::Debug)
+        m.level() <= log::Level::Warn || (verbose() && m.level() <= log::Level::Debug && !quiet_at_debug(m.target()))
     }
 
     fn log(&self, r: &log::Record) {
@@ -229,6 +239,15 @@ pub fn diag_build() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_style_engine_stays_out_of_the_verbose_log() {
+        assert!(quiet_at_debug("parcel_selectors::matching"));
+        assert!(quiet_at_debug("parcel_selectors"));
+        assert!(!quiet_at_debug("parcel_selectors_extra"));
+        assert!(!quiet_at_debug("frameplayer_v2::cast"));
+        assert!(!quiet_at_debug("reqwest::connect"));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fp2-logs-test-{}-{name}", std::process::id()));

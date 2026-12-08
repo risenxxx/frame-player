@@ -165,6 +165,41 @@ export function installSeq(): void {
             };
             requestAnimationFrame(tick);
           }
+          // ylog:<ms>:<selector>[;<selector>…]: each box's scrollTop at every frame for so long, and the frames'
+          // intervals (p50, p95, max, how many over 25 ms), one line: a wheel latched to the wrong box shows
+          // as one box standing still while the other moves; a slow scroll as long intervals.
+          else if (act.startsWith('ylog:')) {
+            const [, ms, sels] = act.split(':');
+            const boxes = (sels || '.settings-body').split(';').map((q) => [q, document.querySelector(q) as HTMLElement | null] as const);
+            const ys: number[][] = boxes.map(() => []);
+            const gaps: number[] = [];
+            const t0 = performance.now();
+            let prev = t0;
+            const tick = () => {
+              const now = performance.now();
+              gaps.push(now - prev);
+              prev = now;
+              boxes.forEach(([, el], i) => ys[i].push(Math.round(el?.scrollTop ?? -1)));
+              if (now - t0 < Number(ms)) requestAnimationFrame(tick);
+              else {
+                const fold = (xs: number[]) => {
+                  const runs: string[] = [];
+                  for (let i = 0; i < xs.length; ) {
+                    let j = i;
+                    while (j < xs.length && xs[j] === xs[i]) j++;
+                    runs.push(j - i > 1 ? `${xs[i]}x${j - i}` : `${xs[i]}`);
+                    i = j;
+                  }
+                  return runs.join(' ');
+                };
+                const g = gaps.slice(1).sort((a, b) => a - b);
+                const q = (f: number) => (g.length ? g[Math.min(g.length - 1, Math.floor(f * g.length))].toFixed(1) : '-');
+                console.log(`[glass] ylog t=${Math.round(Number(at))} ${gaps.length} frames, interval p50 ${q(0.5)} p95 ${q(0.95)} max ${q(1)} over25 ${g.filter((x) => x > 25).length}`);
+                boxes.forEach(([sel, el], i) => console.log(`[glass] ylog ${sel}${el ? '' : ' (none)'}: ${fold(ys[i])}`));
+              }
+            };
+            requestAnimationFrame(tick);
+          }
           // wheellog:<ms>: for so long, every wheel event the window gets (its deltas, Shift, and WebKit's
           // `webkitDirectionInvertedFromDevice` as the engine handed it: true, false or absent), then one line
           // of the volume, the position and the speed before and after, for a swipe fed by `hptr:swipe…`.
