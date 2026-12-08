@@ -814,6 +814,7 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
   // takes the next attempt number, and the television is not started again over it.
   const mine = session.attempt;
   session.advancing = true;
+  session.following++;
   try {
     await playEntry(entry);
     if (!live(mine)) return false;
@@ -854,6 +855,7 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
     return ok;
   } finally {
     session.advancing = false;
+    session.following = Math.max(0, session.following - 1);
   }
 }
 

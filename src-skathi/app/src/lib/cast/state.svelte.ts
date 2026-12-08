@@ -336,6 +336,11 @@ class Session {
   /// the TV keeps reporting the old session as ended for the second or two the
   /// handover takes.
   advancing = false;
+  /// How many queue moves are under way (`castFollow`): mpv already names the next file while this
+  /// session's paths still describe the previous one, and Now Playing names nothing until every
+  /// move has ended. A count of its own and not `advancing`, which a subtitle reload or an earlier
+  /// move clears while a later one is still resolving its file.
+  following = 0;
 }
 
 export const session = new Session();

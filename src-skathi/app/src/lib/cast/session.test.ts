@@ -757,6 +757,22 @@ describe('the queue handing the next file to a live session', () => {
     expect(cast.active).toBe(false);
   });
 
+  it('counts overlapping moves, so the first one ending does not end what Now Playing waits for', async () => {
+    await casting();
+    const other = { index: 2, path: '/f/third.avi', title: 'Third' } as unknown as Parameters<typeof castFollow>[0];
+    vi.useFakeTimers();
+    const first = castFollow(entry);
+    await vi.advanceTimersByTimeAsync(100);
+    const second = castFollow(other);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(session.following).toBe(2);
+    // The first gives up on its file; the second is still waiting for its own.
+    await vi.advanceTimersByTimeAsync(9000);
+    await first;
+    await second;
+    expect(session.following).toBe(0);
+  });
+
   it('a next file whose tracks never arrive is not handed over with the previous one\'s', async () => {
     await casting();
     vi.useFakeTimers();

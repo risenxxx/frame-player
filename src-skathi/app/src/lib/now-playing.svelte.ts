@@ -133,8 +133,8 @@ export function initNowPlaying() {
       [player.filePath, session.castSrcPath, session.castDiskPath],
       isPrivatePath,
       // The queue moving on: the title this effect was woken by is the next file's, and the session
-      // does not know yet where that file lies (`castFollow`).
-      session.advancing,
+      // does not know yet where that file lies (`castFollow`, counted: moves can overlap).
+      session.following > 0,
     );
     const tags = audioScreen.on && !veiled;
     const info: Report = {
