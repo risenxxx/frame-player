@@ -989,6 +989,17 @@ describe('a torrent still downloading, cast as a stream', () => {
     expect(castPrivacy().unknown).toBe(false);
   });
 
+  it('a folder with an excluded folder inside it is not known to be public, and is private', async () => {
+    history.prefs = { enabled: true, excluded: [`/dl/${hash}/private`] };
+    player.filePath = `http://127.0.0.1:3030/t/${hash}/0/film.mkv`;
+    vi.mocked(hostTorrents.torrentFolder).mockResolvedValueOnce(`/dl/${hash}`);
+    expect(await castCurrentFile(tv)).toBe(true);
+    expect(hostCast.castServeTorrent).toHaveBeenCalledWith(expect.objectContaining({ hidden: true }));
+    expect(hostCast.dlnaLoadUrl).toHaveBeenCalledWith(expect.objectContaining({ title: null }));
+    expect(castPrivacy().unknown).toBe(true);
+    await endCast({ osd: '', resumeLocal: false });
+  });
+
   it('a folder that cannot be learned at all is private, and Now Playing names nothing', async () => {
     history.prefs = { enabled: true, excluded: ['/private'] };
     player.filePath = `http://127.0.0.1:3030/t/${hash}/0/film.mkv`;

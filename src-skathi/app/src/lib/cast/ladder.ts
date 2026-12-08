@@ -8,6 +8,7 @@ import { torrentFolder, torrentLocalPath } from '$host/torrents';
 import { getProperty } from '$host/mpv';
 
 import { AIRPLAY_AUDIO_COPY, airplayMode, hlsWorthIt, tracksPlan } from '../airplay-choice';
+import { hasPrivateInside } from '../history.svelte';
 import { t } from '../i18n.svelte';
 import { isNetworkSource, player } from '../player.svelte';
 import { IS_MAC } from '../platform';
@@ -148,8 +149,12 @@ export async function resolveCastSource(path: string): Promise<CastSource> {
     // Never served from: the URL mpv holds names no folder, so this is the only way the privacy
     // checks (`isPrivatePath`) see one. Null when no folder of this torrent's was found (the host
     // does not guess one), which the session treats as private.
-    const where =
-      local?.path ?? (await torrentFolder<string | null>({ infoHash: torrent.infoHash }).catch(() => null));
+    // A folder with an excluded folder somewhere inside it does not say which side of that line the
+    // file will be on: not known either.
+    const folder = local?.path
+      ? null
+      : await torrentFolder<string | null>({ infoHash: torrent.infoHash }).catch(() => null);
+    const where = local?.path ?? (folder && !hasPrivateInside(folder) ? folder : null);
     const name = decodeURIComponent(path.split('/').pop() ?? 'video');
     return {
       stream: {

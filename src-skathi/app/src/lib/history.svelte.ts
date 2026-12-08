@@ -716,6 +716,13 @@ export function isPrivatePath(path: string): boolean {
   return history.prefs.excluded.some((root) => pathUnder(path, root));
 }
 
+/// Whether an excluded folder lies inside this one. For a folder standing in for a file whose own
+/// path is not known yet (a torrent's, before the file is on disk): the file may be under that
+/// exclusion, which `isPrivatePath(folder)` cannot see.
+export function hasPrivateInside(folder: string): boolean {
+  return history.prefs.enabled && history.prefs.excluded.some((root) => pathUnder(root, folder));
+}
+
 /**
  * Past this, a video counts as finished: its position record is deleted, so it
  * leaves "continue watching" rather than sitting there at 99 %.
