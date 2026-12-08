@@ -1501,7 +1501,13 @@ Steps:
    portable folder therefore finds a `.portable` and a `.data` that are not
    its own. It keeps its state in its own folder (step 1) and never writes
    version 1's `.data`; reading it is what the import does, from a portable
-   version 2 as from an installed one.
+   version 2 as from an installed one. One case is new with a
+   portable copy: its cache is on the portable root's drive, which need not be
+   the drive version 1's torrents are on, and the import moves torrents by a
+   rename, which cannot cross drives. To decide with this step: such torrents
+   are either left where they are or go through the import's copy, verify,
+   delete (as when the viewer picks another drive), never a move without the
+   verification.
 4. Ship it: attach the zip to the release, add it to `SHA256SUMS` and the
    notes, link it from the site as an equal download.
 5. Say in the settings what does not travel with the folder: the subtitle
