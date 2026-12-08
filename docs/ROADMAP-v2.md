@@ -1124,6 +1124,40 @@ is small, or a button ("Catch up with the room") that the member presses. And wh
 steered toward the room's position meanwhile (librqbit's piece priority follows the playhead today), which helps
 the catch-up and costs the member's own playback.
 
+### V2-28. The system's own video upscalers and RTX Video HDR (to measure: a prototype, 2026-12-08)
+
+Graphics drivers and the system now carry upscalers trained for video, beside the shaders of ROADMAP 38. Four are
+worth a prototype each, on the `<sk-layer>` route (mpv draws at the window's size, so whatever enlarges the frame
+before mpv's scaler is what the viewer sees):
+
+- **NVIDIA RTX Video Super Resolution** (Windows, RTX 20 and later). mpv already has it: `vf=d3d11vpp=scale=2:
+  scaling-mode=nvidia` (mpv's manual, `d3d11vpp`). The work is whether the filter runs on our own D3D11 device
+  and with our hardware decoding, and the measurements. The strength is the NVIDIA control panel's, not ours.
+- **Intel Video Super Resolution** (Windows, Arc and recent integrated graphics): the same filter, `scaling-mode=intel`.
+- **NVIDIA RTX Video HDR** (Windows, RTX, an HDR display): `d3d11vpp`'s `nvidia-true-hdr`. Not an upscaler: it
+  turns an SDR picture into HDR. It can run with or without the upscaler, so it is its own switch, not a mode.
+- **Apple VideoToolbox super resolution** (`VTFrameProcessor` with `VTSuperResolutionScalerConfiguration` or its
+  low-latency sibling, macOS 26, Apple silicon). mpv has nothing for it: it would be a video filter of our own in the
+  patched libmpv, working on the `CVPixelBuffer`s VideoToolbox decodes into. The model is downloaded by the system on
+  first use (`downloadConfigurationModel`), and the input is limited (reportedly 1920 wide for video; to confirm).
+
+**What each prototype answers.** Whether it runs in our process on our device at all; what it costs (GPU time per
+frame, power on a laptop, memory) at 480p, 720p and 1080p into a 4K window; whether it can be told apart from the
+shaders on a measuring bench for upscalers, not built yet (the same frames run through each candidate on the render API, scored against a reference, plus a blind A/B); how the player knows it is really
+working, since `d3d11vpp` only enables the extension and the driver may ignore it; what happens with HDR sources,
+crop, rotation, frame stepping and the preview core (V2-12).
+
+**How it would look.** One more choice in the "Upscaling" row of the Picture submenu, beside Off, Video, Anime and
+Strong, because it is an alternative to the shaders, not an addition: with the frame already enlarged the shaders'
+`//!WHEN` no longer engages. It is shown only on a machine that has it, under the vendor's name ("RTX", "Intel",
+"Apple"; platform wording is its own key), keeps the same file and playlist scope, and the row's note says what it
+does and where its strength is set. RTX Video HDR is a switch of its own in the same submenu, next to the colour
+rows, shown only with an RTX card and an HDR display. A submenu of its own for upscaling is not needed for one more
+choice; it becomes a question only if strengths or more models arrive.
+
+Depends on: `<sk-layer>` on both systems (`.claude/rules/v2-host.md`); on macOS, our own libmpv build
+(`patches/`). Not before: that bench, so the answer to "is it better" is a number, not an impression.
+
 ### V2-23. Convert for the TV (done on the host and the page, 2026-12-06; a real television and Windows open)
 
 **The owner's decision: casting gets a video conversion rung**, against the line in `docs/casting.md` that there would
