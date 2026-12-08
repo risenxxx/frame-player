@@ -16,11 +16,16 @@
  * `casting` holds until the session's transport has been let go, not only
  * while the window is a remote: an AirPlay route still attached can show what
  * Now Playing says.
+ *
+ * `unknown` is the session moving to another queue entry: mpv already names
+ * the next file while the session's paths still describe the previous one, so
+ * until the next start has recorded where its file lies nothing is named.
  */
 export function nowPlayingVeiled(
   casting: boolean,
   paths: readonly (string | null | undefined)[],
   isPrivate: (path: string) => boolean,
+  unknown = false,
 ): boolean {
-  return casting && paths.some((p) => !!p && isPrivate(p));
+  return casting && (unknown || paths.some((p) => !!p && isPrivate(p)));
 }

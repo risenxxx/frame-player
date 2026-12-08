@@ -132,6 +132,9 @@ export function initNowPlaying() {
       cast.active || cast.closing > 0,
       [player.filePath, session.castSrcPath, session.castDiskPath],
       isPrivatePath,
+      // The queue moving on: the title this effect was woken by is the next file's, and the session
+      // does not know yet where that file lies (`castFollow`).
+      session.advancing,
     );
     const tags = audioScreen.on && !veiled;
     const info: Report = {

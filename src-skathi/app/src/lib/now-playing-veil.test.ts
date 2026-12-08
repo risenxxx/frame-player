@@ -25,4 +25,12 @@ describe('nowPlayingVeiled', () => {
   it('names nothing private when there is no path', () => {
     expect(nowPlayingVeiled(true, [null, undefined, ''], isPrivate)).toBe(false);
   });
+
+  it('veils the move to the next queue entry, whose place on disk is not known yet', () => {
+    // A public file was cast; mpv is on the next entry, a download still under way, by its loopback URL.
+    const paths = ['http://127.0.0.1:3030/torrents/0/stream/2', '/Users/anna/Movies/film.mkv', null];
+    expect(nowPlayingVeiled(true, paths, isPrivate, true)).toBe(true);
+    expect(nowPlayingVeiled(true, paths, isPrivate, false)).toBe(false);
+    expect(nowPlayingVeiled(false, paths, isPrivate, true)).toBe(false);
+  });
 });
