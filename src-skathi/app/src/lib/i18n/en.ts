@@ -481,6 +481,7 @@ export const en = {
   'cast.casting_on': 'Playing on {name}',
   'cast.position': '{time} of {total}',
   'cast.disconnect': 'Disconnect and continue here',
+  'cast.continue_here': 'Continue here',
   'cast.stopped': 'Casting stopped',
   'cast.ended': 'Playback on the TV finished',
   'cast.follow_timeout': 'The next file did not open in time, so casting stopped',

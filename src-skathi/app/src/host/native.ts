@@ -45,8 +45,8 @@ export interface OptionalCalls {
   fsLaidOut(unit: number): void;
   /** macOS: the picture may follow the window by itself through a live resize (a film), or keeps the page's place (the mini player). */
   pictureFollows(on: boolean): void;
-  /** macOS: a plain layer over the picture, under the page, while a television plays (child.rs `set_covered`). */
-  pictureCovered(on: boolean): void;
+  /** macOS: the casting screen's ground over the picture, under the page, while a television plays: the accent `#rrggbb` and its strength (child.rs `set_covered`). */
+  pictureCovered(on: boolean, glow: string, strength: number): void;
   /** macOS: the system material behind every menu window of the engine's, shown or hidden. */
   popupMaterial(shown: boolean): void;
   /**

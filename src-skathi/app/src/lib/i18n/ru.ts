@@ -486,6 +486,7 @@ export const ru = {
   'cast.casting_on': 'Идёт воспроизведение на {name}',
   'cast.position': '{time} из {total}',
   'cast.disconnect': 'Отключиться и продолжить здесь',
+  'cast.continue_here': 'Продолжить здесь',
   'cast.stopped': 'Трансляция остановлена',
   'cast.ended': 'Воспроизведение на ТВ завершено',
   'cast.follow_timeout': 'Следующий файл не открылся вовремя — трансляция остановлена',

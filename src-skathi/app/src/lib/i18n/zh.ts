@@ -428,6 +428,7 @@ export const zh = {
   'cast.casting_on': '正在 {name} 上播放',
   'cast.position': '{time} / {total}',
   'cast.disconnect': '断开连接并在本机继续播放',
+  'cast.continue_here': '在本机继续播放',
   'cast.stopped': '投屏已停止',
   'cast.ended': '电视上的播放已结束',
   'cast.follow_timeout': '下一个文件未能及时打开，投屏已停止',
