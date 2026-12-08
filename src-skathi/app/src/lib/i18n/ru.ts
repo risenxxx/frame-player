@@ -466,6 +466,12 @@ export const ru = {
   'bar.update_preparing': 'Подготовка обновления…',
   'bar.update_notes': 'Что нового в {version}',
   'bar.update_more': 'и ещё {n}',
+  'whatsnew.osd': 'Обновлено до {version}',
+  'whatsnew.tag': 'Обновлено',
+  'whatsnew.badge': 'Что нового в {version}',
+  'whatsnew.title': 'Что нового в {version}',
+  'whatsnew.none': 'К этой версии не приложен список изменений. Полный список — на странице выпуска.',
+  'whatsnew.full': 'Все изменения',
 
   'step.badge': 'Покадрово',
 

@@ -42,6 +42,7 @@ import { IS_MAC } from './platform';
 import { initPlayer, loadFiles, player, resyncState } from './player.svelte';
 import { loadPlaylistPrefs } from './playlist.svelte';
 import { initPortable } from './portable.svelte';
+import { initWhatsNew } from './whats-new.svelte';
 import { syncDebugLog } from './report.svelte';
 import { primeResumeKnob, setPendingResume } from './resume.svelte';
 import { loadSeekSteps } from './seek-steps.svelte';
@@ -263,6 +264,7 @@ export async function boot() {
   // registration it has no installer to do for it. Not awaited: nothing on
   // screen waits for either answer.
   void initPortable();
+  void initWhatsNew();
 
   // update check: shortly after start and every 6 hours
   setTimeout(() => void checkForUpdate(), 3000);

@@ -461,6 +461,12 @@ export const en = {
   'bar.update_preparing': 'Preparing update…',
   'bar.update_notes': 'What’s new in {version}',
   'bar.update_more': 'and {n} more',
+  'whatsnew.osd': 'Updated to {version}',
+  'whatsnew.tag': 'Updated',
+  'whatsnew.badge': 'What’s new in {version}',
+  'whatsnew.title': 'What’s new in {version}',
+  'whatsnew.none': 'This version came without a list of changes. The whole list is on its release page.',
+  'whatsnew.full': 'Full changelog',
 
   'step.badge': 'Frame step',
 

@@ -18,6 +18,7 @@ import { FULLSCREEN_TAKES_SETTINGS, playerMinimized, restorePlayer } from '$host
 
 import { cast, declineConversion } from './cast.svelte';
 import { diag } from './cast-diagnosis.svelte';
+import { whatsNew } from './whats-new.svelte';
 import { catalog, closeCatalog, closeTitle } from './catalog.svelte';
 import { chrome, exitFullscreen } from './chrome.svelte';
 import { dismissEnd, endOfFile } from './endscreen.svelte';
@@ -287,6 +288,10 @@ export function closeTopmost() {
   }
   if (diag.open) {
     diag.open = false;
+    return;
+  }
+  if (whatsNew.open) {
+    whatsNew.open = false;
     return;
   }
   if (overlays.info) {
