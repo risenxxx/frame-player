@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Everything sent to mpv, in order: `set name=value` or `cmd name args`. */
 const sent: string[] = [];
-const props: Record<string, string | number | null> = {};
+const props: Record<string, string | number | boolean | null> = {};
 let clock = 0;
 /// How long the next `frame-back-step` takes, on the fake clock.
 let backStepMs = 300;
