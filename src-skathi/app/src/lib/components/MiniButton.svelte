@@ -9,6 +9,7 @@
   ///
   /// The corner is a rounded square as the system's: its radius is no answer to the window's own
   /// corner, which the system decides, and it stands 10px in from it.
+  import { deferWhileResizing, forgetDeferred } from '$lib/chrome.svelte';
   import { hdrPicture } from '$lib/hdr-picture.svelte';
   import { t } from '$lib/i18n.svelte';
   import { withKey } from '$lib/keys.svelte';
@@ -34,15 +35,21 @@
       playCut = '';
       return;
     }
-    // Read on a hover move (that is what changes the box), never during a resize of the window.
-    const r = playEl.getBoundingClientRect();
-    const x = b.x - r.left;
-    const y = b.y - r.top;
-    if (x >= r.width || y >= r.height || x + b.w <= 0 || y + b.h <= 0) {
-      playCut = '';
-      return;
-    }
-    playCut = cutOut(x, y, b.w, b.h, b.r, r.width, r.height);
+    const el = playEl;
+    // The box changes on a hover move, but an exact frame can also arrive while the window is resized by
+    // hand, and nothing reads a box from script then: put off to the release (`deferWhileResizing`).
+    const measure = () => {
+      const r = el.getBoundingClientRect();
+      const x = b.x - r.left;
+      const y = b.y - r.top;
+      if (x >= r.width || y >= r.height || x + b.w <= 0 || y + b.h <= 0) {
+        playCut = '';
+        return;
+      }
+      playCut = cutOut(x, y, b.w, b.h, b.r, r.width, r.height);
+    };
+    if (deferWhileResizing(measure)) return () => forgetDeferred(measure);
+    measure();
   });
 
   /// `clip-path` keeping everything around the button (its shadow too) but a rounded box at `x, y`.
