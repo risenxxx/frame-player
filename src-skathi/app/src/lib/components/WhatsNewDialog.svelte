@@ -23,7 +23,7 @@
     {#if notes.items.length}
       <ul class="wn-list">
         {#each notes.items as item, i (i)}
-          <li>{item}</li>
+          <li><span class="wn-dot" aria-hidden="true"></span>{item}</li>
         {/each}
       </ul>
     {/if}
@@ -43,14 +43,30 @@
     line-height: 1.45;
   }
 
+  /* Skathi draws no list markers: each line has a dot of its own, on the first line of the text. */
   .wn-list {
     display: flex;
     flex-direction: column;
     gap: 8px;
     margin: 0;
-    padding: 0 0 4px 18px;
+    padding: 0 0 4px;
+    list-style: none;
     color: var(--fg2);
     font-size: 13px;
     line-height: 1.4;
+  }
+
+  .wn-list li {
+    display: flex;
+    gap: 10px;
+  }
+
+  .wn-dot {
+    flex: none;
+    width: 5px;
+    height: 5px;
+    margin-top: 7px;
+    border-radius: 50%;
+    background: var(--fg3);
   }
 </style>
