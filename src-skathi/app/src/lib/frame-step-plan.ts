@@ -129,6 +129,15 @@ export function probeCovers(gop: { start: number; next: number | null }, here: n
   return gop.start <= here && (gop.next === null || here < gop.next);
 }
 
+/// How long a group backward decoding may have to hold, from a probe: the
+/// longest it measured, and — when it found no keyframe after its position —
+/// the group the position is in runs to the end of the file, which the probe
+/// did not read, so the rest of the file counts too.
+export function groupSpan(gop: { start: number; next: number | null; longest: number }, duration: number): number {
+  if (gop.next !== null) return gop.longest;
+  return Math.max(gop.longest, duration > 0 ? duration - gop.start : Infinity);
+}
+
 /// Did a step land where it should have? A buffer that overflowed lands
 /// seconds off (measured: 39.9 → 33.5 on a 4K file, 39.9 → 35.4 on AV1), and a
 /// step that skipped frames lands a few frames off (209 ms, five frames at

@@ -71,7 +71,9 @@ vi.mock('$host/step-engine', async (orig) => ({
   frameStepProbe: vi.fn(async (args: { path: string; pos: number }) => {
     probes.push(args);
     if (probeGate) await probeGate;
-    // Ten-second groups, except past 60 s, where one runs for a hundred.
+    // Ten-second groups, except past 60 s, where one runs for a hundred, and
+    // past 200 s, where the last group runs to the end of the file.
+    if (args.pos > 200) return { start: 200, next: null, prev: 190, longest: 10, ram: 36 * 1024 ** 3 };
     if (args.pos > 60) return { start: 60, next: 160, prev: 50, longest: 100, ram: 36 * 1024 ** 3 };
     const start = Math.floor(args.pos / 10) * 10;
     return { start, next: start + 10, prev: start - 10, longest: 10, ram: 36 * 1024 ** 3 };
@@ -137,6 +139,7 @@ beforeEach(() => {
   torrentState.buffered = [];
   frameStep.enabled = true;
   player.paused = true;
+  delete props.pause;
   player.loopA = player.loopB = null;
   open('/films/long-gop.webm');
 });
@@ -263,6 +266,42 @@ describe('a step back', () => {
     // A hundred-second group does not fit the buffer: native, not backward.
     expect(frameStep.reverse).toBe(false);
     expect(sent).toContain('cmd frame-back-step');
+  });
+
+  it('counts the last group to the end of the file', async () => {
+    props['time-pos'] = 250;
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    // 200 s to 3600 s of decoded 1080p60 does not fit: native.
+    expect(frameStep.reverse).toBe(false);
+  });
+
+  it('measures the groups it walks back into, and stays backward while they fit', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    props['time-pos'] = 29.5; // walked back out of the group measured at 34.5
+    sent.length = 0;
+    await frameStepBy(-1);
+    expect(probes.map((p) => p.pos)).toEqual([34.5, 29.5]);
+    expect(frameStep.reverse).toBe(true);
+    expect(sent).toEqual(['cmd frame-step 1 mute']);
+  });
+
+  it('does not turn after somebody else resumed while it waited for the probe', async () => {
+    let answer!: () => void;
+    probeGate = new Promise((r) => (answer = r));
+    await frameStepBy(-1);
+    sent.length = 0;
+    const second = frameStepBy(-1);
+    await new Promise((r) => setTimeout(r, 10));
+    player.paused = false; // the room resumed
+    props.pause = false;
+    frameStepNotePause();
+    answer();
+    await second;
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.some((c) => c.includes('play-direction=backward'))).toBe(false);
   });
 
   it('does nothing to a new file with the probe of the old one', async () => {

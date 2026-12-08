@@ -40,6 +40,7 @@ import { command, getProperty, setProperty } from '$host/mpv';
 
 import {
   frameDuration,
+  groupSpan,
   landedRight,
   probeCovers,
   reversalBudget,
@@ -92,7 +93,11 @@ export const frameStep = new FrameStep();
 export function setFastBackStep(on: boolean) {
   frameStep.enabled = on;
   localStorage.setItem(PREFS_KEY, JSON.stringify({ reverse: on }));
-  if (!on && frameStep.reverse) void leaveReverse(false);
+  if (on) return;
+  // A step deciding to turn, or turning, does not turn after this; one already
+  // backward is turned forward here, and the next step checks the switch too.
+  session++;
+  if (frameStep.reverse) void leaveReverse(false);
 }
 
 /// What is known about the file being stepped through.
@@ -104,6 +109,8 @@ interface FileState {
   /// (see `diskFile`); null until asked, or when there is no such file.
   disk: DiskFile | null;
   probe: Promise<GopProbe | null> | null;
+  /// The probe backward decoding was last sized from, while it holds.
+  sized: GopProbe | null;
   /// The longest group the probe measured, kept for the checks on a torrent
   /// still downloading, which run at every step.
   longest: number;
@@ -138,9 +145,12 @@ let leaving: Promise<void> | null = null;
 /// new file, a resume, a seek of the viewer's. A step compares it after each
 /// wait and does nothing more to mpv once it has moved.
 let session = 0;
+/// A step is waiting for the group probe, before anything of its own has
+/// touched mpv: an unpause now is somebody else's resume, not the step's.
+let probing = false;
 
 function fileState(path: string): FileState {
-  if (!file || file.path !== path) file = { path, slow: null, disk: null, probe: null, longest: 0, broken: false };
+  if (!file || file.path !== path) file = { path, slow: null, disk: null, probe: null, sized: null, longest: 0, broken: false };
   return file;
 }
 
@@ -343,7 +353,15 @@ async function stepBack(f: FileState, mine: number) {
     // A torrent still downloading: the group mpv decodes next has to have
     // arrived, or the step waits on the network — so short of it, turn forward
     // and take this step natively, which reads only the group already here.
-    if (stretchOnDisk(f, ...reverseStretch(f, here))) {
+    // And walking back leaves the groups the turn was sized from: past them,
+    // mpv decodes groups nobody measured, so they are measured before it does,
+    // and a group that does not fit turns it forward.
+    const measured =
+      frameStep.enabled &&
+      stretchOnDisk(f, ...reverseStretch(f, here)) &&
+      ((f.sized !== null && probeCovers(f.sized, here)) || (await reverseBudgetFor(f, here)) !== null);
+    if (lost(f, mine)) return;
+    if (measured) {
       await reverseStep(f, here, frame, mine);
       return;
     }
@@ -416,17 +434,28 @@ function restoreHardware(untilShown: boolean): Promise<void> {
 /// The reversal buffer to ask for, or null when this step should stay native.
 async function reverseBudgetFor(f: FileState, here: number): Promise<number | null> {
   if (!frameStep.enabled || f.slow !== true || f.broken || !f.probe) return null;
-  const answered = (p: Promise<GopProbe | null>) =>
-    Promise.race([p, new Promise<undefined>((r) => setTimeout(r, PROBE_WAIT_MS))]);
-  let gop = await answered(f.probe);
-  if (gop === undefined) return null;
-  // The probe is kept per file, not per position: after a seek it may describe
-  // groups far from these. Measured again here, under the same wait.
-  if (gop && !probeCovers(gop, here)) {
-    f.probe = probeFile(f, here);
+  // One wait for the step, however many probes it takes.
+  const deadline = new Promise<undefined>((r) => setTimeout(r, PROBE_WAIT_MS));
+  const answered = (p: Promise<GopProbe | null>) => Promise.race([p, deadline]);
+  probing = true;
+  let gop: GopProbe | null | undefined;
+  try {
     gop = await answered(f.probe);
-    if (gop === undefined || (gop && !probeCovers(gop, here))) return null;
+    // The probe is kept per file, not per position: after a seek, or a walk
+    // back out of its groups, it describes others. Measured again here.
+    if (gop && !probeCovers(gop, here)) {
+      f.probe = probeFile(f, here);
+      gop = await answered(f.probe);
+    }
+  } finally {
+    probing = false;
   }
+  if (gop === undefined || (gop && !probeCovers(gop, here))) return null;
+  // Nothing of the step's own has unpaused mpv yet, so playing now is a resume
+  // of somebody else's (the room, a remote) that landed during the wait — read
+  // afresh, since its event may still be on the way or folded into the
+  // flicker guard. Not the moment to turn backward.
+  if ((await getProperty('pause', 'flag').catch(() => true)) === false) return null;
   const decoder = await getProperty('hwdec-current', 'string').catch(() => null);
   const graph = await getProperty('lavfi-complex', 'string').catch(() => null);
   const [w, h, bpp, rate] = await Promise.all([
@@ -436,7 +465,9 @@ async function reverseBudgetFor(f: FileState, here: number): Promise<number | nu
     fps(),
   ]);
   const need =
-    gop && w && h && bpp && rate ? reversalNeed({ w, h, bpp, fps: rate }, gop.longest) : null;
+    gop && w && h && bpp && rate
+      ? reversalNeed({ w, h, bpp, fps: rate }, groupSpan(gop, player.duration))
+      : null;
   const budget = reversalBudget(gop?.ram ?? 0);
   const go = shouldReverse({
     enabled: frameStep.enabled,
@@ -449,17 +480,22 @@ async function reverseBudgetFor(f: FileState, here: number): Promise<number | nu
     need,
     budget,
   });
+  if (go) f.sized = gop;
   return go ? budget : null;
 }
 
 async function enterReverse(f: FileState, here: number, frame: number, budget: number, mine: number) {
   await setProperty('file-local-options/video-reversal-buffer', String(budget)).catch(() => {});
   await silenceTrack();
+  // Switched off, a resume, a seek, a new file while the buffer and the track
+  // were being set: no turn.
+  if (lost(f, mine) || !frameStep.enabled) return;
   const settled = waitPlaybackSettled(ENTER_TIMEOUT_MS);
   // The turn is an exact seek to the current position, decoded backward: it
-  // lands on the frame already shown, and the step proper follows.
-  await setProperty('file-local-options/play-direction', 'backward').catch(() => {});
+  // lands on the frame already shown, and the step proper follows. Marked
+  // before the write, so a switch turned off meanwhile turns it back.
   frameStep.reverse = true;
+  await setProperty('file-local-options/play-direction', 'backward').catch(() => {});
   await settled;
   if (lost(f, mine)) return;
   if (!landedRight(here, await fresh('time-pos'), frame)) {
@@ -627,7 +663,9 @@ export function frameStepNotePause() {
   }
   // A forward step unpauses mpv for one frame. The flicker is usually folded
   // away by mpv's observer, but not always, and may land just after the step.
-  if (stepping) return;
+  // A step waiting for the probe has sent nothing yet: that unpause is a
+  // resume (the room's, a remote's), and ends the session under the step.
+  if (stepping && !probing) return;
   const sinceStep = performance.now() - lastStepEnd;
   if (sinceStep < OWN_FLICKER_MS) {
     setTimeout(() => {
