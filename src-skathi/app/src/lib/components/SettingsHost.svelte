@@ -70,6 +70,8 @@
   /// The settings are leaving their window for the sheet (`toSheet`): the
   /// window's going is not the settings closing.
   let intoSheet = false;
+  /// This host is mounted: a wait that ends after it is gone acts on nothing.
+  let alive = true;
   let settled = false;
   let visible = $state(true);
   /// The player's window is in the Dock (macOS): the settings' window is hidden
@@ -142,6 +144,7 @@
     return () => {
       unminimized();
       gone = true;
+      alive = false;
       clearTimeout(wait);
       clearInterval(watch);
       if (tips.host && tips.host === root) hideTooltip();
@@ -221,6 +224,10 @@
     await miniWay()?.catch(() => {});
     await frame();
     await frame();
+    // The waits may have outlived this window (closed, gone into the sheet, the
+    // settings closed and opened again as another host): the host's call finds
+    // whichever settings' window there is, so it is made only for this one.
+    if (!alive || !apart || !opened || playerAway) return;
     windowRaise();
   }
 
