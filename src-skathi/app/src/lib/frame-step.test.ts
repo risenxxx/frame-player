@@ -345,6 +345,22 @@ describe('a step back', () => {
     ]);
   });
 
+  it('does not step a new file that opened while the step turned forward', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    frameStep.enabled = false; // the next step turns forward and would go native
+    let landed!: () => void;
+    seekGate = new Promise((r) => (landed = r));
+    const step = frameStepBy(-1);
+    await new Promise((r) => setTimeout(r, 10));
+    open('/films/next-episode.webm');
+    seekGate = null;
+    landed();
+    await step;
+    expect(sent).not.toContain('cmd frame-back-step');
+  });
+
   it('does nothing to a new file with the probe of the old one', async () => {
     let answer!: () => void;
     probeGate = new Promise((r) => (answer = r));

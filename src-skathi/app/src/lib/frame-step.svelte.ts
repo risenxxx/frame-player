@@ -366,6 +366,9 @@ async function stepBack(f: FileState, mine: number) {
       return;
     }
     await leaveReverse(true);
+    // The turn's seek is waited out: a new file, a seek or a resume during it
+    // ends the step here rather than step the new state back.
+    if (lost(f, mine)) return;
     // Just decided against backward decoding here: native, with no second wait.
     await nativeBack(f, here);
     return;
