@@ -56,6 +56,9 @@ struct Probe {
     start_offset: f64,
     /// Packets of any stream read before a scan gives up; a test lowers it.
     max_packets: usize,
+    /// How far back of the position `group_at` seeks, try after try; a test
+    /// shortens it.
+    retreats: &'static [f64],
 }
 
 impl Probe {
@@ -70,7 +73,7 @@ impl Probe {
         let time_base = tb.numerator() as f64 / tb.denominator() as f64;
         let st = stream.start_time();
         let start_offset = if st == i64::MIN { 0.0 } else { st as f64 * time_base };
-        Ok(Probe { ictx, stream_index, time_base, start_offset, max_packets: MAX_SCAN_PACKETS })
+        Ok(Probe { ictx, stream_index, time_base, start_offset, max_packets: MAX_SCAN_PACKETS, retreats: &[0.0, 1.0, 5.0, 30.0] })
     }
 
     /// The keyframe at or before `t` and the one after it.
@@ -87,7 +90,7 @@ impl Probe {
     /// read, not the answer.
     fn group_at(&mut self, t: f64) -> Result<(f64, Option<f64>), String> {
         let mut last = Err(String::new());
-        for back in [0.0, 1.0, 5.0, 30.0] {
+        for &back in self.retreats {
             let from = t - back;
             last = self.group_from(t, from);
             match &last {
@@ -149,20 +152,21 @@ fn previous_group(p: &mut Probe, start: f64) -> Result<Option<f64>, String> {
         return Ok(None);
     }
     match p.group_at(start - 0.001) {
-        Ok((s, _)) => Ok(Some(s).filter(|s| *s < start - PTS_EPS)),
-        Err(e) if e == LANDED_AFTER => Ok(None),
+        Ok((s, _)) if s < start - PTS_EPS => Ok(Some(s)),
+        // Every seek, from as far as 30 s back, landed on `start` or after it:
+        // the group behind is longer than that, or the index cannot say where
+        // it begins. Either way its size is unknown, and an answer without it
+        // would let backward decoding hold a group nobody measured.
+        Ok(_) => Err(format!("previous group: {LANDED_AFTER}")),
         Err(e) => Err(format!("previous group: {e}")),
     }
 }
 
 fn probe_with(mut p: Probe, pos: f64) -> Result<GopProbe, String> {
     let (start, next) = p.group_at(pos)?;
-    // A container whose index is coarse can still land on `start` from every
-    // seek `group_at` tries, which only means the previous group stays unknown
-    // — the frontend's landing check is what catches a group longer than the
-    // budget it was given. Any other failure (a read error, a scan limit) is
-    // the probe's: an answer that says nothing of the group behind would be
-    // taken for one with none.
+    // Any failure to measure the group behind (a read error, a scan limit, a
+    // seek that cannot get before `start`) is the probe's: an answer that says
+    // nothing of the group behind would be taken for one with none.
     let prev = previous_group(&mut p, start)?;
     let mut longest = 0.0f64;
     if let Some(n) = next {
@@ -263,6 +267,16 @@ mod tests {
             tight.max_packets = 3;
             let behind = previous_group(&mut tight, whole.start);
             assert!(behind.as_ref().is_err_and(|e| e.ends_with(SCAN_LIMIT)), "{behind:?}");
+            // A seek that cannot get before `start` (a single try, which on a
+            // file with B-frames lands on it, as a coarse index would): the
+            // group behind is unknown, and that is an error, not `None`.
+            let mut once = Probe::open(&path).expect("open");
+            once.retreats = &[0.0];
+            match previous_group(&mut once, whole.start) {
+                Ok(Some(_)) => {} // a container that seeks exactly found it anyway
+                Ok(None) => panic!("an unknown group behind must not read as none"),
+                Err(e) => assert!(e.ends_with(LANDED_AFTER), "{e}"),
+            }
         }
         assert!(physical_memory() > 0, "this platform reports its memory");
     }
