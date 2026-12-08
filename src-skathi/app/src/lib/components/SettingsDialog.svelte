@@ -125,6 +125,10 @@
   // Read once, on the way in: the section is the viewer's from then on.
   let section = $state<SectionId>(SECTIONS.find((id) => id === initialTab) ?? 'general');
 
+  $effect(() => {
+    settingsAt.section = section;
+  });
+
   // See `settingsOnKeys`: Escape on the shortcuts page is the recorder's.
   $effect(() => {
     overlays.settingsOnKeys = section === 'keys' && !query.trim();

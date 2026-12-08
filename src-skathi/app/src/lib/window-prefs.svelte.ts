@@ -294,6 +294,12 @@ export async function toggleMini() {
   return over;
 }
 
+/// The way into or out of the mini player now under way, settled once its window swap has landed; null at
+/// rest. For what has to act on the window the player ends in (the settings' window put back in front).
+export function miniWay(): Promise<void> | null {
+  return miniSwitch;
+}
+
 /// How long a menu's window is still being taken away after it closes (`popupClosedAgo`). Until it is,
 /// the window it belonged to shows no change of its own frame (macOS, measured: the screen stood still
 /// for 400 ms after "Mini player" in the menu, the frame long since set), while a window ordered in

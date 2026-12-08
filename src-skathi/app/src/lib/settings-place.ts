@@ -61,6 +61,9 @@ export interface PlaceInput {
   canWindow: boolean;
   /** A run's or a viewer's override (`FPUI_GLASS_SETTINGS`, the stored key). */
   forced?: SettingsPlace | null;
+  /** Fullscreen is the sheet even over a forced window (macOS: the settings' window is not the player's
+   *  child, and does not go into a fullscreen Space with it). */
+  fullscreenWins?: boolean;
   need?: Size;
 }
 
@@ -68,12 +71,13 @@ export interface PlaceInput {
  * The place for this opening.
  *
  * A host that cannot open a window has the sheet, whatever is asked. A forced place is taken as
- * said. Otherwise: fullscreen is always the sheet (the film fills the screen and a window over it
+ * said, except in fullscreen where `fullscreenWins` says so. Otherwise: fullscreen is always the sheet (the film fills the screen and a window over it
  * would be a window over the film; a fullscreen player is never small), the mini player is always
  * the window, and the rest is `fits`.
  */
 export function choosePlace(i: PlaceInput): SettingsPlace {
   if (!i.canWindow) return 'sheet';
+  if (i.fullscreen && i.fullscreenWins) return 'sheet';
   if (i.forced) return i.forced;
   if (i.fullscreen) return 'sheet';
   if (i.mini) return 'window';

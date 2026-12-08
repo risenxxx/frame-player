@@ -2720,6 +2720,7 @@ window the player has now (`host/settings-window.ts` `windowRehang`, called when
 page puts the window back where it stood, because it had been dragged along with the player to the corner.
 Measured after: shown, a child of the panel at level 3 in the mini player, a child of the window at level 0
 after it, in a background run and with the window key.
+*Superseded by 101: the window is no longer a child, and `fpui_own_window(2)` now only puts it in front.*
 
 **2. The same swap changes which window is "the player's" for our own code.** `quit.m` stops mpv when a
 `GPUIWindow` closes; a second `GPUIWindow` (any `SkWindow`) closing stopped the film and hid the player. It now
@@ -2738,8 +2739,7 @@ what it held (measured: a dialog raised inside it at 6.7 s was not in a capture 
 without the hide and show the same change was painted within 0.35 s). The macOS host calls
 `makeKeyAndOrderFront:` itself (`fpui_own_window(1)`); Windows still hides and shows.
 
-**Windows (measured 2026-12-02, 150 %, pin `1b22a3a3`).** The window is an ordinary one (`taskbar` left on,
-`WINDOW_OWNED` false): the system's caption with the title and the icon, minimise, maximise and close, a taskbar
+**Windows (measured 2026-12-02, 150 %, pin `1b22a3a3`).** The window is an ordinary one (`taskbar` left on): the system's caption with the title and the icon, minimise, maximise and close, a taskbar
 style (`WS_EX_APPWINDOW`, no owner), a solid plate, Onest. It opens beside the player with its *client* area at
 `bounds` (asked 330,433, the content there: no title-bar correction is needed on Windows). One fault, fixed: the
 rectangle `__sk_window_popouts` reports is the window's with the invisible sizing border (7.3 CSS px at the left,
@@ -4173,3 +4173,43 @@ captures each way: 0 pixels differ). Not measured: the per-pixel cost of the loo
 
 **Not checked:** the fix on Windows; a slower Mac; the setting on Windows (the 2 of 6 starts, off; every start
 with the bar, on; a hand-off to a running copy from Explorer).
+
+## 101. The settings' window lagged behind the pointer when dragged, and moved with the player (macOS)
+
+**Seen** (a viewer, issue #141; beta.85 and a local `v2` build). With the settings in a window of their own, dragging
+that window by its title bar was visibly jerky, and moving the player's window moved the settings' window with it.
+
+**Measured** (the reporter: macOS 27.2, M5, 120 Hz, a film playing; the title bar dragged with real pointer events,
+300 px over 1.5 s, one move every 8 ms, the frame read from CGWindowList after each, the sampler's limit near 90 reads
+a second): the window as shipped took 14–16 positions a second and stood 9–19 px behind the pointer; the same payload
+with `WINDOW_OWNED = false` took about 70 (the sampler's limit) and stood 0–3 px behind.
+
+**Cause.** On macOS the window was the player's child (`taskbar={false}`, `WINDOW_OWNED = !IS_WINDOWS`). AppKit moves
+a child with its parent, and drags a window that has a parent through the application's main thread rather than in
+the window server, so the drag ran at whatever rate the player's busy main thread left.
+
+**Fix** (the page and `fullscreen.m`). The window is an ordinary one on both systems, as it already was on Windows.
+What the child relationship gave is done around it on macOS (`SettingsHost.svelte`, `host/settings-window.ts`):
+- over a floating player it floats (`alwaysOnTop`, `NSFloatingWindowLevel`), which is the level of the mini player's
+  panel too, so once the mini player's window swap has landed (`miniWay()` in `window-prefs.svelte.ts`) it is put in
+  front without the keyboard (`windowRaise`, `fpui_own_window(2)`, which used to re-attach the child);
+- it is hidden while the player is minimized and shown without the keyboard when it comes back (`onPlayerMinimized`,
+  Skathi's `minimize` and `restore` of `appWindow`);
+- fullscreen takes the settings into the sheet (`FULLSCREEN_TAKES_SETTINGS`): as they open, even over a forced
+  window (`choosePlace`'s `fullscreenWins`), and from an open window as the player enters fullscreen, on the section
+  it showed (`settingsAt.section`). A free window stayed on the desktop a native fullscreen Space was entered from.
+Lost: the window stays in its Space when the player is moved to another one, and a click on the player brings the
+player in front of it where the two meet, as with any two windows (a child stayed above). The place the window
+stood when the player moved is no longer skipped when it is remembered, since the window no longer moves with it.
+
+**Measured after** (macOS, M3 Max, in process with `FPUI_GLASS_SETTINGS=window`, windows read from CGWindowList):
+the player put elsewhere (`FPUI_FS_TEST` `frame:`), the settings' window did not move; the mini player toggled both
+ways, the window stayed where it stood, at level 3 listed in front of the panel at level 3, then at level 0 after the
+way back, with `fpui_own_window(2)` logged after each swap; fullscreen without a Space entered with the window open on
+Audio: the window closed, the sheet open on Audio, still the sheet after the way out, a window again at the next
+opening; the same window over a native fullscreen Space before the change to the sheet: it slid away with the desktop
+(one run). **Not measured**: the drag itself (no process here may post pointer events), minimizing (neither the yellow
+button nor `miniaturize:` acted in the test runs, with or without the settings), Cmd+W, Escape and the keyboard's way
+back to the player when the window closes (the window never takes the keyboard under `SK_WINDOW_FOCUS=never`).
+Also seen on the build before the change, and once after it (the opening after a fullscreen): the second opening
+of a run can come up 32 px higher than asked, the opening-position correction of 62 not applied. Not followed here.

@@ -35,6 +35,9 @@ class SettingsAt {
   askedBounds: Rect | null = null;
   /** The window could not be opened in this run: the sheet from then on. */
   failed = false;
+  /** The section the settings show, as `SettingsDialog` last said: where the sheet opens when the
+   *  settings leave their window for it (`SettingsHost`, fullscreen on macOS). */
+  section: string | null = null;
 }
 
 export const settingsAt = new SettingsAt();

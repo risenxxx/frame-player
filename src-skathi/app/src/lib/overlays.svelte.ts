@@ -14,6 +14,8 @@
  * any of them is for.
  */
 
+import { FULLSCREEN_TAKES_SETTINGS } from '$host/settings-window';
+
 import { cast, declineConversion } from './cast.svelte';
 import { diag } from './cast-diagnosis.svelte';
 import { catalog, closeCatalog, closeTitle } from './catalog.svelte';
@@ -158,6 +160,7 @@ export function openSettings(tab: string | null = null) {
       fullscreen: chrome.fullscreen,
       canWindow: canWindow(),
       forced: forcedPlace(),
+      fullscreenWins: FULLSCREEN_TAKES_SETTINGS,
     }),
   );
   overlays.settings = true;
