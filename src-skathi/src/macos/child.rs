@@ -147,21 +147,95 @@ pub fn freeze(target: Option<(u32, u32)>, fill: bool) {
 /// The page covers the picture (`set_covered`): a television plays it, and the frame here is the one the cast
 /// started from, paused.
 static COVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// The cover, a plain `CALayer` over the video layer's own picture (retained, made once); main thread only.
+/// The cover's three layers (retained, made once; main thread only): the plain ground, far larger than any
+/// window, then the casting screen's two radial gradients over it, sized to the video layer.
 static COVER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static COVER_BASE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static COVER_GLOW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// The accent's glow as the page last gave it: sRGB 0..1 and the strength (its alpha at the middle).
+static GLOW: std::sync::Mutex<[f64; 4]> = std::sync::Mutex::new([96.0 / 255.0, 99.0 / 255.0, 241.0 / 255.0, 0.26]);
 
-/// While a television plays, no frame of mpv's is shown here (`pictureCovered` of the page): a sublayer of the
-/// video layer, in the casting screen's colour, drawn over the picture and under the page. The page draws the
-/// same colour over the picture itself, and this is what stays where the page cannot: a fullscreen transition
-/// hides the page's view (`freeze`) and shows this layer alone, which would otherwise be the stale frame moving
-/// to its new box. Far larger than any window and not tied to the layer's bounds, so the bounds' animation
-/// through a transition cannot leave an edge of the picture outside it; the window clips it. The layer is
-/// mpv's to draw into as before: only what the compositor shows of it changes. Main thread.
-pub fn set_covered(on: bool) {
+/// The casting screen's ground, as `.cast-ground` in app.css draws it, in the same units: a radial gradient's
+/// middle (x, y from the top) and its two radii as shares of the box's width and height, and the share of the
+/// radius its last colour stands at. Past that the last colour goes on, as in CSS.
+const BASE_AT: (f64, f64) = (0.5, 0.40);
+const BASE_RADII: (f64, f64) = (1.2, 0.9);
+const BASE_END: f64 = 0.72;
+const GLOW_AT: (f64, f64) = (0.5, 0.46);
+const GLOW_RADII: (f64, f64) = (0.6, 0.55);
+const GLOW_END: f64 = 0.7;
+
+/// `#rrggbb` as sRGB 0..1; None for anything else.
+pub fn parse_hex(hex: &str) -> Option<[f64; 3]> {
+    let h = hex.strip_prefix('#')?;
+    if h.len() != 6 || !h.is_ascii() {
+        return None;
+    }
+    let c = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).ok().map(|v| f64::from(v) / 255.0);
+    Some([c(0)?, c(2)?, c(4)?])
+}
+
+/// While a television plays, no frame of mpv's is shown here (`pictureCovered` of the page): sublayers of the
+/// video layer, over the picture and under the page, drawing the casting screen's ground: the accent's glow.
+/// The page draws the same ground over the picture itself, and this is what stays where the page cannot: a
+/// fullscreen transition hides the page's view (`freeze`) and shows this layer alone, which would otherwise be
+/// the stale frame moving to its new box. The plain ground is far larger than any window and not tied to the
+/// layer's bounds, so an edge of the picture cannot show outside it whatever the bounds do; the window clips
+/// it. The two gradients are the video layer's size and follow its bounds by autoresizing, with no implicit
+/// animation, so their middle is the window's middle at each step of a transition, as the page's is in the
+/// window it is drawn in. `glow` is the accent (`#rrggbb`) and `strength` its alpha at the middle (0.26, 0.12
+/// for the white accent): a change of either while the cover is up is drawn at once. The layer is mpv's to
+/// draw into as before: only what the compositor shows of it changes. Main thread.
+pub fn set_covered(on: bool, glow: &str, strength: f64) {
     COVERED.store(on, Ordering::Relaxed);
+    if let Some([r, g, b]) = parse_hex(glow) {
+        if let Ok(mut held) = GLOW.lock() {
+            *held = [r, g, b, strength.clamp(0.0, 1.0)];
+        }
+    }
     if let Some(c) = CHILD.get() {
         apply_cover(c);
     }
+}
+
+/// An `NSArray` of the objects at `items`, retained by the array.
+unsafe fn ns_array(items: &[*mut AnyObject]) -> *mut AnyObject {
+    msg_send![class!(NSArray), arrayWithObjects: items.as_ptr(), count: items.len()]
+}
+
+/// A radial `CAGradientLayer` the video layer's size, following its bounds, with no implicit animation of its
+/// geometry (a transition's steps are AppKit's, and an animation of ours would trail them).
+unsafe fn radial_layer(c: &Child, z: f64) -> *mut AnyObject {
+    let g: *mut AnyObject = msg_send![class!(CAGradientLayer), new];
+    let radial = objc2_foundation::NSString::from_str("radial");
+    let _: () = msg_send![g, setType: &*radial];
+    let null: *mut AnyObject = msg_send![class!(NSNull), null];
+    let keys: Vec<Retained<objc2_foundation::NSString>> =
+        ["bounds", "position", "frame", "hidden", "colors", "startPoint", "endPoint", "locations"].iter().map(|k| objc2_foundation::NSString::from_str(k)).collect();
+    let key_ptrs: Vec<*mut AnyObject> = keys.iter().map(|k| Retained::as_ptr(k) as *mut AnyObject).collect();
+    let nulls = vec![null; key_ptrs.len()];
+    let actions: *mut AnyObject = msg_send![class!(NSDictionary), dictionaryWithObjects: nulls.as_ptr(), forKeys: key_ptrs.as_ptr(), count: key_ptrs.len()];
+    let _: () = msg_send![g, setActions: actions];
+    let bounds: CGRect = msg_send![&*c.layer, bounds];
+    let _: () = msg_send![g, setFrame: bounds];
+    let _: () = msg_send![g, setAutoresizingMask: 2u32 | 16u32]; // kCALayerWidthSizable | kCALayerHeightSizable
+    let _: () = msg_send![g, setZPosition: z];
+    let _: () = msg_send![&*c.layer, addSublayer: g];
+    g
+}
+
+/// A gradient's middle and radii in the layer's unit space (`at` and `radii` as shares of the box, `at.1` from
+/// the top), its colours and where they stand.
+unsafe fn shape_radial(g: *mut AnyObject, at: (f64, f64), radii: (f64, f64), colors: &[objc2_core_foundation::CFRetained<CGColor>], locations: &[f64]) {
+    // The unit space's y runs up unless the layer's contents are flipped; the page's runs down.
+    let flipped: bool = msg_send![g, contentsAreFlipped];
+    let y = if flipped { at.1 } else { 1.0 - at.1 };
+    let _: () = msg_send![g, setStartPoint: CGPoint::new(at.0, y)];
+    let _: () = msg_send![g, setEndPoint: CGPoint::new(at.0 + radii.0, y + radii.1)];
+    let items: Vec<*mut AnyObject> = colors.iter().map(|c| &**c as *const CGColor as *mut AnyObject).collect();
+    let _: () = msg_send![g, setColors: ns_array(&items)];
+    let nums: Vec<*mut AnyObject> = locations.iter().map(|&l| msg_send![class!(NSNumber), numberWithDouble: l]).collect();
+    let _: () = msg_send![g, setLocations: ns_array(&nums)];
 }
 
 fn apply_cover(c: &Child) {
@@ -170,23 +244,37 @@ fn apply_cover(c: &Child) {
     if cover.is_null() && !on {
         return;
     }
+    let [r, g, b, a] = GLOW.lock().map(|v| *v).unwrap_or([96.0 / 255.0, 99.0 / 255.0, 241.0 / 255.0, 0.26]);
     unsafe {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         if cover.is_null() {
             cover = msg_send![class!(CALayer), new];
-            // #08080c, CastScreen.svelte's ground.
-            let ground = CGColor::new_srgb(8.0 / 255.0, 8.0 / 255.0, 12.0 / 255.0, 1.0);
+            // #0a0a0e, the last colour of the ground's radial (app.css `.cast-ground`), where the page has it.
+            let ground = CGColor::new_srgb(10.0 / 255.0, 10.0 / 255.0, 14.0 / 255.0, 1.0);
             let _: () = msg_send![cover, setBackgroundColor: &*ground as *const CGColor];
             let _: () = msg_send![cover, setFrame: CGRect::new(CGPoint::new(-50_000.0, -50_000.0), CGSize::new(100_000.0, 100_000.0))];
             let _: () = msg_send![cover, setZPosition: 1000.0f64];
             let _: () = msg_send![&*c.layer, addSublayer: cover];
             COVER.store(cover as usize, Ordering::Relaxed);
+            let base = radial_layer(c, 1001.0);
+            let near = CGColor::new_srgb(21.0 / 255.0, 21.0 / 255.0, 28.0 / 255.0, 1.0);
+            let far = CGColor::new_srgb(10.0 / 255.0, 10.0 / 255.0, 14.0 / 255.0, 1.0);
+            shape_radial(base, BASE_AT, BASE_RADII, &[near, far], &[0.0, BASE_END]);
+            COVER_BASE.store(base as usize, Ordering::Relaxed);
+            COVER_GLOW.store(radial_layer(c, 1002.0) as usize, Ordering::Relaxed);
         }
-        let _: () = msg_send![cover, setHidden: !on];
+        let base = COVER_BASE.load(Ordering::Relaxed) as *mut AnyObject;
+        let glow = COVER_GLOW.load(Ordering::Relaxed) as *mut AnyObject;
+        let inner = CGColor::new_srgb(r, g, b, a);
+        let outer = CGColor::new_srgb(r, g, b, 0.0);
+        shape_radial(glow, GLOW_AT, GLOW_RADII, &[inner, outer], &[0.0, GLOW_END]);
+        for l in [cover, base, glow] {
+            let _: () = msg_send![l, setHidden: !on];
+        }
         CATransaction::commit();
     }
-    eprintln!("[fpui layer] t={:.0}ms picture covered {on}", ms());
+    eprintln!("[fpui layer] t={:.0}ms picture covered {on} glow {:.3},{:.3},{:.3} at {:.2}", ms(), r, g, b, a);
 }
 
 /// The page says the picture may follow the window by itself through a live resize: a film, not the mini

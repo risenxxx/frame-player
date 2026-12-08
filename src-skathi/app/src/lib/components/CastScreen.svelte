@@ -64,7 +64,7 @@
      window as a press on the picture does, the button keeps its own press.
      The words take no pointer (below), so a press on them is the box's. -->
 <div
-  class="overlay castscreen"
+  class="overlay castscreen cast-ground"
   data-drag-surface
   onclick={(e) => {
     if ((e.target as HTMLElement).dataset.dragSurface === undefined) return;
@@ -126,26 +126,11 @@
 </div>
 
 <style>
-  /* The accent's glow (the owner's «Свечение акцента»): a near-black radial ground, and over it the
-     accent at about a quarter, fading to nothing about the middle. Still: nothing here moves. Opaque
-     everywhere, the near-black being the last layer and the colour under both: the window is
-     transparent, and the paused frame is behind. While the card is away for a fullscreen change the
-     plain ground under the interface (`sk-cast-ground`, shell/Root.svelte) and on macOS the video
-     layer's cover stand in, #08080c both. Until beta.86 the card was 84 % with a blur, letting the
-     paused frame ghost through as "what is on the TV"; it read as a stale picture. */
-  .overlay.castscreen {
-    background-color: #08080c;
-    background-image:
-      radial-gradient(60% 55% at 50% 46%, rgba(var(--accent-rgb), 0.26) 0%, rgba(var(--accent-rgb), 0) 70%),
-      radial-gradient(120% 90% at 50% 40%, #15151c 0%, #0a0a0e 72%);
-  }
-
-  /* White, the accent without a colour, is a grey fog at a quarter: a softer one. */
-  :global(html[data-accent-white]) .overlay.castscreen {
-    background-image:
-      radial-gradient(60% 55% at 50% 46%, rgba(var(--accent-rgb), 0.12) 0%, rgba(var(--accent-rgb), 0) 70%),
-      radial-gradient(120% 90% at 50% 40%, #15151c 0%, #0a0a0e 72%);
-  }
+  /* The ground is `.cast-ground` (app.css): the accent's glow, one rule with the ground drawn under the
+     interface through a fullscreen change (`sk-cast-ground`, shell/Root.svelte) and the macOS cover over the
+     video layer (child.rs `set_covered`), so the hand-over between them does not show. Until beta.86 the card
+     was 84 % with a blur, letting the paused frame ghost through as "what is on the TV"; it read as a stale
+     picture. */
 
   /* Between the two bars. */
   .castscreen-box {
@@ -298,9 +283,13 @@
   /* The mini player (the block above). Its corners are 30px squares 10px in (MiniButton.svelte), play a
      64px circle in the middle, the seekbar with its times the bottom 46px or so (`.osc.pip` in
      Overrides.svelte), all of them there only under the pointer (`.idle-ui` away). */
+  /* The television: a chip of the corner buttons' own shape and material (MiniButton.svelte `.mini-corner`:
+     30px high, 10px in from the top and the side, an 8px radius, the same plate), so under the pointer it
+     stands as a third control in their row, 8px right of the way back, and at rest in the way back's place.
+     It is a label: no pointer, no hover. */
   .cs-mini-chip {
     position: absolute;
-    top: 13px;
+    top: 10px;
     left: 10px;
     display: flex;
     align-items: center;
@@ -308,14 +297,16 @@
     min-width: 0;
     /* Room for both corners, so only the chip's place changes under the pointer, never its width. */
     max-width: calc(100% - 96px);
-    height: 24px;
-    padding: 0 9px 0 7px;
-    border-radius: 999px;
-    background: var(--fill);
+    height: 30px;
+    padding: 0 10px 0 8px;
+    border-radius: 8px;
+    background: rgba(28, 28, 34, 0.62);
+    backdrop-filter: blur(12px);
     color: var(--fg2);
     font-size: 12px;
+    line-height: 16px;
     pointer-events: none;
-    /* Right of the way back while the corners are shown. */
+    /* Right of the way back (30px) and a gap of 8 while the corners are shown. */
     transform: translateX(38px);
     transition: transform var(--chrome-fade, 0.25s) ease;
   }
@@ -324,9 +315,9 @@
     transform: none;
   }
 
-  /* Under 150px of height the chip's line meets play's circle (its top is half the height less 32px):
-     under the pointer the chip goes, and comes back at rest. */
-  @media (max-height: 149px) {
+  /* Under 160px of height the chip's row comes within a few px of play's circle (its top is half the height
+     less 32px, the row's bottom 40px): under the pointer the chip goes, and comes back at rest. */
+  @media (max-height: 159px) {
     .cs-mini-chip {
       opacity: 0;
       transition:

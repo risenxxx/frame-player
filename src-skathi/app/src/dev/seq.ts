@@ -640,23 +640,6 @@ export function installSeq(): void {
             } else if (what === 'toggle') c.castTogglePause();
             else if (what.startsWith('seek=')) c.castSeek(Number(what.slice(5)));
             else if (what === 'end') await c.disconnectCast();
-            // as=<state>[/<ms>]: the session's mirror shown in that state (`connecting`, `preparing`,
-            // `converting`, `loading`, `buffering`, `paused`, `playing`) for <ms> (1500 by default), written
-            // again every frame over the poll's answers: a state a test receiver does not reach on demand,
-            // for a capture of the casting screen in it. The session itself is not touched.
-            else if (what.startsWith('as=')) {
-              const [state, ms] = what.slice(3).split('/');
-              const until = performance.now() + (Number(ms) || 1500);
-              const was = c.cast.converting;
-              const hold = () => {
-                c.cast.converting = state === 'converting';
-                c.cast.state = state === 'converting' ? 'preparing' : state;
-                if (performance.now() < until) requestAnimationFrame(hold);
-                else c.cast.converting = was;
-              };
-              hold();
-              line(`shown as ${state}`);
-            }
             if (what === 'state' || what === 'end') {
               const m = c.cast;
               line(`active=${m.active} remote=${m.remote} transport=${m.transport} state=${m.state} paused=${m.paused} time=${m.time.toFixed(1)} duration=${m.duration.toFixed(1)} device=${m.deviceName} | local paused=${pl.player.paused} time=${pl.player.timePos.toFixed(1)}`);

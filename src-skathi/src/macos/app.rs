@@ -266,10 +266,11 @@ impl MpvModule {
         crate::child::set_may_follow(on);
     }
 
-    /// No frame of mpv's shown while a television plays: a plain layer over the picture, under the page
-    /// (child.rs `set_covered`), which a fullscreen transition does not hide. Main thread (the page's).
-    pub fn picture_covered(&self, on: bool) {
-        crate::child::set_covered(on);
+    /// No frame of mpv's shown while a television plays: the casting screen's ground over the picture, under
+    /// the page (child.rs `set_covered`), which a fullscreen transition does not hide; `glow` the accent
+    /// (`#rrggbb`) and `strength` its alpha at the middle. Main thread (the page's).
+    pub fn picture_covered(&self, on: bool, glow: String, strength: f64) {
+        crate::child::set_covered(on, &glow, strength);
     }
 
     /// The mini player's way in or out, the frame animated with the picture held (morph.rs): CSS px, `y`
