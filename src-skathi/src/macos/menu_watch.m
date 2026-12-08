@@ -37,9 +37,12 @@ static NSWindow *fp_player(void) {
     return first;
 }
 
-// The player's descendants, depth first: a submenu's window is a child of the level that opened it.
+// The player's descendants, depth first: a submenu's window is a child of the level that opened it. Only the
+// engine's own windows: the player has children that are no menu (the backing window of a fullscreen without a
+// Space, `fullscreen.m`), and one of those must not be named, or pressed, as a level.
 static void fp_descend(NSWindow *w, NSMutableArray<NSWindow *> *into, BOOL visibleOnly) {
     for (NSWindow *c in w.childWindows) {
+        if (![NSStringFromClass([c class]) containsString:@"GPUI"]) continue;
         if (!visibleOnly || c.isVisible) [into addObject:c];
         fp_descend(c, into, visibleOnly);
     }
@@ -55,7 +58,7 @@ static NSString *fp_name(NSWindow *w) {
         NSMutableArray<NSWindow *> *all = [NSMutableArray array];
         fp_descend(player, all, NO);
         NSUInteger i = [all indexOfObject:w];
-        return [NSString stringWithFormat:@"menu%lu", (unsigned long)(i == NSNotFound ? 0 : i)];
+        if (i != NSNotFound) return [NSString stringWithFormat:@"menu%lu", (unsigned long)i];
     }
     if ([NSStringFromClass([w class]) hasSuffix:@"GPUIWindow"]) return @"settings";
     return [NSString stringWithFormat:@"other:%@", NSStringFromClass([w class])];
