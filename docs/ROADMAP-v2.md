@@ -1138,7 +1138,7 @@ before mpv's scaler is what the viewer sees):
   turns an SDR picture into HDR. It can run with or without the upscaler, so it is its own switch, not a mode.
 - **Apple VideoToolbox super resolution** (`VTFrameProcessor` with `VTSuperResolutionScalerConfiguration` or its
   low-latency sibling, macOS 26, Apple silicon). mpv has nothing for it: it would be a video filter of our own in the
-  patched libmpv, working on the `CVPixelBuffer`s VideoToolbox decodes into. The model is downloaded by the system on
+  patched libmpv of version 2, working on the `CVPixelBuffer`s VideoToolbox decodes into. The model is downloaded by the system on
   first use (`downloadConfigurationModel`), and the input is limited (reportedly 1920 wide for video; to confirm).
 
 **What each prototype answers.** Whether it runs in our process on our device at all; what it costs (GPU time per
@@ -1148,15 +1148,17 @@ working, since `d3d11vpp` only enables the extension and the driver may ignore i
 crop, rotation, frame stepping and the preview core (V2-12).
 
 **How it would look.** One more choice in the "Upscaling" row of the Picture submenu, beside Off, Video, Anime and
-Strong, because it is an alternative to the shaders, not an addition: with the frame already enlarged the shaders'
-`//!WHEN` no longer engages. It is shown only on a machine that has it, under the vendor's name ("RTX", "Intel",
+Strong, because it is an alternative to the shaders, not an addition: choosing it empties the shader list.
+The shaders' `//!WHEN` would not keep them out by itself: a 480p frame doubled to 960 lines and shown in a 4K
+window is still enlarged 2.25 times, past the threshold. It is shown only on a machine that has it, under the vendor's name ("RTX", "Intel",
 "Apple"; platform wording is its own key), keeps the same file and playlist scope, and the row's note says what it
 does and where its strength is set. RTX Video HDR is a switch of its own in the same submenu, next to the colour
 rows, shown only with an RTX card and an HDR display. A submenu of its own for upscaling is not needed for one more
 choice; it becomes a question only if strengths or more models arrive.
 
-Depends on: `<sk-layer>` on both systems (`.claude/rules/v2-host.md`); on macOS, our own libmpv build
-(`patches/`). Not before: that bench, so the answer to "is it better" is a number, not an impression.
+Depends on: `<sk-layer>` on both systems (`.claude/rules/v2-host.md`); on macOS, version 2's own libmpv build: a new
+patch goes into `src-skathi/patches/` and into `mpv_patches` in `scripts/build-macos-libs-v2.sh`, not into the root
+`patches/`, which is version 1's. Not before: that bench, so the answer to "is it better" is a number, not an impression.
 
 ### V2-23. Convert for the TV (done on the host and the page, 2026-12-06; a real television and Windows open)
 
