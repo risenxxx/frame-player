@@ -4286,3 +4286,32 @@ button nor `miniaturize:` acted in the test runs, with or without the settings),
 back to the player when the window closes (the window never takes the keyboard under `SK_WINDOW_FOCUS=never`).
 Also seen on the build before the change, and once after it (the opening after a fullscreen): the second opening
 of a run can come up 32 px higher than asked, the opening-position correction of 62 not applied. Not followed here.
+
+## 104. The control bar hid at once, with no fade, after a press on it (both systems' page; measured on the Mac)
+
+**Seen** (the owner, beta.85, on Windows and on the Mac). After the seekbar's knob was held and dragged back and
+forth, every later idle hide of the glass bar was instant, and stayed so.
+
+**Measured** (macOS, a local `v2` build, in process: `hptr:` steps of `FPUI_GLASS_SEQ` with `FPUI_PTR_TEST=1`, the
+window streamed with ScreenCaptureKit and the bar's band averaged per presented frame, beside the bar's computed
+opacity sampled per page frame). Before any press a hide took 225 ms in both. After one press and release anywhere on
+the bar (the seekbar, a drag of 1.5 or 15 s, or its empty padding) the computed opacity still went from 1 to 0 over
+225 ms, but the bar was gone from the first presented frame of the fade (8-20 ms) while the title bar beside it was
+still whole; the show that followed was a step as well. The same with the matte bar, paused or playing, with or
+without the storyboard. Fifteen seconds of hovering over the seekbar without a press, or a press on the picture: no
+change. A `blur()` after the press brought the fade back; leaving pointer capture out, or the `.hidden` rule without
+its `transform` or its `pointer-events`, did not.
+
+**Cause.** A press focuses `.osc`, which has `tabindex="-1"` on purpose (a press on the bar takes the focus off a
+button, so Space stays play/pause: `input.svelte.ts`). The page has `:focus` rules that match it (`app.css`), so
+Skathi gives it a `:focus` rung, and folds the rules after them into that rung as declared values
+(`over_state_buckets` in `sk-css`), `.osc.hidden`'s `opacity: 0` and `transform` among them. While the box is
+focused the rung is laid over its animated style, so the paint takes the end value at once; the computed style read
+by script is the animated one, which is why the page's own traces showed a fade. Nothing on the bar takes the focus
+back, so it held until a press elsewhere. Windows draws the page with the same engine and the same stylesheet.
+
+**Fix** (the page). The bar gives its own focus back as it starts to go (`Osc.svelte`, an `$effect.pre` on
+`chrome.idle || chrome.oscAway`: `blur()` when the focused element is the bar itself). A focused button inside the bar
+is left alone. Measured after, on the Mac: after a press, a 15 s drag paused and playing, every hide took 216-230 ms
+on screen, as before any press; during the drag the bar stayed up (`chrome.idle` false for all 15.5 s). The engine's
+part (a state rung that overrides a running transition) is Skathi's and not changed here.
