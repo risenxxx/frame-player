@@ -92,6 +92,7 @@ extern "C" {
     fn fpui_fs_logfile(path: *const c_char);
     fn fpui_own_window(what: c_int) -> c_int;
     fn fpui_player_keys(what: c_int) -> c_int;
+    fn fpui_cursor_rest() -> c_int;
 }
 
 /// A window of the page's own beside the player's (the settings'): `front` brings it forward with the
@@ -123,6 +124,17 @@ pub fn player_keys(what: &str) -> bool {
         return work();
     }
     on_main(Duration::from_millis(500), work).unwrap_or(false)
+}
+
+/// The cursor hidden until the mouse moves, where the pointer rests over the player's key window
+/// (fullscreen.m `fpui_cursor_rest`): what a key press does, for the page's idle rule, which `cursor: none`
+/// cannot carry out on a Mac. Whether it hid the cursor.
+pub fn cursor_rest() -> bool {
+    let work = || unsafe { fpui_cursor_rest() != 0 };
+    if unsafe { libc::pthread_main_np() } != 0 {
+        return work();
+    }
+    on_main(Duration::from_millis(200), work).unwrap_or(false)
 }
 
 static BAR: OnceLock<Box<dyn Fn(bool) + Send + Sync>> = OnceLock::new();
