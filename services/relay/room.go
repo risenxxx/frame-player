@@ -223,17 +223,23 @@ func (r *room) join(c *client, maxMembers int, now time.Time, resume ...string) 
 			// otherwise a token presented while another resume is pending
 			// would never expire.
 			if since, gone := r.awaySinceLocked(id); gone && now.Sub(since) > ResumeWindow {
-				// Too late for the seat, and this connection is answered as
-				// any expired token is: as somebody new. The seat itself goes
-				// only if nobody holds it. A pending resume was let in inside
-				// the window, and its welcome may already be on the player's
-				// side — written, not yet recorded (`welcomed`) — so the
-				// member it saved must not be taken away underneath it. If
-				// that welcome fails, `drop` keeps the original absence and
-				// the sweep ends the seat.
-				if _, pending := r.resuming[id]; !pending {
-					r.removeLocked(id, now)
+				// Too late for the seat. While another resume of theirs is
+				// pending — let in inside the window, its welcome perhaps
+				// already written and the member and token saved from it,
+				// only not yet recorded (`welcomed`) — the seat is that
+				// connection's, and this one is refused rather than let in as
+				// somebody new: it is the same player (or its seat release),
+				// and a fresh member would be announced, freeze the room and
+				// hold a slot. `rate_limited` is the refusal the player reads
+				// as "of the attempt, not of the seat": it keeps the token and
+				// tries again, by when the pending welcome has either been
+				// recorded or failed into `away`. A failed one is `away` again
+				// (with its original absence) even though `resuming` is still
+				// set, and an `away` seat past the window goes here.
+				if _, away := r.away[id]; !away {
+					return wire.Welcome{}, errRateLimited
 				}
+				r.removeLocked(id, now)
 			} else {
 				return r.resumeLocked(c, id, now), nil
 			}
