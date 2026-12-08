@@ -11,7 +11,7 @@ import { t } from '../i18n.svelte';
 import { transportCommand } from './controls';
 import { castCacheCapGb } from './prefs';
 import { castRecord, noteSession } from './record';
-import { cast, session } from './state.svelte';
+import { cast, holdLoad, session } from './state.svelte';
 
 export function stopPoll() {
   if (session.pollTimer !== null) {
@@ -32,6 +32,14 @@ export async function endCast(opts: {
   resumePaused?: boolean;
 }): Promise<void> {
   stopPoll();
+  // A load still waiting (for the television, a prepare, a torrent's lead)
+  // must send nothing to a session that is over.
+  session.loadSeq++;
+  // The veil stays as it is until the transport has let go below: over
+  // AirPlay the route is open until the disconnect returns, and what Now
+  // Playing says meanwhile can still reach the receiver.
+  session.admitted = null;
+  cast.handover = true;
   suspendThumbs(false);
   // A session that failed before its first poll still gets a record.
   if (!castRecord || castRecord.endedAt !== null) noteSession({ state: cast.state, error: null, fetches: 0 });
@@ -44,6 +52,8 @@ export async function endCast(opts: {
   // A prepare still running dies with the session; harmless when none is.
   void invoke('cast_prepare_cancel').catch(() => {});
   const lastTime = await invoke<number>(transportCommand('disconnect')).catch(() => 0);
+  holdLoad(null);
+  cast.handover = false;
   session.airplayLive = false;
   // The prepared copy of a private file must not outlive its session, and
   // with the cache set to "keep nothing" neither does anyone else's; a public
@@ -52,6 +62,10 @@ export async function endCast(opts: {
   if (session.preparedPath && (session.preparedHidden || castCacheCapGb() === 0)) {
     void invoke('cast_forget_prepared', { path: session.preparedPath }).catch(() => {});
   }
+  for (const path of session.discarded) {
+    if (path !== session.preparedPath) void invoke('cast_forget_prepared', { path }).catch(() => {});
+  }
+  session.discarded = [];
   session.preparedPath = null;
   session.preparedHidden = false;
   session.castSrcPath = null;

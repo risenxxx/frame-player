@@ -114,7 +114,9 @@ export function airplaySummary(): string {
 /// downloading (which only the DLNA rung can take — see `castOverDlna`).
 type CastSource =
   | { src: string }
-  | { stream: { infoHash: string; index: number; name: string; ext: string } }
+  /// `local`: where the partial file sits on disk, when it exists — what
+  /// decides whether it is under a private root.
+  | { stream: { infoHash: string; index: number; name: string; ext: string; local: string | null } }
   | { refuse: string };
 
 export async function resolveCastSource(path: string): Promise<CastSource> {
@@ -135,6 +137,7 @@ export async function resolveCastSource(path: string): Promise<CastSource> {
         index: torrent.index,
         name,
         ext: name.split('.').pop()?.toLowerCase() ?? '',
+        local: local?.path ?? null,
       },
     };
   }

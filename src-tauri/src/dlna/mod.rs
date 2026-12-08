@@ -461,7 +461,7 @@ pub async fn dlna_load(
     let size = std::fs::metadata(&file).map(|m| m.len()).unwrap_or(0);
     let duration = media_duration(&file);
     let caption = attach_subtitle(&app, &cast_service, subtitle).await;
-    load_url(&service, url, mime, size, duration, position, title, caption).await
+    load_url(&service, url, mime, size, duration, position, crate::cast::title_for(hidden, title), caption).await
 }
 
 /// The same load for a URL somebody else registered — the torrent stream, where
@@ -479,11 +479,12 @@ pub async fn dlna_load_url(
     duration: f64,
     position: f64,
     title: Option<String>,
+    hidden: bool,
     subtitle: Option<String>,
 ) -> Result<(), String> {
     let duration = (duration > 0.0).then_some(duration);
     let caption = attach_subtitle(&app, &cast_service, subtitle).await;
-    load_url(&service, url, mime, size, duration, position, title, caption).await
+    load_url(&service, url, mime, size, duration, position, crate::cast::title_for(hidden, title), caption).await
 }
 
 #[tauri::command]

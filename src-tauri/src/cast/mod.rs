@@ -40,7 +40,7 @@
 //! another privacy enforcement point.
 
 use std::net::IpAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
@@ -186,6 +186,18 @@ pub fn cast_connect(
     Ok(())
 }
 
+/// What a television is told a file is called: nothing at all for a private
+/// one, whatever the frontend sent. Every transport entry point that takes a
+/// title passes it through here, so a private load cannot carry one even if
+/// the frontend got it wrong.
+pub(crate) fn title_for(hidden: bool, title: Option<String>) -> Option<String> {
+    if hidden {
+        None
+    } else {
+        title
+    }
+}
+
 /// Register the file with the LAN server and tell the TV to open it.
 ///
 /// `hidden` is the privacy gate: the URL carries the token instead of the
@@ -275,7 +287,7 @@ pub async fn cast_load(
         .send(Cmd::Load {
             url,
             mime,
-            title: if hidden { None } else { title },
+            title: title_for(hidden, title),
             position,
             hls_format: hls,
         })
@@ -297,6 +309,7 @@ pub async fn cast_load_url(
     name: String,
     position: f64,
     title: Option<String>,
+    hidden: bool,
 ) -> Result<(), String> {
     let cmd_tx = {
         let inner = service.inner.lock().unwrap_or_else(|p| p.into_inner());
@@ -306,7 +319,7 @@ pub async fn cast_load_url(
         .send(Cmd::Load {
             url,
             mime: cast_mime(&name),
-            title,
+            title: title_for(hidden, title),
             position,
             hls_format: None,
         })
@@ -780,17 +793,46 @@ pub fn cast_prepare_cancel(service: tauri::State<'_, Arc<CastService>>) {
 /// Delete one prepared file — the privacy half of the cache: a prepared copy
 /// of a file under a private root must not outlive its cast session. The path
 /// must be inside the cast cache, so this cannot be aimed at anything else.
+///
+/// An HLS rendition cut for a reload that went stale goes whole: the path is
+/// then its directory (AirPlay) or the playlist inside it (Cast), and the
+/// directory is deleted only when it is, on disk, a direct child of the
+/// sessions root and not the one being served.
 #[tauri::command]
-pub fn cast_forget_prepared(app: tauri::AppHandle, path: String) -> Result<(), String> {
+pub fn cast_forget_prepared(
+    app: tauri::AppHandle,
+    service: tauri::State<'_, Arc<CastService>>,
+    path: String,
+) -> Result<(), String> {
     let dir = crate::portable::cache_dir(&app)?.join("cast");
     let target = PathBuf::from(&path);
     if !target.starts_with(&dir) {
         return Err("not a prepared file".into());
     }
+    let root = dir.join(HLS_DIR);
+    if target.starts_with(&root) {
+        let served = served_path(service.inner()).and_then(|p| p.canonicalize().ok());
+        if let Some(session) = hls_session_of(&root, &target) {
+            if Some(&session) != served.as_ref() {
+                let _ = std::fs::remove_dir_all(&session);
+            }
+        }
+        return Ok(());
+    }
     // Best-effort: the server may still hold the file open for a beat after
     // disconnect; a leftover is caught by the LRU pruning either way.
     let _ = std::fs::remove_file(&target);
     Ok(())
+}
+
+/// The HLS session directory `target` names — the directory itself or a file
+/// directly inside it — resolved on disk, links followed, and only when it is
+/// a direct child of `root`. Anything else is None.
+pub(crate) fn hls_session_of(root: &Path, target: &Path) -> Option<PathBuf> {
+    let root = root.canonicalize().ok()?;
+    let target = target.canonicalize().ok()?;
+    let session = if target.is_dir() { target } else { target.parent()?.to_path_buf() };
+    (session.is_dir() && session.parent() == Some(root.as_path())).then_some(session)
 }
 
 // ---- Tests -----------------------------------------------------------------

@@ -10,7 +10,8 @@
   import { clickEndsDrag } from '$lib/input.svelte';
   import { keyLabel } from '$lib/keys.svelte';
   import { isNetworkSource } from '$lib/player.svelte';
-  import { ADVANCE_MS, playEntry, playlist, type PlaylistEntry } from '$lib/playlist.svelte';
+  import { openEntry } from '$lib/playback.svelte';
+  import { ADVANCE_MS, playlist, type PlaylistEntry } from '$lib/playlist.svelte';
 
   interface Props {
     prev: PlaylistEntry | null;
@@ -85,7 +86,10 @@
   onclick={(e) => {
     e.stopPropagation();
     oncancel();
-    void playEntry(entry);
+    // Through the verb, not straight to the queue: a room or a television
+    // decides what opening another entry means, as it does for every other
+    // way in.
+    openEntry(entry);
   }}
 >
   <span class="card-poster" class:empty={!playlist.posters[entry.path]}>

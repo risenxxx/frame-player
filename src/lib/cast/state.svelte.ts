@@ -6,6 +6,7 @@
  */
 
 import type { PictureKind } from '../airplay-choice';
+import type { Admitted } from './admission';
 
 export interface CastDevice {
   id: string;
@@ -135,6 +136,15 @@ class Cast {
   /// The AirPlay session plays an HLS rendition carrying every track, so the
   /// track menus switch the receiver itself — subtitles included.
   airplayTracks = $state(false);
+  /// The television plays — or is about to be handed — a private file. What
+  /// the system is told outside the window (Now Playing) names nothing then.
+  /// Raised as soon as a private load is admitted or hardened, lowered only
+  /// when a public load takes over, so it is never looser than the session.
+  veiled = $state(false);
+  /// The session is changing transport (DLNA refused, Cast takes over) or
+  /// letting go of one (`endCast`, until the disconnect returns): no longer
+  /// active, but still a session for what the veil hides.
+  handover = $state(false);
   /// Bumped when the AirPlay settings or the receivers' memory change.
   airplayRevision = $state(0);
   /// A standing line on the casting screen for what the session gave up —
@@ -241,7 +251,7 @@ class Session {
   airplayLive = false;
   /// The HLS rendition's tracks by mpv id, in its master's order; null while the
   /// session plays the MP4 copy or the original file.
-  airplayHls: { audioIds: number[]; subIds: number[] } | null = null;
+  airplayHls: AirPlayHlsIds | null = null;
   /// The receiver chosen, by the name it announces — what refusals are filed under.
   airplayReceiver: string | null = null;
   /// The kind of picture this session sends, for the refusal memory.
@@ -268,6 +278,10 @@ class Session {
   /// not outlive the session (casting.md, privacy).
   preparedPath: string | null = null;
   preparedHidden = false;
+  /// Private copies prepared for a reload a newer one overtook. Deleted with
+  /// the session's own copy when it ends, not at once: copies are cached per
+  /// track, so one may be the very file the newer reload is about to load.
+  discarded: string[] = [];
   /// The external subtitle a DLNA renderer was handed with the file, if any —
   /// what a pick in the track menu is compared with before the file is sent again.
   dlnaSubPath: string | null = null;
@@ -275,6 +289,41 @@ class Session {
   /// the TV keeps reporting the old session as ended for the second or two the
   /// handover takes.
   advancing = false;
+  /// The newest load's number (admission.ts). Every start takes the next one,
+  /// and so does the end of a session, so a load still waiting when a newer
+  /// one begins — or when the session ends — sends nothing after its wait.
+  loadSeq = 0;
+  /// The load the television is playing: its file, its private flag and its
+  /// title, as admitted before the first wait. What a track picked mid-session
+  /// sends, rather than whatever mpv holds by then.
+  admitted: Admitted | null = null;
+  /// The newest move along the queue; an older one still waiting for mpv to
+  /// land gives up rather than hand over whichever file is current by then.
+  followSeq = 0;
+}
+
+/// Which of mpv's tracks an AirPlay HLS rendition carries, in its order.
+export interface AirPlayHlsIds {
+  audioIds: number[];
+  subIds: number[];
+}
+
+/// A copy prepared for a reload that went stale before it was loaded: a
+/// private one is remembered for the end of the session (`discarded`).
+export function discardPrepared(path: string, hidden: boolean) {
+  if (hidden && !session.discarded.includes(path)) session.discarded.push(path);
+}
+
+/// The load the television now plays — what a reload mid-session sends from,
+/// and whether the session is private.
+export function holdLoad(a: Admitted | null) {
+  session.admitted = a;
+  cast.veiled = a?.hidden ?? false;
+}
+
+/// Begin a new load: its number, after which every older one is stale.
+export function nextLoad(): number {
+  return ++session.loadSeq;
 }
 
 export const session = new Session();
