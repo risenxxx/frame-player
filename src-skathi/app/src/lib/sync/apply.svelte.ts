@@ -980,7 +980,7 @@ export function syncNoteLoadFailed(path: string): (() => void) | null {
 function ownLoadFailed(room: ContentRef, path: string): (() => void) | null {
   // The room's own local film, reopened here, is what failed: that is this
   // player not opening the room's film, and there is nothing to go back to.
-  if (room.kind === 'file' && roomCopy?.src === path && restated(roomCopy.content, room)) {
+  if ((room.kind === 'file' || room.kind === 'hidden') && roomCopy?.src === path && restated(roomCopy.content, room)) {
     roomCopy = null;
     reportOpenFailure('');
     return null;
