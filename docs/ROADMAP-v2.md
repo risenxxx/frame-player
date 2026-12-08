@@ -1239,6 +1239,37 @@ the television's position) do not mean the same thing there.
 Cast receiver against a CORS-less HLS, to confirm the refusal the documentation predicts; the privacy rule for a link
 sent to a device. Depends on V2-10 (the cast session ported) and, for DLNA, on V2-23.
 
+### V2-31. Saving a network video while watching it (to measure: a study first, 2026-12-09)
+
+**The idea.** A link being watched is written to disk at the same time, so watching it once also downloads it: no
+second download in another program, and the copy can then be watched offline, cast as a local file (which V2-30 needs
+no relay for) or kept. Nothing of this exists today. The only downloads in the player are yt-dlp updating itself
+(`link.ytdlp_*`) and the torrent session, which already keeps its data.
+
+**What the study has to answer, mechanism by mechanism.**
+- **mpv's `stream-record`**: writes the packets the demuxer reads into a file, remuxed. Cheap, with no second
+  connection. But a seek leaves a hole or a broken file, and the container it writes (and whether that container takes
+  every codec mpv reads) has to be measured.
+- **mpv's `dump-cache`** (with the cache large enough, or `cache-on-disk`): saves a range of what is already buffered.
+  Covers "save what I have watched" after the fact. The memory and disk bill of a cache big enough for a whole film is
+  the question.
+- **A second reader** (FFmpeg remuxing the same URL into MKV or MP4, or yt-dlp for a page link): a complete file
+  regardless of seeking, at the cost of downloading everything twice, with the same headers and cookies problem as
+  V2-30.
+- **Mixed**: record while playing, then fill the holes a seek left with ranged reads. This is the shape the torrent
+  already has (piece map plus playback priority), and it may be the one worth building if the others fall short.
+
+**To measure.** Per mechanism, against a plain progressive MP4, a VOD HLS (one rendition and several), a live HLS and
+a yt-dlp-resolved site: whether the file plays end to end, what a seek does to it, extra traffic, CPU, and whether the
+chosen audio and subtitle tracks survive.
+
+**Decisions it will need.**
+- Where copies go and who deletes them (the cast-copy and torrent cache rules apply).
+- Whether a private path or a private source may be recorded at all (`docs/rules/sources-and-privacy.md`).
+- How the start screen shows a copy in progress, the way a fetching torrent would (version 1's ROADMAP 31).
+- Scope: only what mpv already plays unencrypted. DRM-protected streams are out, and the player must not offer to
+  save what it cannot save.
+
 ## Presets
 
 ### V2-7. Presets: "close to VLC", "close to mpv", … (planned)
