@@ -71,6 +71,8 @@ export async function castSwitchAudio(track: Track): Promise<void> {
   // that ended or was replaced while the copy was made gets nothing of it.
   const mine = session.attempt;
   const title = session.castTitle;
+  // The kind of copy is fixed now: a session that replaces this one may be HLS while this copy is an MP4.
+  const progressive = !session.sessionHls;
   try {
     // The switch follows the session's transport: an HLS session gets a fresh
     // rendition (the displaced session dir is cleaned by cast_load Rust-side),
@@ -89,7 +91,7 @@ export async function castSwitchAudio(track: Track): Promise<void> {
     // Another session took over while the copy was loaded: the copy is not this one's to record, and
     // a private one is let go now rather than left behind.
     if (session.attempt !== mine) {
-      if (!session.sessionHls && hidden) void castForgetPrepared({ path: prepared }).catch(() => {});
+      if (progressive && hidden) void castForgetPrepared({ path: prepared }).catch(() => {});
       return;
     }
     if (!session.sessionHls) {

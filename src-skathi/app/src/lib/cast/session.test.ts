@@ -678,6 +678,31 @@ describe('a sound track switched while the television plays a prepared copy', ()
     player.mediaTitle = null;
     player.filename = null;
   });
+
+  it('a private MP4 copy is let go when an HLS session replaces this one during its load', async () => {
+    history.prefs = { enabled: true, excluded: ['/f'] };
+    player.filePath = '/f/film.mkv';
+    player.filename = 'film.mkv';
+    props['video-format'] = 'h264';
+    expect(await castCurrentFile(chromecast)).toBe(true);
+    session.castSrcPath = '/f/film.mkv';
+    session.sessionHls = null;
+    player.audioTracks = [track(1, 'English'), track(2, 'Russian')];
+    vi.mocked(hostCast.castPrepare).mockResolvedValueOnce('/c/film-russian.mp4');
+    let loaded!: () => void;
+    vi.mocked(hostCast.castLoad).mockImplementationOnce(() => new Promise<void>((r) => (loaded = () => r())));
+    vi.mocked(hostCast.castForgetPrepared).mockClear();
+    const switched = castSwitchAudio(player.audioTracks[1]);
+    await settle();
+    // The replacing session streams HLS.
+    session.attempt += 1;
+    session.sessionHls = 'ts';
+    loaded();
+    await switched;
+    expect(hostCast.castForgetPrepared).toHaveBeenCalledWith({ path: '/c/film-russian.mp4' });
+    session.sessionHls = null;
+    player.filename = null;
+  });
 });
 
 describe('the queue handing the next file to a live session', () => {
