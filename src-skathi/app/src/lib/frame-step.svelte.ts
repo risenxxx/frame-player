@@ -316,6 +316,8 @@ async function stepForward() {
   // and a step would only wait out the timeout.
   if (player.eofReached && !frameStep.reverse) return;
   if (frameStep.reverse || leaving) await leaveReverse(true);
+  // A turn mpv refused leaves it backward: a step now would run back.
+  if (frameStep.reverse) return;
   const before = await fresh('time-pos');
   // A seek that mpv starts after the one `seekLanded` waited for swallows the
   // frame the same way, and nothing after it moves the position: the decoder
@@ -367,8 +369,9 @@ async function stepBack(f: FileState, mine: number) {
     }
     await leaveReverse(true);
     // The turn's seek is waited out: a new file, a seek or a resume during it
-    // ends the step here rather than step the new state back.
-    if (lost(f, mine)) return;
+    // ends the step here rather than step the new state back; and a turn mpv
+    // refused leaves it backward, where a native step would run the wrong way.
+    if (lost(f, mine) || frameStep.reverse) return;
     // Just decided against backward decoding here: native, with no second wait.
     await nativeBack(f, here);
     return;
@@ -514,7 +517,10 @@ async function enterReverse(f: FileState, here: number, frame: number, budget: n
   await setProperty('file-local-options/play-direction', 'backward').catch(() => {});
   await settled;
   if (lost(f, mine)) return;
-  if (!landedRight(here, await fresh('time-pos'), frame)) {
+  const landed = await fresh('time-pos');
+  // Read again after that read: the step acts on mpv next.
+  if (lost(f, mine)) return;
+  if (!landedRight(here, landed, frame)) {
     await abandonReverse(f, here, mine);
     return;
   }
@@ -594,8 +600,9 @@ async function abandonReverse(f: FileState, target: number, mine: number) {
   f.broken = true;
   console.warn('frame step: backward decoding misbehaved here, stepping natively');
   await leaveReverse(false);
-  // The correction is this file's, at this file's position: never another's.
-  if (lost(f, mine)) return;
+  // The correction is this file's, at this file's position: never another's,
+  // and never sent backward after a turn mpv refused.
+  if (lost(f, mine) || frameStep.reverse) return;
   const settled = waitPlaybackSettled(STEP_TIMEOUT_MS);
   await command('seek', [Math.max(0, target), 'absolute+exact']).catch(() => {});
   await settled;

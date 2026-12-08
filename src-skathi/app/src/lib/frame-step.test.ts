@@ -373,6 +373,10 @@ describe('a step back', () => {
     await expect(frameStepBeforeSeek()).rejects.toThrow();
     expect(frameStep.reverse).toBe(true);
     expect(sent).not.toContain('set file-local-options/aid=1');
+    // Nor does a step forward, which would run back: nothing is sent past the turn.
+    sent.length = 0;
+    await frameStepBy(1);
+    expect(sent).toEqual(['set file-local-options/play-direction=forward']);
     // Accepted the next time: forward, then the track.
     onSet = null;
     sent.length = 0;
