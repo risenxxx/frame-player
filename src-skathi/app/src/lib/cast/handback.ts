@@ -70,6 +70,7 @@ export async function endCast(opts: {
   // A converted DLNA stream begins at zero where the conversion began: its clock is relative.
   const lastTime = reported > 0 ? reported + session.convertOffset : 0;
   session.conversion = null;
+  session.convertRemembered = false;
   session.convertOffset = 0;
   session.convertSeek = null;
   cast.converting = false;

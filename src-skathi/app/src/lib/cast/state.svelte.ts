@@ -313,6 +313,9 @@ class Session {
   dlnaSubPath: string | null = null;
   /// The conversion this session plays (`castConverted`), or null for a file as it is or prepared.
   conversion: ConvertInfo | null = null;
+  /// That conversion began from a remembered "don't ask again" rather than a yes in the dialog: the
+  /// queue carries it on only within what was remembered (`withinRemembered` in `session.ts`).
+  convertRemembered = false;
   /// The sound track that conversion carries, by its place among the film's own tracks: what a
   /// restart (a DLNA seek) begins again with — not the local pick, which may be a dub it refused.
   convertAudio = 0;

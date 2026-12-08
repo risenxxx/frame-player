@@ -71,7 +71,7 @@ import { player, type Track } from '../player.svelte';
 import { playlist } from '../playlist.svelte';
 import { selectTrack } from '../tracks.svelte';
 import { history } from '../history.svelte';
-import { dlnaRefusal } from './devices';
+import { dlnaRefusal, dlnaRefused, refusedKey } from './devices';
 import { lastCastSession } from './record';
 import { castSeek, castTogglePause } from './controls';
 import { endCast } from './handback';
@@ -935,5 +935,86 @@ describe('a remembered "convert without asking"', () => {
     expect(await castCurrentFile(chromecast)).toBe(false);
     expect(cast.offer?.signature.size).toBe('fhd');
     expect(host.convertStart).toHaveLength(1);
+  });
+
+  /// A session converting the first episode, begun from a yes in the dialog or, when `remembered`,
+  /// from one given before with "don't ask again" and no question now; then the next episode, open.
+  async function converting(tv: TvDevice, opts: { remembered: boolean }) {
+    player.filePath = '/f/show-e01.avi';
+    const target = convertTargetOf(tv);
+    const signature = target === 'hls' ? SIGNATURE : ({ why: 'refused', codec: 'mpeg4', container: 'avi', target, size: 'sd' } as const);
+    if (opts.remembered) {
+      cast.offer = { device: tv, reason: 'no', target, path: '/f/show-e01.avi', signature };
+      void acceptConversion(true);
+      await settle();
+      host.convertStart[0].answer.resolve(info(convertTargetOf(tv)));
+      await settle();
+      await endCast({ osd: '', resumeLocal: false });
+      host.convertStart.length = 0;
+      expect(castCurrentFile(tv)).toBeInstanceOf(Promise);
+    } else {
+      cast.offer = { device: tv, reason: 'no', target, path: '/f/show-e01.avi', signature };
+      expect(acceptConversion(false)).toBeInstanceOf(Promise);
+    }
+    await settle();
+    expect(cast.offer).toBeNull();
+    host.convertStart[0].answer.resolve(info(convertTargetOf(tv)));
+    await settle();
+    expect(session.conversion).not.toBeNull();
+    expect(session.convertRemembered).toBe(opts.remembered);
+    player.filePath = '/f/show-e02.avi';
+    player.paused = true;
+  }
+  const convertTargetOf = (tv: TvDevice) => (tv.cast ? 'hls' : 'ts');
+  const larger = () => {
+    props['video-params/w'] = '1920';
+    props['video-params/h'] = '1080';
+  };
+
+  it('a session begun from a remembered answer carries on to the next file of the same kind', async () => {
+    await converting(chromecast, { remembered: true });
+    void castCurrentFile(chromecast, { keepSession: true });
+    await settle();
+    expect(cast.offer).toBeNull();
+    expect(host.convertStart).toHaveLength(2);
+    expect(host.convertStart[1].arg.path).toBe('/f/show-e02.avi');
+  });
+
+  it('a session begun from a remembered answer asks again for a larger next file', async () => {
+    await converting(chromecast, { remembered: true });
+    larger();
+    expect(await castCurrentFile(chromecast, { keepSession: true })).toBe(false);
+    expect(host.convertStart).toHaveLength(1);
+    expect(cast.active).toBe(false);
+    expect(cast.offer).toMatchObject({ path: '/f/show-e02.avi', signature: { size: 'fhd' } });
+  });
+
+  it('…and for another codec', async () => {
+    await converting(chromecast, { remembered: true });
+    props['video-format'] = 'vc1';
+    expect(await castCurrentFile(chromecast, { keepSession: true })).toBe(false);
+    expect(host.convertStart).toHaveLength(1);
+    expect(cast.offer?.signature.codec).toBe('vc1');
+  });
+
+  it('a DLNA session begun from a remembered answer asks again for a larger next file', async () => {
+    const tv: TvDevice = { ...renderer, key: 'rm' };
+    dlnaRefused.add(refusedKey(tv, 'avi'));
+    await converting(tv, { remembered: true });
+    larger();
+    expect(await castCurrentFile(tv, { keepSession: true })).toBe(false);
+    expect(host.convertStart).toHaveLength(1);
+    expect(cast.active).toBe(false);
+    expect(cast.offer).toMatchObject({ target: 'ts', path: '/f/show-e02.avi', signature: { why: 'refused', size: 'fhd' } });
+  });
+
+  it('a yes given in the dialog covers the rest of its cast, a larger file included, as before', async () => {
+    await converting(chromecast, { remembered: false });
+    larger();
+    void castCurrentFile(chromecast, { keepSession: true });
+    await settle();
+    expect(cast.offer).toBeNull();
+    expect(host.convertStart).toHaveLength(2);
+    expect(loadAllowances()).toEqual([]);
   });
 });

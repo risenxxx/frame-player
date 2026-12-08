@@ -139,7 +139,15 @@ export async function castCurrentFile(
     // The queue inside a converted DLNA session: a container this renderer already failed to open
     // is converted again without a second failure first.
     if (keep && session.conversion?.target === 'ts' && dlnaRefused.has(refusedKey(device, extensionOf(src)))) {
-      return castConverted(device, 'ts', true);
+      const within = await withinRemembered(device, 'refused', extensionOf(src));
+      if (!live(mine)) return false;
+      if (within) return castConverted(device, 'ts', true);
+      // Beyond what was remembered: asked, with the session ended first, as on Cast below.
+      const video = (await getProperty('video-format', 'string').catch(() => null)) ?? '';
+      if (!live(mine)) return false;
+      const reason = cannotOpenText(video, extensionOf(src));
+      if (!(await endKept(reason))) return false;
+      return offerConversion(device, reason, false, path, { why: 'refused', container: extensionOf(src) });
     }
     // A container this renderer already failed to open in this run, and a conversion the viewer
     // allowed for this television and this kind of file: converted without a second failure first.
@@ -162,8 +170,13 @@ export async function castCurrentFile(
   if (verdict.kind === 'refuse') {
     if (verdict.convert) {
       // Following the queue inside a conversion the viewer already accepted: the next episode is
-      // converted too, without asking again.
-      if (keep && session.conversion) return castConverted(device, session.conversion.target, true);
+      // converted too, without asking again — within what was remembered, when that is what began it.
+      const target = keep ? session.conversion?.target : undefined;
+      if (target) {
+        const within = await withinRemembered(device, 'codec', extensionOf(src));
+        if (!live(mine)) return false;
+        if (within) return castConverted(device, target, true);
+      }
       // The queue reached it inside a session playing something else: that session ends first, so
       // the television is not left on the previous file while the viewer decides — and the file
       // open here is not sought to where that one was.
@@ -999,6 +1012,18 @@ async function signatureOf(device: TvDevice, why: ConvertSignature['why'], conta
 }
 
 /**
+ * Whether the queue may carry the session's conversion on to the file open now without asking. A
+ * conversion the viewer said yes to in the dialog covers the rest of its cast, as it always has. One
+ * that began from a remembered answer, with no question asked, covers only what that answer does
+ * (`conversionAllowed`): a larger picture, another codec or another television asks again.
+ */
+async function withinRemembered(device: TvDevice, why: ConvertSignature['why'], container: string): Promise<boolean> {
+  if (!session.convertRemembered) return true;
+  const signature = await signatureOf(device, why, container);
+  return signature !== null && conversionAllowed(device, signature);
+}
+
+/**
  * "Convert for the TV?" — the conversion offered for a device, with the sentence that says why.
  * Only where it can happen: a device with a transport for it, and a machine with a hardware
  * encoder (a computer without one is told so instead). `speak`: the reason is said on the OSD as
@@ -1096,6 +1121,7 @@ export function declineConversion(): void {
 async function clearConversion(): Promise<void> {
   const had = session.conversion !== null || cast.converting;
   session.conversion = null;
+  session.convertRemembered = false;
   session.convertOffset = 0;
   session.convertSeek = null;
   cast.converting = false;
@@ -1222,6 +1248,9 @@ async function castConverted(
     return false;
   }
   session.conversion = info;
+  // Begun by an answer (the dialog's, or a remembered one): which of the two decides how far the
+  // queue may carry it (`withinRemembered`). A restart or the queue keeps what began it.
+  if (opts.offered !== undefined) session.convertRemembered = opts.remembered === true;
   session.convertAudio = audioIndex;
   // A DLNA stream's offset is published once the renderer has the new stream (below): until then
   // its clock still counts from where the previous one began, and an end in between adds to that.
