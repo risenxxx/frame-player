@@ -85,7 +85,7 @@ command line, for scripted deployment. That is deliberate: a folder the user
 can write is what lets updates apply without elevation. Version 1's NSIS wizard
 has a directory page, so this is a loss for whoever used it. **The answer is
 the portable zip as a second, equal download**, which is what "my own folder"
-usually means (`.portable` and `.data/` keep working). A bootstrapper of our
+usually means (as a portable copy with its data beside it: V2-29). A bootstrapper of our
 own with a folder picker was rejected:
 
 - it is a second executable to sign and maintain;
@@ -1457,6 +1457,64 @@ picking a device is refused with a message. Porting them means the host side of
 page code version 1 uses. On Windows the server needs inbound connections, and a
 newly run executable can get **Block** firewall rules for the Public profile, so
 the installer or first run has to ask for an allow rule the way version 1's does.
+
+### V2-29. A portable copy on Windows (planned, 2026-12-08)
+
+V2-2 promises the portable zip as "a second, equal download". Today it is
+neither. `vpk pack` builds `FramePlayer2-win-Portable.zip` on every release and
+the workflow uploads it beside the feed, but it is not attached to the GitHub
+release, not listed in the checksums and not linked from the site. And it is
+not portable yet: `data_dir()` and `cache_dir()` (`src/commands.rs`) know
+nothing about where the executable is, so a copy unpacked onto a stick still
+writes its settings, history, logs and caches into the user's profile.
+
+What becomes easier than in version 1: there is no WebView2 to install, the
+C++ runtime ships in the layout, and Velopack updates a portable folder as a
+whole, so the "an update may not add a path" rule has nothing to guard. The
+`FPUI_DATA_DIR` override already runs the player out of one folder.
+
+Steps:
+
+1. Detect a portable copy from the marker Velopack's zip carries (to confirm
+   on a real zip: its name and where it sits relative to `current/`), and in
+   that mode return a folder at the portable root (beside `current/`, which an
+   update replaces, not inside it) from `data_dir()` and
+   `cache_dir()`: one of version 2's own name, not version 1's `.data` (step 3;
+   the name is to settle).
+   Everything that finds its own folder goes through those two; the log file
+   and the preview verdicts are the ones to check by hand. The data folder sits
+   outside `current/`, which an update replaces.
+2. File types and the link protocol. Three paths register them today:
+   Velopack's install hook, which a portable copy never runs; its after-update
+   hook (`velo.rs`), which a portable copy may; and `shell::refresh()` at every
+   start, which asks only whether the payload lies beside the executable
+   (`commands::installed()`). The last two register a portable copy without
+   being asked. All three follow version 1's rule: a portable copy registers
+   only when the viewer asks (a row in the settings), so each path has to tell
+   the two kinds of copy apart and do nothing for a portable one that has not
+   opted in; what was displaced is backed up and restored on "unregister",
+   and re-pointed when the folder has moved.
+3. Beside a version 1 portable copy. Nothing moves one: version 2 installs
+   beside version 1 and its onboarding imports by copying
+   ([v2-beta-release.md](v2-beta-release.md); the staged cutover described
+   under V2-2 predates that plan). A version 2 zip unpacked into a version 1
+   portable folder therefore finds a `.portable` and a `.data` that are not
+   its own. It keeps its state in its own folder (step 1) and never writes
+   version 1's `.data`; reading it is what the import does, from a portable
+   version 2 as from an installed one. One case is new with a
+   portable copy: its cache is on the portable root's drive, which need not be
+   the drive version 1's torrents are on, and the import moves torrents by a
+   rename, which cannot cross drives. To decide with this step: such torrents
+   are either left where they are or go through the import's copy, verify,
+   delete (as when the viewer picks another drive), never a move without the
+   verification.
+4. Ship it: attach the zip to the release, add it to `SHA256SUMS` and the
+   notes, link it from the site as an equal download.
+5. Say in the settings what does not travel with the folder: the subtitle
+   service's password is in the system's credential store.
+6. Run on a PC: first start from a fresh folder writes nothing into the
+   profile; an update of the portable copy keeps its data folder; the copy moved to
+   another drive still opens its history.
 
 ### V2-13. One player, and "Open in a new window" as an option (planned, 2026-12-05)
 
