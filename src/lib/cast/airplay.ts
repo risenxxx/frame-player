@@ -139,6 +139,12 @@ export async function prepareAirPlayHls(
   return { dir, ids: { audioIds: plan.audioIds, subIds: plan.subIds } };
 }
 
+/// Delete a rendition that was cut and never loaded. Once one is loaded the
+/// backend owns it, and drops it with the session or the next replacement.
+export function forgetRendition(dir: string) {
+  void invoke('cast_forget_prepared', { path: dir }).catch(() => {});
+}
+
 /// The rendition's indices for a choice: `audio`/`sub` override the current
 /// selection (the mirror lags a pick by a round trip), a `null` sub is none.
 export function airplaySelection(over: { audio?: Track; sub?: Track | null } = {}): { audio: number; sub: number } {
@@ -241,8 +247,14 @@ export async function airplaySwitch(over: { audio?: Track; sub?: Track | null })
         : !over.sub || session.airplayHls.subIds.includes(over.sub.id);
       if (!carried) {
         const rendition = await prepareAirPlayHls(src, hidden);
-        if (!cast.active || !reloadCurrent(a)) return;
+        if (!cast.active || !reloadCurrent(a)) {
+          // Nothing serves it, and nothing will: its name is its own.
+          forgetRendition(rendition.dir);
+          return;
+        }
         await invoke('airplay_replace', { path: rendition.dir, position: cast.time, hidden });
+        // A newer load may have installed its own rendition meanwhile.
+        if (!cast.active || !reloadCurrent(a)) return;
         session.airplayHls = rendition.ids;
         cast.airplayTracks = true;
       }

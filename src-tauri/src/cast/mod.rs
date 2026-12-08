@@ -800,6 +800,12 @@ pub fn cast_forget_prepared(app: tauri::AppHandle, path: String) -> Result<(), S
     if !target.starts_with(&dir) {
         return Err("not a prepared file".into());
     }
+    // An AirPlay rendition prepared for a reload that went stale is a whole
+    // directory, and one nothing serves.
+    if crate::airplay_hls::is_session_dir(&target) {
+        let _ = std::fs::remove_dir_all(&target);
+        return Ok(());
+    }
     // Best-effort: the server may still hold the file open for a beat after
     // disconnect; a leftover is caught by the LRU pruning either way.
     let _ = std::fs::remove_file(&target);

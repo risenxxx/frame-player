@@ -25,7 +25,14 @@ import { suspendThumbs } from '../thumbs.svelte';
 import { IS_MAC } from '../platform';
 import { neighbour, playEntry, playlist, type PlaylistEntry } from '../playlist.svelte';
 import { admit, stillCurrent, titleFromRead, type Admitted } from './admission';
-import { airplayFallback, airplayNeedsCopy, airplaySelection, prepareAirPlayCopy, prepareAirPlayHls } from './airplay';
+import {
+  airplayFallback,
+  airplayNeedsCopy,
+  airplaySelection,
+  forgetRendition,
+  prepareAirPlayCopy,
+  prepareAirPlayHls,
+} from './airplay';
 import { transportCommand } from './controls';
 import { deviceKind, dlnaRefused, extensionOf, mimeAdvertised, refusedKey, transportFor } from './devices';
 import { endCast, stopPoll } from './handback';
@@ -547,14 +554,20 @@ export async function castOverAirPlay(anchor: Anchor | null, keep = false): Prom
       if (cast.active) await endCast({ osd: t('cast.prepare_failed'), resumeLocal: false });
       return false;
     }
-    if (!cast.active) return false;
+    if (!cast.active) {
+      if (hlsIds) forgetRendition(castPath);
+      return false;
+    }
     if (!hls) {
       session.preparedPath = castPath;
       session.preparedHidden = hidden;
     }
     if (!keep) cast.state = 'connecting';
   }
-  if (!current(a)) return abandon(a);
+  if (!current(a)) {
+    if (hlsIds) forgetRendition(castPath);
+    return abandon(a);
+  }
 
   try {
     if (keep) {
@@ -742,6 +755,9 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
   // A newer move (another click in the queue while this one waits) wins: this
   // one then hands nothing over, whichever file mpv is on by then.
   const mine = ++session.followSeq;
+  // Until the new entry is admitted, mpv may already be naming it — and
+  // whether it is private is known only once its source is resolved.
+  cast.veiled = true;
   const superseded = () => mine !== session.followSeq || !cast.active;
   session.advancing = true;
   try {
@@ -772,6 +788,8 @@ export async function castFollow(entry: PlaylistEntry): Promise<boolean> {
       await endCast({ osd: osd()?.text ?? t('cast.err_load'), resumeLocal: false });
       return true;
     }
+    // Still on the file the television plays: its own flag again.
+    cast.veiled = session.admitted?.hidden ?? false;
     return false;
   } finally {
     if (mine === session.followSeq) session.advancing = false;
