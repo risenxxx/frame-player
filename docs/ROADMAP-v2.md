@@ -668,7 +668,9 @@ the routes other than `child` (`FPUI_ROUTE`, a developer's switch: no viewer is 
 4. **Keep the decoder verdict** across runs (a file in the data directory, keyed by the GPU and its driver or OS
    version), and do not take the hardware decoder for a preview when GPU memory is short (880 MiB for 4K HEVC on
    D3D11VA): proposed on Windows, never triggered, so untested.
-   **Decided 2026-12-07: this becomes the setting's "Auto", and Auto is the default.** The exact frame is a choice
+   **Decided 2026-12-07: this becomes the setting's "Auto", and Auto is the default.** (Changed 2026-12-08 by the
+   owner: **Off is the default**. An install with nothing stored follows it, as does the old switch's stored
+   "off"; a stored Auto was written by a choice or a moved limit and is kept, `exact-mode.ts`.) The exact frame is a choice
    of three, Auto / Always / Off. In Auto the first rests on a kind of file (codec, size, bit depth) are measured:
    the time to the exact frame with each decoder, and whether playback delayed or dropped frames meanwhile. Within
    the limits the exact frame stays on for that kind with the faster decoder; outside them the storyboard frame
@@ -688,7 +690,7 @@ the routes other than `child` (`FPUI_ROUTE`, a developer's switch: no viewer is 
    twice that; a window over a paused picture leaves the drops to a later rest. Delayed frames are logged, not
    judged. In Auto a refused core, a link, or a verdict of "off" leaves the storyboard's frame: `thumbs.rs`'s exact
    frame is asked only by Always (and for a file still downloading, as before). The old switch's "on" became
-   Always, its default Auto. `FPUI_PREVIEW_VERDICTS=<path>` names the file; `FPUI_PREVIEW_AUTO_SLOW=<ms>` and
+   Always, its default Auto (Off since 2026-12-08). `FPUI_PREVIEW_VERDICTS=<path>` names the file; `FPUI_PREVIEW_AUTO_SLOW=<ms>` and
    `FPUI_PREVIEW_AUTO_DROPS=<n>` make a run look slow or dropping. M3 Max, playing: 4K HEVC 10-bit on, hardware,
    median 116 ms, no drops, and a second run opened on the kept decoder without timing; the switches turned it
    off and the popup kept the storyboard. The GPU-memory half of this item is not built.

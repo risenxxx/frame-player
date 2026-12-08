@@ -1,13 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { AUTO_OFF, isAutoOff, parseExactLimit, parseExactPrefs } from './exact-mode';
+import { AUTO_OFF, EXACT_MODE_DEFAULT, isAutoOff, parseExactLimit, parseExactPrefs } from './exact-mode';
 
 describe('parseExactPrefs', () => {
-  it('migrates the old switch: on becomes Always, off or nothing the new default', () => {
+  it('migrates the old switch: on becomes Always, off or nothing the default, Off', () => {
+    expect(EXACT_MODE_DEFAULT).toBe('off');
     expect(parseExactPrefs(JSON.stringify({ exact: true }))).toBe('always');
-    expect(parseExactPrefs(JSON.stringify({ exact: false }))).toBe('auto');
-    expect(parseExactPrefs(null)).toBe('auto');
-    expect(parseExactPrefs('')).toBe('auto');
+    expect(parseExactPrefs(JSON.stringify({ exact: false }))).toBe('off');
+    expect(parseExactPrefs(null)).toBe('off');
+    expect(parseExactPrefs('')).toBe('off');
+  });
+
+  it('keeps a stored Auto: only a choice or a tuned limit ever wrote one', () => {
+    expect(parseExactPrefs(JSON.stringify({ mode: 'auto', limitMs: 200 }))).toBe('auto');
   });
 
   it('reads the three-way choice, which wins over a leftover switch', () => {
@@ -17,10 +22,10 @@ describe('parseExactPrefs', () => {
   });
 
   it('takes anything unreadable for the default', () => {
-    expect(parseExactPrefs('{"mode":')).toBe('auto');
-    expect(parseExactPrefs(JSON.stringify({ mode: 'sometimes' }))).toBe('auto');
-    expect(parseExactPrefs('null')).toBe('auto');
-    expect(parseExactPrefs(JSON.stringify({ exact: 'yes' }))).toBe('auto');
+    expect(parseExactPrefs('{"mode":')).toBe('off');
+    expect(parseExactPrefs(JSON.stringify({ mode: 'sometimes' }))).toBe('off');
+    expect(parseExactPrefs('null')).toBe('off');
+    expect(parseExactPrefs(JSON.stringify({ exact: 'yes' }))).toBe('off');
   });
 });
 
