@@ -132,7 +132,7 @@ function decodeMaybe(s: string): string {
  * A magnet is the one input with no path worth showing at all: what it has is a
  * 40-character hash, and what it carries for exactly this purpose is `dn`.
  */
-export function displayName(path: string): string {
+export function displayName(path: string, local = false): string {
   const trimmed = path.trim();
   if (/^magnet:/i.test(trimmed)) {
     const dn = /[?&]dn=([^&]*)/i.exec(trimmed)?.[1];
@@ -141,7 +141,9 @@ export function displayName(path: string): string {
     if (dn) return decodeMaybe(dn.replace(/\+/g, ' ')).trim() || trimmed;
     return trimmed;
   }
-  const clean = trimmed.split(/[?#]/)[0];
+  // A query or a fragment is a link's; in a file's name on disk `#` and `?` are part of the name
+  // (`Show #3.mkv`), which the caller says with `local`.
+  const clean = local ? trimmed : trimmed.split(/[?#]/)[0];
   const base = decodeMaybe(baseName(clean));
   const name = base.replace(/\.[^.]+$/, '');
   // Only between non-space characters: a name that already uses spaces is
