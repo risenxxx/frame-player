@@ -10,6 +10,7 @@ import { player } from './player.svelte';
 
 afterEach(() => {
   player.filename = null;
+  player.filePath = null;
   player.mediaTitle = null;
 });
 
@@ -26,6 +27,18 @@ describe('displayTitle', () => {
     player.mediaTitle = 'The Example Show — Episode Two';
     expect(player.ownTitle).toBe('The Example Show — Episode Two');
     expect(player.displayTitle).toBe('The Example Show — Episode Two');
+  });
+
+  it("keeps a # and a ? in the name of a file on disk, and drops a link's query", () => {
+    player.filePath = '/films/Show #3.mkv';
+    player.filename = 'Show #3.mkv';
+    expect(player.displayTitle).toBe('Show #3');
+    player.filePath = '/films/#1.mkv';
+    player.filename = '#1.mkv';
+    expect(player.displayTitle).toBe('#1');
+    player.filePath = 'https://example.com/watch/abc123?si=tracking';
+    player.filename = 'abc123?si=tracking';
+    expect(player.displayTitle).toBe('abc123');
   });
 
   it('tidies the file name before any title has arrived', () => {

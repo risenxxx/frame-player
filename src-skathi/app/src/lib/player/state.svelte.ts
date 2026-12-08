@@ -251,7 +251,9 @@ class Player {
     // Failing that the file name — tidied, because for a shared YouTube link
     // mpv's `filename` is the video id with its tracking query attached, and a
     // release's name is words joined by dots.
-    return this.filename ? displayName(this.filename) : APP_NAME;
+    // Only a link's name has a query to lose: a file on disk keeps its `#` and `?`.
+    const local = !!this.filePath && !/^[a-z][a-z0-9+.-]*:\/\//i.test(this.filePath.trim());
+    return this.filename ? displayName(this.filename, local) || APP_NAME : APP_NAME;
   }
 }
 
