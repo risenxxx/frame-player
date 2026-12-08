@@ -212,6 +212,40 @@ describe('a step back', () => {
     expect(frameStep.reverse).toBe(true);
   });
 
+  it('lets a seek made mid-step go once mpv is forward, with the track still saved', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    let release!: () => void;
+    hold = new Promise((r) => (release = r));
+    const step = frameStepBy(-1);
+    await new Promise((r) => setTimeout(r, 10));
+    const turn = frameStepBeforeSeek();
+    expect(turn).not.toBeNull();
+    await turn;
+    // Asked again, as `issueSeek` does: the seek goes now, it is not sent round.
+    expect(frameStepBeforeSeek()).toBeNull();
+    hold = null;
+    release();
+    await step;
+  });
+
+  it('does not correct a new file with the landing of the old one', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    let release!: () => void;
+    hold = new Promise((r) => (release = r));
+    nextLanding = 10; // a bad landing, which would be corrected with a seek
+    const step = frameStepBy(-1);
+    await new Promise((r) => setTimeout(r, 10));
+    open('/films/next-episode.webm');
+    hold = null;
+    release();
+    await step;
+    expect(sent.filter((c) => c.startsWith('cmd seek'))).toEqual([]);
+  });
+
   it('does nothing to a new file with the probe of the old one', async () => {
     let answer!: () => void;
     probeGate = new Promise((r) => (answer = r));

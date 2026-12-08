@@ -343,7 +343,7 @@ async function stepBack(f: FileState, mine: number) {
     // arrived, or the step waits on the network — so short of it, turn forward
     // and take this step natively, which reads only the group already here.
     if (stretchOnDisk(f, ...reverseStretch(f, here))) {
-      await reverseStep(f, here, frame);
+      await reverseStep(f, here, frame, mine);
       return;
     }
     await leaveReverse(true);
@@ -453,10 +453,10 @@ async function enterReverse(f: FileState, here: number, frame: number, budget: n
   await settled;
   if (lost(f, mine)) return;
   if (!landedRight(here, await fresh('time-pos'), frame)) {
-    await abandonReverse(f, here);
+    await abandonReverse(f, here, mine);
     return;
   }
-  await reverseStep(f, here, frame);
+  await reverseStep(f, here, frame, mine);
 }
 
 /**
@@ -493,10 +493,10 @@ async function restoreTrack() {
 
 /// Backward, a step in the playing direction is a step back in time — played
 /// out of the decoded group, not sought.
-async function reverseStep(f: FileState, here: number, frame: number) {
+async function reverseStep(f: FileState, here: number, frame: number, mine: number) {
   await command('frame-step', [1, 'mute']).catch(() => {});
   await waitMovedFrom(here, STEP_TIMEOUT_MS);
-  if (superseded) return;
+  if (lost(f, mine)) return;
   const landed = await fresh('time-pos');
   if (landedRight(here - frame, landed, frame)) return;
   // Not moved at all on a torrent still downloading is the network, not the
@@ -505,15 +505,17 @@ async function reverseStep(f: FileState, here: number, frame: number) {
     await leaveReverse(false);
     return;
   }
-  await abandonReverse(f, here - frame);
+  await abandonReverse(f, here - frame, mine);
 }
 
 /// The buffer overflowed or the file does not decode backward: go forward, put
 /// the picture where the step should have landed, and stop trying on this file.
-async function abandonReverse(f: FileState, target: number) {
+async function abandonReverse(f: FileState, target: number, mine: number) {
   f.broken = true;
   console.warn('frame step: backward decoding misbehaved here, stepping natively');
   await leaveReverse(false);
+  // The correction is this file's, at this file's position: never another's.
+  if (lost(f, mine)) return;
   const settled = waitPlaybackSettled(STEP_TIMEOUT_MS);
   await command('seek', [Math.max(0, target), 'absolute+exact']).catch(() => {});
   await settled;
@@ -546,9 +548,13 @@ export function frameStepBeforeSeek(): Promise<void> | null {
     return null;
   }
   if (busy) {
-    // Mid-step: turn forward so the seek is not lost, and leave the decoder to
-    // the next resume — the step is still using it.
+    // Mid-step: turn forward so the seek is not lost, and leave the decoder and
+    // the audio track to the end of the session — the step is still using
+    // them. Once forward, the seek goes: the caller asks again when this
+    // resolves, and answering it with the track still saved and the step
+    // still running would send it round again without end.
     superseded = true;
+    if (!frameStep.reverse && !leaving) return null;
     return leaveReverse(false);
   }
   return (async () => {
