@@ -13,6 +13,15 @@
 //! against the same file. [`SignedHttpSource`] fetches both files, verifies, and only then hands the
 //! feed to Velopack; a feed that names a file outside its folder is refused as well (velopack#1135).
 //!
+//! **The packages come from the GitHub release first.** The feed and its signature are a few
+//! kilobytes; a package is tens of megabytes, and some networks cut every long transfer from the
+//! bucket's host while letting short ones through — the check found the update and the download
+//! never finished. So a copy reading the built-in feed asks [`RELEASES_BASE`]`/v<version>/<file>`
+//! for each package (the release workflow attaches them to the version's pre-release) and falls
+//! back to the bucket when that fails. The host is not a question of trust: every attempt is held
+//! to the signed feed's size and SHA-256 ([`matches_feed`]) before the next one is tried, and
+//! Velopack checks the file again after.
+//!
 //! **Overrides**, for tests: `FPUI_UPDATE_FEED` names another feed (an http(s) URL, verified the
 //! same way, or a local folder, which is not: whoever sets the variable owns the process anyway), and
 //! `FPUI_UPDATE_KEY` another public key (hex) for a throwaway feed signed with a throwaway key.
@@ -25,11 +34,14 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use velopack::bundle::Manifest;
 use velopack::sources::{FileSource, HttpSource, UpdateSource};
-use velopack::{Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed};
+use velopack::{Error, HttpOptions, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed};
 
 /// Where installed copies look, without the platform's folder. The bucket's public address
 /// (docs/v2-beta-release.md, "Hosting").
 pub const FEED_BASE: &str = "https://updates-v2.frameplayer.app";
+
+/// Where each version's packages are attached as release assets, by tag (`v<version>`).
+pub const RELEASES_BASE: &str = "https://github.com/risenxxx/frame-player/releases/download";
 
 /// The platform's folder in the bucket, and the first half of its channel name.
 pub const PLATFORM: &str = if cfg!(target_os = "macos") { "osx-arm64" } else { "win-x64" };
@@ -134,17 +146,69 @@ pub fn parse_feed(feed: &[u8], package: &str) -> Result<VelopackAssetFeed, Strin
     Ok(parsed)
 }
 
+/// Where a package of `version` named `file` sits on its GitHub release, or none when the version
+/// could not be a tag (it comes from the signed feed, but it becomes part of a URL).
+pub fn release_url(version: &str, file: &str) -> Option<String> {
+    let tag_safe = !version.is_empty()
+        && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'));
+    (tag_safe && safe_file_name(file)).then(|| format!("{RELEASES_BASE}/v{version}/{file}"))
+}
+
+/// How long the GitHub attempt at a package of `size` bytes may take before the bucket is tried:
+/// a minute to connect and start, plus the transfer at 128 KiB/s (about 1 Mbit/s). A package is
+/// tens of megabytes, so a valid one finishes well inside it on any connection an update is
+/// practical over (50 MB: under eight minutes), while a transfer that stalls — the failure this
+/// path exists for, on the other host — gives way to the bucket instead of hanging the update.
+/// The budget is the whole request's: Velopack 1.2.161 passes only `TimeoutMilliseconds` to its
+/// agent, which ureq applies as one deadline, and has no stall (idle-read) timeout to set.
+pub fn release_timeout_ms(size: u64) -> u64 {
+    const START_MS: u64 = 60_000;
+    const BYTES_PER_SECOND: u64 = 128 * 1024;
+    START_MS.saturating_add(size.saturating_mul(1000) / BYTES_PER_SECOND)
+}
+
+/// Whether the file at `path` is the one the feed describes: its size, and its SHA-256 when the
+/// feed carries one (Velopack's own check falls back to SHA-1, which it then does itself).
+pub fn matches_feed(path: &Path, asset: &VelopackAsset) -> bool {
+    use std::io::Read;
+    let Ok(meta) = std::fs::metadata(path) else { return false };
+    if meta.len() != asset.Size {
+        return false;
+    }
+    if asset.SHA256.is_empty() {
+        return true;
+    }
+    let Ok(mut file) = std::fs::File::open(path) else { return false };
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buf = vec![0u8; 1 << 20];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => ctx.update(&buf[..n]),
+            Err(_) => return false,
+        }
+    }
+    let hex: String = ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    hex.eq_ignore_ascii_case(&asset.SHA256)
+}
+
 /// Velopack's `HttpSource`, with the feed read and verified here first.
 pub struct SignedHttpSource {
     base: String,
     keys: Vec<[u8; 32]>,
     downloads: HttpSource,
+    /// Try each package's GitHub release before the feed's folder: only for the built-in feed,
+    /// since a test feed's packages are on no release.
+    releases_first: bool,
 }
 
 impl SignedHttpSource {
     pub fn new(base: &str, keys: Vec<[u8; 32]>) -> Self {
         let base = base.trim_end_matches('/').to_string();
-        Self { downloads: HttpSource::new(&base), base, keys }
+        // Exactly the built-in feed: another folder under the same host (an
+        // `FPUI_UPDATE_FEED` test feed) keeps its downloads to that folder.
+        let releases_first = base == format!("{FEED_BASE}/{PLATFORM}");
+        Self { downloads: HttpSource::new(&base), base, keys, releases_first }
     }
 
     fn fetch(&self, name: &str) -> Result<Vec<u8>, Error> {
@@ -173,6 +237,17 @@ impl UpdateSource for SignedHttpSource {
     fn download_release_entry(&self, asset: &VelopackAsset, local_file: &Path, progress: Option<Sender<i16>>) -> Result<(), Error> {
         if !safe_file_name(&asset.FileName) {
             return Err(Error::Other(format!("refused to download {:?}", asset.FileName)));
+        }
+        if self.releases_first {
+            if let Some(url) = release_url(&asset.Version, &asset.FileName) {
+                let base = &url[..url.len() - asset.FileName.len() - 1];
+                let options = HttpOptions { TimeoutMilliseconds: release_timeout_ms(asset.Size), ..Default::default() };
+                match HttpSource::new_with_options(base, options).download_release_entry(asset, local_file, progress.clone()) {
+                    Ok(()) if matches_feed(local_file, asset) => return Ok(()),
+                    Ok(()) => eprintln!("[update] {url}: not the file the feed describes; trying the feed's folder"),
+                    Err(e) => eprintln!("[update] {url}: {e}; trying the feed's folder"),
+                }
+            }
         }
         self.downloads.download_release_entry(asset, local_file, progress)
     }
@@ -474,6 +549,37 @@ mod tests {
             assert!(!safe_file_name(bad), "{bad:?}");
         }
         assert!(safe_file_name("FramePlayer2-2.0.0-beta.82-win-x64-stable-delta.nupkg"));
+        assert_eq!(
+            release_url("2.0.0-beta.82", "FramePlayer2-2.0.0-beta.82-win-x64-stable-full.nupkg").as_deref(),
+            Some("https://github.com/risenxxx/frame-player/releases/download/v2.0.0-beta.82/FramePlayer2-2.0.0-beta.82-win-x64-stable-full.nupkg")
+        );
+        assert_eq!(release_url("", "a.nupkg"), None);
+        assert_eq!(release_url("2.0/../x", "a.nupkg"), None);
+        assert_eq!(release_url("2.0.0", "../a.nupkg"), None);
+    }
+
+    #[test]
+    fn the_release_attempt_is_bounded_by_the_package_size() {
+        assert_eq!(release_timeout_ms(0), 60_000);
+        // 50 MiB: a minute plus 400 s at 128 KiB/s.
+        assert_eq!(release_timeout_ms(50 << 20), 460_000);
+        assert!(release_timeout_ms(u64::MAX) > 0);
+    }
+
+    #[test]
+    fn a_download_is_held_to_the_feed() {
+        let path = std::env::temp_dir().join(format!("fp-update-test-{}.nupkg", std::process::id()));
+        std::fs::write(&path, b"abc").unwrap();
+        let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let asset = |size, sha256: &str| VelopackAsset { Size: size, SHA256: sha256.into(), ..Default::default() };
+        assert!(matches_feed(&path, &asset(3, sha)));
+        assert!(matches_feed(&path, &asset(3, &sha.to_uppercase())));
+        assert!(matches_feed(&path, &asset(3, "")));
+        // A cut-off transfer, and a file that is not the one the feed describes.
+        assert!(!matches_feed(&path, &asset(4, sha)));
+        assert!(!matches_feed(&path, &asset(3, &"0".repeat(64))));
+        std::fs::remove_file(&path).unwrap();
+        assert!(!matches_feed(&path, &asset(3, sha)));
     }
 
     /// A real feed (beta.81's), signed by `scripts/feed-sign.mjs` with the key of `update-keys.txt`:
