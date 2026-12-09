@@ -640,10 +640,11 @@ async function openContent(ref: ContentRef | null) {
   const run = opens.begin();
   // mpv is created on the first open, and the load cannot be taken back: while
   // this waits for it, a newer room open, leaving the room (even to rejoin
-  // it) or the viewer opening something of their own must each win.
+  // it) or the viewer opening something of their own must each win. Counted
+  // from here, before any wait, so one during a torrent's resolve counts too.
+  const left = roomLeaves();
+  const opened = opensBegun();
   const playerStill = async () => {
-    const left = roomLeaves();
-    const opened = opensBegun();
     await startPlayer();
     return !run.stale && roomLeaves() === left && opensBegun() === opened;
   };
