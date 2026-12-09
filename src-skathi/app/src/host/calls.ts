@@ -13,11 +13,17 @@ export function count(id: string): void {
 /// `FPUI_GLASS_SEQ` reads it around a drag.
 export const callTime: Record<string, { n: number; total: number; max: number }> = {};
 
+/// The same since the sequence's last `ctime` step, which empties it. Apart from `callTime`, whose
+/// readers keep a baseline of their own and subtract it: emptied under one, it gave a negative sum.
+export const callWindow: Record<string, { n: number; total: number; max: number }> = {};
+
 function held(id: string, ms: number): void {
-  const c = (callTime[id] ??= { n: 0, total: 0, max: 0 });
-  c.n++;
-  c.total += ms;
-  if (ms > c.max) c.max = ms;
+  for (const book of [callTime, callWindow]) {
+    const c = (book[id] ??= { n: 0, total: 0, max: 0 });
+    c.n++;
+    c.total += ms;
+    if (ms > c.max) c.max = ms;
+  }
 }
 
 /**

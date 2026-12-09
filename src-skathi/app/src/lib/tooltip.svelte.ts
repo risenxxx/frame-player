@@ -36,6 +36,9 @@ export const tips = new Tips();
 const TIP_EDGE = 6;
 
 let tipTimer: ReturnType<typeof setTimeout> | undefined;
+/// The window of the page's own whose anchor the pending timer is for (null:
+/// the player's window, or nothing pending).
+let waitingIn: Element | null = null;
 
 /// The anchor a press took the tip down on, which stays quiet until the
 /// pointer is over something else. A button that swaps its icon on click
@@ -232,7 +235,14 @@ function position(el: HTMLElement, host: Element | null, text: string): string {
 /// when the pointer goes from an anchor straight past its edge, and the tip of
 /// a menu level's cell stayed up over a menu the pointer had left.
 export function leaveTipHost(root: Element) {
-  if (tips.host === root && !held) clearTip();
+  if (held) return;
+  // Also a tip still waiting for its delay: `tips.host` is not this window
+  // yet, and the timer drew the tip in a menu the pointer had already left.
+  if (waitingIn === root) {
+    clearTimeout(tipTimer);
+    waitingIn = null;
+  }
+  if (tips.host === root) clearTip();
 }
 
 /// Registers the window's listeners and returns their removal.
@@ -265,6 +275,7 @@ export function initTooltips(): () => void {
       return;
     }
     clearTimeout(tipTimer);
+    waitingIn = el.closest(OWN_WINDOW_ROOTS);
     tipTimer = setTimeout(() => void place(el), 450);
   };
   const onTipOut = (e: PointerEvent) => {

@@ -166,7 +166,7 @@ new file mode 100644
 index 0000000..7c7a326
 --- /dev/null
 +++ b/video/filter/vf_vtsuperres.m
-@@ -0,0 +1,1005 @@
+@@ -0,0 +1,1014 @@
 +/*
 + * VideoToolbox's low-latency super resolution as a video filter.
 + *
@@ -475,6 +475,15 @@ index 0000000..7c7a326
 +#if HAVE_VTSR_SDK
 +        if (@available(macOS 26.0, *)) {
 +            @autoreleasepool {
++                // Overtaken while it waited its turn on the queue: nothing
++                // to start, and the request in force is not kept waiting.
++                mp_mutex_lock(&sh->lock);
++                bool stale = gen != sh->generation;
++                mp_mutex_unlock(&sh->lock);
++                if (stale) {
++                    shared_unref(sh);
++                    return;
++                }
 +                double t0 = (mp_time_sec() * 1e3);
 +                VTLowLatencySuperResolutionScalerConfiguration *cfg =
 +                    [[llsr_class() alloc] initWithFrameWidth:w frameHeight:h scaleFactor:scale];
