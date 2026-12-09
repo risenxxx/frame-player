@@ -661,6 +661,17 @@ pub(crate) fn xvid_clip(dir: &Path, secs: u32) -> Option<PathBuf> {
     status.success().then_some(out)
 }
 
+/// The machine's hardware encoder, held by one test at a time, or `None` where there is none. The
+/// player runs one conversion at a time, and so do its tests: a CI runner's virtual machine gives
+/// VideoToolbox few sessions, and with several tests encoding at once one of them failed mid-run
+/// ("Generic error in an external library") and a segment it had not made was answered 503. The
+/// guard is held for the whole test; the encoder's trial is made under it too.
+pub(crate) async fn hardware_encoder() -> Option<(&'static str, tokio::sync::MutexGuard<'static, ()>)> {
+    static ENCODER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let held = ENCODER.lock().await;
+    Some((convert::available_encoder()?, held))
+}
+
 /// Where a file's timeline begins, as ffmpeg says it (`start: 9.441511`).
 pub(crate) fn start_of(file: &Path) -> f64 {
     let text = streams(file);
@@ -685,7 +696,7 @@ async fn a_picture_cast_cannot_decode_is_converted_while_it_plays() {
         eprintln!("SKIPPED: no ffmpeg CLI");
         return;
     };
-    let Some(encoder) = convert::available_encoder() else {
+    let Some((encoder, _encoding)) = hardware_encoder().await else {
         eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
         return;
     };
@@ -804,10 +815,10 @@ async fn a_conversion_from_the_middle_starts_its_sound_with_its_picture() {
         eprintln!("SKIPPED: no ffmpeg CLI");
         return;
     };
-    if convert::available_encoder().is_none() {
+    let Some((_, _encoding)) = hardware_encoder().await else {
         eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
         return;
-    }
+    };
     let service = CastService::with_cache(dir.join("cache"));
     let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Hls, position: 8.5, audio_index: 0 };
     let info = convert::start(&service, args).await.unwrap();
@@ -891,10 +902,10 @@ async fn a_stop_while_the_file_is_read_leaves_nothing() {
         eprintln!("SKIPPED: no ffmpeg CLI");
         return;
     };
-    if convert::available_encoder().is_none() {
+    let Some((_, _encoding)) = hardware_encoder().await else {
         eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
         return;
-    }
+    };
     let service = CastService::with_cache(dir.join("cache"));
     service.convert_pause.store(600, std::sync::atomic::Ordering::Relaxed);
     let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Hls, position: 0.0, audio_index: 0 };
@@ -936,10 +947,10 @@ async fn a_seek_back_fills_the_gap_and_stops_at_what_exists() {
         eprintln!("SKIPPED: no ffmpeg CLI");
         return;
     };
-    if convert::available_encoder().is_none() {
+    let Some((_, _encoding)) = hardware_encoder().await else {
         eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
         return;
-    }
+    };
     let service = CastService::with_cache(dir.join("cache"));
     let args = convert::ConvertArgs { path: src.to_string_lossy().into_owned(), target: convert::Target::Hls, position: 20.5, audio_index: 0 };
     let info = convert::start(&service, args).await.unwrap();

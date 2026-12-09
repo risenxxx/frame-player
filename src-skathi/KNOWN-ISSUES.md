@@ -491,7 +491,9 @@ followed, below).
   session. A clip made by the bundled ffmpeg is prepared (E-AC-3 5.1, video copied), cached, canceled, and cut
   into an HLS rendition.
 - **Not version 1's.** A stopped server takes its open connections with it (version 1's stay open until the
-  receiver closes them, answering 404). Quitting ends a live session: the receiver is told to stop, the server and
+  receiver closes them, answering 404), and from the moment it is stopped a request on one of them gets no
+  answer: the abort lands only when the runtime next polls the server, and on a loaded CI runner a kept-alive
+  connection was still answered 404 in that gap. Quitting ends a live session: the receiver is told to stop, the server and
   a running ffmpeg go. A second prepare ends the first. Forgetting a prepared file resolves the path before it
   compares it. DLNA's load withholds a hidden file's title itself.
 - **Not checked.** A real television, either transport. Windows: below. The macOS

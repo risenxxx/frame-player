@@ -15,9 +15,13 @@ fn read(settings: &UISettings) -> Option<String> {
     Some(format!("#{:02x}{:02x}{:02x}", c.R, c.G, c.B))
 }
 
-/// Hears of every other colour than `last`. Raised for every colour of the system, and more than once
-/// for one change.
-fn handler(last: Option<String>, changed: impl Fn(String) + Send + 'static) -> TypedEventHandler<UISettings, IInspectable> {
+/// Hears of every other colour than `last`, as `read` gives it. Raised for every colour of the system,
+/// and more than once for one change.
+fn handler(
+    last: Option<String>,
+    read: fn(&UISettings) -> Option<String>,
+    changed: impl Fn(String) + Send + 'static,
+) -> TypedEventHandler<UISettings, IInspectable> {
     let last = Mutex::new(last);
     TypedEventHandler::new(move |sender: Ref<UISettings>, _| {
         let Some(next) = sender.as_ref().and_then(read) else { return Ok(()) };
@@ -37,7 +41,7 @@ pub fn watch(changed: impl Fn(String) + Send + 'static) -> Option<String> {
     let settings = SETTINGS.get_or_init(|| {
         let settings = UISettings::new().ok()?;
         // Without the event the colour is still right at every start.
-        let _ = settings.ColorValuesChanged(&handler(read(&settings), changed));
+        let _ = settings.ColorValuesChanged(&handler(read(&settings), read, changed));
         Some(settings)
     });
     settings.as_ref().and_then(read)
@@ -54,24 +58,26 @@ mod tests {
     }
 
     /// The system's own answer, on a thread of no apartment and twice. Asked of a system with a desktop.
+    /// The two answers are not compared: a runner's desktop may still be settling its accent.
     #[test]
     fn the_system_says_a_colour() {
         let Some(first) = watch(|_| {}) else { return };
         assert!(is_color(&first), "{first}");
-        assert_eq!(watch(|_| {}), Some(first));
+        let second = watch(|_| {}).expect("a second answer");
+        assert!(is_color(&second), "{second}");
     }
 
-    /// The event as the system raises it: several times for one change.
+    /// The event as the system raises it: several times for one change. The colour is a fixed one
+    /// rather than the system's: a runner's desktop answered black, then its real accent, at start.
     #[test]
     fn a_change_is_told_once() {
         let Ok(settings) = UISettings::new() else { return };
-        let now = read(&settings).unwrap();
         let (tx, rx) = mpsc::channel();
-        let handler = handler(Some("#000001".into()), move |c| tx.send(c).unwrap());
+        let handler = handler(Some("#000001".into()), |_| Some("#0078d4".into()), move |c| tx.send(c).unwrap());
         for _ in 0..3 {
             handler.Invoke(&settings, None).unwrap();
         }
         handler.Invoke(None, None).unwrap();
-        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [now]);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), ["#0078d4"]);
     }
 }

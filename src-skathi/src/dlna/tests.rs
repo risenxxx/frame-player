@@ -243,16 +243,16 @@ async fn the_device_check_asks_and_starts_nothing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_picture_the_renderer_cannot_open_is_converted_into_one_stream() {
     use crate::cast::convert;
-    use crate::cast::tests::{first_pts, start_of, streams, xvid_clip, ONE_FRAME};
+    use crate::cast::tests::{first_pts, hardware_encoder, start_of, streams, xvid_clip, ONE_FRAME};
     let dir = scratch("dlna-convert");
     let Some(src) = xvid_clip(&dir, 20) else {
         eprintln!("SKIPPED: no ffmpeg CLI");
         return;
     };
-    if convert::available_encoder().is_none() {
+    let Some((_, _encoding)) = hardware_encoder().await else {
         eprintln!("SKIPPED: no hardware H.264 encoder on this machine");
         return;
-    }
+    };
     let tv = fake::start(Habits::default()).await;
     let (service, cast) = (Arc::new(DlnaService::default()), CastService::with_cache(dir.join("cache")));
     connect(&service, tv.device()).unwrap();

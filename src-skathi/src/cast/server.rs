@@ -11,7 +11,7 @@
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
@@ -85,6 +85,25 @@ pub(super) struct ServeShared {
     /// The conversion behind a registration, by its token: what makes a segment wait for the
     /// encoder and the DLNA stream grow. Inert once another file is registered (the token differs).
     pub(super) live: Mutex<Option<(String, Arc<super::convert::Conversion>)>>,
+    /// Set when the server is stopped, before its task is aborted. The abort lands when a worker
+    /// next polls the task (and its connections after that), so a receiver's kept-alive connection
+    /// could still be answered — a 404 — after the stop returned; a request read once this is set
+    /// gets no answer at all, and the connection is closed.
+    stopped: AtomicBool,
+}
+
+impl ServeShared {
+    fn new(own_ip: IpAddr) -> Self {
+        Self {
+            reg: Mutex::new(None),
+            hits: AtomicU64::new(0),
+            peers: Mutex::new(Vec::new()),
+            own_ip,
+            remote_hits: AtomicU64::new(0),
+            live: Mutex::new(None),
+            stopped: AtomicBool::new(false),
+        }
+    }
 }
 
 pub(super) struct Server {
@@ -95,6 +114,13 @@ pub(super) struct Server {
 }
 
 impl Server {
+    /// Stop answering at once, and end the listener and its connections as soon as the runtime
+    /// gets to them.
+    fn halt(&self) {
+        self.shared.stopped.store(true, Ordering::SeqCst);
+        self.task.abort();
+    }
+
     /// A URL of what is registered now. The route is the token alone, so the name after it is
     /// this function's own (a rendition's is its master).
     #[cfg(test)]
@@ -797,7 +823,7 @@ async fn ensure_server_for(
                 // Bound for a device on another subnet; that listener is of no
                 // use to this TV.
                 if let Some(server) = inner.server.take() {
-                    server.task.abort();
+                    server.halt();
                 }
             }
             None => {}
@@ -815,14 +841,7 @@ async fn ensure_server_for(
         .map_err(|e| format!("cannot read bound port: {e}"))?
         .port();
 
-    let shared = Arc::new(ServeShared {
-        reg: Mutex::new(None),
-        hits: AtomicU64::new(0),
-        peers: Mutex::new(Vec::new()),
-        own_ip: lan_ip,
-        remote_hits: AtomicU64::new(0),
-        live: Mutex::new(None),
-    });
+    let shared = Arc::new(ServeShared::new(lan_ip));
     let serve_shared = shared.clone();
     let task = crate::net_runtime::spawn(async move {
         // The connections belong to this task: when the server is stopped (the task aborted), the
@@ -845,7 +864,11 @@ async fn ensure_server_for(
                         service_fn(move |req| {
                             let shared = shared.clone();
                             async move {
-                                Ok::<_, std::convert::Infallible>(serve_cast(shared, req, peer.ip()).await)
+                                // An error, not an answer: hyper closes the connection unanswered.
+                                if shared.stopped.load(Ordering::SeqCst) {
+                                    return Err("stopped");
+                                }
+                                Ok(serve_cast(shared, req, peer.ip()).await)
                             }
                         }),
                     )
@@ -870,15 +893,15 @@ fn commit_server(
     wanted: impl Fn() -> bool,
 ) -> Result<(IpAddr, u16, Arc<ServeShared>), String> {
     if let Some(existing) = slot.as_ref().filter(|s| s.ip == candidate.ip) {
-        candidate.task.abort();
+        candidate.halt();
         return Ok((existing.ip, existing.port, existing.shared.clone()));
     }
     if !wanted() {
-        candidate.task.abort();
+        candidate.halt();
         return Err("canceled".into());
     }
     if let Some(old) = slot.take() {
-        old.task.abort();
+        old.halt();
     }
     let answer = (candidate.ip, candidate.port, candidate.shared.clone());
     *slot = Some(candidate);
@@ -894,13 +917,13 @@ fn commit_server(
 /// borrows this server has to release it the same way.
 pub(super) fn stop_server(server: Option<Server>) {
     let Some(server) = server else { return };
+    server.halt();
     let reg = server
         .shared
         .reg
         .lock()
         .unwrap_or_else(|p| p.into_inner())
         .take();
-    server.task.abort();
     // A conversion dies with the server that served it: no encoder goes on for nobody.
     // Taken out first: `stop` waits for ffmpeg, and the lock is not held through it.
     let live = server.shared.live.lock().unwrap_or_else(|p| p.into_inner()).take();
@@ -955,14 +978,7 @@ mod tests {
     use super::*;
 
     fn idle_server(ip: IpAddr, port: u16) -> Server {
-        let shared = Arc::new(ServeShared {
-            reg: Mutex::new(None),
-            hits: AtomicU64::new(0),
-            peers: Mutex::new(Vec::new()),
-            own_ip: ip,
-            remote_hits: AtomicU64::new(0),
-            live: Mutex::new(None),
-        });
+        let shared = Arc::new(ServeShared::new(ip));
         Server { ip, port, shared, task: crate::net_runtime::spawn(std::future::pending::<()>()) }
     }
 
