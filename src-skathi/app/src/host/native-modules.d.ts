@@ -60,7 +60,7 @@ declare module 'native:mpv' {
   export function dataDir(): string;
   /** Whether mpv draws into a native layer under the page (the page then asks for a transparent backdrop). */
   export function layerRoute(): boolean;
-  /** FPUI_GLASS (prototype): `slang` when unset, `css`, `native`, `mpv`; `off` for none. */
+  /** FPUI_GLASS: `slang` when unset, `css`; `off` for none. */
   export function glass(): string;
   export function glassCycle(): string;
   export function glassDrive(): string;

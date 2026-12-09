@@ -473,7 +473,7 @@ impl MpvModule {
         false
     }
 
-    /// FPUI_GLASS (prototype, glass.rs): `slang`, `css`, `native`, `mpv`, `off`, or empty.
+    /// FPUI_GLASS (glass.rs): `slang` (the default), `css`, or empty for off.
     pub fn glass(&self) -> String {
         crate::glass::mode().to_string()
     }
@@ -790,7 +790,6 @@ pub fn main() {
         move |host| {
             if child_route {
                 host.layer("video", || Box::new(child::VideoLayer));
-                host.layer("glass", || Box::new(crate::glass::GlassLayer::new()));
                 host.layer("preview", || Box::new(crate::preview_layer::PreviewLayer));
                 crate::glass::start_stats();
             }

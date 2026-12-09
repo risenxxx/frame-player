@@ -2,7 +2,7 @@
 import { mpv } from '$host/native';
 
 export function installGlassPlay(): void {
-  // FPUI_GLASS_PLAY=native|<--shading value> (glass2, part B): panels of one kind at fixed
+  // FPUI_GLASS_PLAY=<--shading value> (glass2, part B): panels of one kind at fixed
   // places, sizes and radii over the whole window, the app's bars kept away, so captures of runs of
   // different kinds compare pixel for pixel. FPUI_GLASS_PLAY_BG=page puts the photo (and the
   // Showcase card's scene) in Skathi's own frame instead of leaving the window to mpv's picture.
@@ -29,14 +29,7 @@ export function installGlassPlay(): void {
     ];
     for (const [x, y, w, h, r] of boxes) {
       const el = document.createElement('div');
-      el.setAttribute('style', `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:${r}px;` +
-        (play === 'native' ? '' : `--shading:${play};`));
-      if (play === 'native') {
-        const l = document.createElement('sk-layer');
-        l.setAttribute('name', 'glass');
-        l.setAttribute('style', 'position:absolute;inset:0;border-radius:inherit;');
-        el.appendChild(l);
-      }
+      el.setAttribute('style', `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;border-radius:${r}px;--shading:${play};`);
       root.appendChild(el);
     }
     document.body.appendChild(root);
