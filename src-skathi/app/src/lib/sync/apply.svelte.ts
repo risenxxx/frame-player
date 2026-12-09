@@ -637,6 +637,10 @@ function restateAlone() {
  */
 async function openContent(ref: ContentRef | null) {
   const run = opens.begin();
+  // Leaving the room does not begin another open, so waiting for mpv's first
+  // start also checks that the room this open was for is still the one joined.
+  const room = wire.room;
+  const left = () => run.stale || wire.room !== room;
   roomOpens += 1;
   openedFor = ref;
   // Opening the room's film is going back to the room, whoever asked for it.
@@ -681,7 +685,7 @@ async function openContent(ref: ContentRef | null) {
       // mpv is created on the first open, and the room may move on while it
       // starts: checked again before the load, which cannot be taken back.
       await startPlayer();
-      if (run.stale) return;
+      if (left()) return;
       await loadFiles([ref.url]);
       if (run.stale) return;
     } else {
@@ -702,7 +706,7 @@ async function openContent(ref: ContentRef | null) {
         return;
       }
       await startPlayer();
-      if (run.stale) return;
+      if (left()) return;
       roomLoadSrc = file.url;
       await loadFiles([file.url]);
       if (run.stale) return;
