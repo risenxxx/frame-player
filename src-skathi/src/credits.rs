@@ -115,7 +115,10 @@ pub fn credits_find(path: String, subtitles: Vec<String>) -> Result<Option<Span>
     let origin = if file_start == ffmpeg::ffi::AV_NOPTS_VALUE { 0.0 } else { file_start as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE) };
     let samples = sample_backward(&mut ictx, duration, origin, deadline)?;
     let Some((start, last_dark)) = run_from_samples(&samples, duration) else { return Ok(None) };
-    let mut cues: Vec<Cue> = subtitles.iter().flat_map(|p| external_cues(p)).collect();
+    // A subtitle file that could not be read is dialogue nobody checked, so the
+    // run is not offered on its silence either.
+    let Some(external) = subtitles.iter().map(|p| external_cues(p)).collect::<Option<Vec<_>>>() else { return Ok(None) };
+    let mut cues: Vec<Cue> = external.into_iter().flatten().collect();
     // Subtitles that could not be read to the end say nothing about whether
     // somebody is still talking, so the run is not offered on their silence.
     let Some(embedded) = embedded_cues(&mut ictx, start, duration, origin, deadline) else { return Ok(None) };
@@ -363,13 +366,34 @@ fn is_description(text: &str) -> bool {
 
 /// The timing of an external SRT, WebVTT, ASS or SSA file. Anything else, or a
 /// file too large to be subtitles, gives nothing.
-fn external_cues(path: &str) -> Vec<Cue> {
+/// `None` when the file is there but could not be read whole. A track mpv
+/// streams from somewhere else (`memory://`, a link) has no file to read and
+/// tells nothing either way.
+fn external_cues(path: &str) -> Option<Vec<Cue>> {
     const MAX_BYTES: u64 = 16 << 20;
-    if std::fs::metadata(path).map_or(true, |m| m.len() > MAX_BYTES) {
-        return Vec::new();
+    if path.contains("://") {
+        return Some(Vec::new());
     }
-    let Ok(bytes) = std::fs::read(path) else { return Vec::new() };
-    parse_cues(&String::from_utf8_lossy(&bytes))
+    if std::fs::metadata(path).ok()?.len() > MAX_BYTES {
+        return None;
+    }
+    Some(parse_cues(&subtitle_text(&std::fs::read(path).ok()?)))
+}
+
+/// Subtitle files come in UTF-8 and, from older tools, in UTF-16 with a byte
+/// order mark; read as UTF-8, the latter has a NUL between every character
+/// and no timing line would match.
+fn subtitle_text(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], from: fn([u8; 2]) -> u16| {
+        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|b| from(*b)).collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
 }
 
 /// One pass over the lines: a cue's text is the lines after its timing, up to
@@ -573,5 +597,23 @@ mod tests {
         let t = Instant::now();
         let found = credits_find(path.clone(), subs).expect("credits_find");
         println!("{path}: {found:?} in {:.2} s", t.elapsed().as_secs_f64());
+    }
+
+    #[test]
+    fn utf16_subtitles_are_read_by_their_mark() {
+        let srt = "1\r\n00:50:00,000 --> 00:50:02,000\r\nHello\r\n";
+        let le: Vec<u8> = [0xFF, 0xFE].into_iter().chain(srt.encode_utf16().flat_map(u16::to_le_bytes)).collect();
+        let be: Vec<u8> = [0xFE, 0xFF].into_iter().chain(srt.encode_utf16().flat_map(u16::to_be_bytes)).collect();
+        for bytes in [le, be] {
+            let cues = parse_cues(&subtitle_text(&bytes));
+            assert_eq!(cues.len(), 1);
+            assert!((cues[0].start - 3000.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn an_unreadable_subtitle_file_is_not_silence() {
+        assert!(external_cues("/nonexistent/episode.srt").is_none());
+        assert_eq!(external_cues("memory://subtitle").map(|c| c.len()), Some(0));
     }
 }
