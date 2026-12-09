@@ -29,7 +29,7 @@ import { t } from './i18n.svelte';
 import { osd, showOsd } from './osd.svelte';
 import { jumpToChapter, openEntry, playback } from './playback.svelte';
 import { chapterAt, player, skipKind } from './player.svelte';
-import { ADVANCE_MS, ensurePoster, neighbour, playlist, type PlaylistEntry } from './playlist.svelte';
+import { ADVANCE_MS, ensurePoster, growFolderQueue, neighbour, playlist, type PlaylistEntry } from './playlist.svelte';
 import { step } from './step-engine.svelte';
 import { wire } from './sync/wire.svelte';
 
@@ -201,6 +201,18 @@ export function onReachedEnd() {
   endHandled = true;
   const next = neighbour(1);
   const prev = neighbour(-1);
+  // The last file of a folder still being filled (another program downloading
+  // the season) may have a next one by now that the folder's periodic look has
+  // not seen: look once more, and if it came, this end is handled again.
+  if (!next) {
+    const at = player.filePath;
+    void growFolderQueue().then((added) => {
+      if (added && endHandled && player.eofReached && at && player.filePath && samePath(player.filePath, at)) {
+        endHandled = false;
+        onReachedEnd();
+      }
+    });
+  }
   // Sequential, because a poster is a keyframe decode and two at once is the
   // greed already cured in the storyboard.
   void (async () => {

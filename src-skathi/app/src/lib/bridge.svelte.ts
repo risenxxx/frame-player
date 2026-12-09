@@ -49,7 +49,7 @@ import {
   type ObservedName,
   type PlayerHooks,
 } from './player.svelte';
-import { dropPosters, loadPlaylist, queueFolder } from './playlist.svelte';
+import { dropPosters, forgetFolder, loadPlaylist, queueFolder } from './playlist.svelte';
 import { applyResume, prepareResume } from './resume.svelte';
 import { resetSeekProbe, seek } from './seek.svelte';
 import { backBufferFor, parseTorrentUrl } from './source';
@@ -126,7 +126,10 @@ export const playerHooks: PlayerHooks = {
   // explicit selection and is left exactly as it was given.
   filesOpened: (videos) => {
     if (videos.length === 1) void queueFolder(videos[0]);
-    else void loadPlaylist();
+    else {
+      forgetFolder();
+      void loadPlaylist();
+    }
   },
   // A demo that could not open with its sound plays without it, and says
   // nothing: the failure is not one of anything the viewer opened.

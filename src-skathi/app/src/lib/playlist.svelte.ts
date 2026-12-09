@@ -22,6 +22,7 @@ import { command, getProperty, setProperty } from '$host/mpv';
 import { raiseCurtain } from './curtain.svelte';
 import { baseName, displayName, extensionOf, samePath } from './format';
 import { latest } from './latest';
+import { queueInserts } from './queue-growth';
 import { type TrackNumber, albumOrder, naturalOrder } from './music';
 import {
   AUDIO_EXTENSIONS,
@@ -321,29 +322,59 @@ async function queueAround(entries: string[], at: number, what: string) {
   void loadPlaylist();
 }
 
+/// Read the opened file's folder: the files of its kind (a song's songs, an
+/// episode's videos — a folder holding a film and its soundtrack is two
+/// queues, not one). Empty when the folder could not be read.
+async function folderOfKind(openedPath: string, audio: boolean): Promise<string[]> {
+  const siblings = await folderEntries({ path: openedPath }).catch(() => [] as string[]);
+  const kind = audio ? AUDIO_EXTENSIONS : VIDEO_EXTENSIONS;
+  return siblings.filter((p) => kind.includes(extensionOf(p)));
+}
+
+/// Those files in the queue's order: an album's by its tags, a season's by name.
+async function inQueueOrder(found: string[], audio: boolean): Promise<string[]> {
+  if (found.length < 2) return found;
+  return audio
+    ? albumOrder(found, await audioTrackNumbers<TrackNumber[]>({ paths: found }).catch(() => []), baseName)
+    : [...found].sort((a, b) => naturalOrder.compare(baseName(a), baseName(b)));
+}
+
+/// The folder the queue was built from, kept so that files appearing in it
+/// later join the queue: a season still downloading in another program, with
+/// the first episodes already being watched. `known` is every file of the
+/// kind the folder held when it was last read.
+let watched: { opened: string; audio: boolean; known: string[] } | null = null;
+let watchTimer: ReturnType<typeof setInterval> | undefined;
+/// Each `queueFolder`, so one that finishes after a later open does nothing.
+let folderGen = 0;
+let growing = false;
+
+/// How often the queued folder is read again. A directory listing, filtered
+/// in memory; the tags of an album are read only when something new is there.
+const FOLDER_LOOK_MS = 10_000;
+
+/// The queue is no longer the folder's (another file or a selection opened).
+export function forgetFolder() {
+  folderGen++;
+  watched = null;
+  clearInterval(watchTimer);
+  watchTimer = undefined;
+}
+
 /** Queue the rest of the folder behind a file that is already loading. */
 export async function queueFolder(openedPath: string) {
+  forgetFolder();
+  const gen = folderGen;
   if (!playlist.queueFolder) return;
   // A stream has no folder to look in. (`folder_entries` would take the URL for
   // a path, read a directory that does not exist and fail — harmlessly, but
   // there is no reason to ask.)
   if (isNetworkSource(openedPath)) return;
-  const siblings = await folderEntries({ path: openedPath }).catch(
-    () => [] as string[],
-  );
-  // A song queues the songs beside it, an episode the episodes: a folder
-  // holding a film and its soundtrack is two queues, not one.
   const audio = isAudioPath(openedPath);
-  const kind = audio ? AUDIO_EXTENSIONS : VIDEO_EXTENSIONS;
-  const found = siblings.filter((p) => kind.includes(extensionOf(p)));
-  if (found.length < 2) return;
-  const videos = audio
-    ? albumOrder(
-        found,
-        await audioTrackNumbers<TrackNumber[]>({ paths: found }).catch(() => []),
-        baseName,
-      )
-    : found.sort((a, b) => naturalOrder.compare(baseName(a), baseName(b)));
+  const found = await folderOfKind(openedPath, audio);
+  if (!found.length || gen !== folderGen) return;
+  const videos = await inQueueOrder(found, audio);
+  if (gen !== folderGen) return;
   // `samePath`, never `===`: the two sides come from different places — a
   // stored record or mpv's `path` against a directory read in Rust — and on
   // Windows one mixed `E:/Videos\ep1.mkv` costs the whole queue in silence.
@@ -361,7 +392,59 @@ export async function queueFolder(openedPath: string) {
     });
     return;
   }
+  // Watched even when it holds this file alone: the rest may be on its way.
+  watched = { opened: openedPath, audio, known: found };
+  watchTimer = setInterval(() => void growFolderQueue(), FOLDER_LOOK_MS);
   await queueAround(videos, at, 'folder');
+}
+
+/**
+ * Put the files that appeared in the queued folder since it was last read
+ * into the queue, each where it sorts. True when any was added.
+ *
+ * Only while a file of that folder is playing: a demo or anything opened
+ * without `queueFolder` has a queue of its own. A file that was there before
+ * and is not queued stays out — the viewer removed it, or the queue's limit
+ * left it out.
+ */
+export async function growFolderQueue(): Promise<boolean> {
+  const w = watched;
+  const now = player.filePath;
+  if (!w || growing || !playlist.queueFolder || !now || !w.known.some((p) => samePath(p, now))) return false;
+  growing = true;
+  try {
+    const found = await folderOfKind(w.opened, w.audio);
+    if (watched !== w || !found.length) return false;
+    const fresh = found.filter((p) => !w.known.some((k) => samePath(k, p)));
+    w.known = found;
+    if (!fresh.length) return false;
+    const ordered = await inQueueOrder(found, w.audio);
+    await loadPlaylist();
+    if (watched !== w) return false;
+    const room = Math.max(0, QUEUE_LIMIT - playlist.entries.length);
+    const inserts = queueInserts(
+      ordered,
+      playlist.entries.map((e) => e.path),
+      (p) => fresh.includes(p),
+    ).slice(0, room);
+    let added = 0;
+    for (const { path, at } of inserts) {
+      try {
+        await command('loadfile', at === null ? [path, 'append'] : [path, 'insert-at', String(at)]);
+        added++;
+      } catch {
+        // The ones after it counted on this one being in.
+        break;
+      }
+    }
+    if (added) {
+      console.info(`[playlist] the folder grew: queued ${added} more`);
+      await loadPlaylist();
+    }
+    return added > 0;
+  } finally {
+    growing = false;
+  }
 }
 
 /**
