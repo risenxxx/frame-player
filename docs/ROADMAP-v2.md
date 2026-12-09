@@ -12,7 +12,8 @@ stands:
 - **decided**: settled, and the work starts from it;
 - **planned**: wanted, with the shape known;
 - **to measure**: depends on a number nobody has yet;
-- **considered**: an idea, not a commitment.
+- **considered**: an idea, not a commitment;
+- **done**: built; what is left is checking it on screen, said in the item.
 
 The measure is the same as for version 1: **value ÷ effort against what a
 viewer actually does**. A theme or a glass panel earns its place by being what
@@ -212,7 +213,11 @@ files. Otherwise the 614 come back one at a time.
 
 ## Appearance
 
-### V2-5. Themes: Classic and Glass (planned)
+### V2-5. Themes: Classic and Glass (done)
+
+**Where it stands (2026-12-09):** built. Three looks (Glass, Matte, Minimal, `appearance.svelte.ts`) on the same
+components, the accent chosen by the viewer (`AccentPicker.svelte`), and the choice in onboarding (V2-9) and in
+Settings → Appearance. What follows is the plan it was built from.
 
 Two built-in themes on the same components. A theme is a set of token values
 plus a material per surface. It is not a second layout.
@@ -500,7 +505,10 @@ proposes the same and does not add them).
   `SK_ADAPTER` for the row's logic on a one-card machine.
 - macOS: Apple silicon has one GPU; nothing to show there.
 
-### One compact FFmpeg on Windows (in progress, 2026-12-07)
+### One compact FFmpeg on Windows (done, 2026-12-07)
+
+**Where it stands (2026-12-09):** shipped in #105; the Windows releases take the set from CI and BtbN's build is
+gone. The checks on real files and real GPUs listed at the end are the beta's, not this item's.
 
 The Windows package is 148 MB against macOS's 61 MB, and most of the difference is FFmpeg shipped twice. In
 2.0.0-beta.83's full package (328 MB unpacked):
@@ -553,7 +561,12 @@ shared by libmpv, the decoder and the tool.
   Media Foundation's software H.264 encoded there); then the set is published (`docs/v2-beta-release.md`) and the
   item is done.
 
-### V2-12. Previews and posters through a preview core of mpv (planned, required for version 2, 2026-12-04)
+### V2-12. Previews and posters through a preview core of mpv (done but the posters, 2026-12-09; required for version 2)
+
+**Where it stands (2026-12-09):** built on both systems, from #94 on: the second libmpv core, the HDR storyboard,
+the exact frame with its Auto / Always / Off verdict, the crop. One step is left: the home screen's poster from the
+last frame playback presented (step 3); posters still come from `thumbs.rs`. The steps and measurements below are
+the record of how it got there.
 
 The owner's decision: version 2 ships with this. Today the seekbar's previews, the exact frame under a resting
 cursor and the home screen's posters are decoded by our own FFmpeg session (`src-skathi/src/thumbs.rs`, version 1's
@@ -1442,7 +1455,12 @@ and only for the formats whose meaning is unambiguous.
 
 ## First run
 
-### V2-9. The welcome screen (planned)
+### V2-9. The welcome screen (done)
+
+**Where it stands (2026-12-09):** built (`Onboarding.svelte`, `onboarding-steps.ts`) in a shape of its own: the
+look and the accent in one panel with the language as a control of it, the import of version 1's data when there
+is some, the habits people differ on, and what to know before the first film. Not in it, against the plan below:
+the preset (V2-7 is not built), file types, and the privacy step, which arrives with V2-24 and V2-25.
 
 Shown once after installation, and again in a shorter form after a version
 that adds a step.
@@ -1618,9 +1636,13 @@ agent session that can be pointed at "the reports about casting since 2.0.0-beta
 
 ## Parity with version 1
 
-### V2-10. Casting: connecting and playing (planned)
+### V2-10. Casting: connecting and playing (done)
 
-Discovery is ported: Google Cast and DLNA devices on the network are listed in
+**Where it stands (2026-12-09):** ported. Connecting, the LAN server, the session and the remote control run on
+the host (`src-skathi/src/cast/`), with Convert for the TV (V2-23), the casting screen and the mini player while
+casting (#99 to #154). A real television on Windows is the beta's check. The text below is what the item was.
+
+Discovery was ported first: Google Cast and DLNA devices on the network are listed in
 the cast menu. Connecting to a device, the LAN media server that feeds it, the
 cast session and the remote-control rules (`docs/rules/casting.md`) are not:
 picking a device is refused with a message. Porting them means the host side of
