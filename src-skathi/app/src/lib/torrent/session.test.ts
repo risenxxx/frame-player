@@ -58,26 +58,25 @@ describe('keepTorrents', () => {
     expect(torrentKeep).toHaveBeenLastCalledWith({ infoHashes: [A], playing: { infoHash: A, index: 2 } });
   });
 
-  it('lets a torrent go only after a grace that a return within it cancels', () => {
+  it('says what joins at once and lets what leaves go only after a grace', () => {
     keepTorrents(new Set([A]), { infoHash: A, index: 1 });
     vi.mocked(torrentKeep).mockClear();
-    // Between two files of a season mpv has none: nothing is said for it.
+    // Between two files of a season mpv has none: the torrent stays in what is
+    // said, and comes back within the grace as if it never left.
     keepTorrents(new Set());
+    expect(torrentKeep).toHaveBeenLastCalledWith({ infoHashes: [A], playing: null });
     vi.advanceTimersByTime(KEEP_GRACE_MS - 1);
     keepTorrents(new Set([A]), { infoHash: A, index: 2 });
-    expect(torrentKeep).toHaveBeenCalledTimes(1);
     expect(torrentKeep).toHaveBeenLastCalledWith({ infoHashes: [A], playing: { infoHash: A, index: 2 } });
     vi.advanceTimersByTime(KEEP_GRACE_MS * 2);
-    expect(torrentKeep).toHaveBeenCalledTimes(1);
-    // Nothing holds it any more: said once the grace is over, as recomputed
-    // last — a change within the grace replaces what was pending.
-    keepTorrents(new Set([A, B]));
-    keepTorrents(new Set([B]));
-    vi.advanceTimersByTime(KEEP_GRACE_MS - 1);
-    keepTorrents(new Set());
+    expect(torrentKeep).toHaveBeenCalledTimes(2);
+    // A leaves and B joins within the grace: B is said at once, beside A, and
+    // A goes once the grace is over.
+    keepTorrents(new Set([B]), { infoHash: B, index: 0 });
+    expect(torrentKeep).toHaveBeenLastCalledWith({ infoHashes: [A, B], playing: { infoHash: B, index: 0 } });
     vi.advanceTimersByTime(KEEP_GRACE_MS);
-    expect(torrentKeep).toHaveBeenLastCalledWith({ infoHashes: [], playing: null });
-    expect(torrentKeep).toHaveBeenCalledTimes(3);
+    expect(torrentKeep).toHaveBeenLastCalledWith({ infoHashes: [B], playing: { infoHash: B, index: 0 } });
+    expect(torrentKeep).toHaveBeenCalledTimes(4);
   });
 });
 

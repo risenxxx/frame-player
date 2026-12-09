@@ -766,6 +766,11 @@ export async function playTorrentFile(info: TorrentInfo, file: TorrentFile, run?
   opening.box.failed = false;
   opening.box.torrentError = null;
   const left = departures;
+  // The torrent played is the one the page follows, whichever resolve
+  // brought it: a result `addTorrent` did not make `torrent.info` (another
+  // resolve finished after it, as an update's picker can be) is adopted here,
+  // or its bundled subtitles and next-episode prefetch find another torrent.
+  if (!run?.stale && torrent.info?.info_hash !== info.info_hash) torrent.info = info;
   // Overtaken by a newer open: the season belongs to whatever plays now.
   if (!(await loadFiles([file.url], run))) return;
   // Left while the file was being handed over: the `stop` has emptied the

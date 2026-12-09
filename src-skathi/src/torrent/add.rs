@@ -401,20 +401,29 @@ impl TorrentService {
                 .await
                 .map_err(|e| format!("only_files: {e:#}"))?;
         }
-        if handle.is_paused() {
-            session
-                .unpause(&handle)
-                .await
-                .map_err(|e| format!("unpause: {e:#}"))?;
-            // A request for a torrent the page has let go of (a prefetch or a
-            // read that arrived after it left the set) must not leave it
-            // running: the reconcile that paused it may already have run. One
-            // more, under the gate, pauses it again; for a torrent in the set
-            // it changes nothing.
-            let gone = !self.open.lock().unwrap_or_else(|p| p.into_inner()).keep.contains(info_hash);
-            if gone {
-                let me = self.clone();
-                crate::net_runtime::spawn(async move { me.reconcile().await });
+        // Started under `gate`, the lock every pause and unpause is made
+        // under (`reconcile`): two starts of the same paused torrent — this
+        // and a reconcile's for a reopen — would otherwise both see it paused,
+        // and the second fail as "already live", answering a valid stream 503.
+        {
+            let mut paused = self.gate.lock().await;
+            if handle.is_paused() {
+                session
+                    .unpause(&handle)
+                    .await
+                    .map_err(|e| format!("unpause: {e:#}"))?;
+                // Started by a read: no longer the reconciler's to start.
+                paused.remove(info_hash);
+                // A request for a torrent the page has let go of (a prefetch
+                // or a read that arrived after it left the set) must not leave
+                // it running: the reconcile that paused it may already have
+                // run. One more, queued on the gate behind this, pauses it
+                // again; for a torrent in the set it changes nothing.
+                let gone = !self.open.lock().unwrap_or_else(|p| p.into_inner()).keep.contains(info_hash);
+                if gone {
+                    let me = self.clone();
+                    crate::net_runtime::spawn(async move { me.reconcile().await });
+                }
             }
         }
         // Starting can pass back through `Initializing`, and `stream()` would

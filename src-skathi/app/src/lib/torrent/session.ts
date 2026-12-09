@@ -149,9 +149,10 @@ export const KEEP_GRACE_MS = 300;
  * (`adding`); a torrent just resolved is added paused, so the moment between
  * the answer and the load or the picker costs nothing.
  *
- * A torrent joins at once and leaves after `KEEP_GRACE_MS`; any recompute in
- * between replaces what is pending, so the set sent is always one the page
- * was recently in. The host applies these in the order they are made (a plain
+ * A torrent joins at once and leaves after `KEEP_GRACE_MS`: what is said at
+ * once is the new set with the departing ones still in it, and the new set
+ * alone follows after the grace; any recompute in between replaces what is
+ * pending, so one that comes back within it never left. The host applies these in the order they are made (a plain
  * call), and only a change is sent.
  *
  * `playing` is mpv's current file, the one being read: its torrent is the only
@@ -166,14 +167,23 @@ export function keepTorrents(
 ) {
   const hashes = [...wanted].map((h) => h.toLowerCase()).sort();
   const play = playing ? { infoHash: playing.infoHash.toLowerCase(), index: playing.index } : null;
-  const key = `${hashes.join(',')}|${play ? `${play.infoHash}/${play.index}` : ''}`;
+  const key = keyOf(hashes, play);
   clearTimeout(shrinkTimer);
   shrinkTimer = undefined;
   if (key === sent.key) return;
-  const send = () => {
-    sent = { hashes, key };
-    void torrentKeep({ infoHashes: hashes, playing: play }).catch(() => {});
+  const send = (set: string[]) => {
+    const k = keyOf(set, play);
+    if (k === sent.key) return;
+    sent = { hashes: set, key: k };
+    void torrentKeep({ infoHashes: set, playing: play }).catch(() => {});
   };
-  if (sent.hashes.every((h) => hashes.includes(h))) send();
-  else shrinkTimer = setTimeout(send, KEEP_GRACE_MS);
+  // What joins, and the file mpv plays, are said at once; what leaves stays
+  // in what is said until the grace is over.
+  const departing = sent.hashes.filter((h) => !hashes.includes(h));
+  send(departing.length ? [...hashes, ...departing].sort() : hashes);
+  if (departing.length) shrinkTimer = setTimeout(() => send(hashes), KEEP_GRACE_MS);
+}
+
+function keyOf(hashes: string[], play: { infoHash: string; index: number } | null): string {
+  return `${hashes.join(',')}|${play ? `${play.infoHash}/${play.index}` : ''}`;
 }
