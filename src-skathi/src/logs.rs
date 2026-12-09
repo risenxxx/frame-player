@@ -227,11 +227,12 @@ pub fn diag_log_file() -> Option<String> {
     path.exists().then(|| path.to_string_lossy().into_owned())
 }
 
-/// How this copy was installed, and the FFmpeg the previews decode with (not mpv's).
+/// How this copy was installed (and whether it is a portable one), and the FFmpeg the previews decode with (not mpv's).
 pub fn diag_build() -> Value {
     let av = ffmpeg_the_third::codec::version();
     json!({
         "installed": crate::commands::installed(),
+        "portable": crate::commands::portable_root().is_some(),
         "ffmpeg": format!("libavcodec {}.{}.{}", av >> 16, (av >> 8) & 0xff, av & 0xff),
     })
 }

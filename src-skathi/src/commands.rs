@@ -62,13 +62,48 @@ pub fn opened_path(url: &str) -> Option<String> {
 /// of a name, an identifier, a folder or a feed.
 pub const APP_ID: &str = "app.frameplayer2";
 
+/// The folder a portable copy keeps everything in, at its root beside `current/` (which an update
+/// replaces whole). Its own name, never version 1's `.data`: a version 2 zip unpacked into a version 1
+/// portable folder finds that one there and must not write it (ROADMAP-v2, V2-29).
+pub const PORTABLE_DATA: &str = "FramePlayer2-data";
+
+/// Windows: the root of a portable copy, the folder Velopack's `Portable.zip` unpacks: this executable
+/// runs from its `current\`, and the root holds `Update.exe` and Velopack's `.portable` marker (the
+/// test Velopack's own locator makes, `locator.rs` in the 1.2.161 crate). Read once, before any path
+/// is resolved. `None` for an installed copy, a development build, and on macOS, where Velopack calls
+/// every bundle portable and the state stays in the user's Library.
+pub fn portable_root() -> Option<&'static Path> {
+    static ROOT: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
+        if !cfg!(windows) {
+            return None;
+        }
+        let exe = std::env::current_exe().ok()?;
+        portable_root_of(&exe, |p| p.exists()).map(Path::to_path_buf)
+    })
+    .as_deref()
+}
+
+/// [`portable_root`] for a given executable, `exists` answering for the file system (the tests).
+fn portable_root_of(exe: &Path, exists: impl Fn(&Path) -> bool) -> Option<&Path> {
+    let current = exe.parent()?;
+    if !current.file_name()?.to_string_lossy().eq_ignore_ascii_case("current") {
+        return None;
+    }
+    let root = current.parent()?;
+    (exists(&root.join(".portable")) && exists(&root.join("Update.exe"))).then_some(root)
+}
+
 /// Where version 2 keeps its state: Skathi's storage, settings files, caches, fonts, screenshots.
-/// `FPUI_DATA_DIR` overrides it (tests, isolated runs); otherwise the per-user application data
-/// folder under [`APP_ID`]. On Windows that is the roaming one (`%APPDATA%`), where version 1 keeps
-/// its own.
+/// `FPUI_DATA_DIR` overrides it (tests, isolated runs); a portable copy keeps it in
+/// [`PORTABLE_DATA`] at its root; otherwise the per-user application data folder under [`APP_ID`].
+/// On Windows that is the roaming one (`%APPDATA%`), where version 1 keeps its own.
 pub fn data_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("FPUI_DATA_DIR") {
         return PathBuf::from(dir);
+    }
+    if let Some(root) = portable_root() {
+        return root.join(PORTABLE_DATA);
     }
     #[cfg(target_os = "macos")]
     let base = PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support");
@@ -81,9 +116,10 @@ pub fn data_dir() -> PathBuf {
 /// place the system treats as disposable and never backs up or roams. macOS: `~/Library/Caches`
 /// under [`APP_ID`] (Time Machine skips it; Application Support would put a season of partial
 /// downloads into every backup). Windows: `%LOCALAPPDATA%` under [`APP_ID`], not the roaming
-/// `%APPDATA%` a domain logon copies to a server. `FPUI_DATA_DIR` keeps everything in one folder.
+/// `%APPDATA%` a domain logon copies to a server. `FPUI_DATA_DIR` and a portable copy keep
+/// everything in one folder.
 pub fn cache_dir() -> PathBuf {
-    if std::env::var_os("FPUI_DATA_DIR").is_some() {
+    if std::env::var_os("FPUI_DATA_DIR").is_some() || portable_root().is_some() {
         return data_dir().join("cache");
     }
     #[cfg(target_os = "macos")]
@@ -102,7 +138,7 @@ pub fn cache_dir() -> PathBuf {
 /// that cannot be moved stays where it is and is simply not read again. mpv's compiled shaders
 /// (`cache/shaders`) moved later and go the same way; Skathi's own `cache/http` stays: it is its.
 pub fn move_old_caches() {
-    if std::env::var_os("FPUI_DATA_DIR").is_some() {
+    if std::env::var_os("FPUI_DATA_DIR").is_some() || portable_root().is_some() {
         return;
     }
     let (old, new) = (data_dir().join("cache"), cache_dir());
@@ -120,9 +156,19 @@ pub fn move_old_caches() {
     }
 }
 
-/// An installed copy: the payload lies beside the executable on Windows (a Velopack install, or a
-/// folder laid out like one), in `Contents/Resources` of an app bundle on macOS; not in the source
-/// tree.
+/// The page's `portableState`: `{ portable, installed, location }`. `installed` is version 1's
+/// question (did an installer put this copy here, and so own its registration); a Velopack portable
+/// copy never ran one, so it is the opposite of `portable`. `location` is the data folder either way.
+#[cfg(windows)]
+pub fn portable_state() -> Value {
+    let portable = portable_root().is_some();
+    json!({ "portable": portable, "installed": !portable, "location": data_dir().to_string_lossy() })
+}
+
+/// A copy laid out as a release lays it out: the payload lies beside the executable on Windows (a
+/// Velopack install, a portable copy, or a folder laid out like one), in `Contents/Resources` of an
+/// app bundle on macOS; not in the source tree. A portable copy is one too: it logs to a file and
+/// updates itself; what it must not do unasked is register itself ([`portable_root`], shell.rs).
 pub fn installed() -> bool {
     installed_payload().is_some()
 }
@@ -495,6 +541,29 @@ mod tests {
         assert_eq!(opened_path("file:///a%2").as_deref(), Some("/a%2"));
         assert_eq!(opened_path("file://server/share/c.mkv"), None);
         assert_eq!(opened_path("https://example.com/v.mp4").as_deref(), Some("https://example.com/v.mp4"));
+    }
+
+    /// A portable copy is Velopack's zip as unpacked: the executable in `current`, the marker and
+    /// `Update.exe` at the root. Anything less is an installation or a build, which keep their state
+    /// in the profile.
+    #[test]
+    fn a_portable_copy_is_velopacks_layout() {
+        let root = PathBuf::from("stick").join("Frame Player 2");
+        let exe = |dir: &str| root.join(dir).join("FramePlayer2.exe");
+        let with = |files: &'static [&'static str]| {
+            let root = root.clone();
+            move |p: &Path| files.iter().any(|f| p == root.join(f))
+        };
+        let both = with(&[".portable", "Update.exe"]);
+        assert_eq!(portable_root_of(&exe("current"), &both), Some(root.as_path()));
+        assert_eq!(portable_root_of(&exe("Current"), &both), Some(root.as_path()));
+        // An installation: Velopack's layout without the marker.
+        assert_eq!(portable_root_of(&exe("current"), with(&["Update.exe"])), None);
+        // A marker without Velopack beside it: version 1's portable folder, say.
+        assert_eq!(portable_root_of(&exe("current"), with(&[".portable"])), None);
+        // The executable not in `current`: a build, or version 1's own executable at the root.
+        assert_eq!(portable_root_of(&exe("release"), &both), None);
+        assert_eq!(portable_root_of(&root.join("FramePlayer2.exe"), &both), None);
     }
 
     /// Version 1's test, with its sample: the two versions compare hashes in one room.

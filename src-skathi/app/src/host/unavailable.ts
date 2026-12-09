@@ -17,8 +17,6 @@ export const FEATURES = {
   importV1: { status: 'missing', what: "version 1's data found on this computer and copied over (onboarding's import step)" },
   frameStep: { status: 'partial', what: "the frame-step engine (the FFmpeg sidecar), which version 1 no longer starts either; the GOP probe that lets mpv decode backward is ported" },
   subtitleSearch: { status: 'missing', what: 'OpenSubtitles: the account, the search, downloads' },
-  shellHandler: { status: 'partial', what: "a portable copy's switch for registering the player for file types and links, and asking whether it is registered. An installed copy's file types are registered by the host (Windows: the installer's hooks; macOS: the bundle's Info.plist), and the default-app calls are `host/default-apps.ts`" },
-  portable: { status: 'missing', what: 'a portable copy and its state' },
   audioOutput: { status: 'missing', what: 'the default audio device and its changes' },
   audioFiles: { status: 'missing', what: 'durations and track numbers of the audio files beside the one opened (the music queue)' },
   coverArt: { status: 'missing', what: 'the cover of an audio file' },

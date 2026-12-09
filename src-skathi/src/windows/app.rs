@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, commands, credits, frame_step, intro, mpv, subtitle_fonts, sys, thumbs, velo};
+use crate::{accent, commands, credits, frame_step, intro, mpv, shell, subtitle_fonts, sys, thumbs, velo};
 
 struct MpvModule {
     core: Arc<mpv::Core>,
@@ -266,6 +266,30 @@ impl MpvModule {
     /// Version 2's data directory, for the paths the interface asks Tauri for.
     pub fn data_dir(&self) -> String {
         commands::data_dir().to_string_lossy().into_owned()
+    }
+
+    /// Whether this is a portable copy and where its state is: `{ portable, installed, location }`
+    /// (commands.rs `portable_state`).
+    pub fn portable_state(&self) -> Value {
+        commands::portable_state()
+    }
+
+    /// Whether the file types open this copy now (shell.rs `points_here`). A task: it reads a
+    /// ProgId per extension until one answers.
+    #[task]
+    pub fn shell_handler_state(&self) -> bool {
+        shell::exe().is_ok_and(|exe| shell::points_here(&exe))
+    }
+
+    /// A portable copy's switch: register it for the file types, or take that back (shell.rs `set`).
+    /// Answers whether they open this copy afterwards. Refused for any other copy: an installation's
+    /// registration is its installer's.
+    #[task]
+    pub fn shell_handler_set(&self, on: bool) -> Result<bool, String> {
+        if commands::portable_root().is_none() {
+            return Err("not a portable copy".into());
+        }
+        shell::set(on)
     }
 
     /// Whether mpv draws into a layer under the window (the page then asks for a transparent backdrop).

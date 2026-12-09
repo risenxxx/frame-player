@@ -1629,63 +1629,78 @@ page code version 1 uses. On Windows the server needs inbound connections, and a
 newly run executable can get **Block** firewall rules for the Public profile, so
 the installer or first run has to ask for an allow rule the way version 1's does.
 
-### V2-29. A portable copy on Windows (planned, 2026-12-08)
+### V2-29. A portable copy on Windows (done on the host and the page, 2026-12-10; the run on a PC open)
 
-V2-2 promises the portable zip as "a second, equal download". Today it is
-neither. `vpk pack` builds `FramePlayer2-win-Portable.zip` on every release and
-the workflow uploads it beside the feed, but it is not attached to the GitHub
-release, not listed in the checksums and not linked from the site. And it is
-not portable yet: `data_dir()` and `cache_dir()` (`src/commands.rs`) know
-nothing about where the executable is, so a copy unpacked onto a stick still
-writes its settings, history, logs and caches into the user's profile.
+V2-2 promises the portable zip as "a second, equal download". Until this item
+it was neither: `vpk pack` built `FramePlayer2-win-Portable.zip` on every
+release, but it was not attached to the GitHub release, and a copy unpacked
+onto a stick wrote its settings, history, logs and caches into the user's
+profile, because `data_dir()` and `cache_dir()` (`src/commands.rs`) knew
+nothing about where the executable was.
 
-What becomes easier than in version 1: there is no WebView2 to install, the
-C++ runtime ships in the layout, and Velopack updates a portable folder as a
-whole, so the "an update may not add a path" rule has nothing to guard. The
-`FPUI_DATA_DIR` override already runs the player out of one folder.
+What is easier than in version 1: there is no WebView2 to install, the C++
+runtime ships in the layout, and Velopack updates a portable folder as a whole,
+so the "an update may not add a path" rule has nothing to guard.
 
-Steps:
+What was decided (2026-12-10) and built:
 
-1. Detect a portable copy from the marker Velopack's zip carries (to confirm
-   on a real zip: its name and where it sits relative to `current/`), and in
-   that mode return a folder at the portable root (beside `current/`, which an
-   update replaces, not inside it) from `data_dir()` and
-   `cache_dir()`: one of version 2's own name, not version 1's `.data` (step 3;
-   the name is to settle).
-   Everything that finds its own folder goes through those two; the log file
-   and the preview verdicts are the ones to check by hand. The data folder sits
-   outside `current/`, which an update replaces.
-2. File types and the link protocol. Three paths register them today:
-   Velopack's install hook, which a portable copy never runs; its after-update
-   hook (`velo.rs`), which a portable copy may; and `shell::refresh()` at every
-   start, which asks only whether the payload lies beside the executable
-   (`commands::installed()`). The last two register a portable copy without
-   being asked. All three follow version 1's rule: a portable copy registers
-   only when the viewer asks (a row in the settings), so each path has to tell
-   the two kinds of copy apart and do nothing for a portable one that has not
-   opted in; what was displaced is backed up and restored on "unregister",
-   and re-pointed when the folder has moved.
-3. Beside a version 1 portable copy. Nothing moves one: version 2 installs
-   beside version 1 and its onboarding imports by copying
-   ([v2-beta-release.md](v2-beta-release.md); the staged cutover described
-   under V2-2 predates that plan). A version 2 zip unpacked into a version 1
-   portable folder therefore finds a `.portable` and a `.data` that are not
-   its own. It keeps its state in its own folder (step 1) and never writes
-   version 1's `.data`; reading it is what the import does, from a portable
-   version 2 as from an installed one. One case is new with a
-   portable copy: its cache is on the portable root's drive, which need not be
-   the drive version 1's torrents are on, and the import moves torrents by a
-   rename, which cannot cross drives. To decide with this step: such torrents
-   are either left where they are or go through the import's copy, verify,
-   delete (as when the viewer picks another drive), never a move without the
-   verification.
-4. Ship it: attach the zip to the release, add it to `SHA256SUMS` and the
-   notes, link it from the site as an equal download.
-5. Say in the settings what does not travel with the folder: the subtitle
-   service's password is in the system's credential store.
-6. Run on a PC: first start from a fresh folder writes nothing into the
-   profile; an update of the portable copy keeps its data folder; the copy moved to
-   another drive still opens its history.
+1. **Where the state lives.** A portable copy is Velopack's own test
+   (`locator.rs` in the 1.2.161 crate): the executable runs from `current\`,
+   and the root holds `.portable` and `Update.exe`
+   (`commands::portable_root`, read once). Its state, caches included, is
+   `FramePlayer2-data` at the root, beside `current\`, which an update
+   replaces. The name says whose it is, and it cannot be taken for version 1's
+   `.data` when the zip is unpacked into a version 1 portable folder. Every
+   path goes through `data_dir()` and `cache_dir()`: the logs, the preview
+   verdicts, the torrents, mpv's shaders and Skathi's own storage among them.
+2. **The file types, only when asked.** A portable copy registers nothing
+   until the viewer turns on "Open video files with this copy" in Settings →
+   General; off is the default, so a copy run from a stick leaves the machine
+   as it found it (version 1's portable copy registers itself on its first
+   start). Each of the three paths tells the two kinds of copy apart:
+   Velopack's install hook never runs for a portable copy; its after-update
+   hook re-registers one only when the file types already open it; and
+   `shell::refresh()` at start leaves a portable copy alone. The switch reads
+   what the registry says (`shell::points_here`), not what was asked:
+   with an installed copy beside it, the last one to register holds the types,
+   and an installed copy takes them back at its next start when a portable one
+   let go of them. Turning the switch off puts back the defaults the player
+   displaced; a copy moved to another folder re-registers at its new path at
+   its next start, and the old path's marker is dropped.
+3. **Beside a version 1 portable copy.** Nothing moves one: version 2 keeps
+   its own folder (step 1) and never writes version 1's `.data`; reading it is
+   what the import does (`importV1`, not ported yet). For the import, decided:
+   torrents on another drive than version 2's cache go through **copy, verify,
+   then delete the original**, as when the viewer picks another drive; never a
+   move without the verification, and a failed verification leaves the
+   original where it was.
+4. **Shipped as a download.** The release attaches
+   `FramePlayer2-<version>-win-x64-Portable.zip`, lists it in `SHA256SUMS.txt`
+   and describes it in the notes. The site links no version 2 download yet; it
+   joins the other two when the landing for version 2 gets its download
+   buttons.
+5. **What does not travel.** Nothing today: the subtitle service, whose
+   password version 1 keeps in the system's credential store, is not ported.
+   The note in the settings comes back with it.
+
+Known limit: Skathi's single instance on Windows is keyed by the application's
+name for an unpackaged app, not by its data folder, so a portable copy started
+while an installed one runs hands its file to the installed one (and the other
+way round). The fix is Skathi's: a key from the data folder, as it already does
+for a packaged app with a profile override.
+
+Still open, the run on a PC:
+
+- a first start from a fresh folder writes nothing into the profile or the
+  registry: hashes of `%APPDATA%`, `%LOCALAPPDATA%` and `HKCU\Software\Classes`
+  before and after. Velopack's `Update.exe` logs to
+  `%LOCALAPPDATA%\velopack` when it runs (the root launcher starts it, and so
+  does an update), which this run measures;
+- the switch on, then off: Explorer opens the copy, then what it opened before;
+- an update of the portable copy keeps `FramePlayer2-data` and, when it was
+  registered, the registration;
+- the copy moved to another drive opens its history;
+- beside an installed version 2: neither loses its state.
 
 ### V2-13. One player, and "Open in a new window" as an option (planned, 2026-12-05)
 

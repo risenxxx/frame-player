@@ -987,11 +987,11 @@ export const zh = {
   'set.default_app_open': '打开设置',
   'set.default_app_audio': '同时包括音频',
   'set.default_app_audio_hint': 'mp3、flac、m4a 等音频文件也用此播放器打开。',
-  'set.handler': '用此副本打开视频和链接',
-  'set.handler_installer': '视频文件和 frameplayer:// 链接由此副本打开，这是安装程序注册的。卸载本程序即可撤销。',
-  'set.handler_hint': 'Windows 只能把文件类型或链接关联到一个具体路径，无法按文件夹区分。如果此副本之外还有常规安装的版本，则由最后运行的那一个负责打开。',
+  'set.handler':
+    '用此副本打开视频文件',
+  'set.handler_hint':
+    '默认关闭，需手动开启：从 U 盘运行的副本不会改动这台电脑。Windows 只能把文件类型关联到一个具体路径；如果此副本之外还有常规安装的版本，则由最后运行的那一个打开文件。',
   'set.portable_foot': '设置、观看历史和缓存位于 {path}',
-  'set.portable_keychain': '唯一保存在文件夹之外的是 OpenSubtitles 密码，它存放在 Windows 凭据管理器中：这个文件夹会被复制到其他电脑上，把密码以文件形式放在里面会更不安全。',
   'set.licenses_foot': 'Frame Player 2 基于 mpv、FFmpeg 及其他自由软件库运行，它们采用 LGPL 及其他许可证，完整文本随应用一同提供。',
   'set.licenses_open': '查看许可证',
   'set.about_version': '版本 {version}',

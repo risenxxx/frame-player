@@ -134,6 +134,12 @@ export interface OptionalCalls {
   defaultAppSet(audio: boolean): Promise<unknown>;
   /** macOS: each type the player took goes back to the application it had before. */
   defaultAppRestore(): Promise<unknown>;
+  /** Windows: whether this is a portable copy, whether an installer put it here, and where its state is (commands.rs `portable_state`). */
+  portableState(): { portable: boolean; installed: boolean; location: string };
+  /** Windows: whether the file types open this copy now (shell.rs `points_here`). */
+  shellHandlerState(): Promise<boolean>;
+  /** Windows, a portable copy only: register it for the file types, or take that back; whether they open it afterwards. */
+  shellHandlerSet(on: boolean): Promise<boolean>;
   /** An installed copy: one check of the signed update feed (update.rs); the state after it. */
   updateCheck(): Promise<unknown>;
   /** Starts downloading the release the check found; the state at once (`downloading`). */

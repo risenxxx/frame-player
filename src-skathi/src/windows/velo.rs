@@ -117,8 +117,16 @@ pub fn startup() {
 }
 
 /// The file types (shell.rs), written by the install and update hooks for the executable they run
-/// as, which is the installed one.
+/// as, which is the installed one. A portable copy's update hook writes them again only when the
+/// viewer had registered it (they point here): it never registers itself unasked.
 fn register_types() {
+    if commands::portable_root().is_some() {
+        match shell::exe() {
+            Ok(exe) if shell::points_here(&exe) => {}
+            Ok(_) => return log("file types: a portable copy, not registered"),
+            Err(e) => return log(&format!("file types: {e}")),
+        }
+    }
     match shell::exe().and_then(|exe| shell::register(&exe)) {
         Ok(()) => log("file types registered"),
         Err(e) => log(&format!("file types: {e}")),

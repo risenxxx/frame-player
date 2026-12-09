@@ -1,9 +1,9 @@
 // What the page asks of the system around the player: its accent colour, whether its display is in HDR,
-// and what is not ported (the shell registration, a portable copy, the default audio device, yt-dlp, the
-// macOS menu).
+// a portable copy and its registration for the file types, and what is not ported (the default audio
+// device, yt-dlp, the macOS menu).
 import { count } from './calls';
 import { signal } from './events';
-import { mpv } from './native';
+import { mpv, optional } from './native';
 import { FEATURES, neverReports, notYet } from './unavailable';
 
 /**
@@ -22,17 +22,23 @@ export function systemAccent(): string | null {
 /** The system's accent was changed, to this. */
 export const systemAccentChanged = signal<string>();
 
-/** Feature `shellHandler`: not registered. */
-export function shellHandlerState<R = boolean>(): Promise<R> {
-  return notYet('shellHandler', 'system.shellHandlerState', false);
+/** Windows: whether the file types open this copy now. False where the host has no answer (macOS). */
+export async function shellHandlerState(): Promise<boolean> {
+  count('system.shellHandlerState');
+  return (await optional.shellHandlerState?.()) === true;
 }
-export function shellHandlerSet<R = void>(_arg: { on: boolean }): Promise<R> {
-  return notYet('shellHandler', 'system.shellHandlerSet');
+/** Windows, a portable copy only: register it for the file types, or take that back. Throws the host's refusal. */
+export async function shellHandlerSet(arg: { on: boolean }): Promise<boolean> {
+  count('system.shellHandlerSet');
+  if (!optional.shellHandlerSet) throw new Error('no shell registration on this host');
+  return (await optional.shellHandlerSet(arg.on)) === true;
 }
 
-/** Feature `portable`: an installed copy. */
-export function portableState<R>(): Promise<R> {
-  return notYet('portable', 'system.portableState', { portable: false });
+/** Whether this is a portable copy (Windows) and where its state is. An installed copy where the host has no answer (macOS). */
+export async function portableState(): Promise<{ portable: boolean; installed: boolean; location: string }> {
+  count('system.portableState');
+  const st = optional.portableState?.();
+  return { portable: st?.portable === true, installed: st?.installed !== false, location: typeof st?.location === 'string' ? st.location : '' };
 }
 
 /**

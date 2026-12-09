@@ -221,26 +221,17 @@
     />
   {/if}
   <!-- Only a portable copy has this, and only because Windows gives it no
-       choice: a protocol handler and a file type are machine-side
-       registrations, so the one thing a folder cannot carry is being found by
-       the system. The switch shows what is true rather than what was asked
-       for — another copy may have taken the association since. The
-       switch belongs to a copy that nobody installed. An installation that
-       keeps its state beside itself — the installer's checkbox makes one —
-       got its protocol and its associations from that installer, and the
-       player has no business taking them over or giving them back; it says
-       who owns them instead. -->
+       choice: a file type is a machine-side registration, so the one thing a
+       folder cannot carry is being found by the system. Off until the viewer
+       turns it on. The switch shows what is true rather than what was asked
+       for — another copy may have taken the association since. -->
   {#if portable.active}
-    {#if portable.installed}
-      <div class="settings-foot set-note">{t('set.handler_installer')}</div>
-    {:else}
-      <SwitchRow
-        id="set.handler"
-        hint={t('set.handler_hint')}
-        on={portable.handler}
-        onclick={() => void setHandler(!portable.handler)}
-      />
-    {/if}
+    <SwitchRow
+      id="set.handler"
+      hint={t('set.handler_hint')}
+      on={portable.handler}
+      onclick={() => void setHandler(!portable.handler)}
+    />
   {/if}
 </div>
 
@@ -248,7 +239,6 @@
   <div class="set-group">{t('sec.portable')}</div>
   <div class="set-panel">
     <div class="settings-foot set-note">{t('set.portable_foot', { path: portable.location })}</div>
-    <div class="settings-foot set-note">{t('set.portable_keychain')}</div>
   </div>
 {/if}
 

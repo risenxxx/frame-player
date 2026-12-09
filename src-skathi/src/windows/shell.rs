@@ -13,7 +13,10 @@
 //!   back on uninstall. Audio is only offered, never takes a default.
 //! - Written by Velopack's install and update hooks ([`register`], velo.rs), taken back by its
 //!   uninstall hook ([`unregister`]), and at the start of an installed copy whose registration is
-//!   missing or older than [`SCHEME`] ([`refresh`]); a development build registers nothing.
+//!   missing, older than [`SCHEME`] or pointing at another copy ([`refresh`]); a development build
+//!   registers nothing. A portable copy registers only when the viewer turns its switch on in the
+//!   settings ([`set`]); it is off until then, so a copy run from a stick leaves the machine as it
+//!   found it (ROADMAP-v2, V2-29).
 
 use windows_registry::{Key, CURRENT_USER};
 
@@ -31,16 +34,19 @@ pub fn exe() -> Result<String, String> {
     Ok(text.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(text))
 }
 
-/// At the start of an installed copy: register when this executable's marker is missing or older.
-/// Off the main thread; a few hundred registry writes are not worth a delay to the window.
+/// At the start of an installed copy: register when this executable's marker is missing or older,
+/// or when the file types point at another copy (a portable one that registered and then let go,
+/// which deletes them). Off the main thread; a few hundred registry writes are not worth a delay
+/// to the window. A portable copy registers only when the viewer asks ([`set`], the page's
+/// `portable.svelte.ts`), so this leaves it alone.
 pub fn refresh() {
-    if !crate::commands::installed() {
+    if !crate::commands::installed() || crate::commands::portable_root().is_some() {
         return;
     }
     std::thread::spawn(|| {
         let Ok(exe) = exe() else { return };
         let marker = CURRENT_USER.open(MARKERS).and_then(|k| k.get_string(&exe));
-        if marker.as_deref() == Ok(SCHEME) {
+        if marker.as_deref() == Ok(SCHEME) && points_here(&exe) {
             return;
         }
         match register(&exe) {
@@ -48,6 +54,31 @@ pub fn refresh() {
             Err(e) => eprintln!("[shell] file types: {e}"),
         }
     });
+}
+
+/// Whether the file types open `exe` now: any of its ProgIds' command is this executable's. Read
+/// from the registry, not from a preference: with an installed copy beside a portable one, the last
+/// to register holds them.
+pub fn points_here(exe: &str) -> bool {
+    let command = file_types::registry::command(exe);
+    file_types::groups().iter().flat_map(|g| &g.extensions).any(|ext| {
+        CURRENT_USER
+            .open(classes(&format!("{}\\shell\\open\\command", prog_id(ext))))
+            .and_then(|k| k.get_string(""))
+            .is_ok_and(|c| c.eq_ignore_ascii_case(&command))
+    })
+}
+
+/// A portable copy's switch (the page's `shellHandlerSet`): register this executable, or take its
+/// registration back. Either way the answer is what the registry says afterwards.
+pub fn set(on: bool) -> Result<bool, String> {
+    let exe = exe()?;
+    if on {
+        register(&exe)?;
+    } else {
+        unregister(&exe);
+    }
+    Ok(points_here(&exe))
 }
 
 /// Writes the registration for `exe` and tells Explorer.
@@ -73,10 +104,17 @@ pub fn register(exe: &str) -> Result<(), String> {
             key.set_string("", value).map_err(|e| format!(".{ext}: {e}"))?;
         }
     }
-    CURRENT_USER
-        .create(MARKERS)
-        .and_then(|k| k.set_string(exe, SCHEME))
-        .map_err(|e| format!("{MARKERS}: {e}"))?;
+    let markers = CURRENT_USER.create(MARKERS).map_err(|e| format!("{MARKERS}: {e}"))?;
+    // A marker whose executable is gone: a portable folder moved or deleted, an old install path.
+    // Nothing points at it any more (this registration has just taken every ProgId).
+    let stale: Vec<String> = markers
+        .values()
+        .map(|it| it.map(|(name, _)| name).filter(|name| !std::path::Path::new(name).exists()).collect())
+        .unwrap_or_default();
+    for name in stale {
+        let _ = markers.remove_value(&name);
+    }
+    markers.set_string(exe, SCHEME).map_err(|e| format!("{MARKERS}: {e}"))?;
     notify_shell();
     Ok(())
 }
