@@ -457,16 +457,22 @@ let restoreWaitTimer: ReturnType<typeof setTimeout> | undefined;
 /// What this player held when it came back to a recreated room as a guest: if
 /// the host it waits for leaves before restoring (a socket of this same player,
 /// given up on and then admitted late, says goodbye), the room's host is this
-/// player, and the restore is its own to do (`members`).
+/// player, and the restore is its own to do (`members`). Kept apart from
+/// `awaitingRestore`, which is only the interface's wait: a late socket can say
+/// goodbye after that wait ran out, and the rules are still this player's to
+/// put back. Dropped when restored, when somebody else's timeline replaces the
+/// room's, on a new welcome, and on leaving.
 let heldForRestore: {
   timeline: Timeline;
+  /// The relay-clock time the timeline is projected from, and the monotonic
+  /// time it was taken at, so a later restore projects to *now*.
   at: number;
+  taken: number;
   rules: { hostOnly: boolean; shareAudio: boolean; shareSubs: boolean };
 } | null = null;
 function endRestoreWait() {
   clearTimeout(restoreWaitTimer);
   wire.awaitingRestore = false;
-  heldForRestore = null;
 }
 
 /** Whether `next` is a change of the room's state rather than a restatement of `prev`. */
@@ -586,6 +592,7 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   wantRoom = null;
   resume = null;
   beenIn = '';
+  heldForRestore = null;
   relayCaps = [];
   lastMe = '';
   clearTimeout(retryTimer);
@@ -775,6 +782,7 @@ function fail(code: SyncError) {
   wantRoom = null;
   resume = null;
   beenIn = '';
+  heldForRestore = null;
   stopWatch();
   wire.phase = 'off';
 }
@@ -945,6 +953,7 @@ function handle(msg: ServerMsg) {
       const heldRules = { hostOnly: wire.hostOnly, shareAudio: wire.shareAudio, shareSubs: wire.shareSubs };
       const heldAt = serverNow();
       const resumed = returning && msg.me === lastMe;
+      heldForRestore = null;
       wire.phase = 'joined';
       wire.room = msg.room;
       // A room this player created is the room a reconnect goes back to: the
@@ -1011,7 +1020,7 @@ function handle(msg: ServerMsg) {
       endRestoreWait();
       if (returning && !resumed && msg.timeline.rev === 0 && !msg.timeline.content && !wire.isHost && wire.members.length > 1) {
         wire.awaitingRestore = true;
-        heldForRestore = { timeline: held, at: heldAt, rules: heldRules };
+        heldForRestore = { timeline: held, at: heldAt, taken: performance.now(), rules: heldRules };
         restoreWaitTimer = setTimeout(() => {
           if (!wire.awaitingRestore) return;
           wire.awaitingRestore = false;
@@ -1022,6 +1031,8 @@ function handle(msg: ServerMsg) {
       break;
     }
     case 'timeline':
+      // Somebody else put the room back (or moved on): nothing left to restore.
+      if (msg.by !== wire.me) heldForRestore = null;
       applyTimeline({
         content: msg.content,
         tracks: msg.tracks,
@@ -1039,16 +1050,19 @@ function handle(msg: ServerMsg) {
       wire.host = msg.host;
       applyRules(msg);
       wire.waiting = msg.waiting;
-      // Made host while still waiting for the room to be put back, which is
-      // still empty: nobody else will restore it, so this player does, as its
-      // own welcome would have had it been host then.
-      if (wire.awaitingRestore && heldForRestore && wire.isHost && wire.timeline.rev === 0 && !wire.timeline.content) {
-        const { timeline: heldTl, at, rules } = heldForRestore;
+      // Made host before anybody put the recreated room back: nobody else
+      // will, so this player does, as its own welcome would have had it been
+      // host then — the rules always, the film only while the room is still
+      // empty (the wait running out may already have let this player say one).
+      if (heldForRestore && wire.isHost) {
+        const { timeline: heldTl, at, taken, rules } = heldForRestore;
+        heldForRestore = null;
+        const empty = wire.timeline.rev === 0 && !wire.timeline.content;
         endRestoreWait();
         if (rules.hostOnly !== wire.hostOnly || rules.shareAudio !== wire.shareAudio || rules.shareSubs !== wire.shareSubs) {
           setRoomRules(rules);
         }
-        if (heldTl.content) restore(heldTl, at);
+        if (empty && heldTl.content) restore(heldTl, at + (performance.now() - taken));
       }
       // Nobody else left to restore the room: what plays here may be said.
       if (wire.members.length < 2) endRestoreWait();
