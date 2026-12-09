@@ -60,6 +60,12 @@ let replaceQueued = false;
 
 function clearTip() {
   clearTimeout(tipTimer);
+  waitingIn = null;
+  takeDown();
+}
+
+/// The tip on screen comes down; one still waiting for its delay is left alone.
+function takeDown() {
   tips.tooltip = null;
   watcher?.disconnect();
   shown = null;
@@ -242,7 +248,9 @@ export function leaveTipHost(root: Element) {
     clearTimeout(tipTimer);
     waitingIn = null;
   }
-  if (tips.host === root) clearTip();
+  // Only what is drawn there: `tips.host` outlives its tip, and a tip waiting
+  // in the player's window is not this window's to cancel.
+  if (tips.host === root) takeDown();
 }
 
 /// Registers the window's listeners and returns their removal.
