@@ -363,6 +363,13 @@ fn watch_reads(picture: skathi::SurfaceHandle) {
     std::thread::Builder::new()
         .name("fpui-backdrop-watch".into())
         .spawn(move || loop {
+            // Before mpv's render thread exists (mpv is created on the first open, so the start screen
+            // has none) there is no frame to keep and no redraw to ask for: a slow look, not 66 wakeups
+            // a second for nothing. Up within a quarter of a second of mpv.
+            if crate::child::KICK.get().is_none() {
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                continue;
+            }
             std::thread::sleep(std::time::Duration::from_millis(15));
             let visible = picture.info().visible;
             if !visible

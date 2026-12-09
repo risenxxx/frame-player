@@ -7,6 +7,7 @@
 // whatever carries the calls.
 import { call } from './calls';
 import { signal } from './events';
+import { MpvGate } from './mpv-gate';
 import { mpv } from './native';
 import { notYet } from './unavailable';
 
@@ -92,29 +93,61 @@ export function alsoObserve(properties: readonly (readonly [string, MpvFormat])[
   for (const [name, format] of properties) alsoObserved.push([name, format]);
 }
 
-export function init(config: MpvConfig = {}): Promise<void> {
-  return call('mpv.init', () => {
+// mpv is created on the first open, not at start; until then the calls below go through the gate
+// (`mpv-gate.ts` says what becomes of each kind).
+const gate = new MpvGate();
+
+/** The commands that open something to play, and so create mpv when it is not there yet. */
+const OPENS = new Set(['loadfile', 'loadlist']);
+
+/** What creates mpv when something is opened before it exists: the page's `startPlayer`. */
+export function createOnOpen(create: () => Promise<unknown>): void {
+  gate.creator(create);
+}
+
+export async function init(config: MpvConfig = {}): Promise<void> {
+  await call('mpv.init', () => {
     // One entry per name, at the place of its first mention and with the format of its last.
     const observed = Object.entries(Object.fromEntries((config.observedProperties ?? []).map(([name, format]) => [name, format])));
     mpv.init(Object.entries(config.initialOptions ?? {}), [...observed, ...alsoObserved]);
   });
+  gate.opened();
 }
 
 export function destroy(): Promise<void> {
+  gate.closed();
   return call('mpv.destroy', () => mpv.destroy());
 }
 
-export function command(name: string, args: MpvValue[] = []): Promise<void> {
+export async function command(name: string, args: MpvValue[] = []): Promise<void> {
+  if (!gate.up) {
+    // `set` is a property write by another name (the settings sheet writes through it).
+    if (name === 'set' && args.length === 2) {
+      gate.hold(String(args[0]), () => void command(name, args).catch(() => {}));
+      return;
+    }
+    if (!OPENS.has(name)) return;
+    // Still not up after this (creation failed): the call below is refused by the host, and the
+    // open fails the way an open into a broken mpv always has.
+    await gate.create();
+  }
   return call('mpv.command', () => mpv.command(name, args));
 }
 
-export function setProperty(name: string, value: MpvValue): Promise<void> {
+export async function setProperty(name: string, value: MpvValue): Promise<void> {
+  if (!gate.up) {
+    gate.hold(name, () => void setProperty(name, value).catch(() => {}));
+    return;
+  }
   return call('mpv.setProperty', () => mpv.setProperty(name, value));
 }
 
 export function getProperty<T extends MpvFormat>(name: string, format: T): Promise<MpvFormatToType[T] | null>;
 export function getProperty<R>(name: string, format: MpvFormat): Promise<R>;
 export function getProperty(name: string, format: MpvFormat): Promise<unknown> {
+  // Refused without crossing into the host, with the host's own words for it: before mpv exists
+  // there is nothing to read, and every reader has its fallback for a refusal.
+  if (!gate.up) return Promise.reject('mpv is not initialized');
   return call('mpv.getProperty', () => mpv.getProperty(name, format));
 }
 
@@ -135,7 +168,9 @@ export function observeProperties<T extends readonly MpvObservableProperty[]>(
 }
 
 /** Zoom and pan in one frame (`zoompan.lua`'s script message, sent by the host). */
-export function zoomPan(to: { z: number; x: number; y: number }): Promise<void> {
+export async function zoomPan(to: { z: number; x: number; y: number }): Promise<void> {
+  // A command into a script mpv has not loaded yet: nothing to move before there is a picture.
+  if (!gate.up) return;
   return call('mpv.zoomPan', () => mpv.zoomPan(Number(to.z) || 0, Number(to.x) || 0, Number(to.y) || 0));
 }
 

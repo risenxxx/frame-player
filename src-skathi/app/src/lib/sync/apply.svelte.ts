@@ -41,11 +41,11 @@ import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
 import { overlays } from '../overlays.svelte';
-import { hasYtdlp, isNetworkSource, loadFiles, player, positionNow } from '../player.svelte';
+import { beginOpen, hasYtdlp, isNetworkSource, loadFiles, player, positionNow, startPlayer } from '../player.svelte';
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
-import { addTorrent, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
+import { addTorrent, releaseTorrent, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
 import { followRoomTrack } from '../tracks.svelte';
 import { parseTorrentUrl, sourceId } from '../source';
 import { capFor, clientCaps } from './caps';
@@ -61,6 +61,7 @@ const TRACK_KINDS: readonly TrackKind[] = ['audio', 'sub'];
 import {
   initWire,
   netStats,
+  roomLeaves,
   publishContent,
   publishSettling,
   publishState,
@@ -677,12 +678,30 @@ async function openContent(ref: ContentRef | null) {
       return;
     }
     sync.opening = true;
+    // The one open that may play (`beginOpen`), claimed before any wait: a
+    // newer open of any kind, a newer room open or leaving the room (even to
+    // rejoin it) stops this after whichever wait it was in — mpv's first start
+    // above all — before anything reaches mpv.
+    const claim = beginOpen();
+    const left = roomLeaves();
+    const gone = () => run.stale || claim.stale || roomLeaves() !== left;
     if (ref.kind === 'url') {
-      await loadFiles([ref.url]);
+      await startPlayer();
+      if (gone()) return;
+      await loadFiles([ref.url], claim);
       if (run.stale) return;
     } else {
+      // `addTorrent` starts mpv and waits for it before the session.
       const info = await addTorrent(ref.magnet);
-      if (run.stale) return;
+      // Stopped with the torrent added: let go of it, unless a newer open
+      // (which may be of this very torrent) or what plays now has it.
+      const letGo = () => {
+        const now = player.filename !== null ? parseTorrentUrl(player.filePath ?? '') : null;
+        if (!claim.stale && torrent.info?.info_hash === info.info_hash && now?.infoHash !== info.info_hash) {
+          void releaseTorrent();
+        }
+      };
+      if (gone()) return letGo();
       const videos = torrentVideos(info);
       // By index first, because that is the identity. By name as a fallback: a
       // re-uploaded torrent renumbers its files, and landing on the right
@@ -695,9 +714,10 @@ async function openContent(ref: ContentRef | null) {
         reportOpenFailure(t('sync.no_such_file'));
         return;
       }
+      await startPlayer();
+      if (gone()) return letGo();
       roomLoadSrc = file.url;
-      await loadFiles([file.url]);
-      if (run.stale) return;
+      if (!(await loadFiles([file.url], claim)) || run.stale) return;
       await queueTorrent(videos, file.url);
     }
     loadedAt = performance.now();
