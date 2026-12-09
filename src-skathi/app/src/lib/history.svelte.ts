@@ -1221,7 +1221,14 @@ export function clearRecent() {
   showOsd(t('osd.recent_cleared'));
 }
 
+/** How many times the history was cleared: a poster save started before a clear is not kept after it. */
+let clears = 0;
+export function historyClears(): number {
+  return clears;
+}
+
 export async function clearHistory() {
+  clears++;
   forgetUndo();
   lastKnownPos = null;
   forgetLinks();

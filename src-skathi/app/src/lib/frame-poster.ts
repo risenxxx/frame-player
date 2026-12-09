@@ -62,7 +62,7 @@ import { torrentLocalPath } from '$host/torrents';
 
 import { onBeforeClose } from './before-close';
 import { isDemoSource } from './demo.svelte';
-import { isPrivatePath, linkPostersOn, onPosterForgotten, posterRenewed, positionKept } from './history.svelte';
+import { historyClears, isPrivatePath, linkPostersOn, onPosterForgotten, posterRenewed, positionKept } from './history.svelte';
 import { PosterClock } from './frame-poster-plan';
 import { playback } from './playback.svelte';
 import { isNetworkSource, player } from './player.svelte';
@@ -209,6 +209,7 @@ function within(p: Promise<void>, until: number): Promise<void> {
 
 async function capture(path: string, pos: number, of: PosterClock, grabbed: () => void) {
   let filed = false;
+  const clearsAt = historyClears();
   capturing = { path, pos };
   try {
     const target = await posterFramePath();
@@ -228,8 +229,9 @@ async function capture(path: string, pos: number, of: PosterClock, grabbed: () =
     filed = true;
     const id = sourceId(path);
     const kept = await posterFromFrame({ id, source });
-    // A link's switch turned off while Rust was filing it: the purge has already run.
-    if (kept && isNetworkSource(source) && !linkPostersOn()) {
+    // A link's switch turned off while Rust was filing it, or the history was
+    // cleared: the purge has already run, and this poster is a picture of before it.
+    if (kept && ((isNetworkSource(source) && !linkPostersOn()) || historyClears() !== clearsAt)) {
       void forgetPoster({ id }).catch(() => {});
       return;
     }
