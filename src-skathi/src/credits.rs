@@ -99,7 +99,10 @@ pub fn credits_find(path: String, subtitles: Vec<String>) -> Result<Option<Span>
     crate::thumbs::init();
     let _qos = crate::thumbs::background_qos_scoped();
     let deadline = Instant::now() + DEADLINE;
-    let mut ictx = ffmpeg::format::input(&path).map_err(|e| format!("open: {e}"))?;
+    // FFmpeg asks the callback while it opens, probes and reads, so the
+    // deadline holds wherever the time runs out — a file with holes included.
+    let mut ictx = ffmpeg::format::input_with_interrupt(&path, move || Instant::now() >= deadline)
+        .map_err(|e| format!("open: {e}"))?;
     let duration = ictx.duration() as f64 / 1_000_000.0;
     if duration < MIN_FILE_SECONDS {
         return Ok(None);
