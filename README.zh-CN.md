@@ -332,7 +332,7 @@ go run ./services/relay/cmd/probe -room ABC123 -hold 20s     # hold the room, on
 
 ## 发布
 
-把 `src-tauri/tauri.conf.json` 中的版本号提升推送到 `main` 会触发 CI：构建 Windows 和 macOS 产物，用更新密钥签名，连同 `latest.json` 一起上传到 Cloudflare R2，并发布为 GitHub Release。已安装的播放器会自动获取更新。
+把 `src-tauri/tauri.conf.json` 中的版本号提升推送到 `main` 会触发 CI：构建 Windows 和 macOS 产物，用更新密钥签名，发布为 GitHub Release，随后由 Cloudflare R2 上的 `latest.json` 公布，其下载链接指向该 Release。已安装的播放器会自动获取更新。
 
 macOS 应用包及其磁盘映像会在这次运行中使用 Apple Developer ID 签名并完成公证。Windows 安装程序目前还没有代码签名，因此首次运行时仍会显示 SmartScreen 警告，绕过方法见[安装](#安装)。更新签名是另一回事，在两个平台上都始终会校验。
 

@@ -9,8 +9,10 @@ on:
   # *retry* on. A release that fails for a reason that has nothing to do with
   # the version — a compile error on one platform, a runner that died — could
   # otherwise only be retried by burning the next version number. This is safe
-  # to press: `check-version` refuses when the tag already exists, so a release
-  # that already went out cannot be published twice.
+  # to press: `check-version` refuses when the tag exists and `latest.json`
+  # already names the version, so a release that went out is not published
+  # twice — and one whose tag exists but whose manifest never went up is
+  # finished rather than skipped.
   workflow_dispatch:
 
 env:
@@ -39,15 +41,49 @@ jobs:
         id: check
         run: |
           VERSION=$(jq -r '.version' src-tauri/tauri.conf.json)
-          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-          # Check if tag already exists
-          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
-            echo "Tag v$VERSION already exists"
-            echo "should_release=false" >> $GITHUB_OUTPUT
-          else
+          # A tag alone does not mean the release went out. `Create Release`
+          # tags the version *before* `latest.json` is published (the manifest
+          # points at the release's files, so it has to come last), and a run
+          # that died between the two — a download probe that never answered,
+          # a runner lost — leaves a tag no installed copy can see, and nothing
+          # after it done: pruning, the cask, the site. So with the tag present
+          # the live manifest decides: if it already names this version (or a
+          # newer one), the release is done and nothing runs; if it names an
+          # older one, the release is resumed — rebuilt from the tagged commit
+          # (a run on any other commit is refused) and published again,
+          # every step after the tag being safe to repeat (the release is
+          # updated in place, its files overwritten, the cask bump a no-op when
+          # it is current). Cheaper, when the failed run is still there: its
+          # "Re-run failed jobs" repeats `publish` alone, with the same files.
+          if ! git rev-parse "v$VERSION" >/dev/null 2>&1; then
             echo "Tag v$VERSION does not exist, will create release"
-            echo "should_release=true" >> $GITHUB_OUTPUT
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          base="${{ vars.R2_PUBLIC_URL_UPDATES }}"
+          base="${base%/}"
+          # Unset or unreadable is a failure, not a guess either way: guessing
+          # "released" strands the version again, guessing "not released"
+          # rebuilds one that is live.
+          [ -n "$base" ] || { echo "R2_PUBLIC_URL_UPDATES is not set" >&2; exit 1; }
+          live=$(curl -fsSL --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "$base/latest.json?check=$(date +%s)" | jq -r '.version // empty')
+          [ -n "$live" ] || { echo "could not read the version from $base/latest.json" >&2; exit 1; }
+          newest=$(printf '%s\n%s\n' "$live" "$VERSION" | sort -V | tail -n1)
+          if [ "$live" = "$VERSION" ] || [ "$newest" = "$live" ]; then
+            echo "Tag v$VERSION exists and latest.json names $live: nothing to do"
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+          else
+            # Resumed only from the commit the tag names: a dispatch from a
+            # later `main` would publish other code under the same version.
+            tagged=$(git rev-list -n1 "v$VERSION")
+            if [ "$tagged" != "$GITHUB_SHA" ]; then
+              echo "Tag v$VERSION is at $tagged but this run is at $GITHUB_SHA: run the workflow on the tag's commit (or bump the version) to finish this release" >&2
+              exit 1
+            fi
+            echo "::warning::Tag v$VERSION exists but latest.json still names $live: resuming the release"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
 
   build:
@@ -459,14 +495,17 @@ jobs:
           $name = "FramePlayer_${version}_${arch}-setup.exe"
           Copy-Item $exe.FullName "dist/$name"
           $sig = (Get-Content "$($exe.FullName).sig" -Raw).Trim()
-          # A variable, like the bucket names: this address is printed in the
-          # README and fetched by every client on every update check, so it was
-          # never a secret — and masking it made the manifest unreadable in the
-          # log of the one job that writes it.
-          $base = "${{ vars.R2_PUBLIC_URL_UPDATES }}".TrimEnd('/')
-          # Unset would produce `/FramePlayer_….exe` in the manifest: a relative
-          # URL that fails at the client, days later, with nothing here to show.
-          if (-not $base) { Write-Error "R2_PUBLIC_URL_UPDATES is not set"; exit 1 }
+          # The manifest's downloads point at this version's GitHub Release,
+          # not at the update bucket. The manifest itself stays in the bucket —
+          # its address is compiled into every installed copy — but it is a
+          # few kilobytes, and the payloads are tens of megabytes: some networks
+          # cut long transfers from the bucket's host while letting short ones
+          # through, so the check succeeded and the download never finished.
+          # The updater verifies the signature below whatever host served the
+          # file, so where it comes from is not a question of trust. The publish
+          # job creates the release before it uploads `latest.json`, so no
+          # client is ever told about a URL that does not exist yet.
+          $base = "${{ github.server_url }}/${{ github.repository }}/releases/download/v$version"
           # `windows-x86_64` / `windows-aarch64`: the key the updater derives
           # from the build that reads it. Every installed x64 copy depends on
           # the first one - including those running under emulation on ARM64
@@ -512,9 +551,8 @@ jobs:
           cp "$dmg" "dist/$dmg_name"
           cp "$tgz" "dist/$tgz_name"
           sig=$(tr -d '\n' < "$tgz.sig")
-          base="${{ vars.R2_PUBLIC_URL_UPDATES }}"
-          [ -n "$base" ] || { echo "R2_PUBLIC_URL_UPDATES is not set" >&2; exit 1; }
-          base="${base%/}"
+          # This version's GitHub Release, not the bucket — see the Windows step.
+          base="${{ github.server_url }}/${{ github.repository }}/releases/download/v$version"
           jq -n --arg s "$sig" --arg u "$base/$tgz_name" \
             '{"darwin-aarch64": {signature: $s, url: $u}}' \
             > "dist/platform-darwin-aarch64.json"
@@ -644,8 +682,11 @@ jobs:
           # Checked rather than assumed: an unset variable would otherwise upload
           # to `s3:///latest.json` and the failure would name a path, not a cause.
           [ -n "$bucket" ] || { echo "R2_BUCKET_UPDATES is not set" >&2; exit 1; }
-          # Binaries first, latest.json last: until it is updated, no client
-          # learns about a version whose files are not uploaded yet.
+          # The binaries only. `latest.json` goes up in a step of its own, after
+          # the GitHub Release exists, because that is where its URLs point.
+          # The bucket still gets the installers and the image (the site's
+          # download buttons link to them) and the payloads beside them, so
+          # pointing the manifest back at the bucket is a one-line change.
           for f in dist/*; do
             [ "$(basename "$f")" = "latest.json" ] && continue
             # dist/portable/ is a GitHub-release-only artifact, and a directory
@@ -653,15 +694,6 @@ jobs:
             [ -d "$f" ] && continue
             aws s3 cp "$f" "s3://$bucket/$(basename "$f")" --endpoint-url "$endpoint"
           done
-          aws s3 cp dist/latest.json "s3://$bucket/latest.json" \
-            --content-type application/json --cache-control no-cache --endpoint-url "$endpoint"
-
-          # Prune old versions, and only now — after `latest.json` names this
-          # one. Whole versions go at a time, and `latest.json` is untouched
-          # because it matches no version group. The `.exe` and `.dmg` of a
-          # pruned version stay on its GitHub Release, so nothing becomes
-          # unobtainable; the `.app.tar.gz` is the updater's payload and is only
-          # ever fetched for the version `latest.json` names.
 
       - name: Create Release
         uses: softprops/action-gh-release@v3
@@ -671,13 +703,70 @@ jobs:
           # Adds only the "Full Changelog" compare link below the notes: there
           # are no pull requests for it to list.
           generate_release_notes: true
+          # A resumed release (see `check-version`) finds the release already
+          # there: it is updated in place and its files replaced by this run's,
+          # which are the ones the manifest below is signed for.
+          overwrite_files: true
           body_path: ${{ runner.temp }}/notes.md
+          # `*.app.tar.gz` and the `.zip`s are what `latest.json` sends the
+          # updater to, by these exact names, so this step comes before the
+          # manifest is published; the next step checks every one of them.
           files: |
             dist/*.exe
             dist/*.dmg
+            dist/*.app.tar.gz
             dist/*.zip
             dist/portable/*.zip
             dist/latest.json
+
+      # Only now, with every file it names on the release above: published any
+      # earlier, a client would learn of the version and get a 404 for it.
+      # Until this step runs, every client keeps seeing the previous version.
+      - name: Publish the update manifest
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          AWS_REQUEST_CHECKSUM_CALCULATION: when_required
+          AWS_RESPONSE_CHECKSUM_VALIDATION: when_required
+        run: |
+          set -euo pipefail
+          endpoint="https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+          bucket="${{ vars.R2_BUCKET_UPDATES }}"
+          [ -n "$bucket" ] || { echo "R2_BUCKET_UPDATES is not set" >&2; exit 1; }
+          # Every URL in the manifest has to answer before the manifest goes
+          # live: the first byte of each, following the release's redirect to
+          # its storage host (a ranged GET rather than a HEAD, which a signed
+          # storage URL need not accept), with a few retries for the moment a
+          # new release takes to settle.
+          for url in $(jq -r '.platforms[].url' dist/latest.json); do
+            curl -fsSL -r 0-0 --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "$url" \
+              || { echo "not downloadable yet: $url" >&2; exit 1; }
+          done
+          # Never backwards: a rerun of an older release's failed `publish`
+          # ("Re-run failed jobs") after a newer one went out would otherwise
+          # put every installed copy back on the older manifest. Read from the
+          # bucket itself, the one about to be written — not through the
+          # public address, whose 404 could mean a misconfigured variable
+          # rather than an empty bucket. Only "no such key" means empty (the
+          # very first release); any other error is fatal.
+          mine=$(jq -r '.version' dist/latest.json)
+          if head=$(aws s3api head-object --bucket "$bucket" --key latest.json --endpoint-url "$endpoint" 2>&1); then
+            live=$(aws s3 cp "s3://$bucket/latest.json" - --endpoint-url "$endpoint" | jq -r '.version // empty') \
+              || { echo "could not read the live latest.json" >&2; exit 1; }
+          elif grep -qE '\(404\)|Not Found|NoSuchKey' <<<"$head"; then
+            live=""
+          else
+            echo "could not check the live latest.json: $head" >&2
+            exit 1
+          fi
+          if [ -n "$live" ] && [ "$live" != "$mine" ] \
+            && [ "$(printf '%s\n%s\n' "$live" "$mine" | sort -V | tail -n1)" = "$live" ]; then
+            echo "latest.json already names $live, newer than $mine: not replacing it" >&2
+            exit 1
+          fi
+          aws s3 cp dist/latest.json "s3://$bucket/latest.json" \
+            --content-type application/json --cache-control no-cache --endpoint-url "$endpoint"
 
       # Last, and a step of its own. It used to sit at the end of the upload,
       # which put the least important thing in this job in front of the most
@@ -686,6 +775,10 @@ jobs:
       # latest.json was live. Housekeeping must not be able to do that. It still
       # fails loudly rather than being swallowed — pruning that quietly stopped
       # working is how the bucket reached nine gigabytes in the first place.
+      # Old versions go a whole version at a time, and only after `latest.json`
+      # names this one; `latest.json` is untouched because it matches no
+      # version group. Every file of a pruned version stays on its GitHub
+      # Release, which is also where the manifest's downloads point.
       - name: Prune old releases from R2
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

@@ -29,9 +29,17 @@ skipped.
 current installer. They are what goes into catalog listings, articles and
 anything else that is not rebuilt with the site — and what the page's own
 buttons link to, so a link copied off them lasts too (except under
-`bun run dev`, which does not serve `_redirects`). The files carry the version in
-their names and old versions are pruned from the bucket, so a direct link dies
-at the next release. `astro.config.ts` writes them into `_redirects` from the
+`bun run dev`, which does not serve `_redirects`). The redirect points at the
+file on the version's GitHub Release (`/releases/download/v<version>/…`, which
+hands over the file, never the release page), not at the update bucket: the
+redirect itself is a few hundred bytes and gets through networks that cut long
+transfers from the site's host, the file then comes from GitHub. The build
+checks each of those files (a one-byte ranged request, redirects followed)
+rather than trusting the version in the manifest, and a file the release does
+not have — a release that never finished, a restored older manifest — falls
+back to the same file in the bucket, then to the release page. The files
+carry the version in their names, so a direct link names one version and goes
+stale at the next release. `astro.config.ts` writes them into `_redirects` from the
 same `release()` the buttons use, and the release workflow rebuilds the site,
 which is what moves them on.
 
