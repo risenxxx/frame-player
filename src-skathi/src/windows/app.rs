@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, commands, frame_step, mpv, subtitle_fonts, sys, thumbs, velo};
+use crate::{accent, commands, frame_step, intro, mpv, subtitle_fonts, sys, thumbs, velo};
 
 struct MpvModule {
     core: Arc<mpv::Core>,
@@ -670,6 +670,13 @@ impl MpvModule {
     #[task]
     pub fn frame_step_probe(&self, path: String, pos: f64) -> Result<Value, String> {
         frame_step::frame_step_probe(path, pos).map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
+    }
+
+    /// The opening of `path`, by its sound shared with `neighbour` (another episode); `null` when
+    /// none was found. Both must be whole files on disk.
+    #[task]
+    pub fn intro_find(&self, path: String, neighbour: String) -> Result<Value, String> {
+        intro::intro_find(path, neighbour).map(|s| serde_json::to_value(s).unwrap_or(Value::Null))
     }
 
     #[task]

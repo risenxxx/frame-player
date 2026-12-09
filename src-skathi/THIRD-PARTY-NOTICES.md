@@ -65,7 +65,7 @@ under the application's own license.
 
 - [Native components](#native-components) (47)
 - [Windows](#windows)
-- [Rust crates](#rust-crates) (689)
+- [Rust crates](#rust-crates) (697)
 - [JavaScript packages](#javascript-packages) (2)
 - [Source of the MPL-2.0 components](#source-of-the-mpl-20-components)
 - [License texts](#license-texts)
@@ -506,6 +506,7 @@ lists every change and why it was made.
 | num_cpus | 1.17.0 | MIT OR Apache-2.0 |
 | num-bigint | 0.4.8 | MIT OR Apache-2.0 |
 | num-complex | 0.2.4 | MIT/Apache-2.0 |
+| num-complex | 0.4.6 | MIT OR Apache-2.0 |
 | num-conv | 0.2.2 | MIT OR Apache-2.0 |
 | num-derive | 0.4.2 | MIT OR Apache-2.0 |
 | num-integer | 0.1.47 | MIT OR Apache-2.0 |
@@ -581,6 +582,7 @@ lists every change and why it was made.
 | powerfmt | 0.2.1 | MIT OR Apache-2.0 |
 | ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 |
 | precomputed-hash | 0.1.1 | MIT |
+| primal-check | 0.3.4 | MIT OR Apache-2.0 |
 | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 |
 | profiling | 1.0.18 | MIT OR Apache-2.0 |
 | profiling-procmacros | 1.0.18 | MIT OR Apache-2.0 |
@@ -612,6 +614,7 @@ lists every change and why it was made.
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 |
 | rc4 | 0.2.0 | MIT OR Apache-2.0 |
 | read-fonts | 0.41.0 | MIT OR Apache-2.0 |
+| realfft | 3.5.1 | MIT |
 | redjs | 0.12.0 | MIT OR Apache-2.0 |
 | redjs-macros | 0.12.0 | MIT OR Apache-2.0 |
 | ref-cast | 1.0.27 | MIT OR Apache-2.0 |
@@ -626,15 +629,18 @@ lists every change and why it was made.
 | ringbuf | 0.4.8 | MIT/Apache-2.0 |
 | rlimit | 0.11.0 | MIT |
 | roxmltree | 0.21.2 | MIT OR Apache-2.0 |
+| rubato | 0.16.2 | MIT |
 | rustc_version | 0.4.1 | MIT OR Apache-2.0 |
 | rustc-demangle | 0.1.28 | MIT/Apache-2.0 |
 | rustc-hash | 2.1.3 | Apache-2.0 OR MIT |
+| rustfft | 6.4.1 | MIT OR Apache-2.0 |
 | rustix (macOS only) | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT |
 | rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT |
 | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 |
 | rustls-platform-verifier | 0.7.1 | MIT OR Apache-2.0 |
 | rustls-webpki | 0.103.17 | ISC |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 |
+| rusty-chromaprint | 0.3.0 | MIT |
 | rustybuzz | 0.20.1 | MIT |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 |
 | same-file | 1.0.6 | Unlicense/MIT |
@@ -723,6 +729,7 @@ lists every change and why it was made.
 | static_assertions (Windows only) | 1.1.0 | MIT OR Apache-2.0 |
 | static-self | 0.1.2 | MPL-2.0 |
 | static-self-derive | 0.1.1 | MPL-2.0 |
+| strength_reduce | 0.2.4 | MIT OR Apache-2.0 |
 | strict-num | 0.1.1 | MIT |
 | strsim | 0.11.1 | MIT |
 | subtle | 2.6.1 | BSD-3-Clause |
@@ -771,6 +778,7 @@ lists every change and why it was made.
 | tracing | 0.1.44 | MIT |
 | tracing-attributes | 0.1.31 | MIT |
 | tracing-core | 0.1.36 | MIT |
+| transpose | 0.2.3 | MIT OR Apache-2.0 |
 | try-lock | 0.2.5 | MIT |
 | ttf-parser | 0.25.1 | MIT OR Apache-2.0 |
 | typed-path | 0.12.4 | MIT OR Apache-2.0 |

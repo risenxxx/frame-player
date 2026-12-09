@@ -27,8 +27,9 @@ import { samePath } from './format';
 import { frameStep } from './frame-step.svelte';
 import { t } from './i18n.svelte';
 import { osd, showOsd } from './osd.svelte';
-import { jumpToChapter, openEntry, playback } from './playback.svelte';
-import { chapterAt, player, skipKind } from './player.svelte';
+import { introOf } from './intro.svelte';
+import { jumpToChapter, openEntry, playback, seekToTime } from './playback.svelte';
+import { chapterAt, player, skipKind, type Chapter, type SkipKind } from './player.svelte';
 import { ADVANCE_MS, ensurePoster, growFolderQueue, neighbour, onFolderGrew, playlist, type PlaylistEntry } from './playlist.svelte';
 import { step } from './step-engine.svelte';
 import { wire } from './sync/wire.svelte';
@@ -52,6 +53,51 @@ const SKIP_MAX_WINDOW = 20;
 /// The last moments are faded out rather than cut, so the button leaves the way
 /// it arrived. In seconds, matched by the CSS transition.
 const SKIP_FADE = 0.6;
+
+/// `skipUsed` for an opening found by its sound, which is not a chapter and has
+/// no index of its own. -1 is "none used".
+const FOUND_INTRO = -2;
+
+/// Is the position still inside what the skip button was last used on?
+function insideSkipped(pos: number): boolean {
+  if (endOfFile.skipUsed === FOUND_INTRO) {
+    const found = introOf(player.filePath);
+    return !!found && pos >= found.start && pos < found.end;
+  }
+  return chapterAt(pos)?.index === endOfFile.skipUsed;
+}
+
+/// What the skip button offers, and where taking it leads: a chapter, a time
+/// (an opening found by its sound), or the next entry of the queue.
+interface SkipHint {
+  kind: SkipKind;
+  /// What `skipUsed` becomes once it is taken.
+  from: number;
+  chapter: Chapter | null;
+  to: number | null;
+  entry: PlaylistEntry | null;
+  left: number;
+  fade: number;
+}
+
+/// The offer over an opening found by its sound (`intro.svelte.ts`), for a file
+/// without chapters: the same window and the same fade as a chapter's.
+function foundIntroHint(now: number, used: number): SkipHint | null {
+  const found = introOf(player.filePath);
+  if (!found || used === FOUND_INTRO) return null;
+  const span = Math.min(found.end - found.start, SKIP_MAX_WINDOW);
+  const left = found.start + span - now;
+  if (left <= 0 || left > span) return null;
+  return {
+    kind: 'intro',
+    from: FOUND_INTRO,
+    chapter: null,
+    to: found.end,
+    entry: null,
+    left: left / span,
+    fade: Math.min(1, left / SKIP_FADE),
+  };
+}
 
 class EndOfFile {
   /// The countdown to the next entry is running.
@@ -83,8 +129,8 @@ class EndOfFile {
   next = $derived(this.ended ? neighbour(1) : null);
   prev = $derived(this.ended ? neighbour(-1) : null);
 
-  hint = $derived.by(() => {
-    if (!player.hasFile || !player.hasChapters || step.on) return null;
+  hint = $derived.by((): SkipHint | null => {
+    if (!player.hasFile || step.on) return null;
     if (chrome.overlayOpen) return null;
     // The end screen makes the same offer: the last chapter's button was still
     // up, and over the cards, for its last hundredths.
@@ -94,6 +140,10 @@ class EndOfFile {
     // button never appears — until something moves mpv, and then it appears at
     // the wrong moment. `playback.position` is whoever is actually playing.
     const now = playback.position;
+    // An opening found here belongs to the file mpv has open. While casting,
+    // mpv opens the next entry before the television switches to it, so the
+    // two can disagree for a moment: no offer from it then.
+    if (!player.hasChapters) return playback.remote ? null : foundIntroHint(now, this.skipUsed);
     // From the position rather than the `chapter` mirror: the mirror lags a
     // seek, and the elapsed time below has to be measured against the same
     // chapter the button would skip.
@@ -139,6 +189,7 @@ class EndOfFile {
       kind,
       from: here.index,
       chapter,
+      to: null,
       entry,
       left: left / span,
       fade: Math.min(1, left / SKIP_FADE),
@@ -171,6 +222,7 @@ export function takeSkip() {
   // remote seek and the next episode goes to the television rather than
   // starting here, without this having to know which.
   if (hint.chapter) jumpToChapter(hint.chapter);
+  else if (hint.to !== null) seekToTime(hint.to);
   else if (hint.entry) openEntry(hint.entry);
 }
 
@@ -306,7 +358,7 @@ export function resetSkipGuard() {
 /// $effect for the usual reason: this must run on a position report, not
 /// whenever one of the values it reads happens to change.
 export function noteLocalPosition() {
-  if (endOfFile.skipUsed >= 0 && chapterAt(player.timePos)?.index !== endOfFile.skipUsed) {
+  if (endOfFile.skipUsed !== -1 && !insideSkipped(player.timePos)) {
     endOfFile.skipUsed = -1;
   }
   // Decode the next entry's poster shortly before it is needed: it is a
@@ -345,7 +397,7 @@ export function initEndScreen() {
     // would read `playback.position` on the local path too, subscribe to
     // `time-pos` and duplicate `noteLocalPosition` ten times a second.
     if (!playback.remote) return;
-    if (endOfFile.skipUsed >= 0 && chapterAt(playback.position)?.index !== endOfFile.skipUsed) {
+    if (endOfFile.skipUsed !== -1 && !insideSkipped(playback.position)) {
       endOfFile.skipUsed = -1;
     }
   });
