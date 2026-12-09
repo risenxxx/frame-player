@@ -51,7 +51,8 @@ jobs:
           # after it done: pruning, the cask, the site. So with the tag present
           # the live manifest decides: if it already names this version (or a
           # newer one), the release is done and nothing runs; if it names an
-          # older one, the release is resumed — rebuilt and published again,
+          # older one, the release is resumed — rebuilt from the tagged commit
+          # (a run on any other commit is refused) and published again,
           # every step after the tag being safe to repeat (the release is
           # updated in place, its files overwritten, the cask bump a no-op when
           # it is current). Cheaper, when the failed run is still there: its
@@ -74,6 +75,13 @@ jobs:
             echo "Tag v$VERSION exists and latest.json names $live: nothing to do"
             echo "should_release=false" >> "$GITHUB_OUTPUT"
           else
+            # Resumed only from the commit the tag names: a dispatch from a
+            # later `main` would publish other code under the same version.
+            tagged=$(git rev-list -n1 "v$VERSION")
+            if [ "$tagged" != "$GITHUB_SHA" ]; then
+              echo "Tag v$VERSION is at $tagged but this run is at $GITHUB_SHA: run the workflow on the tag's commit (or bump the version) to finish this release" >&2
+              exit 1
+            fi
             echo "::warning::Tag v$VERSION exists but latest.json still names $live: resuming the release"
             echo "should_release=true" >> "$GITHUB_OUTPUT"
           fi
