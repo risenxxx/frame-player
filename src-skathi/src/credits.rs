@@ -377,22 +377,26 @@ fn external_cues(path: &str) -> Option<Vec<Cue>> {
     if std::fs::metadata(path).ok()?.len() > MAX_BYTES {
         return None;
     }
-    Some(parse_cues(&subtitle_text(&std::fs::read(path).ok()?)))
+    Some(parse_cues(&subtitle_text(&std::fs::read(path).ok()?)?))
 }
 
 /// Subtitle files come in UTF-8 and, from older tools, in UTF-16 with a byte
 /// order mark; read as UTF-8, the latter has a NUL between every character
-/// and no timing line would match.
-fn subtitle_text(bytes: &[u8]) -> String {
+/// and no timing line would match. `None` for UTF-16 that is not whole: a
+/// file damaged there cannot be trusted to have said everything.
+fn subtitle_text(bytes: &[u8]) -> Option<String> {
     let utf16 = |rest: &[u8], from: fn([u8; 2]) -> u16| {
-        let units: Vec<u16> = rest.as_chunks::<2>().0.iter().map(|b| from(*b)).collect();
-        String::from_utf16_lossy(&units)
+        let (pairs, odd) = rest.as_chunks::<2>();
+        if !odd.is_empty() {
+            return None;
+        }
+        String::from_utf16(&pairs.iter().map(|b| from(*b)).collect::<Vec<u16>>()).ok()
     };
     match bytes {
         [0xFF, 0xFE, rest @ ..] => utf16(rest, u16::from_le_bytes),
         [0xFE, 0xFF, rest @ ..] => utf16(rest, u16::from_be_bytes),
-        [0xEF, 0xBB, 0xBF, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        _ => String::from_utf8_lossy(bytes).into_owned(),
+        [0xEF, 0xBB, 0xBF, rest @ ..] => Some(String::from_utf8_lossy(rest).into_owned()),
+        _ => Some(String::from_utf8_lossy(bytes).into_owned()),
     }
 }
 
@@ -605,10 +609,13 @@ mod tests {
         let le: Vec<u8> = [0xFF, 0xFE].into_iter().chain(srt.encode_utf16().flat_map(u16::to_le_bytes)).collect();
         let be: Vec<u8> = [0xFE, 0xFF].into_iter().chain(srt.encode_utf16().flat_map(u16::to_be_bytes)).collect();
         for bytes in [le, be] {
-            let cues = parse_cues(&subtitle_text(&bytes));
+            let cues = parse_cues(&subtitle_text(&bytes).unwrap());
             assert_eq!(cues.len(), 1);
             assert!((cues[0].start - 3000.0).abs() < 1e-9);
         }
+        // An odd trailing byte, and a lone surrogate.
+        assert!(subtitle_text(&[0xFF, 0xFE, 0x31, 0x00, 0x32]).is_none());
+        assert!(subtitle_text(&[0xFF, 0xFE, 0x00, 0xD8, 0x31, 0x00]).is_none());
     }
 
     #[test]
