@@ -244,7 +244,13 @@ export interface PinchMoment {
   fullscreen: boolean;
   /** The start screen is up, and the window is nobody's. */
   resting: boolean;
-  /** The mini player: a size the viewer asked for, held to a corner. */
+  /**
+   * The mini player. A pinch is its size as it is the window's (the owner, 2026-12-09): it grows about its
+   * center until an edge of the screen stops it and away from that edge from then on, so one in a corner
+   * grows out of the corner and shrinks back into it (the host keeps the edges it began at); no larger
+   * than it opens at (`MINI_MAX_SHARE`). Both are told to the host with the mode.
+   * Read nowhere here, and kept: it is part of the moment, and the host's limit follows it.
+   */
   mini: boolean;
   /**
    * Something fills the window that a resize around the center would draw
@@ -261,13 +267,13 @@ export interface PinchMoment {
  * ⌥ off the event itself.
  *
  * Every `false` here is a `true` for the zoom the gesture used to be, which is
- * the right answer wherever the window cannot grow: fullscreen, the mini
- * player. On the start screen and under a dialog the zoom has nothing to
+ * the right answer wherever the window cannot grow: fullscreen. The mini
+ * player is a window that grows like any other, up to its own limit. On the start screen and under a dialog the zoom has nothing to
  * act on either, and the gesture does nothing — better than a resize that
  * doubles what is on the screen.
  */
 export function pinchResizes(now: PinchMoment): boolean {
-  return now.setting === 'resize' && !now.fullscreen && !now.resting && !now.mini && !now.covered;
+  return now.setting === 'resize' && !now.fullscreen && !now.resting && !now.covered;
 }
 
 /**

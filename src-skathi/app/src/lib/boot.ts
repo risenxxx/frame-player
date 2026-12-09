@@ -72,6 +72,7 @@ import {
   restoreGeometry,
   scheduleGeometrySave,
   scheduleMiniSnap,
+  miniLiveResize,
   syncMenuChecks,
 } from './window-prefs.svelte';
 import { markZoomLuaLoaded, reclampPan } from './zoom.svelte';
@@ -429,6 +430,8 @@ export async function boot() {
     onWindowResizing((on) => {
       // The measurements put off for the resize run here, before the bars come back.
       setResizing(on);
+      // The mini player's snap waits for the end of it (a pinch holds no button), and looks then.
+      miniLiveResize(on);
       // Letting go of the edge counts as a mouse move, which the web view did
       // not see one of for the whole of the drag: the bars come back, and
       // from there the "hide the controls" setting has them again — its

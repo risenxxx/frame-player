@@ -1032,7 +1032,7 @@ export const en = {
   'set.pinch_resize': 'Window size',
   'set.pinch_zoom': 'Picture zoom',
   'set.pinch_hint':
-    'The window scales around its own center. In fullscreen and in the mini player a pinch always zooms the picture; ⌥ + pinch zooms whatever the setting.',
+    'The window scales around its own center and, once it meets an edge of the screen, grows away from it. The mini player too, up to half the screen. In fullscreen a pinch always zooms the picture; ⌥ + pinch zooms whatever the setting.',
   'set.hdr_unsupported': 'This display has no HDR — HDR video is tone-mapped to SDR',
   'set.hdr_off_mac':
     'No brightness headroom (EDR) right now — HDR video is tone-mapped to SDR; lower SDR brightness or enable HDR in Displays',

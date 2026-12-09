@@ -102,8 +102,12 @@ export interface OptionalCalls {
    * a click on a menu's row is the menu's own window.
    */
   windowFrame(): { x: number; y: number; width: number; height: number; scale: number } | null;
-  /** macOS: whether the host itself takes a plain pinch for the window's size. */
-  pinchMode(resize: boolean): boolean;
+  /**
+   * macOS: whether the host itself takes a plain pinch for the window's size; `maxShare` is the most of the
+   * screen's visible area the window may take each way (0: no limit), `hold` whether the edges a gesture
+   * begins at are kept on the way down too.
+   */
+  pinchMode(resize: boolean, maxShare: number, hold: boolean): boolean;
   /** macOS: the page's own window (the settings') brought to the front with the keyboard (`front`), or in front of its level without it (`raise`). */
   ownWindow(what: 'front' | 'raise'): boolean;
   /**

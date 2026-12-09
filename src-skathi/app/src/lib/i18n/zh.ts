@@ -958,7 +958,7 @@ export const zh = {
   'set.pinch': '触控板双指捏合',
   'set.pinch_resize': '窗口大小',
   'set.pinch_zoom': '画面缩放',
-  'set.pinch_hint': '窗口以自身中心为基准缩放。全屏时和迷你播放器中，捏合始终缩放画面；按住 ⌥ 捏合也始终缩放画面，不受此设置影响。',
+  'set.pinch_hint': '窗口以自身中心为基准缩放，碰到屏幕边缘后向远离边缘的方向扩展。迷你播放器也是如此，最大为屏幕的一半。全屏时，捏合始终缩放画面；按住 ⌥ 捏合也始终缩放画面，不受此设置影响。',
   'set.hdr_unsupported': '此显示器不支持 HDR，HDR 视频通过色调映射以 SDR 显示',
   'set.hdr_off_mac': '当前没有亮度余量（EDR），HDR 视频通过色调映射以 SDR 显示；请调低 SDR 亮度，或在“显示器”设置中开启 HDR',
   'set.hdr_off_win': 'Windows HDR 当前已关闭，HDR 视频通过色调映射以 SDR 显示',

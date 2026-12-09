@@ -26,9 +26,11 @@
 
 typedef struct { double x, y, w, h; } FPFrame;
 typedef struct { FPFrame frame; double scale; } FPPinched;
-extern FPPinched fpui_pinch_frame(FPFrame start, double scale, double min_w, double min_h, FPFrame area);
+typedef struct { double min_w, min_h, max_w, max_h; int hold; } FPLimits;
+extern FPPinched fpui_pinch_frame(FPFrame start, double scale, FPLimits limits, FPFrame area);
 extern double fp_now_ms(void);
 extern void *fpui_fs_window(void);
+extern void *fpui_morph_window(void);
 extern int fpui_fs_owns_size(void);
 extern void fp_follow_step(void);
 
@@ -37,6 +39,11 @@ extern void fp_follow_step(void);
 static const double kMargin = 24.0;
 
 static _Atomic int g_resizes;
+// The most of the screen's visible area the window may take each way, 0 for no limit: the mini player's half
+// (`MINI_MAX_SHARE`, the most it opens at). Told with the mode.
+static _Atomic double g_max_share;
+// Whether the edges of the area the window begins a gesture at are kept on the way down too (the mini player).
+static _Atomic int g_hold;
 static void (*g_report)(int);
 static BOOL g_log;
 
@@ -44,9 +51,19 @@ static struct {
     BOOL active, ours, moved, pending, armed;
     NSRect start;   // the content rectangle the gesture began with
     double scale;   // the product of 1 + magnification so far, as the window took it
+    double share;   // g_max_share when the gesture began
+    BOOL hold;      // g_hold when the gesture began
     NSRect target;  // the frame the gesture asks for now
     double lastSet; // when the last frame was set, uptime seconds
 } g;
+
+// The window the picture is in now: the player's, or Skathi's panel that takes the page while the mini player
+// floats (morph.rs `fpui_morph_window`); the player's before the video's view is first attached. The panel is
+// another NSWindow, so a gesture over the mini player was never the "main" window's.
+static NSWindow *fp_picture_window(void) {
+    NSWindow *w = (__bridge NSWindow *)fpui_morph_window();
+    return w ?: (__bridge NSWindow *)fpui_fs_window();
+}
 
 static double fp_uptime(void) { return NSProcessInfo.processInfo.systemUptime; }
 
@@ -92,6 +109,11 @@ static void fp_pinch_arm(NSWindow *window) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
       g.armed = NO;
       if (!g.pending || !g.ours) return;
+      // The picture went to another window meanwhile (the mini player in or out): this frame is not its.
+      if (window != fp_picture_window()) {
+          g.pending = NO;
+          return;
+      }
       if (fp_uptime() - g.lastSet < fp_spacing(window) - 0.0005) return fp_pinch_arm(window);
       fp_pinch_set(window, "timer");
     });
@@ -102,6 +124,8 @@ static BOOL fp_pinch_target(NSWindow *window) {
     NSScreen *screen = window.screen ?: NSScreen.mainScreen;
     if (!screen) return NO;
     NSRect area = screen.visibleFrame;
+    // The most the content may be, from the whole visible area as the mini player's size is counted.
+    double maxW = g.share > 0 ? area.size.width * g.share : 0, maxH = g.share > 0 ? area.size.height * g.share : 0;
     if (area.size.width <= 2 * kMargin || area.size.height <= 2 * kMargin) return NO;
     area = NSInsetRect(area, kMargin, kMargin);
     // The arithmetic is the content's: the shape held is the picture's, and the minimum is the content's.
@@ -111,7 +135,7 @@ static BOOL fp_pinch_target(NSWindow *window) {
     NSSize min = window.contentMinSize;
     FPFrame s = { g.start.origin.x, g.start.origin.y, g.start.size.width, g.start.size.height };
     FPFrame within = { area.origin.x + l, area.origin.y + b, area.size.width - l - r, area.size.height - b - t };
-    FPPinched p = fpui_pinch_frame(s, g.scale, min.width, min.height, within);
+    FPPinched p = fpui_pinch_frame(s, g.scale, (FPLimits){ min.width, min.height, maxW, maxH, g.hold }, within);
     // What the window took, not what was asked (pinch.rs `Pinched::scale`).
     g.scale = p.scale;
     g.target = NSMakeRect(p.frame.x - l, p.frame.y - b, p.frame.w + l + r, p.frame.h + b + t);
@@ -122,13 +146,15 @@ static BOOL fp_pinch_target(NSWindow *window) {
 // event goes no further. Main thread.
 static BOOL fp_pinch_event(NSWindow *window, double magnification, BOOL began, BOOL ended, BOOL alt, double stamp) {
     if (began || !g.active) {
-        NSWindow *main = (__bridge NSWindow *)fpui_fs_window();
+        NSWindow *main = fp_picture_window();
         g.active = YES;
         g.ours = g_resizes && !alt && window && window == main && (window.styleMask & NSWindowStyleMaskResizable) && !fpui_fs_owns_size();
         g.moved = g.pending = NO;
         g.scale = 1.0;
+        g.share = g_max_share;
+        g.hold = g_hold != 0;
         if (g.ours) g.start = [window contentRectForFrameRect:window.frame];
-        if (g_log) fprintf(stderr, "[fpui pinch] begin t=%.2f ours %d (mode %d, alt %d) start %.0f,%.0f %.0fx%.0f\n", fp_now_ms(), g.ours, (int)g_resizes, alt, g.start.origin.x, g.start.origin.y, g.start.size.width, g.start.size.height);
+        if (g_log) fprintf(stderr, "[fpui pinch] begin t=%.2f ours %d (mode %d, share %.2f, hold %d, alt %d) start %.0f,%.0f %.0fx%.0f\n", fp_now_ms(), g.ours, (int)g_resizes, g.share, g.hold, alt, g.start.origin.x, g.start.origin.y, g.start.size.width, g.start.size.height);
     }
     BOOL ours = g.ours;
     if (ours) {
@@ -156,7 +182,11 @@ static BOOL fp_pinch_event(NSWindow *window, double magnification, BOOL began, B
     return ours;
 }
 
-void fpui_pinch_mode(int resize) { g_resizes = resize; }
+void fpui_pinch_mode(int resize, double max_share, int hold) {
+    g_max_share = max_share;
+    g_hold = hold;
+    g_resizes = resize;
+}
 
 // ---- FPUI_PINCH_DRIVE
 
@@ -203,7 +233,7 @@ static void fp_drive_gesture(NSString *spec) {
     // `from=<x>:<y>`: the window's corner put there half a second before the gesture.
     if (isfinite(fromX))
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((at - 500) * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
-          [(__bridge NSWindow *)fpui_fs_window() setFrameOrigin:NSMakePoint(fromX, fromY)];
+          [fp_picture_window() setFrameOrigin:NSMakePoint(fromX, fromY)];
         });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(at * NSEC_PER_MSEC)), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
       double t0 = fp_uptime();
@@ -214,7 +244,7 @@ static void fp_drive_gesture(NSString *spec) {
           double mag = k == 0 ? 0 : scales[k].doubleValue / scales[k - 1].doubleValue - 1;
           // Each event its own block on the main queue, as each of the system's is its own turn of the loop.
           dispatch_async(dispatch_get_main_queue(), ^{
-            NSWindow *window = (__bridge NSWindow *)fpui_fs_window();
+            NSWindow *window = fp_picture_window();
             if (k == 0) fprintf(stderr, "[fpui pinch] drive %s t=%.2f events %lu\n", spec.UTF8String, fp_now_ms(), (unsigned long)n);
             double a = fp_uptime();
             BOOL ours = fp_pinch_event(window, mag, k == 0, k == n - 1, alt, due);
@@ -242,7 +272,7 @@ void fpui_pinch_install(void (*report)(int), int native) {
         // Every frame the window takes, whoever set it.
         void (^frame)(NSNotification *) = ^(NSNotification *n) {
           NSWindow *w = n.object;
-          if (w != (__bridge NSWindow *)fpui_fs_window()) return;
+          if (w != fp_picture_window()) return;
           static NSRect last;
           NSRect f = w.frame;
           if (NSEqualRects(f, last)) return;

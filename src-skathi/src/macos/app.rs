@@ -373,10 +373,12 @@ impl MpvModule {
         crate::menu_watch::post(up, window, x, y)
     }
 
-    /// The page's `window_pinch_mode`: whether a pinch is the window's size now. `true`: the host
-    /// takes the gesture (pinch.rs); `false` (`FPUI_PINCH=page`): the page sees to it.
-    pub fn pinch_mode(&self, resize: bool) -> bool {
-        pinch::set_mode(resize)
+    /// The page's `window_pinch_mode`: whether a pinch is the window's size now, and the most of the
+    /// screen it may take each way (`max_share`, 0 for none: the mini player's half), and whether the
+    /// edges a gesture begins at are kept (`hold`: the mini player's corner). `true`: the host takes
+    /// the gesture (pinch.rs); `false` (`FPUI_PINCH=page`): the page sees to it.
+    pub fn pinch_mode(&self, resize: bool, max_share: f64, hold: bool) -> bool {
+        pinch::set_mode(resize, max_share, hold)
     }
 
     /// Windows animates the picture itself; here AppKit does, so there is nothing to start.

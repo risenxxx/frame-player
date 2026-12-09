@@ -586,13 +586,15 @@ export function windowFullscreenMask<R = void>(): Promise<R> {
 }
 
 /**
- * Whether a plain pinch is the window's size. macOS: the host takes the gesture itself before Skathi
- * sees it (pinch.rs). Where the host has no such call, or says no (`FPUI_PINCH=page`), the `wheel`
+ * Whether a plain pinch is the window's size, and the most of the screen's visible area it may grow to
+ * each way (`maxShare`, the mini player's; none when left out), and whether the edges of the screen a
+ * gesture begins at are kept on the way down too (`holdEdges`, the mini player's corner). macOS: the host takes the gesture itself
+ * before Skathi sees it (pinch.rs). Where the host has no such call, or says no (`FPUI_PINCH=page`), the `wheel`
  * listener above resizes the window, and leaves ⌥+pinch and Ctrl+wheel to the page's zoom.
  */
-export function windowPinchMode(arg: { resize: boolean }): Promise<void> {
+export function windowPinchMode(arg: { resize: boolean; maxShare?: number; holdEdges?: boolean }): Promise<void> {
   return call('window.pinchMode', () => {
-    const native = hostCall(() => optional.pinchMode?.(!!arg.resize) ?? false, false);
+    const native = hostCall(() => optional.pinchMode?.(!!arg.resize, arg.maxShare ?? 0, !!arg.holdEdges) ?? false, false);
     pinch.resize = !native && !!arg.resize;
   });
 }
