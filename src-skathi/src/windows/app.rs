@@ -777,8 +777,6 @@ pub fn main() {
     crate::torrent_module::raise_fd_limit();
     crate::commands::move_old_caches();
     crate::rz::start_note("main");
-    // An installed copy whose file types were never registered, or by an older scheme (shell.rs).
-    crate::shell::refresh();
     // `frameplayer --thumb-selftest OUT_DIR FILE…`: the thumbnail commands on real files, no window.
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--thumb-selftest") {
@@ -847,6 +845,11 @@ pub fn main() {
         .setup({
             let core = core.clone();
             move |host| {
+                // An installed copy whose file types were never registered, by an older scheme, or
+                // taken by another copy (shell.rs). Here, not at the top of `main`: setup runs only in
+                // the instance that stays, so a launch handed to a running copy (single instance)
+                // never starts rewriting the associations and then exits halfway through.
+                crate::shell::refresh();
                 let _ = core.ui.set(host.handle());
                 crate::cast_module::attach(host.handle());
                 crate::catalog_module::attach(host.handle());
