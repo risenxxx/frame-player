@@ -478,10 +478,9 @@ export async function loadFiles(paths: string[], claim?: Attempt): Promise<boole
   // the torrent it came from should play the film, which is the more certain
   // intent, and only one torrent can be opened at a time anyway.
   if (torrents.length && !videos.length) {
+    // Claimed, and handed on: the torrent's own open waits for mpv in
+    // `addTorrent`, before the session is touched.
     run ??= beginOpen();
-    // mpv first: a player that cannot start does not start a swarm.
-    if (!(await ready)) throw new Error('mpv is not initialized');
-    if (run.stale) return false;
     hooks.openTorrentFile?.(torrents[0]);
     return true;
   }

@@ -680,9 +680,6 @@ export async function openTorrent(source: string, origin?: CatalogOrigin) {
   opening.box.torrentError = null;
   opening.pick = null;
   opening.lastLink = source;
-  // mpv is created on the first open (`startPlayer`): started now, while the
-  // swarm is asked for the torrent, rather than after it answers.
-  void startPlayer();
   const run = opens.begin();
   try {
     const info = await addTorrent(source);
@@ -990,9 +987,9 @@ export async function openRecent(item: Pick<RecentItem, 'id' | 'path'>) {
 async function openTorrentById(id: string): Promise<boolean> {
   opening.busy = true;
   const run = opens.begin();
-  // mpv is created on the first open (`startPlayer`), and first here: the
-  // torrent session and its peers are not started for a player that cannot
-  // play (its page side takes some 40 ms; the picture follows the load).
+  // `addTorrent` waits for mpv too, but `resolveTorrentFile` turns its refusal
+  // into "the torrent is gone": waited for here so a player that cannot start
+  // says only that (its error is on screen), not that the torrent was lost.
   if (!(await startPlayer())) {
     if (!run.stale) opening.busy = false;
     return false;
@@ -1077,9 +1074,6 @@ export async function openRememberedTorrent(row: TorrentRow) {
   opening.box.torrentError = null;
   const run = opens.begin();
   try {
-    // mpv first, as in `openTorrentById`: a player that cannot start (its
-    // error is on screen) does not start the torrent session.
-    if (!(await startPlayer()) || run.stale) return;
     const info = await addTorrent(magnet);
     if (overtaken(run)) return;
     rememberTorrent(info, magnet);

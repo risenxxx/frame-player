@@ -691,8 +691,7 @@ async function openContent(ref: ContentRef | null) {
       await loadFiles([ref.url], claim);
       if (run.stale) return;
     } else {
-      // mpv is created on the first open: started while the swarm answers.
-      void startPlayer();
+      // `addTorrent` starts mpv and waits for it before the session.
       const info = await addTorrent(ref.magnet);
       // Stopped with the torrent added: let go of it, unless a newer open
       // (which may be of this very torrent) or what plays now has it.

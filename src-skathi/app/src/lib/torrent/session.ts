@@ -8,6 +8,7 @@ import { torrentAdd, torrentRelease } from '$host/torrents';
 
 import { t } from '../i18n.svelte';
 import { latest } from '../latest';
+import { startPlayer } from '../player/session';
 import { askAboutVpn, effectiveRoute, torrentPrefs } from './prefs.svelte';
 import { type TorrentInfo, torrent } from './state.svelte';
 
@@ -18,9 +19,15 @@ import { type TorrentInfo, torrent } from './state.svelte';
  * for a swarm that never answered, anything else for librqbit's own message.
  */
 export async function addTorrent(source: string): Promise<TorrentInfo> {
+  // mpv is created on the first open, and every torrent route comes through
+  // here: started now, alongside the VPN question, and waited for before the
+  // session is touched — a player that cannot start (its error is on screen)
+  // does not start a swarm, whichever way the torrent was asked for.
+  const ready = startPlayer();
   // Before the resolve clock starts: the question is the viewer's time, not
   // the swarm's.
   await askAboutVpn();
+  if (!(await ready)) throw new Error('mpv is not initialized');
   const run = resolves.begin();
   torrent.resolving = true;
   torrent.resolvingSince = Date.now();
