@@ -41,7 +41,7 @@ import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
 import { overlays } from '../overlays.svelte';
-import { hasYtdlp, isNetworkSource, loadFiles, opensBegun, opensSettled, player, positionNow, startPlayer } from '../player.svelte';
+import { beginOpen, hasYtdlp, isNetworkSource, loadFiles, player, positionNow, startPlayer } from '../player.svelte';
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
@@ -638,17 +638,6 @@ function restateAlone() {
  */
 async function openContent(ref: ContentRef | null) {
   const run = opens.begin();
-  // mpv is created on the first open, and the load cannot be taken back: while
-  // this waits for it, a newer room open, leaving the room (even to rejoin
-  // it) or the viewer opening something of their own must each win. Counted
-  // from here, before any wait, so one during a torrent's resolve counts too.
-  const left = roomLeaves();
-  const opened = opensBegun();
-  const playerStill = async () => {
-    await startPlayer();
-    await opensSettled();
-    return !run.stale && roomLeaves() === left && opensBegun() === opened;
-  };
   roomOpens += 1;
   openedFor = ref;
   // Opening the room's film is going back to the room, whoever asked for it.
@@ -689,15 +678,31 @@ async function openContent(ref: ContentRef | null) {
       return;
     }
     sync.opening = true;
+    // The one open that may play (`beginOpen`), claimed before any wait: a
+    // newer open of any kind, a newer room open or leaving the room (even to
+    // rejoin it) stops this after whichever wait it was in — mpv's first start
+    // above all — before anything reaches mpv.
+    const claim = beginOpen();
+    const left = roomLeaves();
+    const gone = () => run.stale || claim.stale || roomLeaves() !== left;
     if (ref.kind === 'url') {
-      if (!(await playerStill())) return;
-      await loadFiles([ref.url]);
+      await startPlayer();
+      if (gone()) return;
+      await loadFiles([ref.url], claim);
       if (run.stale) return;
     } else {
       // mpv is created on the first open: started while the swarm answers.
       void startPlayer();
       const info = await addTorrent(ref.magnet);
-      if (run.stale) return;
+      // Stopped with the torrent added: let go of it, unless a newer open
+      // (which may be of this very torrent) or what plays now has it.
+      const letGo = () => {
+        const now = player.filename !== null ? parseTorrentUrl(player.filePath ?? '') : null;
+        if (!claim.stale && torrent.info?.info_hash === info.info_hash && now?.infoHash !== info.info_hash) {
+          void releaseTorrent();
+        }
+      };
+      if (gone()) return letGo();
       const videos = torrentVideos(info);
       // By index first, because that is the identity. By name as a fallback: a
       // re-uploaded torrent renumbers its files, and landing on the right
@@ -710,17 +715,10 @@ async function openContent(ref: ContentRef | null) {
         reportOpenFailure(t('sync.no_such_file'));
         return;
       }
-      if (!(await playerStill())) {
-        // Left behind by a leave or the viewer's own open, the torrent this
-        // added is let go — unless a newer room open or what plays now uses it.
-        const now = player.filename !== null ? parseTorrentUrl(player.filePath ?? '') : null;
-        if (!run.stale && torrent.info?.info_hash === info.info_hash && now?.infoHash !== info.info_hash) {
-          void releaseTorrent();
-        }
-        return;
-      }
+      await startPlayer();
+      if (gone()) return letGo();
       roomLoadSrc = file.url;
-      await loadFiles([file.url]);
+      await loadFiles([file.url], claim);
       if (run.stale) return;
       await queueTorrent(videos, file.url);
     }

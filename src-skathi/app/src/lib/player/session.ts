@@ -21,6 +21,7 @@ import {
 } from '$host/mpv';
 
 import { looksLikeDub } from '../dub-match';
+import { latest, type Attempt } from '../latest';
 import { extensionOf } from '../format';
 import { setHdrHint } from '../hdr-output.svelte';
 import { t } from '../i18n.svelte';
@@ -427,32 +428,29 @@ function applyPendingAttachments() {
   })();
 }
 
-/// How many opens of something playable `loadFiles` has begun: an open waiting
-/// for mpv's first start (a room's) yields to one the viewer began meanwhile.
-let opens = 0;
-export const opensBegun = () => opens;
-/// The calls of `loadFiles` still running: one may not have decided yet whether
-/// it plays anything (a drop of audio reads the durations first), so a waiting
-/// open settles them before it reads `opensBegun`.
-const running = new Set<Promise<void>>();
-export async function opensSettled() {
-  while (running.size) await Promise.allSettled([...running]);
-}
+/**
+ * **One open plays: the newest.** Every way of opening something to play — a
+ * file, a link, a torrent, the history, a room's film, the launch — begins an
+ * attempt here, synchronously, before its first await, and checks it after
+ * every await (mpv's first start above all, which every open now waits for).
+ * A stale one stops before it hands anything to mpv, and lets go of what it
+ * acquired that nothing newer has adopted. An open made of steps (a torrent's
+ * resolve, then its file) passes its attempt on to `loadFiles` rather than
+ * beginning a second one that would make it stale.
+ */
+const playOpens = latest();
+export const beginOpen = (): Attempt => playOpens.begin();
 
 /**
  * Several files become an mpv playlist: the first plays, the rest queue.
  * Subtitle and audio files are separated out and attached to the video instead
- * — the whole set usually arrives in one drop.
+ * — the whole set usually arrives in one drop. `claim` is the caller's open
+ * (`beginOpen`) when this is a step of it; without one, a call that will play
+ * something begins its own, and one that only attaches tracks begins none.
  */
-export function loadFiles(paths: string[]): Promise<void> {
-  const run = loadFilesNow(paths);
-  running.add(run);
-  void run.catch(() => {}).finally(() => running.delete(run));
-  return run;
-}
-
-async function loadFilesNow(paths: string[]) {
+export async function loadFiles(paths: string[], claim?: Attempt) {
   if (paths.length === 0) return;
+  let run = claim;
   // mpv is created on the first open: started now, so that it comes up while
   // the rest of this (the durations of a drop's audio, `beforeLoad`'s look at
   // the folder) runs, and waited for just before the file is handed over. A
@@ -478,9 +476,10 @@ async function loadFilesNow(paths: string[]) {
   // the torrent it came from should play the film, which is the more certain
   // intent, and only one torrent can be opened at a time anyway.
   if (torrents.length && !videos.length) {
-    opens += 1;
+    run ??= beginOpen();
     // mpv first: a player that cannot start does not start a swarm.
     if (!(await ready)) throw new Error('mpv is not initialized');
+    if (run.stale) return;
     hooks.openTorrentFile?.(torrents[0]);
     return;
   }
@@ -494,6 +493,9 @@ async function loadFilesNow(paths: string[]) {
   if (!videos.length && (!player.hasFile || playingAudio) && audios.length) {
     videos.push(...audios.splice(0));
   }
+  // Known to play: claimed before any wait. Audio onto a film is decided by
+  // the durations below and claimed then — a dub attached is no open.
+  if (videos.length) run ??= beginOpen();
   // Onto a film, an audio file is a dub only if it runs as long as the film —
   // a song dropped there is music to play, and attaching it swapped the film's
   // soundtrack for it (issue 62). One song in the drop makes the whole drop
@@ -517,14 +519,14 @@ async function loadFilesNow(paths: string[]) {
     return;
   }
 
-  // Counted only here, where something will play: a drop of subtitles or a
-  // dub onto the film is not an open a room's waiting one should yield to.
-  opens += 1;
+  const mine = (run ??= beginOpen());
   // A player that could not be created leaves `player.initError` on screen,
   // and the open fails here, before `beforeLoad` takes it over (the busy
   // state, the open's bookkeeping) for a file nothing can play.
   if (!(await ready)) throw new Error('mpv is not initialized');
+  if (mine.stale) return;
   await hooks.beforeLoad?.(videos[0]);
+  if (mine.stale) return;
   pendingAttach = [
     ...subs.map((path) => ({ kind: 'sub' as const, path })),
     ...audios.map((path) => ({ kind: 'audio' as const, path })),

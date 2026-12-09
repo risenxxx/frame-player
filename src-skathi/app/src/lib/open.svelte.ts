@@ -42,10 +42,11 @@ import {
 import { stallReadout } from './buffering-readout';
 import { baseName } from './format';
 import { t } from './i18n.svelte';
-import { latest, type Attempt } from './latest';
+import type { Attempt, Latest } from './latest';
 import { showOsd } from './osd.svelte';
 import {
   applyYtdlpPath,
+  beginOpen,
   isNetworkSource,
   loadFiles,
   pickAndLoadFiles,
@@ -612,8 +613,10 @@ function settleOpening() {
 }
 
 /// The torrent opens in flight. Begun by each one and by `abandonOpening`, so
-/// an open is stale once the viewer has left or has asked for something else.
-const opens = latest();
+/// an open is stale once the viewer has left or has asked for something else —
+/// the one token every open shares (`beginOpen`), so a file, a link or a room's
+/// film opened meanwhile overtakes a torrent too.
+const opens: Latest = { begin: beginOpen };
 
 /// How many times the viewer has left. Apart from `opens` because a step
 /// shared by several opens (`playTorrentFile`) must be able to ask "did they
@@ -713,7 +716,7 @@ export async function openTorrent(source: string, origin?: CatalogOrigin) {
       return;
     }
     if (videos.length === 1) {
-      await playTorrentFile(info, videos[0]);
+      await playTorrentFile(info, videos[0], run);
       return;
     }
     // The box has done its job, exactly as it has when a torrent turns out to
@@ -756,13 +759,13 @@ export async function pickTorrentFile() {
   if (typeof sel === 'string') await openTorrent(sel);
 }
 
-export async function playTorrentFile(info: TorrentInfo, file: TorrentFile) {
+export async function playTorrentFile(info: TorrentInfo, file: TorrentFile, run?: Attempt) {
   opening.pick = null;
   opening.linkOpen = false;
   opening.box.failed = false;
   opening.box.torrentError = null;
   const left = departures;
-  await loadFiles([file.url]);
+  await loadFiles([file.url], run);
   // Left while the file was being handed over: the `stop` has emptied the
   // playlist, and a season queued behind nothing would start by itself at the
   // next nudge.
@@ -845,7 +848,7 @@ export async function turnOnPortForwarding() {
     const fresh = await addTorrent(magnet);
     if (overtaken(run) || replaced()) return;
     const file = fresh.files.find((f) => f.index === open.index);
-    if (file) await playTorrentFile(fresh, file);
+    if (file) await playTorrentFile(fresh, file, run);
   } catch (e) {
     if (!run.stale) showOsd(t('torrent.error'), { sub: torrentFailureText(e) });
   }
@@ -1002,7 +1005,7 @@ async function openTorrentById(id: string): Promise<boolean> {
     return false;
   }
   try {
-    await loadFiles([resolved.url]);
+    await loadFiles([resolved.url], run);
   } catch {
     // Refused by mpv: the busy flag is this open's unless a newer one took it.
     if (!run.stale) opening.busy = false;
@@ -1084,7 +1087,7 @@ export async function openRememberedTorrent(row: TorrentRow) {
       (resume && videos.find((f) => f.index === resume.index)) ??
       (videos.length === 1 ? videos[0] : null);
     if (wanted) {
-      await playTorrentFile(info, wanted);
+      await playTorrentFile(info, wanted, run);
       return;
     }
     opening.pick = info;
