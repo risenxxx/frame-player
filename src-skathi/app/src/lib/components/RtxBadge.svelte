@@ -40,7 +40,7 @@
 {/snippet}
 
 {#if up && !mini}
-  <div class="rtx-badge" aria-hidden="true">
+  <div class="rtx-badge afloat" aria-hidden="true">
     <div class="rtx-back"></div>
     <div class="rtx-sec">{@render label(offWords)}</div>
     <!-- The green field carries its own words and is cut by the same edge, so
