@@ -6,6 +6,7 @@
   /// those hold episodes with positions, and an episode that was never started stands nowhere else.
   import { formatTime } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
+  import { spin } from '$lib/loop';
   import { TORRENT_H, TORRENT_PICTURE } from '$lib/home-layout';
   import type { TorrentRow } from '$lib/torrent.svelte';
   import { fmtSize } from '$lib/units';
@@ -95,7 +96,7 @@
       <span class="tcard-name">{name}</span>
       {#if opening}
         <!-- Resolving a magnet is a second at best, and the card answers the click at once. -->
-        <span class="tcard-line working"><span class="tcard-spin"></span><span>{t('torrent.resolving')}</span></span>
+        <span class="tcard-line working"><span class="tcard-spin" {@attach spin}></span><span>{t('torrent.resolving')}</span></span>
       {:else}
         <span class="tcard-line">
           {#if row.known?.feed}<span class="tag" data-tip={t('start.torrent_feed_tip')}>{t('start.torrent_feed')}</span>{/if}
@@ -291,7 +292,6 @@
     border: 1.5px solid var(--line-hi);
     border-top-color: var(--fg2);
     margin-top: 3px;
-    animation: spin 0.8s linear infinite;
   }
 
   .tcard-bar {

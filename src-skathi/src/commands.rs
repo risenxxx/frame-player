@@ -119,6 +119,12 @@ pub fn data_dir() -> PathBuf {
 /// `%APPDATA%` a domain logon copies to a server. `FPUI_DATA_DIR` and a portable copy keep
 /// everything in one folder.
 pub fn cache_dir() -> PathBuf {
+    // A test run never touches the installed player's caches: every purge a
+    // test reaches (a torrent's folder deleted, a file forgotten) works on a
+    // folder of its own.
+    #[cfg(test)]
+    return std::env::temp_dir().join(format!("fp-test-cache-{}", std::process::id()));
+    #[cfg_attr(test, allow(unreachable_code))]
     if std::env::var_os("FPUI_DATA_DIR").is_some() || portable_root().is_some() {
         return data_dir().join("cache");
     }

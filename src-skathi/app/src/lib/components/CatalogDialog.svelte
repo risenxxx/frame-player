@@ -29,6 +29,7 @@
     type Release,
   } from '$lib/catalog.svelte';
   import { joinList, t } from '$lib/i18n.svelte';
+  import { fadeTo } from '$lib/loop';
   import { parts } from '$lib/parts';
   import { fmtSize } from '$lib/units';
 
@@ -38,6 +39,9 @@
     /// every surface change is.
     onSettings: () => void;
   }
+
+  /** The skeletons' pulse: to 0.45 and back, 1.3 s each way. */
+  const skelPulse = fadeTo(0.45, 1300);
 
   let { onclose, onSettings }: Props = $props();
 
@@ -359,12 +363,12 @@
   <div class="cat-grid" aria-busy="true" aria-label={t('catalog.searching')}>
     {#each { length: 20 }, i (i)}
       <div class="cat-card">
-        <span class="cat-poster skel"></span>
+        <span class="cat-poster skel" {@attach skelPulse}></span>
         <!-- Two lines, the second shorter, because that is the shape of a title
              above a year. Uneven widths keep a block of twenty from reading as
              a table. -->
-        <span class="skel skel-line" style="width: {70 + ((i * 37) % 26)}%"></span>
-        <span class="skel skel-line short"></span>
+        <span class="skel skel-line" {@attach skelPulse} style="width: {70 + ((i * 37) % 26)}%"></span>
+        <span class="skel skel-line short" {@attach skelPulse}></span>
       </div>
     {/each}
   </div>
@@ -373,7 +377,7 @@
 {#snippet skeletonReleases()}
   <div class="cat-releases" aria-busy="true" aria-label={t('catalog.looking')}>
     {#each { length: 6 }, i (i)}
-      <div class="skel skel-rel"></div>
+      <div class="skel skel-rel" {@attach skelPulse}></div>
     {/each}
   </div>
 {/snippet}
@@ -874,19 +878,9 @@
        Alternating rather than looping, so there is no jump back at the seam,
        and it stops the moment the data lands — the objection to the catalog
        button's gradient (permanent motion in the corner of the eye) does not
-       apply to something that exists for half a second. */
-    animation: cat-pulse 1.3s ease-in-out infinite alternate;
-  }
-
-  /* Its own keyframes, because Svelte scopes them like every other rule in a
-     component — the `spin` the torrent rows animate on lives in their file, and
-     naming it here would point at nothing at all. (Writing the literal opening
-     tag of a style block in a comment is what `css-orphans` finds with
-     `lastIndexOf`, so this says it in words instead.) */
-  @keyframes cat-pulse {
-    to {
-      opacity: 0.45;
-    }
+       apply to something that exists for half a second. The pulse itself is
+       `skelPulse`, a Web Animation cancelled when the skeleton goes (see
+       `$lib/loop`): a CSS one kept running on the removed blocks. */
   }
 
   /* `.cat-poster` already carries the 2:3 ratio and the radius, so a skeleton
