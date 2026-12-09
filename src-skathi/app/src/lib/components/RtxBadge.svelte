@@ -19,9 +19,15 @@
 
   let up = $state(false);
 
+  /// `on` is read through to the state it is computed from, so a re-read of
+  /// the driver's answer that came back the same (each opening of the Picture
+  /// menu asks again) would rerun the effect below; a `$derived` lets through
+  /// only a change of the value itself.
+  const isOn = $derived(on);
+
   // Raised by the change to on, not by being on: it reports a moment.
   $effect(() => {
-    if (!on) {
+    if (!isOn) {
       up = false;
       return;
     }

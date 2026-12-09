@@ -311,7 +311,11 @@ export async function refreshUpscaleApplied() {
   const seq = ++appliedAsked;
   const st = await systemUpscalersActive();
   if (seq !== appliedAsked) return;
-  upscale.applied = { rtx: st.rtx, rtxHdr: st.rtxHdr };
+  // The same answer again is no news: a new object would wake everything that
+  // reads it (the RTX plate among them) for nothing.
+  if (st.rtx !== upscale.applied.rtx || st.rtxHdr !== upscale.applied.rtxHdr) {
+    upscale.applied = { rtx: st.rtx, rtxHdr: st.rtxHdr };
+  }
   if (st.rtxHdrPeak !== upscale.hdrPeak) {
     upscale.hdrPeak = st.rtxHdrPeak;
     if (player.hasFile) void apply();
