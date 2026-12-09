@@ -104,7 +104,7 @@ describe('PosterClock', () => {
 
   it('takes a frame at close unless the schedule just took this place', () => {
     const c = new PosterClock();
-    expect(c.worthAtClose(MIN_POS_S - 1)).toBe(false);
+    expect(c.worthAtClose(5)).toBe(true);
     expect(c.worthAtClose(600)).toBe(true);
     c.kept(600);
     expect(c.worthAtClose(600.4)).toBe(false);

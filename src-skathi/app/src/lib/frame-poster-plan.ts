@@ -79,8 +79,10 @@ export class PosterClock {
 
   /// Whether a frame at `pos` is worth taking as the file closes: not when the
   /// last kept one is this very place (a pause the schedule already took).
+  /// Where the file starts counting is the history's to say (`positionKept`,
+  /// which knows the duration: a short clip starts before `MIN_POS_S`).
   worthAtClose(pos: number): boolean {
-    return pos >= MIN_POS_S && (this.shotAt === null || Math.abs(pos - this.shotAt) >= 1);
+    return this.shotAt === null || Math.abs(pos - this.shotAt) >= 1;
   }
 
   /// The frame was refused as degenerate; the last kept one stays.

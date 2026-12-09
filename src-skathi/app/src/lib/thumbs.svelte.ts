@@ -462,8 +462,9 @@ async function issueExact(pos: number) {
   }
   // The cursor has moved on, or the file has changed: the layer keeps this
   // frame unseen, and the next rest asks again.
-  if (seq !== reqSeq || thumbPath !== path || hoverAt?.() !== pos) return;
+  if (seq !== reqSeq || thumbPath !== path) return;
   loaderOff();
+  if (hoverAt?.() !== pos) return;
   thumbs.live = pos;
 }
 
@@ -641,6 +642,8 @@ export function thumbLoaded(url: string) {
 /// The popup closed: the time to give frames back, with none of them on
 /// screen.
 export function thumbsClosed() {
+  // A request still on its way raises nothing over the next hover.
+  loaderOff();
   thumbs.live = null;
   thumbs.cell = null;
   trim(KEPT_CLOSED);

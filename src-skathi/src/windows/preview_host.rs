@@ -86,6 +86,9 @@ struct State {
     open: Option<Open>,
     /// A file the core could not open: not tried again until another file was.
     failed: Option<String>,
+    /// A link the core could not open, and how many times: a network's failure may pass, so it is tried
+    /// again at later rests, [`LINK_TRIES`] times in all before it counts as `failed`.
+    link_failed: Option<(String, u32)>,
     /// Playback lost its hardware decoder to a preview core once: software from then on.
     software: bool,
     used: Option<Instant>,
@@ -197,6 +200,24 @@ unsafe fn link_target(api: &Api, playback: Raw, path: &str) -> Result<String, St
     }
     let opened = string(api, playback, c"stream-open-filename");
     Ok(if opened.is_empty() { path.to_string() } else { opened })
+}
+
+/// How many times a link's core may fail to open before the link counts as one it cannot open.
+const LINK_TRIES: u32 = 3;
+
+/// A link's options as playback has them ([`CARRIED`]), read only while playback is on that link and
+/// opened it as `target`, before and after: a file change between the hover's admission and this read
+/// would otherwise give the next file's headers and cookies to the previous link.
+unsafe fn link_carried(api: &Arc<Api>, playback: Raw, path: &str, target: &str) -> Result<Vec<Arc<Carried>>, String> {
+    let on = || link_target(api, playback, path).is_ok_and(|t| t == target);
+    if !on() {
+        return Err("playback opened another file".into());
+    }
+    let carried = CARRIED.iter().filter_map(|name| Carried::read(api, playback, name)).map(Arc::new).collect();
+    if !on() {
+        return Err("playback opened another file".into());
+    }
+    Ok(carried)
 }
 
 /// How long playback's close waits for a hover to let a retired core go ([`Host::close`]): the hover
@@ -389,6 +410,7 @@ impl Host {
             match made {
                 Ok(preview) => {
                     s.failed = None;
+                    s.link_failed = None;
                     // A carried option playback changed while the core was opening reached no core
                     // (`changed` had none to give it to): it is given now, so the preview never draws
                     // with a setting playback no longer has.
@@ -401,9 +423,19 @@ impl Host {
                 }
                 Err(e) => {
                     eprintln!("[fpui preview] {e}");
-                    s.failed = Some(path.to_string());
                     // No core answered: the measurement had nothing of its own to time or to blame.
                     s.measure = None;
+                    if link {
+                        let tries = match &s.link_failed {
+                            Some((of, n)) if of == path => n + 1,
+                            _ => 1,
+                        };
+                        if tries < LINK_TRIES {
+                            s.link_failed = Some((path.to_string(), tries));
+                            return Err(transient(e));
+                        }
+                    }
+                    s.failed = Some(path.to_string());
                     return Err(e);
                 }
             }
@@ -448,7 +480,9 @@ impl Host {
             }
         }
         // A hover a newer one or a close took the place of is that hover's failure, not the file's.
-        let pts = shot.map_err(|e| if e == "superseded" || e == "the preview core was closed" { transient(e) } else { e })?.pts;
+        // A link's seek that failed is the network's at that moment (a timeout), not the link's: asked
+        // again at the next rest.
+        let pts = shot.map_err(|e| if link || e == "superseded" || e == "the preview core was closed" { transient(e) } else { e })?.pts;
         // The answer's picture went to the layer from the core's control thread: it is there unless that
         // failed, which is this hover's failure.
         preview_layer::shown().map(|()| pts).map_err(transient)
@@ -608,12 +642,12 @@ fn open(
     // Read while playback is still on the file (`cancel` clear), as its decoder is below.
     let carried: Vec<Arc<Carried>> = match target {
         None => Vec::new(),
-        Some(_) => {
+        Some(target) => {
             let read = on_playback(playback, |_, raw| {
                 if cancel.load(Ordering::Acquire) {
                     return Err("playback opened another file".to_string());
                 }
-                Ok(CARRIED.iter().filter_map(|name| unsafe { Carried::read(api, raw, name) }).map(Arc::new).collect())
+                unsafe { link_carried(api, raw, path, target) }
             });
             match read.and_then(|r| r) {
                 Ok(c) => c,

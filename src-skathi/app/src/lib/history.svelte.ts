@@ -990,6 +990,10 @@ async function markMissing(items: RecentItem[]) {
 /// for again.
 const posterDone = new Map<string, 'small' | 'wide'>();
 const posterReads = latest();
+/// Moves on each time a poster is filed from the picture on screen
+/// (`posterRenewed`): a read begun before then is of an older picture and must
+/// not replace the new one when it lands.
+const posterRevision = new Map<string, number>();
 
 /**
  * The pictures of what is on screen, one at a time rather than in a batch: each
@@ -1011,9 +1015,12 @@ export async function wantPosters(ids: readonly string[], size: 'small' | 'wide'
     const item = history.recent.find((r) => r.id === id);
     if (!item || item.missing) continue;
     posterDone.set(id, size);
+    const revision = posterRevision.get(id) ?? 0;
     const buf = await posterOf({ ...item }, size);
+    // Filed from the screen meanwhile: that picture stands (`posterRenewed`).
+    const renewed = (posterRevision.get(id) ?? 0) !== revision;
     const live = history.recent.find((r) => r.id === id);
-    if (buf && buf.byteLength > 8 && live) {
+    if (buf && buf.byteLength > 8 && live && !renewed) {
       if (live.poster) URL.revokeObjectURL(live.poster);
       live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
     }
@@ -1029,8 +1036,11 @@ export async function wantPosters(ids: readonly string[], size: 'small' | 'wide'
 /// rather than keeping what it decoded before. The close that took it raised
 /// the start screen first, so its card may well have been drawn already.
 export async function posterRenewed(id: string) {
+  const revision = (posterRevision.get(id) ?? 0) + 1;
+  posterRevision.set(id, revision);
   posterDone.delete(id);
   const buf = await posterSaved({ id }).catch(() => null);
+  if (posterRevision.get(id) !== revision) return;
   const live = history.recent.find((r) => r.id === id);
   if (!buf || buf.byteLength <= 8 || !live) return;
   if (live.poster) URL.revokeObjectURL(live.poster);

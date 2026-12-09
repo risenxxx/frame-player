@@ -80,8 +80,11 @@ let clock = new PosterClock();
 /// per file (the stream server may be gone by the time the file is closed).
 let torrentFile: { of: string; path: string | null } | null = null;
 /// The capture in flight, which the close waits for rather than starting a second:
-/// until its frame is grabbed (`grabbed`), not until it is filed.
+/// until its frame is grabbed (`grabbed`) when it is the closing frame, until it
+/// is filed (`done`) when it is not.
 let busy: { done: Promise<void>; grabbed: Promise<void> } | null = null;
+/// The file and the place the capture in flight is taking, once it has decided.
+let capturing: { path: string; pos: number } | null = null;
 
 // The history deleted this file's poster (a seek back before the start floor,
 // a finish): the next frame is taken as if none had been.
@@ -100,7 +103,11 @@ export function initFramePosters() {
 /// to be taken of it. A torrent's local file is null until looked up.
 function posterSource(path: string): string | null {
   if (isDemoSource(path) || isPrivatePath(path)) return null;
-  if (parseTorrentUrl(path)) return torrentFile?.of === path ? torrentFile.path : null;
+  if (parseTorrentUrl(path)) {
+    const local = torrentFile?.of === path ? torrentFile.path : null;
+    // The file on disk is what is filed, so it is the one a folder's exclusion is asked about.
+    return local && !isPrivatePath(local) ? local : null;
+  }
   if (isNetworkSource(path)) return linkPostersOn() ? path : null;
   return path;
 }
@@ -167,25 +174,34 @@ export async function posterBeforeClose(): Promise<void> {
   const path = player.filePath;
   if (!path) return;
   follow(path);
+  const until = performance.now() + CLOSE_WAIT_MS;
   if (busy) {
-    // A frame of the schedule is being taken: that one is the frame on screen.
-    await within(busy.grabbed);
-    return;
+    // A frame of the schedule being taken here is the frame on screen: mpv
+    // having it is enough. Another place's (a seek since) or another file's
+    // is let finish first, and then this one is taken, in the same budget.
+    if (capturing?.path === path && Math.abs(capturing.pos - player.timePos) < 1) {
+      await within(busy.grabbed, until);
+      return;
+    }
+    await within(busy.done, until);
+    if (busy || player.filePath !== path) return;
   }
   if (!posterSource(path) || !showsVideo() || player.stalled) return;
   const pos = player.timePos;
   if (!clock.worthAtClose(pos) || !positionKept(path, pos, player.duration)) return;
   const seeking = await getProperty('seeking', 'flag').catch(() => false);
-  if (seeking || player.filePath !== path) return;
-  await within(start((grabbed) => capture(path, pos, clock, grabbed)));
+  if (seeking || player.filePath !== path || performance.now() >= until) return;
+  await within(start((grabbed) => capture(path, pos, clock, grabbed)), until);
 }
 
-function within(p: Promise<void>): Promise<void> {
-  return Promise.race([p, new Promise<void>((done) => setTimeout(done, CLOSE_WAIT_MS))]);
+/// `p`, or `until` (a `performance.now()` time), whichever comes first.
+function within(p: Promise<void>, until: number): Promise<void> {
+  return Promise.race([p, new Promise<void>((done) => setTimeout(done, Math.max(0, until - performance.now())))]);
 }
 
 async function capture(path: string, pos: number, of: PosterClock, grabbed: () => void) {
   let filed = false;
+  capturing = { path, pos };
   try {
     const target = await posterFramePath();
     // `video`: the picture without subtitles or OSD. `async` (see the head of
@@ -218,6 +234,7 @@ async function capture(path: string, pos: number, of: PosterClock, grabbed: () =
   } catch (e) {
     console.warn('frame poster failed:', e);
   } finally {
+    capturing = null;
     // `poster_from_frame` deletes the frame itself; on every other way out the
     // full-size picture would stay in the cache root.
     if (!filed) void discardPosterFrame().catch(() => {});

@@ -15,7 +15,7 @@ use std::ffi::CStr;
 
 /// Playback's options a link's core is opened with, as playback has them for the file (a resolver sets
 /// most of them file-locally). Read and set as nodes, so a header with a comma in it stays one header.
-pub const CARRIED: [&CStr; 10] = [
+pub const CARRIED: [&CStr; 11] = [
     c"user-agent",
     c"referrer",
     c"http-header-fields",
@@ -25,8 +25,10 @@ pub const CARRIED: [&CStr; 10] = [
     c"tls-verify",
     c"tls-ca-file",
     c"network-timeout",
-    // A resolver's chunked requests (`request_size`), which a server may insist on.
+    // A resolver's chunked requests, which a server may insist on: `request_size` for FFmpeg's HTTP,
+    // `curl-max-request-size` for a libmpv built with curl (absent from one without: not carried).
     c"stream-lavf-o",
+    c"curl-max-request-size",
 ];
 
 /// Whether the preview core may open `path` as a link.
