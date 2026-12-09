@@ -290,10 +290,6 @@ export function closeTopmost() {
     diag.open = false;
     return;
   }
-  if (whatsNew.open) {
-    whatsNew.open = false;
-    return;
-  }
   if (overlays.info) {
     overlays.info = false;
     return;
@@ -308,6 +304,11 @@ export function closeTopmost() {
   }
   if (overlays.settings && !apart) {
     if (!overlays.settingsOnKeys) closeSettings();
+    return;
+  }
+  // Painted under the sheets above (`Dialogs.svelte` draws it first), so it closes after them.
+  if (whatsNew.open) {
+    whatsNew.open = false;
     return;
   }
   if (overlays.ctxAt) {
