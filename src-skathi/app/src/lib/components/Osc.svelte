@@ -29,9 +29,6 @@
   }
 
   let { gone }: Props = $props();
-  // Version 2's glass prototype (FPUI_GLASS=native|mpv): a native layer at the bar's box.
-  const glassLayer =
-    typeof document !== 'undefined' && ['native', 'mpv'].includes(document.documentElement.dataset.glass ?? '');
 
   // The bar gives its own focus back as it goes. A press anywhere on it focuses it (`tabindex="-1"`, so
   // that the press takes the focus off a button), and Skathi draws a focused box with its `:focus` rung
@@ -65,7 +62,6 @@
   onmouseenter={() => (chrome.oscHover = true)}
   onmouseleave={() => (chrome.oscHover = false)}
 >
-  {#if glassLayer}<sk-layer name="glass" class="glass-layer"></sk-layer>{/if}
   {#if overlays.menu === 'queue'}
     <QueueMenu
       close={() => (overlays.menu = null)}

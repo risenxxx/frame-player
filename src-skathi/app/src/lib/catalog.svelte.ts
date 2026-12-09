@@ -34,6 +34,7 @@ import { openUpdateDialog, opening, openTorrent } from './open.svelte';
 import type { RememberedTorrent } from './torrent.svelte';
 import { player } from './player.svelte';
 import { magnetFor } from './source';
+import { preferred, viaMirror } from './mirror';
 
 /// No indexer is compiled in. Where the catalog looks when the viewer has named
 /// nowhere is asked for at runtime — see `suggested` and `catalog_config`.
@@ -463,6 +464,7 @@ export function tmdbUrl(): string {
 }
 
 export function setTmdbUrl(url: string) {
+  posterProxy = '';
   try {
     const clean = url.trim().replace(/\/+$/, '');
     if (clean) localStorage.setItem(TMDB_KEY, clean);
@@ -502,12 +504,32 @@ function readCdn(): boolean {
   }
 }
 
+/**
+ * The proxy's name posters are fetched by, as the last call to it left the
+ * choice (`viaProxy`); '' until there was one, or after the address changed.
+ *
+ * Reactive, which `mirror.ts`'s memory is not: cached trending is on screen
+ * before the readiness check has answered, and when that check moves to the
+ * other name the `<img>` tags already drawn must follow it — an image through
+ * the proxy that fails is not retried by anything (`notePosterFailed`).
+ */
+let posterProxy = $state('');
+
+/** A call to the metadata proxy by both its names (`mirror.ts`), after which the posters follow the one that goes first now. */
+async function viaProxy<T>(call: (proxy: string) => Promise<T>, retry?: (error: unknown) => boolean): Promise<T> {
+  try {
+    return await viaMirror(tmdbUrl(), call, retry);
+  } finally {
+    posterProxy = preferred(tmdbUrl());
+  }
+}
+
 export function posterUrl(path: string | null): string | null {
   if (!path) return null;
   if (catalog.cdnDirect) return `${TMDB_CDN}/${POSTER_SIZE}${path}`;
   // `path` is TMDB's own `/abc.jpg`, and the proxy validates both halves again
   // against a strict pattern before anything reaches its filesystem.
-  return `${tmdbUrl()}/img/${POSTER_SIZE}${path}`;
+  return `${posterProxy || preferred(tmdbUrl())}/img/${POSTER_SIZE}${path}`;
 }
 
 /**
@@ -620,7 +642,13 @@ export async function openCatalog() {
   catalog.suppressed = config?.disabled ?? false;
   catalog.suppressedNotice = config?.notice ?? '';
 
-  catalog.hasMeta = await catalogReady<boolean>({ proxy: tmdbUrl() }).catch(() => false);
+  // `/health` answers false rather than failing, so a false is what sends it to
+  // the mirror (`mirror.ts`); the name that answered is the one every later call
+  // and every poster through the proxy tries first.
+  catalog.hasMeta = await viaProxy(async (proxy) => {
+    if (!(await catalogReady<boolean>({ proxy }))) throw new Error('unreachable');
+    return true;
+  }).catch(() => false);
   if (!catalog.hasMeta || catalog.trending.length) {
     // Unconditionally, because the phase set above is now `loading` rather than
     // `idle` — the old guard tested for `idle` and would leave the skeletons up
@@ -633,7 +661,10 @@ export async function openCatalog() {
   const run = searches.begin();
   catalog.phase = 'loading';
   try {
-    const list = await catalogTrending<CatalogItem[]>({ proxy: tmdbUrl(), locale: locale() });
+    const list = await viaProxy(
+      (proxy) => catalogTrending<CatalogItem[]>({ proxy, locale: locale() }),
+      networkFailure,
+    );
     if (run.stale) return;
     catalog.trending = list;
     catalog.phase = 'ready';
@@ -666,11 +697,10 @@ export async function runSearch() {
   catalog.phase = 'loading';
   catalog.error = null;
   try {
-    const list = await catalogSearch<CatalogItem[]>({
-      proxy: tmdbUrl(),
-      query,
-      locale: locale(),
-    });
+    const list = await viaProxy(
+      (proxy) => catalogSearch<CatalogItem[]>({ proxy, query, locale: locale() }),
+      networkFailure,
+    );
     if (run.stale) return;
     catalog.results = list;
     catalog.phase = 'ready';
@@ -694,12 +724,10 @@ export async function pickTitle(item: CatalogItem) {
   catalog.releases = [];
   catalog.releasePhase = 'loading';
   try {
-    const details = await catalogDetails<CatalogDetails>({
-      proxy: tmdbUrl(),
-      kind: item.kind,
-      id: item.id,
-      locale: locale(),
-    });
+    const details = await viaProxy(
+      (proxy) => catalogDetails<CatalogDetails>({ proxy, kind: item.kind, id: item.id, locale: locale() }),
+      networkFailure,
+    );
     if (run.stale) return;
     catalog.picked = details;
     catalog.season = details.seasons.length ? details.seasons[0] : null;
@@ -965,6 +993,15 @@ async function releaseSource(r: Release): Promise<string> {
   }
   if (!r.magnet) throw new Error('no_source');
   return r.magnet;
+}
+
+/**
+ * Whether a failed call to the metadata proxy is the network's (worth the
+ * mirror) rather than the proxy's own answer: an HTTP 4xx, or an address the
+ * player refuses, would be the same through the other name.
+ */
+export function networkFailure(e: unknown): boolean {
+  return !/http_4\d\d|no_proxy|bad_proxy|insecure_proxy/.test(String(e));
 }
 
 /**

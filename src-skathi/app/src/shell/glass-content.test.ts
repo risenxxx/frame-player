@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CONTENT_ALL, GLASS_BASE, contentArgs, isolateArg, withIsolate } from './glass-content';
+import { CONTENT_ALL, GLASS_BASE, contentArgs, isolateArg, qualityArg, withIsolate } from './glass-content';
 
 const bar = { left: 100, top: 600 };
 
@@ -44,5 +44,11 @@ describe('the isolate argument', () => {
       'liquid-plus(40px, 14px, 0.08, 3px, 0.6, 2px, 0.6, 24px, 1.25, 0.25, 1, 0, 3, 1, 0.75, 1, @content, 2)',
     );
     expect(withIsolate('liquid-clear(12px)')).toBe('liquid-clear(12px)');
+  });
+});
+
+describe('the quality tier', () => {
+  it('is fixed for a run only by the switch, and Skathi\'s otherwise', () => {
+    expect(['', 'auto', 'full', 'reduced', 'minimal', 'low'].map(qualityArg)).toEqual(['auto', 'auto', 'full', 'reduced', 'minimal', 'auto']);
   });
 });

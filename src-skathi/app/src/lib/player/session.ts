@@ -23,7 +23,7 @@ import { extensionOf } from '../format';
 import { setHdrHint } from '../hdr-output.svelte';
 import { t } from '../i18n.svelte';
 import { showOsd } from '../osd.svelte';
-import { IS_MAC } from '../platform';
+import { IS_MAC, IS_WINDOWS } from '../platform';
 import { loadChapters } from './chapters';
 import { applyLoopMode, loadAmplify, loadLoopMode, loopOptions, volumeCeiling } from './commands';
 import { AUDIO_EXTENSIONS, isAudioPath, PATH_LIST_SEP, SUB_DIRS, SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS } from './files';
@@ -207,6 +207,20 @@ export async function initPlayer(config: PlayerHooks): Promise<Array<() => void>
   // `gpu-shader-cache-dir` in the viewer's mpv.conf wins, as every line does.
   const shaderCache = await mpvShaderCacheDir().catch(() => null);
   if (shaderCache) initialOptions['gpu-shader-cache-dir'] = shaderCache;
+
+  // The cache only helps if a shader's source stays the same. Under D3D11
+  // libplacebo has no specialisation constants, so it writes every constant
+  // into the source: the linearisation it puts into each upscaler pass
+  // (which follows the output's white and black, so moving the window between
+  // an HDR and an SDR display, which moves mpv's target, changes it) and the
+  // scaler weights (which follow the window's size). Each such change was a
+  // new source, a cache miss and the 12 s compile again, with the picture
+  // standing still (a report: every move across displays, then fullscreen on
+  // the new one). As dynamic constants they are uniforms, and the source does
+  // not change. Not on macOS: Vulkan has specialisation constants, whose
+  // values are not part of the cached source (measured: the same 37 objects
+  // loaded for an SDR target, an HDR10 one and another size).
+  if (IS_WINDOWS) initialOptions['libplacebo-opts'] = 'dynamic_constants=yes';
 
   // The font directory is configured before init; changing the option later
   // triggers mpv's subtitle-renderer refresh after the viewer imports a font.
