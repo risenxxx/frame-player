@@ -48,6 +48,7 @@ import {
   type Sample,
 } from './clock';
 import { LOST_AFTER_MS, netFigures, type LinkWord, type NetStats } from './quality';
+import { noteFailed, noteWorked, routes } from '../mirror';
 
 /**
  * The relay this build points at by default.
@@ -112,6 +113,20 @@ const PUBLISH_SETTLE_MS = 1500;
 const PING_MISSED_MS = 1500;
 const PING_SUSPECT_MS = 2000;
 const MISSED_TO_RECONNECT = 3;
+
+/**
+ * How long a socket to the built-in relay may take to open and be answered —
+ * `welcome` or a refusal to its `hello` — before the attempt is given up and
+ * the next one goes to its other name (`mirror.ts`): a network that lets the
+ * socket open and then passes nothing is cut as surely as one that never lets
+ * it open. 3 s, one
+ * more for every second failed attempt, up to 15 s, so a merely slow network
+ * still gets through. A relay the viewer chose has no other name, and its
+ * sockets wait as long as the system lets them.
+ */
+export function openTimeoutMs(attempt: number): number {
+  return Math.min(15_000, 3000 * (1 + Math.floor(attempt / 2)));
+}
 /// When a ping is looked at again, to start the suspect cadence early.
 const PING_LOOK_MS = PING_MISSED_MS + 100;
 
@@ -151,6 +166,13 @@ export interface RoomEvent {
 
 class Wire {
   phase = $state<Phase>('off');
+  /**
+   * The relay's address this player reached it by (`https://…`, no path), or ''
+   * while not connected. The built-in relay has two names (`mirror.ts`); the
+   * invitation names the one that worked here. Both reach one relay, so guests
+   * who came by the other name are in the same room.
+   */
+  via = $state('');
   /// The room code, once the relay has answered. Never what was typed.
   room = $state('');
   me = $state('');
@@ -360,6 +382,9 @@ let pingTimer: ReturnType<typeof setTimeout> | undefined;
 let pingsSent = 0;
 /// The address the socket was opened with, for a reconnect.
 let wantUrl = '';
+/// The address the current socket was actually opened to: `wantUrl` or its mirror.
+let openedTo = '';
+let openTimer: ReturnType<typeof setTimeout> | undefined;
 /// The watchdog's beat (`WAKE_BEAT_MS`) and when it last ran.
 let wakeTimer: ReturnType<typeof setInterval> | undefined;
 let lastBeat = 0;
@@ -429,6 +454,22 @@ const RESTATE_SLACK_S = 0.25;
 /// nobody putting it back.
 const RESTORE_WAIT_MS = 5000;
 let restoreWaitTimer: ReturnType<typeof setTimeout> | undefined;
+/// What this player held when it came back to a recreated room as a guest: if
+/// the host it waits for leaves before restoring (a socket of this same player,
+/// given up on and then admitted late, says goodbye), the room's host is this
+/// player, and the restore is its own to do (`members`). Kept apart from
+/// `awaitingRestore`, which is only the interface's wait: a late socket can say
+/// goodbye after that wait ran out, and the rules are still this player's to
+/// put back. Dropped when restored, when somebody else's timeline replaces the
+/// room's, on a new welcome, and on leaving.
+let heldForRestore: {
+  timeline: Timeline;
+  /// The relay-clock time the timeline is projected from, and the monotonic
+  /// time it was taken at, so a later restore projects to *now*.
+  at: number;
+  taken: number;
+  rules: { hostOnly: boolean; shareAudio: boolean; shareSubs: boolean };
+} | null = null;
 function endRestoreWait() {
   clearTimeout(restoreWaitTimer);
   wire.awaitingRestore = false;
@@ -546,15 +587,17 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   // on, and the relay would keep the seat — and a host's controls — for the
   // whole resume window. Come back on a socket of its own just to say it.
   const live = socket !== null && socket.readyState === WebSocket.OPEN && wire.on;
-  if (!live && resume && wantUrl && wantRoom === resume.room) releaseSeat(wantUrl, resume.room, resume.token);
+  if (!live && resume && wantUrl && wantRoom === resume.room) releaseSeat(routes(wantUrl), resume.room, resume.token);
   wantJoin = false;
   wantRoom = null;
   resume = null;
   beenIn = '';
+  heldForRestore = null;
   relayCaps = [];
   lastMe = '';
   clearTimeout(retryTimer);
   clearTimeout(pingTimer);
+  clearTimeout(openTimer);
   stopWatch();
   const sock = socket;
   socket = null;
@@ -567,6 +610,7 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
   }
   sock?.close();
   wire.phase = 'off';
+  wire.via = '';
   wire.room = '';
   wire.me = '';
   wire.host = '';
@@ -598,14 +642,65 @@ export function leaveRoom(opts: { quiet?: boolean } = {}) {
 }
 
 function open(url: string) {
+  // The built-in relay's name that worked last, or its other one after a
+  // failure (`noteFailed` below): each attempt asks again.
+  const ways = routes(url);
+  const target = ways[0];
   let sock: WebSocket;
   try {
-    sock = new WebSocket(url);
+    sock = new WebSocket(target);
   } catch {
     fail('unreachable');
     return;
   }
   socket = sock;
+  openedTo = target;
+  /// Whether this socket's `hello` carried a resume token (set in `onopen`).
+  let resuming = false;
+  clearTimeout(openTimer);
+  if (ways.length > 1) {
+    // A connection that never opens, or opens and never answers the `hello`,
+    // is closed here, and `onclose` moves on to the other name, rather than
+    // waiting out the system's own timeout. The relay's answer clears it
+    // (`welcome` and `error` in `handle`).
+    const ms = openTimeoutMs(attempt);
+    openTimer = setTimeout(() => {
+      if (socket === sock) {
+        console.info(`[sync] no answer in ${ms} ms, trying the other address`);
+        // A first join's `hello` may have been admitted with its `welcome`
+        // still on the way: say goodbye on the same socket, which the relay
+        // reads in that member's own loop, so a late admission frees its seat
+        // instead of holding it beside the retry as a second member. A dead
+        // socket loses it, and then there was no admission to free.
+        if (!resuming || sock.readyState !== WebSocket.OPEN) {
+          sayBye(sock);
+          sock.close();
+          return;
+        }
+        // A resume is decided by the relay's answer, not by the token sent: a
+        // token that has expired is admitted as a new member (or a recreated
+        // room's host). The retry starts now; this socket stays to hear its
+        // late `welcome`, if one comes — a fresh admission is said goodbye to,
+        // a real resume is left to be replaced by the retry's own resume
+        // (a `bye` there would take the member, and a host's role, out of the
+        // room the retry is coming back to).
+        socket = null;
+        sock.onclose = null;
+        sock.onmessage = (ev) => {
+          let msg: ServerMsg;
+          try {
+            msg = JSON.parse(String(ev.data)) as ServerMsg;
+          } catch {
+            return;
+          }
+          if (msg.t === 'welcome' && msg.me !== lastMe) sayBye(sock);
+          if (msg.t === 'welcome' || msg.t === 'error') sock.close();
+        };
+        setTimeout(() => sock.close(), LATE_WELCOME_MS);
+        lost(target, url);
+      }
+    }, ms);
+  }
 
   sock.onopen = () => {
     if (socket !== sock) return;
@@ -616,6 +711,7 @@ function open(url: string) {
     // such room", not a new one.
     const back = room !== '' && room === beenIn;
     sentRecreate = back && relayCaps.includes('recreate');
+    resuming = back && resume?.room === room;
     send({
       t: 'hello',
       ver: PROTOCOL_VERSION,
@@ -647,15 +743,7 @@ function open(url: string) {
   sock.onclose = () => {
     if (socket !== sock) return;
     socket = null;
-    clearTimeout(pingTimer);
-    // A refusal has already set the error and cleared `wantJoin`; anything else
-    // is the network, and the network comes back.
-    if (!wantJoin) {
-      wire.phase = 'off';
-      return;
-    }
-    wire.phase = 'connecting';
-    retry(url);
+    lost(target, url);
   };
 
   sock.onerror = () => {
@@ -694,6 +782,7 @@ function fail(code: SyncError) {
   wantRoom = null;
   resume = null;
   beenIn = '';
+  heldForRestore = null;
   stopWatch();
   wire.phase = 'off';
 }
@@ -704,13 +793,18 @@ function fail(code: SyncError) {
  * The old socket is let go first, so whatever it says on its way out — a late
  * close, a late message — is not this session's (`socket !== sock`).
  */
-function reconnectNow(why: string) {
+function reconnectNow(why: string, lost = false) {
   if (!wantJoin || !wantUrl) return;
   console.info(`[sync] reconnecting: ${why}`);
+  // A socket gone silent is how a connection cut part-way through looks: the
+  // other name is tried. A wake from sleep says nothing about the address.
+  if (lost && openedTo) noteFailed(openedTo);
   const sock = socket;
   socket = null;
   clearTimeout(pingTimer);
   clearTimeout(retryTimer);
+  clearTimeout(openTimer);
+  wire.via = '';
   try {
     sock?.close();
   } catch {
@@ -746,40 +840,93 @@ const RELEASE_MS = 5000;
  * room's state — the viewer has already left as far as the player is
  * concerned — and any failure only means the relay lets the seat go when its
  * window runs out, as it would have anyway. As version 1.
+ *
+ * `bye` goes right behind `hello`, not after the `welcome`: the relay reads
+ * the `hello` in its handshake and the next message in the member's read loop,
+ * so the goodbye does not depend on the welcome reaching this player. Waiting
+ * for it did: a resume whose welcome the relay wrote and the network lost
+ * ended in a close without a goodbye, which the relay counts as a fresh
+ * absence — the seat, and a host's controls, held for a whole new window.
+ *
+ * `urls` is every name the relay has (`routes`), the one tried first first.
+ * The next name is tried only when this one never opened: no `hello` left, so
+ * the relay cannot have resumed anything by it. A socket that opened has sent
+ * both messages, and a second resume by another name could only renew the
+ * hold that the first one's goodbye, if it was lost, had already renewed.
  */
-function releaseSeat(url: string, room: string, token: string) {
+function releaseSeat(urls: readonly string[], room: string, token: string) {
+  const [url, ...rest] = urls;
+  if (!url) return;
+  const next = () => releaseSeat(rest, room, token);
   let sock: WebSocket;
   try {
     sock = new WebSocket(url);
   } catch {
+    next();
     return;
   }
+  let opened = false;
   const give = setTimeout(() => sock.close(), RELEASE_MS);
   sock.onopen = () => {
-    sock.send(
-      JSON.stringify({
-        t: 'hello',
-        ver: PROTOCOL_VERSION,
-        room,
-        name: displayName(),
-        ...(clientApp ? { app: clientApp } : {}),
-        ...(clientCaps ? { caps: [...clientCaps(), 'resume'] } : {}),
-        resume: token,
-      } satisfies ClientMsg),
-    );
-  };
-  sock.onmessage = (ev) => {
+    opened = true;
     try {
-      if ((JSON.parse(String(ev.data)) as ServerMsg).t === 'welcome') {
-        sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
-      }
+      sock.send(
+        JSON.stringify({
+          t: 'hello',
+          ver: PROTOCOL_VERSION,
+          room,
+          name: displayName(),
+          ...(clientApp ? { app: clientApp } : {}),
+          ...(clientCaps ? { caps: [...clientCaps(), 'resume'] } : {}),
+          resume: token,
+        } satisfies ClientMsg),
+      );
+      sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
     } catch {
       // closed below regardless
     }
+  };
+  // The relay's first answer — the welcome or a refusal — means both messages
+  // have been read; the socket has nothing more to do.
+  sock.onmessage = () => {
     clearTimeout(give);
     sock.close();
   };
-  sock.onclose = () => clearTimeout(give);
+  sock.onclose = () => {
+    clearTimeout(give);
+    if (!opened) next();
+  };
+}
+
+/// How long a socket given up on during a resume waits for its late `welcome`.
+const LATE_WELCOME_MS = 15_000;
+
+function sayBye(sock: WebSocket) {
+  if (sock.readyState !== WebSocket.OPEN) return;
+  try {
+    sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
+  } catch {
+    // closing regardless
+  }
+}
+
+/// The current socket is gone (closed, or given up on): retry, or stop.
+function lost(target: string, url: string) {
+  clearTimeout(pingTimer);
+  clearTimeout(openTimer);
+  wire.via = '';
+  // A refusal has already set the error and cleared `wantJoin`; anything else
+  // is the network, and the network comes back.
+  if (!wantJoin) {
+    wire.phase = 'off';
+    return;
+  }
+  wire.phase = 'connecting';
+  // Lost or never made: the next attempt goes to the relay's other name, if
+  // it has one. Both are the same relay, so a drop that was the relay's own
+  // costs nothing by it.
+  noteFailed(target);
+  retry(url);
 }
 
 function send(msg: ClientMsg) {
@@ -795,7 +942,10 @@ function send(msg: ClientMsg) {
 function handle(msg: ServerMsg) {
   switch (msg.t) {
     case 'welcome': {
+      clearTimeout(openTimer);
       attempt = 0;
+      noteWorked(openedTo);
+      wire.via = openedTo.replace(/^ws/i, 'http').replace(/\/ws$/, '');
       // What this player held before the socket went: a room the relay forgot
       // and has just made again is told it (`restore` below).
       const returning = beenIn !== '' && beenIn === msg.room;
@@ -803,6 +953,9 @@ function handle(msg: ServerMsg) {
       const heldRules = { hostOnly: wire.hostOnly, shareAudio: wire.shareAudio, shareSubs: wire.shareSubs };
       const heldAt = serverNow();
       const resumed = returning && msg.me === lastMe;
+      // A resume into the same room keeps what is still to be put back: the
+      // relay kept the room as it was, still unrestored. Anything else drops it.
+      if (!resumed) heldForRestore = null;
       wire.phase = 'joined';
       wire.room = msg.room;
       // A room this player created is the room a reconnect goes back to: the
@@ -869,6 +1022,7 @@ function handle(msg: ServerMsg) {
       endRestoreWait();
       if (returning && !resumed && msg.timeline.rev === 0 && !msg.timeline.content && !wire.isHost && wire.members.length > 1) {
         wire.awaitingRestore = true;
+        heldForRestore = { timeline: held, at: heldAt, taken: performance.now(), rules: heldRules };
         restoreWaitTimer = setTimeout(() => {
           if (!wire.awaitingRestore) return;
           wire.awaitingRestore = false;
@@ -879,6 +1033,10 @@ function handle(msg: ServerMsg) {
       break;
     }
     case 'timeline':
+      // Somebody else put the room back (or moved on): nothing left to restore.
+      // Not the relay's own change (`by` empty — a freeze for a member still
+      // loading), which replaces nobody's film.
+      if (msg.by !== '' && msg.by !== wire.me) heldForRestore = null;
       applyTimeline({
         content: msg.content,
         tracks: msg.tracks,
@@ -896,6 +1054,20 @@ function handle(msg: ServerMsg) {
       wire.host = msg.host;
       applyRules(msg);
       wire.waiting = msg.waiting;
+      // Made host before anybody put the recreated room back: nobody else
+      // will, so this player does, as its own welcome would have had it been
+      // host then — the rules always, the film only while the room is still
+      // empty (the wait running out may already have let this player say one).
+      if (heldForRestore && wire.isHost) {
+        const { timeline: heldTl, at, taken, rules } = heldForRestore;
+        heldForRestore = null;
+        const empty = wire.timeline.rev === 0 && !wire.timeline.content;
+        endRestoreWait();
+        if (rules.hostOnly !== wire.hostOnly || rules.shareAudio !== wire.shareAudio || rules.shareSubs !== wire.shareSubs) {
+          setRoomRules(rules);
+        }
+        if (empty && heldTl.content) restore(heldTl, at + (performance.now() - taken));
+      }
       // Nobody else left to restore the room: what plays here may be said.
       if (wire.members.length < 2) endRestoreWait();
       onRoomCb(false);
@@ -912,6 +1084,8 @@ function handle(msg: ServerMsg) {
       break;
     }
     case 'error': {
+      // The relay answered: the handshake's deadline is over either way.
+      clearTimeout(openTimer);
       let code: SyncError = isErrorCode(msg.code) ? msg.code : 'bad_message';
       // Going back to a room that is no longer there, on a relay that could not
       // make it again: it restarted and forgot every room. Said as it is,
@@ -1258,7 +1432,7 @@ function schedulePing(wait = PING_FAST_MS) {
     const c = Date.now();
     const missed = missedInARow(pings, c);
     if (missed >= MISSED_TO_RECONNECT) {
-      reconnectNow(`${missed} pings unanswered`);
+      reconnectNow(`${missed} pings unanswered`, true);
       return;
     }
     pingsSent += 1;

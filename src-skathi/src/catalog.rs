@@ -83,6 +83,53 @@ fn http() -> &'static reqwest::Client {
     })
 }
 
+/// The client for the metadata proxy: `http()` with short fuses.
+///
+/// The built-in proxy has a second name (`mirror.ts` in the page), tried when a call by the first
+/// fails, and a network that cuts the connection does it in one of two ways: it never lets it
+/// open, or it lets the first few kilobytes through and then nothing. So a connection gets 3 s and
+/// a silence in the middle of an answer 8 s, rather than the whole 15 s, before the page moves on
+/// to the other name. The proxy answers from TMDB or its cache, so neither is near a real answer's
+/// time. Only the built-in proxy gets it (`proxy_http`): an address the viewer set has no other
+/// name to move on to, and keeps `http()`'s 15 s for the whole request. The indexer keeps
+/// `http()` too: a search of a dozen trackers is slow in its first byte.
+fn tmdb_http() -> &'static reqwest::Client {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .user_agent(format!("FramePlayer/{}", env!("CARGO_PKG_VERSION")))
+            .timeout(TIMEOUT)
+            .connect_timeout(Duration::from_secs(3))
+            .read_timeout(Duration::from_secs(8))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
+/// The built-in proxy's two names, the only addresses `tmdb_http`'s short fuses are for.
+const BUILT_IN_PROXIES: [&str; 2] = ["tmdb.frameplayer.app", "tmdb-mirror.frameplayer.app"];
+
+/// The client for a call to `base` (as `proxy_base` gives it): the short fuses for the built-in
+/// proxy by either of its names, exactly — `https`, the default port, the root and nothing else,
+/// as `builtIn` in the page's `mirror.ts` — and `http()` for any other address.
+fn proxy_http(base: &str) -> &'static reqwest::Client {
+    let built_in = reqwest::Url::parse(base).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.port().is_none()
+            && u.username().is_empty()
+            && u.password().is_none()
+            && u.query().is_none()
+            && u.fragment().is_none()
+            && u.path() == "/"
+            && u.host_str().is_some_and(|h| BUILT_IN_PROXIES.contains(&h))
+    });
+    if built_in {
+        tmdb_http()
+    } else {
+        http()
+    }
+}
+
 /// Normalise the proxy's address: no trailing slash, and a scheme required.
 ///
 /// **Plaintext is refused off loopback**, the same rule `socketUrl` applies to
@@ -183,7 +230,7 @@ pub async fn catalog_ready(proxy: String) -> bool {
         return false;
     };
     matches!(
-        http()
+        proxy_http(&base)
             .get(format!("{base}/health"))
             .timeout(Duration::from_secs(4))
             .send()
@@ -218,7 +265,7 @@ async fn tmdb_get(
     let base = proxy_base(proxy)?;
     let url = reqwest::Url::parse_with_params(&format!("{base}/3{path}"), params)
         .map_err(|e| e.to_string())?;
-    let response = http().get(url).send().await.map_err(|e| e.to_string())?;
+    let response = proxy_http(&base).get(url).send().await.map_err(|e| e.to_string())?;
     if !response.status().is_success() {
         return Err(format!("http_{}", response.status().as_u16()));
     }
@@ -1498,6 +1545,18 @@ mod tests {
         assert_eq!(dynamic_rank("hdr"), 1);
         assert_eq!(dynamic_rank("HDR10"), 1);
         assert_eq!(dynamic_rank("dv"), 1);
+    }
+
+    #[test]
+    fn only_the_built_in_proxy_gets_the_short_fuses() {
+        let short = |raw: &str| std::ptr::eq(proxy_http(&proxy_base(raw).unwrap()), tmdb_http());
+        assert!(short("https://tmdb.frameplayer.app"));
+        assert!(short("https://tmdb.frameplayer.app/"));
+        assert!(short("https://tmdb-mirror.frameplayer.app"));
+        assert!(!short("https://tmdb.frameplayer.app:8443"));
+        assert!(!short("https://tmdb.frameplayer.app/own"));
+        assert!(!short("https://proxy.example.com"));
+        assert!(!short("http://localhost:8787"));
     }
 
     #[test]
