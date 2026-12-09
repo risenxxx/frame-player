@@ -160,6 +160,16 @@ impl MpvModule {
         mpv::upscalers::system_upscalers().to_json()
     }
 
+    /// Whether the driver applies RTX Video Super Resolution and RTX Video HDR now, i.e. whether the
+    /// viewer has them on in the NVIDIA App (System > Video > RTX Video Enhancements): `{ rtx, rtxHdr }`,
+    /// each `true`, `false`, or null where it cannot be told (not an NVIDIA RTX adapter, an error). A
+    /// synthetic frame through a throw-away video processor, with the extension and without (mpv.rs
+    /// `upscalers::system_upscalers_active`); never cached. A task: never on the render thread.
+    #[task]
+    pub fn system_upscalers_active(&self) -> Value {
+        mpv::upscalers::system_upscalers_active().to_json()
+    }
+
     pub fn double_click_time(&self) -> u32 {
         sys::double_click_ms()
     }
