@@ -1,9 +1,9 @@
 // What the page asks of the system around the player: its accent colour, whether its display is in HDR,
-// and what is not ported (the shell registration, a portable copy, the default audio device, yt-dlp, the
-// macOS menu).
+// a portable copy and its registration for the file types, and what is not ported (the default audio
+// device, yt-dlp, the macOS menu).
 import { count } from './calls';
 import { signal } from './events';
-import { mpv } from './native';
+import { mpv, optional } from './native';
 import { FEATURES, neverReports, notYet } from './unavailable';
 
 /**
@@ -22,17 +22,30 @@ export function systemAccent(): string | null {
 /** The system's accent was changed, to this. */
 export const systemAccentChanged = signal<string>();
 
-/** Feature `shellHandler`: not registered. */
-export function shellHandlerState<R = boolean>(): Promise<R> {
-  return notYet('shellHandler', 'system.shellHandlerState', false);
+/**
+ * How many of the file types open this copy now: `all`, `some` (a registration that went part of the
+ * way, or another copy that took part of it since) or `none`. `none` where the host has no answer (macOS).
+ */
+export type HandlerState = 'all' | 'some' | 'none';
+const handlerState = (v: unknown): HandlerState => (v === 'all' || v === 'some' ? v : 'none');
+
+/** Windows: the file types' state for this copy, read from the registry. */
+export async function shellHandlerState(): Promise<HandlerState> {
+  count('system.shellHandlerState');
+  return handlerState(await optional.shellHandlerState?.());
 }
-export function shellHandlerSet<R = void>(_arg: { on: boolean }): Promise<R> {
-  return notYet('shellHandler', 'system.shellHandlerSet');
+/** Windows, a portable copy only: register it for the file types, or take that back; the state afterwards. Throws the host's refusal. */
+export async function shellHandlerSet(arg: { on: boolean }): Promise<HandlerState> {
+  count('system.shellHandlerSet');
+  if (!optional.shellHandlerSet) throw new Error('no shell registration on this host');
+  return handlerState(await optional.shellHandlerSet(arg.on));
 }
 
-/** Feature `portable`: an installed copy. */
-export function portableState<R>(): Promise<R> {
-  return notYet('portable', 'system.portableState', { portable: false });
+/** Whether this is a portable copy (Windows) and where its state is. An installed copy where the host has no answer (macOS). */
+export async function portableState(): Promise<{ portable: boolean; installed: boolean; location: string }> {
+  count('system.portableState');
+  const st = optional.portableState?.();
+  return { portable: st?.portable === true, installed: st?.installed !== false, location: typeof st?.location === 'string' ? st.location : '' };
 }
 
 /**

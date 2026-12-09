@@ -53,8 +53,8 @@ declare module 'native:mpv' {
   export function diagNativeTail(): Promise<{ lines: string[]; dropped: number; capture: string }>;
   /** logs.rs: the file "Open log folder" shows in its folder; null when there is none yet. */
   export function diagLogFile(): Promise<string | null>;
-  /** logs.rs: whether this copy is installed, and the FFmpeg the previews decode with. */
-  export function diagBuild(): { installed: boolean; ffmpeg: string };
+  /** logs.rs: whether this copy is installed (and portable), and the FFmpeg the previews decode with. */
+  export function diagBuild(): { installed: boolean; portable?: boolean; ffmpeg: string };
   export function zoomPan(z: number, x: number, y: number): void;
   export function mpvShaderCacheDir(): string;
   /** Now Playing (now_playing.rs): handlers once, then the listing; commands arrive on `remote`. */

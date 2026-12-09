@@ -74,8 +74,7 @@ export function diagCollect(): Promise<HostReport> {
       native,
       mpvLog,
       ffmpeg: build.ffmpeg || null,
-      // Version 2 has no portable copy.
-      copy: { installed: build.installed, portable: false },
+      copy: { installed: build.installed, portable: build.portable === true },
       logFile,
     };
   });

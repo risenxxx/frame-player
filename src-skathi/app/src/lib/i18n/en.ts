@@ -1065,14 +1065,13 @@ export const en = {
   'set.default_app_open': 'Open Settings',
   'set.default_app_audio': 'Also audio',
   'set.default_app_audio_hint': 'mp3, flac, m4a and other audio files open here too.',
-  'set.handler': 'Open video and links with this copy',
-  'set.handler_installer':
-    'Video files and frameplayer:// links open with this copy, which is how its installer registered it. Uninstalling is what undoes that.',
+  'set.handler':
+    'Register this copy for video files',
   'set.handler_hint':
-    'Windows can only tie a file type or a link to one specific path; there is no folder-local way. With an ordinary installation beside this copy, whichever ran last is the handler.',
+    'Off until you turn it on, so a copy run from a USB stick leaves the computer as it found it. On, this copy appears in “Open with” and in Windows’ Default apps, and opens the video types no default was chosen for; to make it the default for the rest, choose it with “Open Settings” above. Windows ties a file type to one specific path, so with an ordinary installation beside this copy, whichever ran last is registered.',
+  'set.handler_elsewhere':
+    'Another copy opens these files now. This copy takes them back when it next starts; turn the switch off to leave them where they are.',
   'set.portable_foot': 'Settings, watch history and caches are in {path}',
-  'set.portable_keychain':
-    'The one thing kept outside the folder is the OpenSubtitles password, which lives in the Windows credential store — a password in a file inside a folder people copy onto other machines would be worse.',
   'set.licenses_foot':
     'Frame Player 2 runs on mpv, FFmpeg and other free software libraries — covered by the LGPL and other licenses, whose full texts ship with the application.',
   'set.licenses_open': 'Open the licenses',
