@@ -678,6 +678,10 @@ async function openContent(ref: ContentRef | null) {
     }
     sync.opening = true;
     if (ref.kind === 'url') {
+      // mpv is created on the first open, and the room may move on while it
+      // starts: checked again before the load, which cannot be taken back.
+      await startPlayer();
+      if (run.stale) return;
       await loadFiles([ref.url]);
       if (run.stale) return;
     } else {
@@ -697,6 +701,8 @@ async function openContent(ref: ContentRef | null) {
         reportOpenFailure(t('sync.no_such_file'));
         return;
       }
+      await startPlayer();
+      if (run.stale) return;
       roomLoadSrc = file.url;
       await loadFiles([file.url]);
       if (run.stale) return;

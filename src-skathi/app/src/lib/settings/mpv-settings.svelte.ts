@@ -9,6 +9,7 @@
 /// every opening exactly as that did. A module singleton would carry the last
 /// opening's values into the next — and the HDR readout would then announce a
 /// display change the viewer made while the sheet was closed.
+import { untrack } from 'svelte';
 import { mpvConfSet } from '$host/mpv';
 import { hdrStatus } from '$host/system';
 import { command, getProperty } from '$host/mpv';
@@ -418,7 +419,10 @@ export class MpvSettings {
     // mpv is created on the first open, so before it there is no list to read.
     // Only the Audio tab, which shows the list, creates it to have one: the
     // sheet opening on another tab leaves the start screen without mpv.
-    if (!player.ready) {
+    // Read untracked: the settings sheet calls this from the effect that also
+    // loads mpv.conf, and mpv starting must not re-run that load over a value
+    // edited moments ago.
+    if (!untrack(() => player.ready)) {
       if (!create || !(await startPlayer())) return;
     }
     const all = await readList('audio-device-list', async (base) => {
