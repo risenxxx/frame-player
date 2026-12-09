@@ -202,6 +202,10 @@ impl TorrentService {
         // FILE_SHARE_DELETE.
         self.drop_from_session(&old_hash).await;
         crate::thumbs::release_under(crate::thumbs::state(), &from);
+        // The openings' fingerprints of the files in it are named by paths that
+        // stop existing with the rename, so they go now, by the old folder, and
+        // so does any still being made (whether or not the rename then works).
+        crate::thumbs::forget_deleted_folder(&from);
 
         std::fs::rename(&from, &to).map_err(|e| format!("{e}"))?;
         // The cached metadata describes the torrent that no longer owns this
@@ -265,6 +269,7 @@ impl TorrentService {
         // (`thumbs::release_under`); on Windows that handle alone fails the
         // whole delete.
         crate::thumbs::release_under(crate::thumbs::state(), &path);
+        crate::thumbs::forget_deleted_folder(&path);
 
         let size = dir_size(&path);
         std::fs::remove_dir_all(&path).map_err(|e| format!("{e}"))?;
@@ -319,6 +324,7 @@ impl TorrentService {
         // And the storyboard's handle, as in `forget`: on Windows the unlink
         // of a file it holds fails, and this reports nothing freed.
         crate::thumbs::release_under(crate::thumbs::state(), &path);
+        crate::thumbs::forget_deleted_folder(&path);
 
         let mut freed = 0u64;
         remove_named_files(&path, &wanted, &mut freed);
@@ -388,6 +394,7 @@ pub(super) fn clear_all(dirs: &Dirs) -> u64 {
                     continue;
                 }
                 crate::thumbs::release_under(crate::thumbs::state(), &path);
+                crate::thumbs::forget_deleted_folder(&path);
                 let size = dir_size(&path);
                 std::fs::remove_dir_all(&path).is_ok().then_some(size)
             } else if in_state {

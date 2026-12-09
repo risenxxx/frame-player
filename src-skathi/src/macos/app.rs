@@ -189,9 +189,14 @@ impl MpvModule {
         commands::screenshot_to_clipboard(&path)
     }
 
+    #[task]
     pub fn trash_file(&self, path: String) -> Result<(), String> {
-        // trash.rs: the storyboard lets go of the file first, or it writes a cache for a file that is gone.
+        // In order, on a worker: the storyboard lets go of the file (trash.rs), or it writes a
+        // cache for a file that is gone; the caches are forgotten while the file is still there
+        // (the storyboard's name needs its size and mtime, and a save handed off when playback
+        // moved on is revoked); then the file goes.
         thumbs::release_file(thumbs::state(), &path);
+        thumbs::forget_thumbs(path.clone());
         commands::trash_file(&path)
     }
 
@@ -604,6 +609,7 @@ impl MpvModule {
         thumbs::set_private_paths(paths, all)
     }
 
+    #[task]
     pub fn forget_thumbs(&self, path: String) {
         thumbs::forget_thumbs(path)
     }

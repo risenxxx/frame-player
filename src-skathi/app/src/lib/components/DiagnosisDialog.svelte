@@ -10,6 +10,7 @@
   import Dialog from '$lib/components/Dialog.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
   import { t } from '$lib/i18n.svelte';
+  import { spin } from '$lib/loop';
   import { checkLabel, checkNote, type CheckLine, type TvDevice } from '$lib/cast.svelte';
 
 
@@ -35,7 +36,7 @@
   {onclose}
 >
   {#if busy}
-    <div class="diag-waiting" role="status"><span class="loading-spin"></span>{t('cast.diagnosing')}</div>
+    <div class="diag-waiting" role="status"><span class="loading-spin" {@attach spin}></span>{t('cast.diagnosing')}</div>
   {:else}
     <ul class="diag-list">
       {#each lines as check (check.id)}

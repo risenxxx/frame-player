@@ -88,7 +88,16 @@ export function forgetThumbsUnder(arg: { folder: string }): Promise<number> {
   return call('thumbs.forgetUnder', () => mpv.forgetThumbsUnder(String(arg.folder ?? '')));
 }
 
+let clears = 0;
+
+/// How many times the caches were cleared in this run: a search that makes
+/// several host calls notes it once and stops when it moves (skip-detect).
+export function thumbCacheClears(): number {
+  return clears;
+}
+
 export function clearThumbCache(): Promise<void> {
+  clears++;
   return call('thumbs.clearCache', () => mpv.clearThumbCache());
 }
 
