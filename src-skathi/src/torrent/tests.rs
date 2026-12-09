@@ -897,14 +897,39 @@ fn an_idle_session_stops_and_comes_back() {
         std::fs::create_dir_all(meta.parent().unwrap()).unwrap();
         std::fs::write(&meta, created.as_bytes().unwrap()).unwrap();
         let magnet = format!("magnet:?xt=urn:btih:{hash}");
+        // A second torrent with none of its data here: started, it stays live
+        // (offline, nobody to fetch from), which is what pausing is seen on. A
+        // complete one pauses itself as soon as it starts.
+        let partial_stage = base.join("partial-stage");
+        std::fs::create_dir_all(&partial_stage).unwrap();
+        std::fs::write(partial_stage.join("other.mkv"), vec![7u8; 100_000]).unwrap();
+        let partial = librqbit::create_torrent(
+            &partial_stage,
+            librqbit::CreateTorrentOptions {
+                name: Some("partial"),
+                piece_length: Some(32 * 1024),
+                trackers: Vec::new(),
+            },
+            &librqbit::spawn_utils::BlockingSpawner::new(1),
+        )
+        .await
+        .unwrap();
+        let partial_hash = partial.info_hash().as_string();
+        std::fs::remove_dir_all(&partial_stage).unwrap();
+        let partial_meta = meta_path(&base, &partial_hash);
+        std::fs::write(&partial_meta, partial.as_bytes().unwrap()).unwrap();
+        let partial_magnet = format!("magnet:?xt=urn:btih:{partial_hash}");
         let dirs = Dirs::single(base.clone());
         let epoch = |s: &TorrentService| s.idle_epoch.load(Ordering::SeqCst);
         let open = |hashes: &[&str]| hashes.iter().map(|h| h.to_string()).collect::<HashSet<String>>();
 
         // A grace no timer reaches while the test runs: every check below is
         // made by hand.
+        // Offline: the torrent is started below, and a started torrent asks
+        // the DHT for peers.
         let service = Arc::new(TorrentService {
             idle_grace: Duration::from_secs(3600),
+            offline: true,
             ..Default::default()
         });
         let info = service.add(&dirs, magnet.clone(), &SessionPrefs::default()).await.unwrap();
@@ -923,9 +948,25 @@ fn an_idle_session_stops_and_comes_back() {
         service.keep(open(&[&again.info_hash]));
         assert_eq!(again.files[0].url, info.files[0].url, "a reopen rebuilt the server");
         assert!(!service.idle_check(scheduled).await, "the earlier check outlived the reopen");
-        // A late release decides nothing: what is open is what the page says.
+        // A late release decides nothing: what is open is what the page says,
+        // and an open torrent is not paused by it — seen on the partial one,
+        // opened and started the way a stream request starts it.
+        let other = service.add(&dirs, partial_magnet, &SessionPrefs::default()).await.unwrap();
+        service.keep(open(&[&again.info_hash, &other.info_hash]));
+        let handle = service.select(&other.info_hash, 0).await.unwrap();
+        assert!(!handle.is_paused(), "selecting a missing file did not start the torrent");
         service.release(&info.info_hash).await;
+        service.release(&other.info_hash).await;
+        assert!(!handle.is_paused(), "a late release paused an open torrent");
         assert!(!service.idle_check(epoch(&service)).await, "a late release stopped an open torrent");
+        // Leaving the set pauses it at once.
+        service.keep(open(&[&again.info_hash]));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !handle.is_paused() {
+            assert!(std::time::Instant::now() < deadline, "a torrent that left the set was not paused");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        drop(handle);
         assert_eq!(service.listen_port().await, bt_port);
 
         // A keep-alive connection opened now, to see it refused after the stop.
@@ -955,21 +996,8 @@ fn an_idle_session_stops_and_comes_back() {
         let first = answer(&mut kept);
         assert!(first.starts_with("HTTP/1.1 200"), "the kept connection was not served: {first}");
 
-        // Live, then closed for good: leaving the set pauses it at once…
-        let (session, handle) = {
-            let inner = service.inner.lock().await;
-            (inner.session.clone().unwrap(), inner.torrents[&again.info_hash].handle.clone())
-        };
-        session.unpause(&handle).await.unwrap();
-        assert!(!handle.is_paused());
+        // Closed for good: everything goes.
         service.keep(open(&[]));
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !handle.is_paused() {
-            assert!(std::time::Instant::now() < deadline, "a torrent that left the set was not paused");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        drop((session, handle));
-        // …and then everything goes.
         assert!(service.idle_check(epoch(&service)).await, "the idle session did not stop");
         {
             let inner = service.inner.lock().await;
@@ -1011,6 +1039,7 @@ fn an_idle_session_stops_and_comes_back() {
         // The timer itself, on a grace short enough to wait out.
         let quick = Arc::new(TorrentService {
             idle_grace: Duration::from_millis(100),
+            offline: true,
             ..Default::default()
         });
         let info = quick.add(&dirs, magnet, &SessionPrefs::default()).await.unwrap();

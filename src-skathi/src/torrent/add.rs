@@ -503,11 +503,20 @@ impl TorrentService {
     ///
     /// The session's own life is not decided here but by what the page says it
     /// has open (`keep`); a release only reschedules the check.
+    ///
+    /// **A torrent the page has open is not paused**, whatever asked. A
+    /// release is a job and runs when the runtime gets to it, while `keep` is
+    /// applied in the page's own order: so a release sent before the same
+    /// torrent was opened again (a picker dismissed and the torrent reopened at
+    /// once) finds it back in the set and does nothing, instead of pausing the
+    /// stream that has just started. A torrent the page did let go of left the
+    /// set, and `keep` pauses it through here.
     pub async fn release(self: &Arc<Self>, info_hash: &str) {
         let target = {
             let inner = self.inner.lock().await;
+            let open = self.open.lock().unwrap_or_else(|p| p.into_inner()).contains(info_hash);
             match (inner.session.clone(), inner.torrents.get(info_hash)) {
-                (Some(session), Some(entry)) => Some((session, entry.handle.clone())),
+                (Some(session), Some(entry)) if !open => Some((session, entry.handle.clone())),
                 _ => None,
             }
         };

@@ -67,6 +67,7 @@ import {
 import {
   addTorrent,
   forgetResolve,
+  letGoOf,
   releaseTorrent,
   DELETE_STUCK,
   expectFeed,
@@ -635,18 +636,6 @@ function overtaken(run: Attempt, got: { info_hash: string } | null | undefined):
     void releaseTorrent();
   }
   return true;
-}
-
-/**
- * Let go of a torrent an open brought back and will not play: no video in it,
- * or its file picker dismissed. Only while it is still the torrent the page
- * follows and not the one mpv plays — a newer open or the film on screen is
- * somebody else's. Without this `torrent.info` kept naming it, and what the
- * page has open (`keepTorrents`) kept the host's session up for it.
- */
-function letGoOf(info: TorrentInfo) {
-  const playing = player.filePath ? parseTorrentUrl(player.filePath)?.infoHash : undefined;
-  if (torrent.info?.info_hash === info.info_hash && playing !== info.info_hash) void releaseTorrent();
 }
 
 /** The file picker closed without a choice. */

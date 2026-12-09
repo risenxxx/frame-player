@@ -233,6 +233,10 @@ pub struct TorrentService {
     open: std::sync::Mutex<HashSet<String>>,
     /// `IDLE_GRACE`, apart from the constant so a test can wait less.
     idle_grace: Duration,
+    /// Tests only: a session with no DHT, no trackers and no local discovery,
+    /// so a test that starts a torrent speaks to nobody. Always false in the
+    /// player.
+    offline: bool,
 }
 
 impl Default for TorrentService {
@@ -244,6 +248,7 @@ impl Default for TorrentService {
             idle_epoch: AtomicU64::new(0),
             open: std::sync::Mutex::default(),
             idle_grace: IDLE_GRACE,
+            offline: false,
         }
     }
 }

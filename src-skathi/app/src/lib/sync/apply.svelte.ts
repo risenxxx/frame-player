@@ -45,7 +45,7 @@ import { hasYtdlp, isNetworkSource, loadFiles, player, positionNow } from '../pl
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
-import { addTorrent, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
+import { addTorrent, letGoOf, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
 import { followRoomTrack } from '../tracks.svelte';
 import { parseTorrentUrl, sourceId } from '../source';
 import { capFor, clientCaps } from './caps';
@@ -693,6 +693,7 @@ async function openContent(ref: ContentRef | null) {
         null;
       if (!file) {
         reportOpenFailure(t('sync.no_such_file'));
+        letGoOf(info);
         return;
       }
       roomLoadSrc = file.url;

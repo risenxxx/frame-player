@@ -228,10 +228,12 @@ impl TorrentService {
                 // only for a torrent genuinely being opened for the first time,
                 // where a bootstrap of a few hundred milliseconds disappears
                 // into a ten-second lookup.
-                dht: Some(librqbit::DhtSessionConfig {
+                dht: (!self.offline).then(|| librqbit::DhtSessionConfig {
                     persistence: None,
                     ..Default::default()
                 }),
+                disable_trackers: self.offline,
+                disable_local_service_discovery: self.offline,
                 // Off by default, and that default is a safety decision rather
                 // than a technical one: in Germany and several other
                 // jurisdictions the exposure from *uploading* copyrighted
@@ -420,8 +422,8 @@ impl TorrentService {
     /// session kept up by the new one. At once is safe because the set holds
     /// the torrent of mpv's path: one that left it is not being read, and a
     /// read would unpause it anyway (`select`). The pause runs on the network
-    /// runtime and asks the set again first, so a torrent opened again
-    /// meanwhile stays as it is.
+    /// runtime through `release`, which asks the set again first, so a torrent
+    /// opened again meanwhile stays as it is.
     pub fn keep(self: &Arc<Self>, open: HashSet<String>) {
         let left: Vec<String> = {
             let mut current = self.open.lock().unwrap_or_else(|p| p.into_inner());
@@ -433,10 +435,7 @@ impl TorrentService {
             let me = self.clone();
             crate::net_runtime::spawn(async move {
                 for hash in left {
-                    let reopened = me.open.lock().unwrap_or_else(|p| p.into_inner()).contains(&hash);
-                    if !reopened {
-                        me.release(&hash).await;
-                    }
+                    me.release(&hash).await;
                 }
             });
         }

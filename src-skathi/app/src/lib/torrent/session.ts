@@ -7,6 +7,8 @@
 import { torrentAdd, torrentKeep, torrentRelease } from '$host/torrents';
 
 import { t } from '../i18n.svelte';
+import { player } from '../player.svelte';
+import { parseTorrentUrl } from '../source';
 import { latest } from '../latest';
 import { askAboutVpn, effectiveRoute, torrentPrefs } from './prefs.svelte';
 import { type TorrentInfo, torrent } from './state.svelte';
@@ -128,4 +130,17 @@ export function keepTorrents(wanted: ReadonlySet<string>) {
   if (key === keptKey) return;
   keptKey = key;
   void torrentKeep({ infoHashes: hashes }).catch(() => {});
+}
+
+/**
+ * Let go of a torrent an open brought back and will not play: no video in it,
+ * its file picker dismissed, a room's file not in it. Only while it is still
+ * the torrent the page follows and not the one mpv plays — a newer open or the
+ * film on screen is somebody else's. Without this `torrent.info` kept naming
+ * it, and what the page has open (`keepTorrents`) kept the host's session up
+ * for it.
+ */
+export function letGoOf(info: TorrentInfo) {
+  const playing = player.filePath ? parseTorrentUrl(player.filePath)?.infoHash : undefined;
+  if (torrent.info?.info_hash === info.info_hash && playing !== info.info_hash) void releaseTorrent();
 }
