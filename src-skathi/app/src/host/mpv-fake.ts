@@ -65,7 +65,7 @@ export const fake = {
   thumbStart: (_p: string, _d: number) => Promise.resolve(),
   thumbGet: fail('thumb_get') as (p: string, pos: number, exact: boolean) => Promise<Uint8Array>,
   setPrivatePaths(_p: string[], _all: boolean) {},
-  forgetThumbs(_p: string) {},
+  forgetThumbs: (_p: string) => Promise.resolve(),
   forgetThumbsUnder: (_f: string) => Promise.resolve(0),
   clearThumbCache: () => Promise.resolve(),
   posterFrame: fail('poster_frame') as (p: string, pos: number) => Promise<Uint8Array>,

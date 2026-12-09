@@ -604,6 +604,7 @@ impl MpvModule {
         thumbs::set_private_paths(paths, all)
     }
 
+    #[task]
     pub fn forget_thumbs(&self, path: String) {
         thumbs::forget_thumbs(path)
     }

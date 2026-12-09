@@ -92,7 +92,7 @@ declare module 'native:mpv' {
   export function thumbStart(path: string, duration: number): Promise<void>;
   export function thumbGet(path: string, pos: number, exact: boolean): Promise<Uint8Array>;
   export function setPrivatePaths(paths: string[], all: boolean): void;
-  export function forgetThumbs(path: string): void;
+  export function forgetThumbs(path: string): Promise<void>;
   export function forgetThumbsUnder(folder: string): Promise<number>;
   export function clearThumbCache(): Promise<void>;
   export function posterFrame(path: string, pos: number): Promise<Uint8Array>;

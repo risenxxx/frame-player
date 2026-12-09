@@ -296,12 +296,13 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
 
 /// The fingerprints on disk: one file per source, `<cache>/intro/<hash>.fp`.
 ///
-/// The name is the hash the storyboard's file is named by (path, size, mtime:
-/// `thumbs::source_hash`), so a file rewritten in place is a new name. The
-/// header repeats the path, the size and the mtime in full, and an entry is used
-/// only when all three still agree — a hash is not trusted to tell two files
-/// apart, and the path is what lets an excluded folder take its entries with it
-/// (`forget_under`). Written to a temporary name and renamed, so a reader sees a
+/// The name is a hash of the path alone (`name_for`), so a source has one file,
+/// replaced when the source changes, and forgetting it is one removal with
+/// nothing to read. The header repeats the path, the size and the mtime in
+/// full, and an entry is used only when all three still agree — a hash is not
+/// trusted to tell two files apart, a rewritten file is not the one that was
+/// fingerprinted, and the path is what lets an excluded folder take its entries
+/// with it (`forget_under`). Written to a temporary name and renamed, so a reader sees a
 /// whole file or none; a file that does not parse (damaged, cut short, another
 /// format version) is treated as absent and written over.
 ///
@@ -328,8 +329,6 @@ pub(crate) mod disk {
         pub path: String,
         pub len: u64,
         pub mtime_ns: u64,
-        /// The file's name in the store.
-        pub hash: u64,
     }
 
     impl Stamp {
@@ -341,7 +340,6 @@ pub(crate) mod disk {
                 mtime_ns: mtime
                     .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
                     .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)),
-                hash: crate::thumbs::source_hash(path, meta.len(), mtime),
             }
         }
     }
@@ -354,7 +352,21 @@ pub(crate) mod disk {
     }
 
     pub(super) fn file_in(dir: &Path, stamp: &Stamp) -> PathBuf {
-        dir.join(format!("{:016x}.{EXT}", stamp.hash))
+        dir.join(name_for(&stamp.path))
+    }
+
+    /// A hash of the path alone: one file per source, replaced when the source
+    /// changes (its header says what it was made from), and found without
+    /// reading anything when the source is forgotten.
+    fn path_hash(path: &str) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        path.hash(&mut h);
+        h.finish()
+    }
+
+    pub(super) fn name_for(path: &str) -> String {
+        format!("{:016x}.{EXT}", path_hash(path))
     }
 
     fn fnv(bytes: &[u8]) -> u32 {
@@ -469,37 +481,12 @@ pub(crate) mod disk {
         }
     }
 
-    /// Every one kept for `path`, whatever size and mtime it had — the file may
-    /// be gone already (sent to the trash) or have changed since. Found by the
-    /// path in the header, so only the head of each file is read.
+    /// The one kept for `path`: its name depends on the path alone, so this is
+    /// one removal, whether the file is still there or not.
     pub fn forget(path: &str) {
-        use std::io::Read;
-        let Some(dir) = dir() else { return };
-        let Ok(entries) = std::fs::read_dir(dir) else { return };
-        let want = path.as_bytes();
-        for entry in entries.flatten() {
-            let file = entry.path();
-            if file.extension().and_then(|s| s.to_str()) != Some(EXT) {
-                continue;
-            }
-            let mut head = Vec::new();
-            let Ok(f) = std::fs::File::open(&file) else { continue };
-            if f.take((9 + want.len()) as u64).read_to_end(&mut head).is_err() {
-                continue;
-            }
-            if header_names(&head, want) {
-                let _ = std::fs::remove_file(&file);
-            }
+        if let Some(dir) = dir() {
+            let _ = std::fs::remove_file(dir.join(name_for(path)));
         }
-    }
-
-    /// Whether `head`, the start of a kept file, is this format's and names `path`.
-    pub(super) fn header_names(head: &[u8], path: &[u8]) -> bool {
-        let mut r = Reader(head);
-        r.take(4) == Some(&MAGIC[..])
-            && r.take(1) == Some(&[VERSION][..])
-            && r.u32().is_some_and(|n| n as usize == path.len())
-            && r.take(path.len()) == Some(path)
     }
 
     /// Every one made for a file inside `folder` — and every one that cannot say
@@ -562,28 +549,23 @@ mod tests {
     }
 
     fn stamp(path: &str, len: u64, mtime_ns: u64) -> disk::Stamp {
-        disk::Stamp { path: path.into(), len, mtime_ns, hash: 0 }
+        disk::Stamp { path: path.into(), len, mtime_ns }
     }
 
     fn print() -> Fingerprint {
         Fingerprint { items: vec![0xdead_beef, 7, u32::MAX, 0], start: 12.5 }
     }
 
-    /// The name changes with the path, the size and the mtime, and is the
-    /// storyboard's own (`thumbs::source_hash`), which must not move: a moved
-    /// hash orphans every file both caches hold.
+    /// One name per path, whatever the file's size or mtime: forgetting a file
+    /// that is gone or has changed is then one removal.
     #[test]
-    fn the_name_follows_the_file() {
-        use std::time::{Duration, UNIX_EPOCH};
-        let at = Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000));
-        let key = crate::thumbs::source_hash("/v/e01.mkv", 100, at);
-        assert_eq!(key, crate::thumbs::source_hash("/v/e01.mkv", 100, at));
-        assert_ne!(key, crate::thumbs::source_hash("/v/e02.mkv", 100, at));
-        assert_ne!(key, crate::thumbs::source_hash("/v/e01.mkv", 101, at));
-        assert_ne!(key, crate::thumbs::source_hash("/v/e01.mkv", 100, Some(UNIX_EPOCH + Duration::from_secs(1_700_000_001))));
+    fn the_name_is_the_path() {
         let dir = std::path::Path::new("/c/intro");
-        let named = disk::file_in(dir, &disk::Stamp { hash: 0x0123_4567_89ab_cdef, ..stamp("/v/e01.mkv", 1, 1) });
-        assert_eq!(named, dir.join("0123456789abcdef.fp"));
+        let one = disk::file_in(dir, &stamp("/v/e01.mkv", 1, 1));
+        assert_eq!(one, disk::file_in(dir, &stamp("/v/e01.mkv", 2, 3)));
+        assert_eq!(one, dir.join(disk::name_for("/v/e01.mkv")));
+        assert_ne!(one, disk::file_in(dir, &stamp("/v/e02.mkv", 1, 1)));
+        assert!(disk::name_for("/v/e01.mkv").ends_with(".fp"));
     }
 
     #[test]
@@ -609,9 +591,6 @@ mod tests {
         let whole = disk::encode(&s, &print());
         assert_eq!(disk::decode(&whole, &s), Some(print()));
         assert_eq!(disk::parse(&whole).map(|(path, ..)| path).as_deref(), Some("/v/e01.mkv"));
-        assert!(disk::header_names(&whole[..9 + 10], b"/v/e01.mkv"));
-        assert!(!disk::header_names(&whole, b"/v/e01.mk"));
-        assert!(!disk::header_names(&whole, b"/v/e02.mkv"));
         // Cut short anywhere, one bit flipped anywhere, another version, empty.
         for cut in 0..whole.len() {
             assert_eq!(disk::decode(&whole[..cut], &s), None, "cut at {cut}");

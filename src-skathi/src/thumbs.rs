@@ -739,33 +739,43 @@ pub(crate) fn path_under(path: &str, root: &str) -> bool {
     p == root || p.starts_with(&format!("{root}/"))
 }
 
-/// Delete every cached storyboard for files inside a folder.
-///
 /// Held by every purge of the disk caches (a folder excluded, the cache
-/// cleared) and around every commit of a write to them, so that a write
-/// prepared before a purge cannot land after it (`commit_cache_write`).
-static CACHE_GATE: Mutex<()> = Mutex::new(());
+/// cleared, one file forgotten) and around every commit of a write to them, so
+/// that a write prepared before a purge cannot land after it
+/// (`commit_cache_write`). What it guards is when each purge happened.
+static CACHE_GATE: Mutex<Purges> = Mutex::new(Purges { count: 0, cleared: 0, forgotten: None });
 
-/// Raised by every clear of the disk caches.
-static CACHE_CLEARS: AtomicU64 = AtomicU64::new(0);
-
-/// What a writer notes when it starts making something for the disk caches.
-pub(crate) fn cache_epoch() -> u64 {
-    CACHE_CLEARS.load(Ordering::SeqCst)
+/// The purges, counted: a writer notes the count when it starts
+/// (`cache_epoch`), and its commit is refused if a purge that covers its
+/// source came after that.
+struct Purges {
+    count: u64,
+    /// The count at the last clear of the caches.
+    cleared: u64,
+    /// The count at which each path was last forgotten; emptied by a clear,
+    /// which revokes everything older anyway.
+    forgotten: Option<HashMap<String, u64>>,
 }
 
-fn cache_gate() -> MutexGuard<'static, ()> {
+fn cache_gate() -> MutexGuard<'static, Purges> {
     CACHE_GATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// What a writer notes when it starts making something for the disk caches.
+pub(crate) fn cache_epoch() -> u64 {
+    cache_gate().count
+}
+
 /// Runs `commit` (the rename that puts a finished file in place) only if
-/// `source` is still not private and the caches have not been cleared since
-/// `epoch`, under the gate the purges hold. The page sets the private folders
-/// before it purges one, so a write either commits before the purge (and the
-/// purge removes it) or sees the folder private and drops itself.
+/// `source` is still not private, and neither the caches were cleared nor
+/// `source` forgotten since `epoch`, under the gate the purges hold. The page
+/// sets the private folders before it purges one, so a write either commits
+/// before the purge (and the purge removes it) or sees the folder private and
+/// drops itself.
 pub(crate) fn commit_cache_write(source: &str, epoch: u64, commit: impl FnOnce() -> bool) -> bool {
-    let _gate = cache_gate();
-    if is_private(source) || cache_epoch() != epoch {
+    let gate = cache_gate();
+    let forgotten = gate.forgotten.as_ref().and_then(|f| f.get(source)).is_some_and(|at| *at > epoch);
+    if is_private(source) || gate.cleared > epoch || forgotten {
         return false;
     }
     commit()
@@ -777,6 +787,8 @@ fn is_tmp(path: &Path) -> bool {
     path.extension().and_then(|s| s.to_str()) == Some("tmp")
 }
 
+/// Delete every cached storyboard for files inside a folder.
+///
 /// Called when a folder is added to the exclusions: hiding those videos from
 /// the start screen while their frames stay on disk is the wrong half of a
 /// privacy control. This is what the source path in the cache header is for —
@@ -836,6 +848,12 @@ fn thumbs_dir() -> Option<PathBuf> {
 
 /// Forget one file: delete its storyboard, and its opening's fingerprint, from disk.
 pub fn forget_thumbs(path: String) {
+    let mut gate = cache_gate();
+    // A write of this file already under way (a fingerprint being made, a
+    // storyboard handed to its saving thread) is revoked, not raced.
+    gate.count += 1;
+    let at = gate.count;
+    gate.forgotten.get_or_insert_with(HashMap::new).insert(path.clone(), at);
     if let Some(file) = cache_path_for(&path) {
         let _ = std::fs::remove_file(file);
     }
@@ -848,8 +866,10 @@ pub fn clear_thumb_cache() {
     // saved poster is a frame this player kept — as is a link's frame mpv
     // wrote and nothing filed yet.
     sweep_poster_frames();
-    let _gate = cache_gate();
-    CACHE_CLEARS.fetch_add(1, Ordering::SeqCst);
+    let mut gate = cache_gate();
+    gate.count += 1;
+    gate.cleared = gate.count;
+    gate.forgotten = None;
     crate::intro::disk::clear();
     if let Some(posters) = posters_dir() {
         if let Ok(entries) = std::fs::read_dir(posters) {
@@ -881,10 +901,9 @@ fn cache_path_for(path: &str) -> Option<PathBuf> {
     Some(thumbs_dir()?.join(format!("{hash:016x}.ktb")))
 }
 
-/// The name a file's entries in the disk caches are filed under: its path, size
-/// and mtime (to the second), so a file rewritten in place is a new name. The
-/// storyboard's `.ktb` and the opening's fingerprint (intro.rs) share it.
-pub(crate) fn source_hash(path: &str, len: u64, modified: Option<std::time::SystemTime>) -> u64 {
+/// The name a file's storyboard is filed under: its path, size and mtime (to
+/// the second), so a file rewritten in place is a new name.
+fn source_hash(path: &str, len: u64, modified: Option<std::time::SystemTime>) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut h);
     len.hash(&mut h);
