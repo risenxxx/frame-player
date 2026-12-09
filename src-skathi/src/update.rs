@@ -233,8 +233,11 @@ impl UpdateSource for SignedHttpSource {
             }
         }
         let url = format!("{}/{}", self.base, asset.FileName);
-        crate::update_fetch::fetch(&url, local_file, &expect, &crate::update_fetch::Limits::default(), &|n| file_bytes(n))
-            .map_err(Error::Other)?;
+        // The last host still gets a bound in all: a folder that answers each range with a little
+        // and then fails would otherwise hold the only download claim for as long as it trickles.
+        // What came stays in the `.partial` for the next attempt.
+        let limits = crate::update_fetch::Limits { total: 20, ..Default::default() };
+        crate::update_fetch::fetch(&url, local_file, &expect, &limits, &|n| file_bytes(n)).map_err(Error::Other)?;
         file_done(asset);
         Ok(())
     }
@@ -405,7 +408,9 @@ fn file_started(asset: &VelopackAsset) {
     if asset.Type.eq_ignore_ascii_case("Full") && !s.plan.files.iter().any(|f| f.0 == asset.FileName) {
         // The deltas failed: a retry of this release goes to the full package directly, so it
         // resumes the `.partial` this attempt leaves instead of running the deltas again (and their
-        // patcher clearing that `.partial`).
+        // patcher clearing that `.partial`). Kept for this run of the player only: after a restart
+        // the deltas are tried again and a full-package `.partial` from before is dropped, which
+        // costs the bytes of that one interrupted fallback and nothing else.
         s.full_only = Some(asset.Version.clone());
     }
     s.plan.start(&asset.FileName, asset.Size);
