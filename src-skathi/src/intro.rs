@@ -497,6 +497,11 @@ pub(crate) mod disk {
         let mut removed = 0;
         for entry in entries.flatten() {
             let file = entry.path();
+            // Not the temporary files, for the same reason as the storyboards'
+            // (`thumbs::forget_thumbs_under`).
+            if file.extension().and_then(|s| s.to_str()) != Some(EXT) {
+                continue;
+            }
             let doomed = match std::fs::read(&file).ok().as_deref().and_then(parse) {
                 Some((source, ..)) => crate::thumbs::path_under(&source, folder),
                 None => true,

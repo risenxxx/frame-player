@@ -870,12 +870,13 @@ pub fn forget_thumbs_under(folder: String) -> usize {
     let mut removed = 0;
     for entry in entries.flatten() {
         let file = entry.path();
-        let ext = file.extension().and_then(|s| s.to_str());
-        if ext != Some("ktb") && ext != Some("tmp") {
+        // Not the temporary files: one may be another video's save under way,
+        // and a save of a file in this folder is revoked (above) and drops its
+        // own. What an interrupted write left goes at the next start
+        // (`sweep_leftovers`) or by age (`prune_dir`).
+        if file.extension().and_then(|s| s.to_str()) != Some("ktb") {
             continue;
         }
-        // A temporary file cannot be read until it is whole, so it goes as
-        // something that cannot say what it belongs to.
         let doomed = match load_cache(&file) {
             Some((source, ..)) => path_under(&source, &folder),
             None => true,
@@ -1233,7 +1234,9 @@ pub(crate) fn prune_dir(dir: &std::path::Path, ext: &str, budget: u64, keep: &st
     }
 }
 
-fn save_cache(file: &PathBuf, source: &str, epoch: u64, interval: f64, thumbs: &HashMap<u32, (f64, Vec<u8>)>, pq: &HashMap<u32, Vec<u8>>) {
+/// `true` when the storyboard is on disk; `false` leaves it dirty, so the next
+/// save tries again (a refused commit is refused again, which costs nothing).
+fn save_cache(file: &PathBuf, source: &str, epoch: u64, interval: f64, thumbs: &HashMap<u32, (f64, Vec<u8>)>, pq: &HashMap<u32, Vec<u8>>) -> bool {
     let mut out = Vec::new();
     out.extend_from_slice(&CACHE_MAGIC.to_le_bytes());
     // The video this belongs to. Only ever read to decide whether the entry is
@@ -1256,17 +1259,18 @@ fn save_cache(file: &PathBuf, source: &str, epoch: u64, interval: f64, thumbs: &
     // A temporary name and a rename, so that a reader (the same file opened
     // again while this is written) sees the old storyboard or the new one,
     // never half of one.
-    let Some(tmp) = file.parent().map(|dir| dir.join(tmp_name(source))) else { return };
+    let Some(tmp) = file.parent().map(|dir| dir.join(tmp_name(source))) else { return false };
     let written = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(&out));
     // The rename is the commit, and it is refused for a file that became
     // private, or a cache cleared, while the storyboard was being made.
     if written.is_err() || !commit_cache_write(source, epoch, || std::fs::rename(&tmp, file).is_ok()) {
         let _ = std::fs::remove_file(&tmp);
-        return;
+        return false;
     }
     if let Some(dir) = file.parent() {
         prune_cache(dir, file);
     }
+    true
 }
 
 /// Resets the state for a new file (if it changed).
@@ -1284,7 +1288,11 @@ fn ensure_path(inner: &mut ThumbInner, path: &str) {
                 let epoch = inner.epoch;
                 let thumbs = std::mem::take(&mut inner.thumbs);
                 let pq = std::mem::take(&mut inner.pq);
-                std::thread::spawn(move || save_cache(&file, &source, epoch, interval, &thumbs, &pq));
+                std::thread::spawn(move || {
+                    // Nothing to keep dirty here: the next open of the file
+                    // makes again what this could not save.
+                    let _ = save_cache(&file, &source, epoch, interval, &thumbs, &pq);
+                });
             }
         }
         inner.path = path.to_string();
@@ -1576,8 +1584,9 @@ pub fn thumb_start(path: String, duration: f64) {
                 }
                 if inner.dirty && last_save.elapsed() >= save_every {
                     if let Some(cf) = inner.cache_file.clone() {
-                        save_cache(&cf, &inner.path, inner.epoch, inner.interval, &inner.thumbs, &inner.pq);
-                        inner.dirty = false;
+                        if save_cache(&cf, &inner.path, inner.epoch, inner.interval, &inner.thumbs, &inner.pq) {
+                            inner.dirty = false;
+                        }
                     }
                     last_save = std::time::Instant::now();
                     save_every = (save_every * 2).min(SAVE_MOST);
@@ -1606,8 +1615,9 @@ pub fn thumb_start(path: String, duration: f64) {
         let mut inner = lock(&inner_arc);
         if inner.path == path && inner.dirty {
             if let Some(cf) = inner.cache_file.clone() {
-                save_cache(&cf, &inner.path, inner.epoch, inner.interval, &inner.thumbs, &inner.pq);
-                inner.dirty = false;
+                if save_cache(&cf, &inner.path, inner.epoch, inner.interval, &inner.thumbs, &inner.pq) {
+                    inner.dirty = false;
+                }
             }
         }
     });
