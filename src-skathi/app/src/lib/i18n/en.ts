@@ -1199,9 +1199,9 @@ export const en = {
   'set.autoadvance': 'Auto-play the next file',
   'set.autoadvance_hint':
     'At the end of a file the next one starts by itself after a few seconds. Credits found in an episode count down on their button and go on to the next one; it can be canceled.',
-  'set.autoskip_intro': 'Skip intros by themselves',
+  'set.autoskip_intro': 'Skip intros automatically',
   'set.autoskip_intro_hint':
-    'The "Skip intro" button counts down a few seconds and skips the opening (and a recap) by itself. "Watch intro" or Esc lets it play.',
+    'The "Skip intro" button counts down a few seconds and skips the opening (and a recap) automatically. "Watch intro" or Esc lets it play.',
   'set.history': 'Watch history',
   'set.history_hint': 'Playback position, the “Continue watching” list and thumbnails on disk.',
   'set.home_layout': 'Layout',
