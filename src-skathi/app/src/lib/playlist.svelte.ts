@@ -19,6 +19,7 @@ import { audioTrackNumbers, containerTitles as containerTitlesHost, folderEntrie
 import { posterFrame } from '$host/thumbs';
 import { command, getProperty, setProperty } from '$host/mpv';
 
+import { cast } from './cast/state.svelte';
 import { raiseCurtain } from './curtain.svelte';
 import { baseName, displayName, extensionOf, normalizePath, samePath } from './format';
 import { latest } from './latest';
@@ -442,10 +443,12 @@ async function buildFolderQueue(openedPath: string) {
   // Not while paused mid-file: a listing every 10 s of a paused film is what
   // keeps an external or network disk from sleeping (7.5 operations a second
   // measured on a folder of 3000 files), and the first tick after play resumes
-  // catches up. At the end it keeps looking — mpv pauses there too, and the end
-  // screen of the last file waits on these looks for the next one to arrive.
+  // catches up. It keeps looking at the end — mpv pauses there too, and the end
+  // screen of the last file waits on these looks for the next one to arrive —
+  // and during a cast, which holds mpv paused on the file it handed over while
+  // the television plays: the cast advances along this same queue.
   watchTimer = setInterval(() => {
-    if (!player.paused || player.eofReached) void growFolderQueue();
+    if (!player.paused || player.eofReached || cast.active) void growFolderQueue();
   }, FOLDER_LOOK_MS);
   await queueAround(videos, at, 'folder');
 }
