@@ -439,7 +439,14 @@ async function buildFolderQueue(openedPath: string) {
   }
   // Watched even when it holds this file alone: the rest may be on its way.
   watched = { opened: openedPath, audio, known: new Set(found.map(normalizePath)) };
-  watchTimer = setInterval(() => void growFolderQueue(), FOLDER_LOOK_MS);
+  // Not while paused mid-file: a listing every 10 s of a paused film is what
+  // keeps an external or network disk from sleeping (7.5 operations a second
+  // measured on a folder of 3000 files), and the first tick after play resumes
+  // catches up. At the end it keeps looking — mpv pauses there too, and the end
+  // screen of the last file waits on these looks for the next one to arrive.
+  watchTimer = setInterval(() => {
+    if (!player.paused || player.eofReached) void growFolderQueue();
+  }, FOLDER_LOOK_MS);
   await queueAround(videos, at, 'folder');
 }
 
