@@ -14,6 +14,8 @@
 import { demoFileLoaded, demoLoadFailed, yieldToFile } from './onboarding.svelte';
 import { mainWindow, ProgressBarStatus, windowPictureCovered } from '$host/window';
 import { setProperty } from '$host/mpv';
+import { WHITE } from './accent';
+import { accent } from './accent.svelte';
 import { cast, castFollowing, endCast } from './cast.svelte';
 import { restoreCrop } from './crop.svelte';
 import { curtain, curtainFileLoaded, curtainFileStarted, raiseCurtain } from './curtain.svelte';
@@ -62,6 +64,10 @@ import { applyTiming, restoreTrackChoice } from './tracks.svelte';
 import { restoreUpscale, upscaleSourceChanged } from './upscale.svelte';
 import { exitMini, scheduleShape } from './window-prefs.svelte';
 import { resetZoom } from './zoom.svelte';
+
+/// The accent's strength at the middle of the casting screen's glow, as app.css `.cast-ground` writes it (a
+/// quarter; white, which at a quarter is a grey fog, less): what the macOS cover is given to draw the same.
+export const CAST_GLOW = { color: 0.26, white: 0.12 } as const;
 
 /** The file playing before the last `filename` change; null at the start screen. */
 let lastFilename: string | null = null;
@@ -350,8 +356,15 @@ export function initCastFollow() {
   // where the cast started, paused. The page draws the ground itself (shell/Root.svelte); this is the host's
   // half, for where the page is not drawn (a fullscreen transition on macOS). Off again with the session, as
   // the handback's seek brings the picture to where the television was.
+  // The cover is the casting screen's ground (app.css `.cast-ground`), given the accent in force: a change of
+  // it while the television plays is drawn there at once.
   $effect(() => {
-    void windowPictureCovered({ on: cast.remote }).catch(() => {});
+    const colors = accent.colors;
+    void windowPictureCovered({
+      on: cast.remote,
+      glow: colors.fill,
+      strength: colors === WHITE ? CAST_GLOW.white : CAST_GLOW.color,
+    }).catch(() => {});
   });
 }
 

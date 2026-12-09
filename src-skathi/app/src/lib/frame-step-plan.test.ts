@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   frameDuration,
+  groupSpan,
   stretchInBands,
   landedRight,
+  probeCovers,
   reversalBudget,
   reversalNeed,
   shouldReverse,
@@ -115,6 +117,26 @@ describe('landedRight', () => {
 
   it('treats a missing reading as a bad landing', () => {
     expect(landedRight(10, null, frame)).toBe(false);
+  });
+});
+
+describe('groupSpan', () => {
+  it('is the longest group measured, or the rest of the file when no keyframe followed', () => {
+    expect(groupSpan({ start: 30, next: 40, longest: 10 }, 3600)).toBe(10);
+    expect(groupSpan({ start: 200, next: null, longest: 10 }, 3600)).toBe(3400);
+    expect(groupSpan({ start: 0, next: null, longest: 2 }, 60)).toBe(60);
+    expect(groupSpan({ start: 0, next: null, longest: 2 }, 0)).toBe(Infinity);
+  });
+});
+
+describe('probeCovers', () => {
+  it('holds inside the measured group, not before it or past it', () => {
+    const gop = { start: 30, next: 40 };
+    expect(probeCovers(gop, 30)).toBe(true);
+    expect(probeCovers(gop, 39.9)).toBe(true);
+    expect(probeCovers(gop, 29.9)).toBe(false);
+    expect(probeCovers(gop, 40)).toBe(false);
+    expect(probeCovers({ start: 30, next: null }, 3000)).toBe(true);
   });
 });
 

@@ -45,8 +45,8 @@ export interface OptionalCalls {
   fsLaidOut(unit: number): void;
   /** macOS: the picture may follow the window by itself through a live resize (a film), or keeps the page's place (the mini player). */
   pictureFollows(on: boolean): void;
-  /** macOS: a plain layer over the picture, under the page, while a television plays (child.rs `set_covered`). */
-  pictureCovered(on: boolean): void;
+  /** macOS: the casting screen's ground over the picture, under the page, while a television plays: the accent `#rrggbb` and its strength (child.rs `set_covered`). */
+  pictureCovered(on: boolean, glow: string, strength: number): void;
   /** macOS: the system material behind every menu window of the engine's, shown or hidden. */
   popupMaterial(shown: boolean): void;
   /**
@@ -106,6 +106,11 @@ export interface OptionalCalls {
   pinchMode(resize: boolean): boolean;
   /** macOS: the page's own window (the settings') brought to the front with the keyboard (`front`), or in front of its level without it (`raise`). */
   ownWindow(what: 'front' | 'raise'): boolean;
+  /**
+   * macOS: the cursor hidden until the mouse moves, where the pointer rests over the player's key window;
+   * whether it was. `cursor: none` hides nothing there (the engine draws it as the arrow).
+   */
+  cursorRest(): boolean;
   /** macOS: the keyboard across the mini player's way: `begin` notes whether the app has it, `end` gives it to the window the player is in now. */
   playerKeys(what: 'begin' | 'end'): boolean;
   fsQueued(): boolean;
