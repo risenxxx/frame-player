@@ -132,6 +132,9 @@ async function settledSize(box: HTMLElement): Promise<void> {
   let last = '';
   for (let i = 0; i < 8; i++) {
     await nextFrame();
+    // Taken down meanwhile (the pointer left, or its window is being resized):
+    // nothing is left to measure.
+    if (!tips.tooltip || !box.isConnected) return;
     const now = `${box.offsetWidth}x${box.offsetHeight}`;
     if (now === last && box.offsetWidth > 0) return;
     last = now;
@@ -269,6 +272,14 @@ export function leaveTipHost(root: Element) {
   // Only what is drawn there: `tips.host` outlives its tip, and a tip waiting
   // in the player's window is not this window's to cancel.
   if (tips.host === root) takeDown();
+}
+
+/// The window `root` is the root of is being resized by hand: its tip comes
+/// down and one waiting there is dropped, so no measuring of either reads
+/// layout through the resize. The pointer is on the window's edge by then, off
+/// any anchor, and such a window sends no `pointerout` for it.
+export function resizeTipHost(root: Element) {
+  leaveTipHost(root);
 }
 
 /// Registers the window's listeners and returns their removal.
