@@ -793,6 +793,7 @@ export const en = {
   'upscale.detail_fallback': 'Above 720p the fast model is used',
   'upscale.hdr': 'SDR to HDR (RTX)',
   'upscale.hdr_tip': 'RTX Video HDR: the NVIDIA driver turns an SDR picture into HDR',
+  'upscale.hdr_all': 'For every SDR video, not only this file',
   'upscale.hdr_not_applied': 'The NVIDIA driver is not applying it. Turn it on in the NVIDIA app: System → Video → RTX Video Enhancements → HDR',
   'upscale.hdr_needs_output': 'Not active: HDR output is off. Turn on Windows HDR and leave “HDR output” on Auto in Settings',
   'upscale.hdr_needs_display': 'Not active: this display has no HDR',

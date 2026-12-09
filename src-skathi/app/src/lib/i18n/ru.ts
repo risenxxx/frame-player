@@ -812,6 +812,7 @@ export const ru = {
   'upscale.detail_fallback': 'Видео выше 720p: работает быстрая модель',
   'upscale.hdr': 'SDR в HDR (RTX)',
   'upscale.hdr_tip': 'RTX Video HDR — драйвер NVIDIA превращает SDR-картинку в HDR',
+  'upscale.hdr_all': 'Для всех SDR-видео, не только для этого файла',
   'upscale.hdr_not_applied': 'Драйвер NVIDIA его не применяет. Включите в приложении NVIDIA: «System» → «Video» → «RTX Video Enhancements» → «HDR»',
   'upscale.hdr_needs_output': 'Сейчас не работает: вывод HDR выключен. Включите HDR в Windows и оставьте «HDR-вывод» в настройках на «Авто»',
   'upscale.hdr_needs_display': 'Сейчас не работает: у этого дисплея нет HDR',

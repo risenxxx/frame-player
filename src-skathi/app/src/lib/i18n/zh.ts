@@ -725,6 +725,7 @@ export const zh = {
   'upscale.detail_fallback': '高于 720p 的视频使用快速模型',
   'upscale.hdr': 'SDR 转 HDR（RTX）',
   'upscale.hdr_tip': 'RTX Video HDR：由 NVIDIA 驱动将 SDR 画面转换为 HDR',
+  'upscale.hdr_all': '对所有 SDR 视频生效，不限于此文件',
   'upscale.hdr_not_applied': 'NVIDIA 驱动未生效。请在 NVIDIA App 中开启：System → Video → RTX Video Enhancements → HDR',
   'upscale.hdr_needs_output': '当前未启用：HDR 输出已关闭。请开启 Windows HDR，并在设置中将“HDR 输出”保持为“自动”',
   'upscale.hdr_needs_display': '当前未启用：此显示器不支持 HDR',

@@ -433,6 +433,9 @@
        its own, for every file, on a machine whose driver and display have it. -->
   {#if upscale.caps.rtxHdr && upscale.display.hdrCapable}
     {@const why = rtxHdrStatus()}
+    <!-- Apart from the upscaler and its two scopes: this one is the player's,
+         on for every SDR file, and the line under it says so. -->
+    <div class="menu-sep"></div>
     <button role={role}
       class="menu-item"
       class:active={upscale.hdr}
@@ -441,9 +444,7 @@
     >
       {t('upscale.hdr')}
     </button>
-    {#if why}
-      <div class="crop-note">{why}</div>
-    {/if}
+    <div class="crop-note">{why ?? t('upscale.hdr_all')}</div>
   {/if}
   <div class="menu-sep"></div>
   <div class="menu-title">{t('ctx.color')}</div>
