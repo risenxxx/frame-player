@@ -110,7 +110,7 @@ pub fn set(on: bool) -> Result<Ownership, String> {
     if on {
         register(&exe)?;
     } else {
-        unregister(&exe);
+        unregister(&exe)?;
     }
     Ok(ownership(&exe))
 }
@@ -162,11 +162,13 @@ pub fn register(exe: &str) -> Result<(), String> {
 
 /// Takes the registration back. A ProgId whose command is no longer this executable's belongs to
 /// a copy that registered since, and is left with everything pointing at it.
-pub fn unregister(exe: &str) {
+pub fn unregister(exe: &str) -> Result<(), String> {
     // The marker goes first, as in [`register`]: a take-back that stops part of the way then reads
     // as "some", never as a whole registration the after-update hook would write again (velo.rs).
-    if let Ok(key) = open_rw(MARKERS) {
-        let _ = key.remove_value(exe);
+    // A marker that is there and cannot be removed stops it before anything else is touched: the
+    // registration stays whole and the next start tries again.
+    if CURRENT_USER.open(MARKERS).and_then(|k| k.get_string(exe)).is_ok() {
+        open_rw(MARKERS).and_then(|k| k.remove_value(exe)).map_err(|e| format!("{MARKERS}: {e}"))?;
     }
     let command = crate::file_types::registry::command(exe);
     let mut gone = true;
@@ -227,6 +229,7 @@ pub fn unregister(exe: &str) {
         }
     }
     notify_shell();
+    Ok(())
 }
 
 /// `ERROR_FILE_NOT_FOUND` as an HRESULT: a key that is not there, as opposed to one there and not

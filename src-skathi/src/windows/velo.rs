@@ -98,7 +98,11 @@ pub fn startup() {
         .on_before_uninstall_fast_callback(|v| {
             log(&format!("hook before-uninstall {v}"));
             match shell::exe() {
-                Ok(exe) => shell::unregister(&exe),
+                Ok(exe) => {
+                    if let Err(e) = shell::unregister(&exe) {
+                        log(&format!("file types: {e}"));
+                    }
+                }
                 Err(e) => log(&format!("file types: {e}")),
             }
         })

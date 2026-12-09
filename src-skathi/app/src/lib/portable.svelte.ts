@@ -61,36 +61,50 @@ export async function initPortable() {
 
   // On only if it was turned on: a first run has nothing stored, and a copy
   // nobody asked to register writes nothing into the machine's registry.
-  const wanted = localStorage.getItem(HANDLER_KEY) === 'on';
-  portable.wanted = wanted;
-  const now = await readHandler();
+  portable.wanted = localStorage.getItem(HANDLER_KEY) === 'on';
   // Both ways, so the preference is what is true rather than what was once
   // asked for. "On" is every type opening this copy: a registration that
   // stopped part of the way is done again. "Off" is none: a copy that holds
   // any of the types while the switch says off gives them back, which is what
   // makes turning it off reliable even if the moment it was turned off went
-  // wrong.
-  if (wanted ? now !== 'all' : now !== 'none') {
-    await shellHandlerSet({ on: wanted }).catch((e) => {
-      console.warn('could not set the shell handler:', e);
-    });
-    await readHandler();
-  }
+  // wrong. In the queue, and with the choice read when its turn comes: a
+  // click on the switch while this runs is applied after it, never undone by
+  // it.
+  await serial(async () => {
+    const wanted = portable.wanted;
+    const now = await readHandler();
+    if (wanted ? now !== 'all' : now !== 'none') await change(wanted);
+  });
 }
 
 /// Bumped before and after every change of the registration: a read that
 /// began before a change and answers after it would show the state from before.
 let generation = 0;
 
-export async function setHandler(on: boolean) {
-  localStorage.setItem(HANDLER_KEY, on ? 'on' : 'off');
-  portable.wanted = on;
+/// Every change of the registration, one after another in the order asked:
+/// the host runs each as a task of its own, and an "off" that overtook an
+/// earlier "on" would leave the copy registered under a switch that says off.
+let queue: Promise<void> = Promise.resolve();
+function serial(job: () => Promise<void>): Promise<void> {
+  queue = queue.then(job, job);
+  return queue;
+}
+
+async function change(on: boolean) {
   generation++;
   await shellHandlerSet({ on }).catch((e) => {
     console.warn('could not change the shell handler:', e);
   });
   generation++;
-  await readHandler();
+}
+
+export async function setHandler(on: boolean) {
+  localStorage.setItem(HANDLER_KEY, on ? 'on' : 'off');
+  portable.wanted = on;
+  await serial(async () => {
+    await change(on);
+    await readHandler();
+  });
 }
 
 /**

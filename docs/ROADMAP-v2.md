@@ -1671,7 +1671,11 @@ What was decided (2026-12-10) and built:
    only with this executable's marker written; `register` and `unregister`
    both remove the marker first and `register` writes it last, so a run
    stopped part of the way is never taken for a whole registration, and the
-   after-update hook never rewrites one the viewer was turning off). It is
+   after-update hook never rewrites one the viewer was turning off; a marker
+   that cannot be removed stops the take-back before anything else is
+   touched, so the registration stays whole and the next start tries again).
+   Every change, the start's repair included, runs in one queue in the order
+   asked, the repair with the choice as it is when its turn comes. It is
    read on start, when General opens and when the window comes back to the
    front, and a read that began before a change does not overwrite that
    change's result. On but not held (another copy took the types) is said
