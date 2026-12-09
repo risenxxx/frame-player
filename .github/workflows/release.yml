@@ -745,22 +745,21 @@ jobs:
           done
           # Never backwards: a rerun of an older release's failed `publish`
           # ("Re-run failed jobs") after a newer one went out would otherwise
-          # put every installed copy back on the older manifest. Read through
-          # the public address, like `check-version`; unreadable is a failure.
-          base="${{ vars.R2_PUBLIC_URL_UPDATES }}"
-          base="${base%/}"
-          [ -n "$base" ] || { echo "R2_PUBLIC_URL_UPDATES is not set" >&2; exit 1; }
+          # put every installed copy back on the older manifest. Read from the
+          # bucket itself, the one about to be written — not through the
+          # public address, whose 404 could mean a misconfigured variable
+          # rather than an empty bucket. Only "no such key" means empty (the
+          # very first release); any other error is fatal.
           mine=$(jq -r '.version' dist/latest.json)
-          # A 404 is an empty bucket (the very first release): nothing to
-          # protect. Anything else that is not a manifest is a failure.
-          code=$(curl -sSL --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' -o live.json -w '%{http_code}' "$base/latest.json?check=$(date +%s)") \
-            || { echo "could not read the live latest.json" >&2; exit 1; }
-          case "$code" in
-            200) live=$(jq -r '.version // empty' live.json) || { echo "the live latest.json is not JSON" >&2; exit 1; } ;;
-            404) live="" ;;
-            *) echo "the live latest.json answered $code" >&2; exit 1 ;;
-          esac
-          rm -f live.json
+          if head=$(aws s3api head-object --bucket "$bucket" --key latest.json --endpoint-url "$endpoint" 2>&1); then
+            live=$(aws s3 cp "s3://$bucket/latest.json" - --endpoint-url "$endpoint" | jq -r '.version // empty') \
+              || { echo "could not read the live latest.json" >&2; exit 1; }
+          elif grep -qE '\(404\)|Not Found|NoSuchKey' <<<"$head"; then
+            live=""
+          else
+            echo "could not check the live latest.json: $head" >&2
+            exit 1
+          fi
           if [ -n "$live" ] && [ "$live" != "$mine" ] \
             && [ "$(printf '%s\n%s\n' "$live" "$mine" | sort -V | tail -n1)" = "$live" ]; then
             echo "latest.json already names $live, newer than $mine: not replacing it" >&2
