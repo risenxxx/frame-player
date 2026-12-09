@@ -197,13 +197,21 @@ async function place(el: HTMLElement) {
   // level). So for as long as it is up, the tip is placed again whenever its
   // size or its anchor's box is not the one it was placed from.
   if (!host) return;
-  for (;;) {
+  // Without end only in a menu level, whose rows move and whose window nobody
+  // resizes by hand. Any other window of the page's own (the settings') gets
+  // the late size and no more: a tip left up over its resize edge would read
+  // layout on every frame of the resize.
+  const frames = host.matches('.popmenu') ? Infinity : LATE_SIZE_FRAMES;
+  for (let i = 0; i < frames; i++) {
     await nextFrame();
     if (pass !== passes || !tips.el || !tips.tooltip || !el.isConnected) return;
     if (placedFrom(el) !== used) used = position(el, host, text);
   }
 }
 
+/// How many frames a tip outside a menu level is watched for a size that
+/// arrives late.
+const LATE_SIZE_FRAMES = 20;
 /// The placement in force: a later one ends an earlier one's watch.
 let passes = 0;
 

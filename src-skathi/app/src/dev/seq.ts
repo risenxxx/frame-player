@@ -732,7 +732,7 @@ export function installSeq(): void {
           else if (act.startsWith('exactlimit:')) void import('$lib/thumbs.svelte').then((m) => m.setExactLimit(Number(act.slice(11))));
           else if (act === 'exact' || act.startsWith('exact:'))
             void import('$lib/thumbs.svelte').then((m) => m.setExactMode(act === 'exact' ? 'always' : (act.slice(6) as never)));
-          // upscale:<off|video|anime|rtx|intel|apple>: the upscaler's mode, as the picture panel sets it (this file's
+          // upscale:<off|video|anime|rtx|intel|apple> (`strong`: `anime`): the upscaler's mode, as the picture panel sets it (this file's
           // scope). From the first such step on, every report of a long render call and its end is an
           // `[upscale] busy` / `[upscale] done` line (render_watch.rs), the first with the call's start, the
           // second with how long the plate was up; both with the epoch clock of `Date.now()`.
@@ -746,7 +746,9 @@ export function installSeq(): void {
                 since = s;
               });
             }
-            m.setUpscale(act.slice(8) as never);
+            // `strong` is what older sequences call the mode that is `anime` now.
+            const asked = act.slice(8);
+            m.setUpscale((asked === 'strong' ? 'anime' : asked) as never);
             console.log(`[upscale] mode ${m.upscale.mode} shader ${m.upscale.shader ?? '-'} engaged ${m.upscale.engaged} at=${Date.now()}`);
           });
           // upscalescope:<file|folder>: move the mode on screen to this file or to its playlist, as the panel's
