@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { TORRENT_GAP, TORRENT_H, asLayout, asTab, gridCard, homeSize, inView, railLength, railStep, tabIn, torrentGrid } from './home-layout';
+import { TORRENT_GAP, TORRENT_H, TORRENT_MIN, TORRENT_PICTURE, asLayout, asTab, gridCard, homeSize, inView, railLength, railStep, tabIn, torrentGrid } from './home-layout';
 
 describe('what is remembered', () => {
   it('takes what it knows and falls back', () => {
@@ -44,7 +44,7 @@ describe('homeSize', () => {
         const s = homeSize(layout, w, 700);
         expect(s.body).toBeGreaterThan(300);
         expect(s.view).toBeLessThanOrEqual(w);
-        expect(torrentGrid(s.body, 2).width).toBeGreaterThanOrEqual(256);
+        expect(torrentGrid(s.body, 2).width).toBeGreaterThanOrEqual(TORRENT_MIN);
       }
     }
   });
@@ -52,11 +52,16 @@ describe('homeSize', () => {
 
 describe('torrentGrid', () => {
   it('is two across when there is more than one and both fit', () => {
-    expect(torrentGrid(900, 1)).toEqual({ columns: 1, width: 320 });
-    expect(torrentGrid(900, 2)).toEqual({ columns: 2, width: 320 });
-    expect(torrentGrid(536, 7)).toEqual({ columns: 2, width: 262 });
-    expect(torrentGrid(520, 7)).toEqual({ columns: 1, width: 320 });
+    expect(torrentGrid(900, 1)).toEqual({ columns: 1, width: 340 });
+    expect(torrentGrid(900, 2)).toEqual({ columns: 2, width: 340 });
+    expect(torrentGrid(640, 7)).toEqual({ columns: 2, width: 314 });
+    expect(torrentGrid(630, 7)).toEqual({ columns: 1, width: 340 });
     expect(torrentGrid(300, 7)).toEqual({ columns: 1, width: 300 });
+  });
+
+  it('keeps the picture 16:9 at full height and the text readable', () => {
+    expect(TORRENT_PICTURE).toBe(192);
+    expect(TORRENT_MIN - TORRENT_PICTURE).toBeGreaterThanOrEqual(120);
   });
 });
 

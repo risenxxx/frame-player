@@ -34,11 +34,16 @@ export const GAP = 16;
 /// Between torrent cards, across and down.
 export const TORRENT_GAP = 12;
 /// A torrent's card, the same everywhere: the width gives way only where two would not stand side by
-/// side otherwise. Its poster is two thirds of the height wide.
-export const TORRENT_W = 320;
+/// side otherwise. Its picture is 16:9 at the card's full height, whatever the width; the text takes
+/// what is left.
+export const TORRENT_W = 340;
 export const TORRENT_H = 108;
-/// The least a card may be and still hold its lines.
-const TORRENT_MIN = 256;
+export const TORRENT_PICTURE = (TORRENT_H * 16) / 9;
+/// The least a card may be and still hold its lines: the picture and 120px of text.
+export const TORRENT_MIN = TORRENT_PICTURE + 120;
+/// The centred layout's large recent card, in a tall window: as tall with its caption as two rows of
+/// torrents, which is why it is a number of its own and not the torrent card's width.
+const LARGE_CARD = 320;
 /// Under a frame: the gap, the line of the name, the line of what is left.
 export const CAPTION = 49;
 
@@ -85,7 +90,7 @@ export function homeSize(chosen: HomeLayout, w: number, h: number): HomeSize {
 
   if (layout === 'center') {
     const tall = h >= TALL;
-    const card = tall ? TORRENT_W : size === 'narrow' ? 176 : 200;
+    const card = tall ? LARGE_CARD : size === 'narrow' ? 176 : 200;
     return {
       ...base,
       card,

@@ -1456,6 +1456,27 @@ html:root .popmenu.win :is(.menu-item, .adj-row) {
    rule was never shared, and Svelte duly reported it dead the moment its markup
    left. What stays scoped to the page is `.panel .error`, which only the error
    overlay has. */
+/* The casting screen's ground, the owner's «Свечение акцента» (2026-12-08): the accent at about a quarter as a
+   radial glow about the middle, over a near-black radial; static, opaque everywhere (the window is transparent
+   and the paused frame is behind). One rule for the three places it is drawn, so the hand-over between them
+   does not show: the casting screen (CastScreen.svelte), the ground under the interface that stays through a
+   fullscreen change (`sk-cast-ground`, shell/Root.svelte), and on macOS the video layer's own cover, which
+   draws these numbers natively (child.rs `set_covered`: `BASE_*`, `GLOW_*`; the strength comes from
+   lib/bridge.svelte.ts `CAST_GLOW`). A change here is a change there. */
+.cast-ground {
+  background-color: #0a0a0e;
+  background-image:
+    radial-gradient(60% 55% at 50% 46%, rgba(var(--accent-rgb), 0.26) 0%, rgba(var(--accent-rgb), 0) 70%),
+    radial-gradient(120% 90% at 50% 40%, #15151c 0%, #0a0a0e 72%);
+}
+
+/* White, the accent without a colour, is a grey fog at a quarter: a softer one. */
+html[data-accent-white] .cast-ground {
+  background-image:
+    radial-gradient(60% 55% at 50% 46%, rgba(var(--accent-rgb), 0.12) 0%, rgba(var(--accent-rgb), 0) 70%),
+    radial-gradient(120% 90% at 50% 40%, #15151c 0%, #0a0a0e 72%);
+}
+
 .overlay {
   position: absolute;
   inset: 0;

@@ -13,6 +13,15 @@
 //! against the same file. [`SignedHttpSource`] fetches both files, verifies, and only then hands the
 //! feed to Velopack; a feed that names a file outside its folder is refused as well (velopack#1135).
 //!
+//! **The packages come from the GitHub release first.** The feed and its signature are a few
+//! kilobytes; a package is tens of megabytes, and some networks cut every long transfer from the
+//! bucket's host while letting short ones through — the check found the update and the download
+//! never finished. So a copy reading the built-in feed asks [`RELEASES_BASE`]`/v<version>/<file>`
+//! for each package (the release workflow attaches them to the version's pre-release) and falls
+//! back to the bucket when that fails, resuming what the first host left. The host is not a question
+//! of trust: [`crate::update_fetch`] holds the file to the signed feed's size and SHA-256 whichever
+//! host finished it, and Velopack checks it again after.
+//!
 //! **Overrides**, for tests: `FPUI_UPDATE_FEED` names another feed (an http(s) URL, verified the
 //! same way, or a local folder, which is not: whoever sets the variable owns the process anyway), and
 //! `FPUI_UPDATE_KEY` another public key (hex) for a throwaway feed signed with a throwaway key.
@@ -30,6 +39,9 @@ use velopack::{Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, Vel
 /// Where installed copies look, without the platform's folder. The bucket's public address
 /// (docs/v2-beta-release.md, "Hosting").
 pub const FEED_BASE: &str = "https://updates-v2.frameplayer.app";
+
+/// Where each version's packages are attached as release assets, by tag (`v<version>`).
+pub const RELEASES_BASE: &str = "https://github.com/risenxxx/frame-player/releases/download";
 
 /// The platform's folder in the bucket, and the first half of its channel name.
 pub const PLATFORM: &str = if cfg!(target_os = "macos") { "osx-arm64" } else { "win-x64" };
@@ -134,17 +146,32 @@ pub fn parse_feed(feed: &[u8], package: &str) -> Result<VelopackAssetFeed, Strin
     Ok(parsed)
 }
 
+/// Where a package of `version` named `file` sits on its GitHub release, or none when the version
+/// could not be a tag (it comes from the signed feed, but it becomes part of a URL).
+pub fn release_url(version: &str, file: &str) -> Option<String> {
+    let tag_safe = !version.is_empty()
+        && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'));
+    (tag_safe && safe_file_name(file)).then(|| format!("{RELEASES_BASE}/v{version}/{file}"))
+}
+
 /// An http(s) feed: the feed read and verified here before Velopack sees it, and every package
 /// downloaded by [`crate::update_fetch`] (timeouts, retries, resume, progress by the byte) instead of
 /// Velopack's `HttpSource`, which has none of these.
 pub struct SignedHttpSource {
     base: String,
     keys: Vec<[u8; 32]>,
+    /// Try each package's GitHub release before the feed's folder: only for the built-in feed,
+    /// since a test feed's packages are on no release.
+    releases_first: bool,
 }
 
 impl SignedHttpSource {
     pub fn new(base: &str, keys: Vec<[u8; 32]>) -> Self {
-        Self { base: base.trim_end_matches('/').to_string(), keys }
+        let base = base.trim_end_matches('/').to_string();
+        // Exactly the built-in feed: another folder under the same host (an
+        // `FPUI_UPDATE_FEED` test feed) keeps its downloads to that folder.
+        let releases_first = base == format!("{FEED_BASE}/{PLATFORM}");
+        Self { base, keys, releases_first }
     }
 
     fn fetch(&self, name: &str) -> Result<Vec<u8>, Error> {
@@ -187,8 +214,23 @@ impl UpdateSource for SignedHttpSource {
             }
         }
         file_started(asset);
-        let url = format!("{}/{}", self.base, asset.FileName);
         let expect = crate::update_fetch::Expect { size: asset.Size, sha256: asset.SHA256.clone() };
+        if self.releases_first {
+            if let Some(url) = release_url(&asset.Version, &asset.FileName) {
+                // Fewer attempts than the bucket gets: this is the first of two hosts. What it leaves
+                // in the `.partial` is resumed from the bucket (the marker names the file, not the
+                // host), and the size and SHA-256 are checked at the end whichever host finished it.
+                let limits = crate::update_fetch::Limits { attempts: 2, ..Default::default() };
+                match crate::update_fetch::fetch(&url, local_file, &expect, &limits, &|n| file_bytes(n)) {
+                    Ok(()) => {
+                        file_done(asset);
+                        return Ok(());
+                    }
+                    Err(e) => eprintln!("[update] {e}; trying the feed's folder"),
+                }
+            }
+        }
+        let url = format!("{}/{}", self.base, asset.FileName);
         crate::update_fetch::fetch(&url, local_file, &expect, &crate::update_fetch::Limits::default(), &|n| file_bytes(n))
             .map_err(Error::Other)?;
         file_done(asset);
@@ -681,6 +723,13 @@ mod tests {
             assert!(!safe_file_name(bad), "{bad:?}");
         }
         assert!(safe_file_name("FramePlayer2-2.0.0-beta.82-win-x64-stable-delta.nupkg"));
+        assert_eq!(
+            release_url("2.0.0-beta.82", "FramePlayer2-2.0.0-beta.82-win-x64-stable-full.nupkg").as_deref(),
+            Some("https://github.com/risenxxx/frame-player/releases/download/v2.0.0-beta.82/FramePlayer2-2.0.0-beta.82-win-x64-stable-full.nupkg")
+        );
+        assert_eq!(release_url("", "a.nupkg"), None);
+        assert_eq!(release_url("2.0/../x", "a.nupkg"), None);
+        assert_eq!(release_url("2.0.0", "../a.nupkg"), None);
     }
 
     /// A real feed (beta.81's), signed by `scripts/feed-sign.mjs` with the key of `update-keys.txt`:

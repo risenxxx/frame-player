@@ -141,7 +141,13 @@ export async function togglePlayback() {
     return;
   }
   // mpv may be decoding backward for the frame stepper; turned forward first,
-  // or the first moments would play in reverse.
-  if (player.paused) await frameStepBeforePlay();
+  // or the first moments would play in reverse. Refused, it does not play.
+  if (player.paused) {
+    try {
+      await frameStepBeforePlay();
+    } catch {
+      return;
+    }
+  }
   await mpvTogglePause();
 }
