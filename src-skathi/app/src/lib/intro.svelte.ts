@@ -17,7 +17,7 @@
 import { untrack } from 'svelte';
 
 import { introFind } from '$host/thumbs';
-import { torrentOfflineFile } from '$host/torrents';
+import { torrentLocalPath } from '$host/torrents';
 import { latest } from './latest';
 import { player } from './player.svelte';
 import { neighbour, playlist } from './playlist.svelte';
@@ -48,11 +48,16 @@ export function introOf(path: string | null): FoundIntro | null {
 }
 
 /// The file a source's bytes are in, when every one of them is there.
+///
+/// A torrent's is asked of the live session, which knows piece by piece. The
+/// offline answer (`torrentOfflineFile`) is not used: it judges a file by its
+/// allocated size and lets up to 1/64 of it be missing, which is good enough
+/// for a poster and not for sound that becomes a skip.
 async function wholeOnDisk(path: string): Promise<string | null> {
   if (isLocalFile(path)) return path;
   const ref = parseTorrentUrl(path);
   if (!ref) return null;
-  const file = await torrentOfflineFile<{ path: string; complete: boolean } | null>(ref).catch(() => null);
+  const file = await torrentLocalPath<{ path: string; complete: boolean } | null>(ref).catch(() => null);
   return file?.complete ? file.path : null;
 }
 
@@ -97,6 +102,12 @@ export function initIntroDetect() {
     );
     if (candidates.length === 0 || untrack(() => introOf(path))) return;
     const timer = setTimeout(() => void search(path, candidates), START_DELAY_MS);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      // A search already running belongs to a file or a queue that is no
+      // longer this one: a newer attempt makes it stale, so it cannot write
+      // its answer over one that is current.
+      searches.begin();
+    };
   });
 }

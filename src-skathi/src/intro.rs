@@ -15,7 +15,7 @@
 //! **Only whole files.** A torrent's file is sparse while it downloads, and a
 //! stretch that has not arrived reads back as zeros — a fingerprint of those is
 //! garbage that still matches something. The caller hands over only files that
-//! are complete (`torrent_offline_file`).
+//! are complete (`torrent_local_path`, which the live session answers piece by piece).
 //!
 //! What it cannot do: a film, an episode with no neighbour, a cold open that
 //! moves the theme, closing credits that change their music each episode.
@@ -61,6 +61,12 @@ const SAME_OFFSET_SECONDS: f64 = 2.0;
 
 /// Fingerprints kept, so going on to the next episode fingerprints one file.
 const CACHE_ENTRIES: usize = 8;
+
+/// The most one file's fingerprint may take. Ten minutes of sound decode in
+/// about a second; a file that takes this long is one the demuxer is fighting
+/// (a stream without timestamps, damage), and its fingerprint is not wanted at
+/// that price.
+const DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// The opening, in seconds of the file asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -179,6 +185,11 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
     let index = stream.index();
     let tb = stream.time_base();
     let tb = f64::from(tb.numerator()) / f64::from(tb.denominator());
+    // Times are counted from the stream's own start, as `frame_step.rs` does: a
+    // transport stream that begins at 900 s still has its opening in its first
+    // ten minutes.
+    let start_time = stream.start_time();
+    let offset = if start_time == ffmpeg::ffi::AV_NOPTS_VALUE { 0.0 } else { start_time as f64 * tb };
     let context = ffmpeg::codec::context::Context::from_parameters(stream.parameters()).map_err(|e| format!("codec: {e}"))?;
     let mut decoder = context.decoder().audio().map_err(|e| format!("decoder: {e}"))?;
     let mut resampler = ffmpeg::software::resampling::Context::get2(
@@ -195,14 +206,24 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
     let mut decoded = ffmpeg::frame::Audio::empty();
     let mut mono = ffmpeg::frame::Audio::empty();
     let mut first: Option<f64> = None;
+    // Sound decoded so far, in seconds: the clock for frames without a
+    // timestamp, so that a stream without any still stops at the limit.
+    let mut heard = 0.0;
+    let deadline = std::time::Instant::now() + DEADLINE;
     'packets: for item in ictx.packets() {
         let Ok((s, packet)) = item else { break };
+        if std::time::Instant::now() >= deadline {
+            return Ok(None);
+        }
         if s.index() != index || decoder.send_packet(&packet).is_err() {
             continue;
         }
         while decoder.receive_frame(&mut decoded).is_ok() {
-            let t = decoded.pts().unwrap_or(0) as f64 * tb;
-            if t >= HEAD_SECONDS {
+            let t = decoded.pts().map_or(heard, |pts| pts as f64 * tb - offset);
+            if decoded.rate() > 0 {
+                heard += decoded.samples() as f64 / f64::from(decoded.rate());
+            }
+            if t >= HEAD_SECONDS || heard >= HEAD_SECONDS * 2.0 {
                 break 'packets;
             }
             first.get_or_insert(t.max(0.0));
