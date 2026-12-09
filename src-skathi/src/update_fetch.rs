@@ -129,33 +129,49 @@ enum Failure {
     Stop(String),
 }
 
-/// Downloads `url` into `partial`, resuming what an earlier attempt of this downloader left there.
-/// `progress` gets the bytes of this file held so far, after every chunk.
+/// [`fetch_or_ran_out`] with the failure's words only: the tests' shorthand.
+#[cfg(test)]
 pub fn fetch(url: &str, partial: &Path, expect: &Expect, limits: &Limits, progress: &dyn Fn(u64)) -> Result<(), String> {
+    fetch_or_ran_out(url, partial, expect, limits, progress).map_err(|f| f.0)
+}
+
+/// Downloads `url` into `partial`, resuming what an earlier attempt of this downloader left there.
+/// `progress` gets the bytes of this file held so far, after every chunk. A failure says whether
+/// the host only ran out of its share — the attempts, the
+/// failures in all, or the deadline — rather than answering with something final (a refusal, a
+/// file that does not match, endless restarts). One that ran out may well finish with more.
+pub fn fetch_or_ran_out(
+    url: &str,
+    partial: &Path,
+    expect: &Expect,
+    limits: &Limits,
+    progress: &dyn Fn(u64),
+) -> Result<(), (String, bool)> {
     crate::net_runtime::block_on(async {
         match limits.deadline {
             None => fetch_async(url, partial, expect, limits, progress).await,
             Some(d) => tokio::time::timeout(d, fetch_async(url, partial, expect, limits, progress))
                 .await
-                .unwrap_or_else(|_| Err(format!("{url}: not done in {} s", d.as_secs()))),
+                .unwrap_or_else(|_| Err((format!("{url}: not done in {} s", d.as_secs()), true))),
         }
     })
 }
 
-async fn fetch_async(url: &str, partial: &Path, expect: &Expect, limits: &Limits, progress: &dyn Fn(u64)) -> Result<(), String> {
+async fn fetch_async(url: &str, partial: &Path, expect: &Expect, limits: &Limits, progress: &dyn Fn(u64)) -> Result<(), (String, bool)> {
+    let final_ = |e: String| (e, false);
     let client = reqwest::Client::builder()
         .user_agent(concat!("FramePlayer2/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(limits.connect)
         .read_timeout(limits.idle)
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| final_(e.to_string()))?;
 
     let marker = marker_path(partial);
     let mut have = resumable(partial, expect);
     if have == 0 {
         discard(partial);
     }
-    std::fs::write(&marker, expect.key()).map_err(|e| format!("{}: {e}", marker.display()))?;
+    std::fs::write(&marker, expect.key()).map_err(|e| final_(format!("{}: {e}", marker.display())))?;
     progress(have);
 
     let mut checked_once = false;
@@ -171,27 +187,27 @@ async fn fetch_async(url: &str, partial: &Path, expect: &Expect, limits: &Limits
         };
         if restarts > MAX_RESTARTS {
             discard(partial);
-            return Err(format!("{url}: the server made the download start over {restarts} times"));
+            return Err(final_(format!("{url}: the server made the download start over {restarts} times")));
         }
         match done {
             Ok(()) => {
-                if whole(partial, expect)? {
+                if whole(partial, expect).map_err(final_)? {
                     let _ = std::fs::remove_file(&marker);
                     return Ok(());
                 }
                 if checked_once || before == 0 {
                     discard(partial);
-                    return Err(format!("{url}: the file does not match the feed"));
+                    return Err(final_(format!("{url}: the file does not match the feed")));
                 }
                 // A resumed file that does not match: whatever was there before was not a prefix of
                 // this one after all. Once from the start.
                 checked_once = true;
                 discard(partial);
-                std::fs::write(&marker, expect.key()).map_err(|e| e.to_string())?;
+                std::fs::write(&marker, expect.key()).map_err(|e| final_(e.to_string()))?;
                 have = 0;
                 progress(0);
             }
-            Err(Failure::Stop(e)) => return Err(e),
+            Err(Failure::Stop(e)) => return Err(final_(e)),
             Err(Failure::Again(e)) => {
                 if have > before {
                     fails = 0;
@@ -199,10 +215,10 @@ async fn fetch_async(url: &str, partial: &Path, expect: &Expect, limits: &Limits
                 fails += 1;
                 failed_in_all += 1;
                 if fails >= limits.attempts {
-                    return Err(format!("{e} (after {fails} attempts)"));
+                    return Err((format!("{e} (after {fails} attempts)"), true));
                 }
                 if failed_in_all >= limits.total {
-                    return Err(format!("{e} ({failed_in_all} failed requests in all)"));
+                    return Err((format!("{e} ({failed_in_all} failed requests in all)"), true));
                 }
                 let pause = limits.backoff.saturating_mul(1 << (fails - 1).min(8)).min(MAX_BACKOFF);
                 tokio::time::sleep(pause).await;
@@ -553,6 +569,11 @@ mod tests {
         let err = fetch(&s.url, &p, &expect(&d), &fast(), &|_| {}).unwrap_err();
         assert!(err.contains("after 4 attempts"), "{err}");
         assert_eq!(s.ranges.lock().unwrap().len(), 4);
+        // …which is running out, not an answer; a 404 is an answer.
+        let s = server(d.clone(), vec![Serve::Cut(0)]);
+        assert!(fetch_or_ran_out(&s.url, &p, &expect(&d), &fast(), &|_| {}).unwrap_err().1, "attempts run out");
+        let s = server(d.clone(), vec![Serve::NotFound]);
+        assert!(!fetch_or_ran_out(&s.url, &p, &expect(&d), &fast(), &|_| {}).unwrap_err().1, "a 404 is final");
     }
 
     #[test]

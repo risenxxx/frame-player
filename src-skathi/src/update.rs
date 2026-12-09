@@ -333,28 +333,28 @@ impl UpdateSource for SignedHttpSource {
         let expect = crate::update_fetch::Expect { size: asset.Size, sha256: asset.SHA256.clone() };
         let release = if self.with_releases { release_url(&asset.Version, &asset.FileName) } else { None };
         let hosts = download_order(release, format!("{}/{}", self.base, asset.FileName), *hint().lock().unwrap());
-        let fetch = |url: &str, limits| crate::update_fetch::fetch(url, local_file, &expect, &limits, &|n| file_bytes(n));
+        let fetch = |url: &str, limits| crate::update_fetch::fetch_or_ran_out(url, local_file, &expect, &limits, &|n| file_bytes(n));
         let last = hosts.len() - 1;
-        // Whether the first host was cut while its bytes were still coming: it ran out of its share
-        // (the deadline or the attempts), not into a file that does not match — that discards the
-        // `.partial`.
+        // Whether the first host only ran out of its share (the deadline, the attempts, the failures
+        // in all) — bytes or none, a few 503s included — rather than answering with something final:
+        // a refusal, or a file that does not match, which discards the `.partial`.
         let mut first_was_moving = false;
         for (i, url) in hosts.iter().enumerate() {
             let limits = if i < last { first_limits(asset.Size) } else { last_limits() };
             match fetch(url, limits) {
                 Ok(()) => break,
-                Err(e) if i < last => {
-                    first_was_moving = std::fs::metadata(local_file).is_ok_and(|m| m.len() > 0);
+                Err((e, ran_out)) if i < last => {
+                    first_was_moving = ran_out;
                     eprintln!("[update] {e}; trying {}", hosts[i + 1]);
                 }
-                // The other host failed too: the first one, which was getting the file through only
-                // too slowly for its share, gets the last host's limits and resumes what both left,
-                // so a host order can only cost time, never an update the other order delivers.
-                Err(e) if first_was_moving => {
+                // The other host failed too: the first one, which only ran out of its share, gets
+                // the last host's limits and resumes what both left, so a host order can only cost
+                // time, never an update the other order delivers.
+                Err((e, _)) if first_was_moving => {
                     eprintln!("[update] {e}; resuming {}", hosts[0]);
-                    fetch(&hosts[0], last_limits()).map_err(Error::Other)?;
+                    fetch(&hosts[0], last_limits()).map_err(|(e, _)| Error::Other(e))?;
                 }
-                Err(e) => return Err(Error::Other(e)),
+                Err((e, _)) => return Err(Error::Other(e)),
             }
         }
         file_done(asset);
