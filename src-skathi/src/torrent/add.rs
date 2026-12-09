@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,6 +39,21 @@ impl TorrentService {
     /// here", and answering it must not start a download. What turns a file into
     /// traffic is a request for it arriving at the server.
     pub async fn add(
+        self: &Arc<Self>,
+        dirs: &Dirs,
+        source: String,
+        prefs: &SessionPrefs,
+    ) -> Result<TorrentInfo, String> {
+        // Counted from before the session is asked for until the torrent is
+        // held (or the add has failed), so the idle check cannot stop the
+        // session under a resolve. The guard also schedules a check when it
+        // goes, whatever the outcome: an add that failed, or panicked inside
+        // librqbit, may have just built a session nothing holds.
+        let _adding = AddGuard::new(self);
+        self.add_inner(dirs, source, prefs).await
+    }
+
+    async fn add_inner(
         self: &Arc<Self>,
         dirs: &Dirs,
         source: String,
@@ -312,10 +328,17 @@ impl TorrentService {
         let name = handle.name();
 
         let mut inner = self.inner.lock().await;
-        inner.torrents.entry(info_hash.clone()).or_insert(Entry {
-            handle,
-            selected: HashSet::new(),
-        });
+        // Held whether it is new or was already in the session: an add is the
+        // page saying it has this torrent open again.
+        inner
+            .torrents
+            .entry(info_hash.clone())
+            .or_insert(Entry {
+                handle,
+                selected: HashSet::new(),
+                held: true,
+            })
+            .held = true;
 
         Ok(TorrentInfo {
             info_hash,
@@ -485,19 +508,47 @@ impl TorrentService {
     /// that — leaving a film for the start screen — which is the click before
     /// the viewer reaches for the delete button beside it. Every other lock in
     /// this module is already taken this way; this was the one that was not.
-    pub async fn release(&self, info_hash: &str) {
-        let (session, handle) = {
-            let inner = self.inner.lock().await;
-            let (Some(session), Some(entry)) =
-                (inner.session.clone(), inner.torrents.get(info_hash))
-            else {
-                return;
-            };
-            (session, entry.handle.clone())
+    ///
+    /// And when it was the last torrent held, the session itself goes after
+    /// `IDLE_GRACE` — see `stop_when_idle`.
+    pub async fn release(self: &Arc<Self>, info_hash: &str) {
+        let target = {
+            let mut inner = self.inner.lock().await;
+            let session = inner.session.clone();
+            match (session, inner.torrents.get_mut(info_hash)) {
+                (Some(session), Some(entry)) => {
+                    entry.held = false;
+                    Some((session, entry.handle.clone()))
+                }
+                _ => None,
+            }
         };
-        if !handle.is_paused() {
-            let _ = session.pause(&handle).await;
+        if let Some((session, handle)) = target {
+            if !handle.is_paused() {
+                let _ = session.pause(&handle).await;
+            }
         }
+        self.stop_when_idle();
+    }
+}
+
+/// An add under way, for as long as it is: see `TorrentService::adding`.
+struct AddGuard(Arc<TorrentService>);
+
+impl AddGuard {
+    fn new(service: &Arc<TorrentService>) -> Self {
+        service.adding.fetch_add(1, Ordering::SeqCst);
+        // An add is the strongest sign the session is wanted: a check already
+        // waiting is overtaken by it.
+        service.idle_epoch.fetch_add(1, Ordering::SeqCst);
+        AddGuard(service.clone())
+    }
+}
+
+impl Drop for AddGuard {
+    fn drop(&mut self) {
+        self.0.adding.fetch_sub(1, Ordering::SeqCst);
+        self.0.stop_when_idle();
     }
 }
 

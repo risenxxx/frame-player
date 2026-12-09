@@ -100,3 +100,24 @@ export async function releaseTorrent() {
   torrent.status = null;
   if (hash) await torrentRelease({ infoHash: hash }).catch(() => {});
 }
+
+/**
+ * Let go of the torrent mpv has just stopped playing when the page has already
+ * moved on to another one.
+ *
+ * `releaseTorrent` lets go of `torrent.info`, and by the time mpv leaves a
+ * torrent's file for another torrent's, `torrent.info` is already the new
+ * one: the add finished before the file was handed to mpv. So the torrent
+ * that was playing was never released — it stayed live, its selected file
+ * downloading behind the new film, and held, which keeps the host's session
+ * up for good (the session stops only once nothing is held: torrent/session.rs
+ * `stop_when_idle`). `left` is the torrent of the path mpv had, `now` the
+ * torrent of the path it has (null for none, or a file that is not a torrent).
+ *
+ * Called on the `path` change, not when the add returns: until mpv lets go of
+ * the old file it is still reading it, and a read unpauses what it reads.
+ */
+export function releaseLeftBehind(left: string | null, now: string | null) {
+  if (!left || left === now || left === torrent.info?.info_hash) return;
+  void torrentRelease({ infoHash: left }).catch(() => {});
+}

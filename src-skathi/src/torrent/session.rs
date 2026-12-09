@@ -1,5 +1,6 @@
 //! The librqbit session: the preferences baked into it, building it, tearing it down.
 
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -147,6 +148,10 @@ impl TorrentService {
         // belong with the player's bookkeeping and not in somebody's film
         // library. It also means changing the root never moves the session.
         let dir = dirs.state.clone();
+        // For the whole of the build, the server included: an idle session
+        // being stopped — and its server closed — finishes stopping first (see
+        // `lifecycle`), so the port handed back is one that stays open.
+        let _lifecycle = self.lifecycle.lock().await;
         let port = self.ensure_server().await?;
         // Resolved on every call, not only when the preference changes: the
         // interface "past the VPN" names is whichever one is the way out right
@@ -355,6 +360,69 @@ impl TorrentService {
         }
     }
 
+    /// Stop the session once nothing holds a torrent, after `IDLE_GRACE`.
+    ///
+    /// **The session is lazy at the start, and it has to be lazy at the end
+    /// too.** Measured on Windows before this: after the first torrent the
+    /// session stayed up until the app quit — the listening port, three UDP
+    /// sockets for the DHT and the trackers, a burst of traffic about once a
+    /// minute, the UPnP mapping when that is on — with the film long closed and
+    /// the viewer on the start screen, while a launch that never opened a
+    /// torrent has no endpoint at all. Pausing the torrent (`release`) ends its
+    /// peer traffic; it does not end the DHT node, the listener or the
+    /// router mapping, which belong to the session.
+    ///
+    /// **Seeding does not keep it either.** What is seeded is what the page
+    /// holds: a released torrent is paused, and a paused torrent uploads
+    /// nothing, so with nothing held there is nothing to seed and the session
+    /// on with seeding is the same empty session as one without. The data stays
+    /// on disk and `fastresume` with it: the next add builds a session that
+    /// restores it (paused, `pause_restored`) in milliseconds.
+    ///
+    /// The loopback server goes with it (`stop_server`): every URL it handed
+    /// out named a torrent that has just left, so it has nothing to serve, and
+    /// the next add starts it again.
+    ///
+    /// What the session is not needed for: the storage screens (`list`,
+    /// `forget`, `forget_files`, `relocate`, the cache clear) read the disk and
+    /// already run without one, `torrent_offline_file` reads it without one by
+    /// design, and a preference changed while it is down has nothing to rebuild
+    /// (`rebuild_if`) — the next add builds with it. A torrent cast to a
+    /// television stays held: the page keeps its file loaded, paused, for the
+    /// length of the cast.
+    ///
+    /// The check is made at the end of the grace, and made again, rather than
+    /// trusted from the moment it was scheduled: an add that began since
+    /// (`idle_epoch`, `adding`) or a torrent held again leaves it up. Decided
+    /// and stopped under `lifecycle`, so an add arriving meanwhile waits and
+    /// builds a fresh session.
+    pub(super) fn stop_when_idle(self: &Arc<Self>) {
+        let epoch = self.idle_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let me = self.clone();
+        crate::net_runtime::spawn(async move {
+            tokio::time::sleep(me.idle_grace).await;
+            if me.idle_epoch.load(Ordering::SeqCst) != epoch {
+                return;
+            }
+            let _lifecycle = me.lifecycle.lock().await;
+            if me.adding.load(Ordering::SeqCst) > 0 || me.idle_epoch.load(Ordering::SeqCst) != epoch {
+                return;
+            }
+            let idle = {
+                let inner = me.inner.lock().await;
+                // The server counts on its own: an add that failed building
+                // the session has started it all the same.
+                (inner.session.is_some() || inner.port != 0)
+                    && !inner.torrents.values().any(|e| e.held)
+            };
+            if idle {
+                eprintln!("[torrent] no torrent open: stopping the session");
+                me.shutdown_session().await;
+                me.stop_server().await;
+            }
+        });
+    }
+
     /// Apply the seeding preference to whatever is running.
     ///
     /// Turning it **off has to take effect now**, not at the next magnet: the
@@ -419,6 +487,7 @@ impl TorrentService {
     /// Returns whether it did, which the frontend turns into "the current
     /// torrent stopped", since it did.
     async fn rebuild_if(&self, changed: impl FnOnce(&Inner) -> bool) -> bool {
+        let _lifecycle = self.lifecycle.lock().await;
         let needed = {
             let inner = self.inner.lock().await;
             inner.session.is_some() && changed(&inner)

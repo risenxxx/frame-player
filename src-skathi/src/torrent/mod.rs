@@ -14,7 +14,10 @@
 //! talking to strangers. The overwhelming majority of launches never open a
 //! magnet, and a video player that joins a peer-to-peer network on startup is
 //! not one people would keep. So it is built on the first `torrent_add` and not
-//! before.
+//! before — and, for the same reason, **it does not outlive the torrents**: once
+//! the last one the page holds is let go of and nothing has asked for one for
+//! `IDLE_GRACE`, the session is stopped (`stop_when_idle` in session.rs), and
+//! the next `torrent_add` builds it again.
 //!
 //! **The identity lives in the URL path, not in the port.** A stream is served
 //! from `/t/<infohash>/<index>/<name.mkv>`, so `sourceId()` on the frontend can
@@ -60,7 +63,9 @@ pub use commands::*;
 pub(crate) use dirs::cache_metadata;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::Arc;
+use std::time::Duration;
 
 use librqbit::{ManagedTorrent, Session};
 use serde::Serialize;
@@ -180,14 +185,55 @@ struct Entry {
     /// because librqbit takes the whole set on every update, so adding one
     /// means knowing the others.
     selected: HashSet<usize>,
+    /// The page holds this torrent: `add` sets it, `release` clears it. What
+    /// keeps the session alive (`stop_when_idle`), and deliberately *not* set by
+    /// a stream request: a read that arrives after the release (mpv letting go
+    /// of the previous film) must not be able to keep a swarm up for ever.
+    held: bool,
 }
 
-#[derive(Default)]
+/// How long the session outlives the last torrent the page let go of.
+///
+/// Long enough that the moves which let go of a torrent and take it straight
+/// back — the start screen and the same film reopened from it, a torrent
+/// replaced by its re-upload, the room's film after a film of one's own —
+/// find the session still up and cost nothing; short enough that closing a
+/// film and going on with something else does not leave a listening port, the
+/// DHT and a router mapping behind it for the rest of the run.
+const IDLE_GRACE: Duration = Duration::from_secs(45);
+
 pub struct TorrentService {
     /// Everything under one lock, and an *async* one: selecting a file awaits
     /// librqbit, and doing that under a `std::sync::Mutex` across an await point
     /// is the deadlock this avoids.
     inner: AsyncMutex<Inner>,
+    /// Held while the session is built or stopped, so the two never overlap: an
+    /// add that arrives while an idle session is stopping waits for the stop
+    /// (about a second, `Session::stop`) and then builds a fresh one, instead of
+    /// being handed the session that is going away.
+    lifecycle: AsyncMutex<()>,
+    /// Adds under way. An add holds nothing until its torrent is in `torrents`,
+    /// and a magnet's resolve can take a minute and a half — the idle check must
+    /// not stop the session under it.
+    adding: AtomicUsize,
+    /// Moved by every add and every idle check scheduled, so a check that wakes
+    /// to find it moved knows something happened since and leaves the decision
+    /// to the newer one.
+    idle_epoch: AtomicU64,
+    /// `IDLE_GRACE`, apart from the constant so a test can wait less.
+    idle_grace: Duration,
+}
+
+impl Default for TorrentService {
+    fn default() -> Self {
+        TorrentService {
+            inner: AsyncMutex::default(),
+            lifecycle: AsyncMutex::default(),
+            adding: AtomicUsize::new(0),
+            idle_epoch: AtomicU64::new(0),
+            idle_grace: IDLE_GRACE,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -195,6 +241,9 @@ struct Inner {
     session: Option<Arc<Session>>,
     /// The local server's port, once it is listening. Zero means not started.
     port: u16,
+    /// The local server's accept loop, which owns its listener. See
+    /// `stop_server`.
+    server: Option<crate::net_runtime::JoinHandle<()>>,
     /// By info hash, lower-case hex.
     torrents: HashMap<String, Entry>,
     /// What the **live session** was built with. Not the preferences — what is

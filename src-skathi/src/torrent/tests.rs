@@ -844,3 +844,107 @@ fn torrent_folder_is_the_one_on_disk_or_not_known() {
     // Not a hash: no folder.
     assert_eq!(torrent_folder_in(&dirs, "../etc"), None);
 }
+
+/// **The session goes when the last torrent is let go of, and comes back with
+/// the next one.** Offline, against a torrent built on the spot: while one is
+/// held the session stays through the grace; once released it stops — the
+/// BitTorrent port, the DHT, the loopback server — and the port is free again;
+/// a second add builds a new session that serves the same bytes; and an add
+/// that begins inside the grace keeps the session it finds.
+#[test]
+fn an_idle_session_stops_and_comes_back() {
+    let _session = one_session_at_a_time();
+    crate::net_runtime::block_on(async {
+        let base = std::env::temp_dir().join("frameplayer-idle-session");
+        let _ = std::fs::remove_dir_all(&base);
+        let stage = base.join("stage");
+        std::fs::create_dir_all(&stage).unwrap();
+        let payload: Vec<u8> = (0..100_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(stage.join("clip.mkv"), &payload).unwrap();
+        let created = librqbit::create_torrent(
+            &stage,
+            librqbit::CreateTorrentOptions {
+                name: Some("idle"),
+                piece_length: Some(32 * 1024),
+                trackers: Vec::new(),
+            },
+            &librqbit::spawn_utils::BlockingSpawner::new(1),
+        )
+        .await
+        .unwrap();
+        let hash = created.info_hash().as_string();
+        std::fs::rename(&stage, base.join(&hash)).unwrap();
+        let meta = meta_path(&base, &hash);
+        std::fs::create_dir_all(meta.parent().unwrap()).unwrap();
+        std::fs::write(&meta, created.as_bytes().unwrap()).unwrap();
+        let magnet = format!("magnet:?xt=urn:btih:{hash}");
+        let dirs = Dirs::single(base.clone());
+
+        let grace = Duration::from_millis(300);
+        let service = Arc::new(TorrentService {
+            idle_grace: grace,
+            ..Default::default()
+        });
+        let info = service.add(&dirs, magnet.clone(), &SessionPrefs::default()).await.unwrap();
+        let bt_port = service.listen_port().await;
+        assert_ne!(bt_port, 0, "no listener after an add");
+
+        // Held: the check the add scheduled finds it and leaves the session up.
+        tokio::time::sleep(grace * 3).await;
+        assert_eq!(service.listen_port().await, bt_port, "a held torrent lost its session");
+
+        // Released, and a new add inside the grace: the session it finds is kept.
+        service.release(&info.info_hash).await;
+        tokio::time::sleep(grace / 3).await;
+        let again = service.add(&dirs, magnet.clone(), &SessionPrefs::default()).await.unwrap();
+        assert_eq!(again.files[0].url, info.files[0].url, "a reopen inside the grace rebuilt the server");
+        tokio::time::sleep(grace * 3).await;
+        assert_eq!(service.listen_port().await, bt_port, "a reopen inside the grace lost its session");
+
+        // Released for good: everything goes.
+        service.release(&info.info_hash).await;
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let (session, port, torrents) = {
+                let inner = service.inner.lock().await;
+                (inner.session.is_some(), inner.port, inner.torrents.len())
+            };
+            if !session && port == 0 && torrents == 0 {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the idle session did not stop");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(service.listen_port().await, 0);
+        // The BitTorrent port is let go of, not just forgotten: `Session::stop`
+        // ends with a one-second wait for its tasks, the listener among them.
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while std::net::TcpListener::bind((std::net::Ipv6Addr::UNSPECIFIED, bt_port)).is_err() {
+            assert!(std::time::Instant::now() < deadline, "port {bt_port} still bound after the stop");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // And the old stream URL is dead with its server.
+        assert!(
+            reqwest::Client::new().get(&info.files[0].url).send().await.is_err(),
+            "the loopback server outlived the session"
+        );
+
+        // The next add builds it all again, and the file streams.
+        let back = service.add(&dirs, magnet, &SessionPrefs::default()).await.unwrap();
+        assert_ne!(service.listen_port().await, 0, "no session after the add that followed a stop");
+        let body = reqwest::Client::new()
+            .get(&back.files[0].url)
+            .header("Range", "bytes=1000-1999")
+            .send()
+            .await
+            .expect("request failed")
+            .bytes()
+            .await
+            .unwrap();
+        assert_eq!(&body[..], &payload[1000..2000], "served the wrong bytes after a restart");
+
+        service.shutdown_session().await;
+        service.stop_server().await;
+        let _ = std::fs::remove_dir_all(&base);
+    });
+}
