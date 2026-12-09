@@ -445,8 +445,9 @@ async function buildFolderQueue(openedPath: string) {
  */
 export function growFolderQueue(): Promise<boolean> {
   // The queue is still being built from the folder: its answer is whether
-  // that build gave this file a next one.
-  if (building) return building.then(() => neighbour(1) !== null);
+  // that build gave this file a next one, or else whether a look after it
+  // (a file that came after the build read the folder) did.
+  if (building) return building.then(() => neighbour(1) !== null || growFolderQueue());
   const w = watched;
   if (growing && growing.w === w) return growing.answer;
   const now = player.filePath;
@@ -463,11 +464,22 @@ async function growFolder(w: FolderWatch): Promise<boolean> {
   const found = await folderOfKind(w.opened, w.audio);
   if (watched !== w || !found.length) return false;
   const fresh = new Set(found.map(normalizePath).filter((p) => !w.known.has(p)));
-  for (const p of fresh) w.known.add(p);
   if (!fresh.size) return false;
   const ordered = await inQueueOrder(found, w.audio);
   await loadPlaylist();
   if (watched !== w) return false;
+  // Places are worked out against this list, so it has to be the whole of
+  // mpv's: a read that failed (empty) or missed entries is left to the next look.
+  const playing = player.filePath;
+  if (
+    playlist.entries.length !== player.playlistCount ||
+    !playing ||
+    !playlist.entries.some((e) => samePath(e.path, playing))
+  ) {
+    return false;
+  }
+  // Known from here: placed now, or left out on purpose (no room).
+  for (const p of fresh) w.known.add(p);
   const inserts = queueInserts(
     ordered,
     playlist.entries.map((e) => e.path),
