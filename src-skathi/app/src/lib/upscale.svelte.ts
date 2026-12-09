@@ -322,7 +322,17 @@ async function refreshApple() {
 /// Started by the page; returns the stop.
 export function initUpscaleDisplayWatch(): () => void {
   const timer = setInterval(() => {
-    if (upscale.hdr && upscale.caps.rtxHdr && player.hasFile) void refreshUpscaleDisplay();
+    if (!player.hasFile) return;
+    // The display decides two things: whether the conversion has an HDR output
+    // to write to, and the size a driver upscaler enlarges to (a window moved
+    // from a 4K display to a 1080p one would keep making four times the pixels).
+    const scaled = upscale.mode === 'rtx' || upscale.mode === 'intel';
+    if (scaled || (upscale.hdr && upscale.caps.rtxHdr)) void refreshUpscaleDisplay();
+    // The source's size and transfer reach this module through the page's
+    // `property` hook, which a mirror repaired by `resyncState` does not call:
+    // a lost event would leave the wrong list in until the next file. Sends
+    // nothing when nothing changed.
+    void apply();
   }, DISPLAY_POLL_MS);
   const apple = setInterval(() => {
     if (upscale.caps.apple) void refreshApple();
