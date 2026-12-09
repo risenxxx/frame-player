@@ -500,12 +500,17 @@ export function initEndScreen() {
       onReachedEnd();
     }
   });
-  // A press anywhere (the picture, the bar, a menu, the skip button itself) is
-  // a hand on the player: the countdown stops and the button stays. Capture,
-  // so a handler that stops the event cannot keep it from here; the skip
-  // button's own click still takes the offer after this.
+  // A press anywhere else (the picture, the bar, a menu) is a hand on the
+  // player: the countdown stops and the button stays. Capture, so a handler
+  // that stops the event cannot keep it from here. Not on the skip row: its
+  // two buttons answer by their click, and stopping on the press would shorten
+  // the counting label under the pointer (the row is anchored on the right),
+  // so a press on its left end would lose its click.
   $effect(() => {
-    const press = () => void refuseAutoSkip();
+    const press = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest('.skiprow')) return;
+      refuseAutoSkip();
+    };
     window.addEventListener('pointerdown', press, true);
     return () => window.removeEventListener('pointerdown', press, true);
   });
