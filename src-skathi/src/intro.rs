@@ -247,6 +247,11 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
             printer.consume(&pcm);
         }
     }
+    // A demuxer may report a read the deadline cut short as the end of the
+    // file, so the clock is asked once more before anything is cached.
+    if std::time::Instant::now() >= deadline {
+        return Ok(None);
+    }
     printer.finish();
     let items = printer.fingerprint().to_vec();
     if items.is_empty() {
