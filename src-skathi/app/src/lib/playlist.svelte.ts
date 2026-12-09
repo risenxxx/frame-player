@@ -92,6 +92,8 @@ export function loadPlaylistPrefs() {
 
 export function setPlaylistPref(key: 'queueFolder' | 'autoAdvance', value: boolean) {
   playlist[key] = value;
+  // Off: a look already reading the folder must not add to the queue after it.
+  if (key === 'queueFolder' && !value) forgetFolder();
   try {
     localStorage.setItem(
       PREFS_KEY,
@@ -374,6 +376,13 @@ let folderGen = 0;
 /// The look in progress and the watch it is for, so a second asker (the end
 /// of a file) waits for its answer — only while that watch is still the one.
 let growing: { w: FolderWatch; answer: Promise<boolean> } | null = null;
+/// Told whenever a look added files (the end screen, which may be waiting on
+/// the last file of the folder for a next one). Set by `onFolderGrew`.
+let grew: (() => void) | null = null;
+
+export function onFolderGrew(f: () => void) {
+  grew = f;
+}
 /// The first build of the queue, while it runs: a short file can end before it.
 let building: Promise<void> | null = null;
 
@@ -502,6 +511,7 @@ async function growFolder(w: FolderWatch): Promise<boolean> {
   if (added) {
     console.info(`[playlist] the folder grew: queued ${added} more`);
     await loadPlaylist();
+    grew?.();
   }
   return added > 0;
 }
