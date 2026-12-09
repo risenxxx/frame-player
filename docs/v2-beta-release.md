@@ -461,8 +461,9 @@ failed first attempt and the copy downloads from the bucket as it did before thi
 update at all on a network that cuts the bucket's transfers, the very case the release path is for. So
 such a release does need repairing: upload the bucket's packages for that version
 (the bytes the signed feed already names) with `gh release upload v<version> <files> --clobber`.
-Only the built-in feed (`FEED_BASE`/`<platform>`, exactly) tries the release first; an `FPUI_UPDATE_FEED`
-override, even another folder on the same host, downloads from its own folder only. Nothing is
+Only the built-in feed address (`FEED_BASE`/`<platform>`, exactly) tries the release first — whether it
+came from the default or from an `FPUI_UPDATE_FEED` that names that same address. Any other override,
+even another folder on the same host, downloads from its own folder only. Nothing is
 uploaded until both platforms built, so a failed platform leaves the bucket and the tags as they were.
 
 Where it differs from "CI" above:
