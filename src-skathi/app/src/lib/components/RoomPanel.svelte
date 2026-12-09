@@ -83,7 +83,8 @@
 
   /// Which button last copied, not merely *that* something did.
   let copied = $state<'code' | 'link' | null>(null);
-  const link = $derived(inviteLink(relayUrl(), wire.room));
+  // The name this player reached the relay by: the built-in relay has two (`mirror.ts`).
+  const link = $derived(inviteLink(wire.via || relayUrl(), wire.room));
 
   async function copy(what: 'code' | 'link', text: string) {
     try {

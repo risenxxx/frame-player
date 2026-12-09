@@ -2789,15 +2789,6 @@ fn render_thread(
         // period seen, for a turn that finds none.
         let mut render_time = Duration::ZERO;
         let mut last_period = Duration::from_micros(4167);
-        // glass-proto, FPUI_GLASS=native: the control bar's blur, drawn into the sklayer chain (glass.rs).
-        let mut glass_pass = match (route == Route::SkLayer && crate::glass::native_on()).then(|| crate::glass::GlassPass::new(&dev)) {
-            Some(Ok(g)) => Some(g),
-            Some(Err(e)) => {
-                eprintln!("[frameplayer glass] off: {e}");
-                None
-            }
-            None => None,
-        };
         // glass2, FPUI_GLASS=slang…: the video's frame as a backdrop source (backdrop.rs).
         let mut backdrop_pass = match (route == Route::SkLayer && crate::backdrop::enabled()).then(|| crate::backdrop::BackdropPass::new(&dev)) {
             Some(Ok(b)) => Some(b),
@@ -2808,7 +2799,6 @@ fn render_thread(
             None => None,
         };
         let mut last_present = Instant::now();
-        let mut glass_ns: u64 = 0;
         while !stop.load(Ordering::Relaxed) {
             {
                 let mut pending = wake.pending.lock().unwrap();
@@ -2848,15 +2838,6 @@ fn render_thread(
                 };
                 let update = (api.render_update)(rctx) & UPDATE_FRAME != 0;
                 let mut force = target.is_some() && wake.force.swap(false, Ordering::Relaxed);
-                // The glass moved or faded: drawn with the next video frame, or now if none came for two refreshes.
-                if glass_pass.is_some() && target.is_some() && crate::glass::DIRTY.load(Ordering::Relaxed) {
-                    if !update && last_present.elapsed() >= Duration::from_millis(8) {
-                        force = true;
-                    } else if !update {
-                        std::thread::sleep(Duration::from_millis(2));
-                        wake.kick(false);
-                    }
-                }
                 // A backdrop reads the video and has no frame of it that matches the screen (the glass appeared over
                 // a paused picture, or over one paused or resized while the bar was hidden).
                 // Not while a chain of the other kind settles: asked with the new chain's format, the backdrop would
@@ -2912,32 +2893,6 @@ fn render_thread(
                     let _busy = crate::render_watch::busy();
                     (api.render_render)(rctx, params.as_mut_ptr())
                 };
-                crate::glass::DIRTY.store(false, Ordering::Relaxed);
-                if let (Some(gp), true) = (glass_pass.as_mut(), e >= 0) {
-                    let place = *crate::glass::PLACE.lock().unwrap();
-                    if let Some(g) = place {
-                        // The glass box in the chain's pixels: through the visual's transform while the chain
-                        // keeps an old size (SkVisual::fit), else relative to the video's box.
-                        let (bounds, fill) = { let s = sk_visual.lock().unwrap(); (s.bounds, s.filling()) };
-                        if let Some([bx, by, bw, bh]) = bounds {
-                            let [sx, sy, ox, oy] = if !fill && (bw as u32, bh as u32) == layer.size {
-                                [1.0, 1.0, bx as f32, by as f32]
-                            } else {
-                                SkVisual::fit(layer.size, [bx as f64, by as f64, bw as f64, bh as f64], fill)
-                            };
-                            let r = [(g.bounds[0] - ox) / sx, (g.bounds[1] - oy) / sy, g.bounds[2] / sx, g.bounds[3] / sy];
-                            let white = shown_on.sdr_white_nits.unwrap_or(203.0);
-                            let t0 = Instant::now();
-                            if let Err(err) = gp.run(&dev, &ctx, &tex, layer.size, r, g.radius / sx, g.opacity, layer.hdr == Some(true), white) {
-                                if logged_errors < 20 {
-                                    logged_errors += 1;
-                                    eprintln!("[frameplayer glass] {err}");
-                                }
-                            }
-                            glass_ns += t0.elapsed().as_nanos() as u64;
-                        }
-                    }
-                }
                 // A chain of the other kind still settling (`presented_size`) is not shown, and neither is its frame
                 // as the glass's picture: the backdrop keeps the last one handed over, and nothing waits for it.
                 let settling = layer.kind_since.is_some() || (layer.sk.is_some() && layer.shown_hdr != layer.hdr);
@@ -3320,10 +3275,6 @@ fn render_thread(
             // One flip report per render, right after the present (REPORT 14: the "doc" recipe).
             (api.render_report_swap)(rctx);
         }
-        if let Some(gp) = &glass_pass {
-            eprintln!("[frameplayer glass] passes {}, CPU time recording them {:.1} ms", gp.runs, glass_ns as f64 / 1e6);
-        }
-        drop(glass_pass);
         if let Some(s) = crate::backdrop::summary() {
             eprintln!("[frameplayer backdrop] {s}");
         }

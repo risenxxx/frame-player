@@ -1,4 +1,6 @@
 import sk;
+import sk.color;
+import sk.tone;
 
 // The glass control bar (Overrides.svelte's `--shading`), clear liquid glass with local darkening.
 //
@@ -113,6 +115,13 @@ struct LiquidPlus : IEffect
     [SkDefault("2")] [SkRange(0.0, 2.0)]
     float isolate;
 
+    // Skathi's quality tier (Overrides.svelte, `effect-quality: auto`): 0 full, 1 reduced (fair CPU pressure,
+    // the system's energy saving, or on battery), 2 minimal (serious or critical pressure). Full is the bar as
+    // it was drawn before the slot existed, the same arithmetic; the lower tiers read fewer taps of the three
+    // loops (the edge-aware field 16 -> 8 -> 4, the bar's level 9 -> 5, the ring 16 -> 8), with the same
+    // weights in total, so the look stays the same and only gets coarser.
+    [SkQuality] float quality;
+
     float4 bd(EffectInput input, float2 px)
     {
         float2 m = 3.0 / sk_viewport_size;
@@ -133,25 +142,18 @@ struct LiquidPlus : IEffect
         return lerp(b, b * b * (3.0 - 2.0 * b), wide);
     }
 
+    // Luminance of a premultiplied backdrop sample.
     float lum(float4 c)
     {
-        return dot(c.rgb / max(c.a, 1e-4), float3(0.2126, 0.7152, 0.0722));
+        return luminance709(c.rgb / max(c.a, 1e-4));
     }
 
-    float3 toLinear(float3 c)
-    {
-        return select(c <= 0.04045, c / 12.92, pow((max(c, 0.0) + 0.055) / 1.055, 2.4));
-    }
-
-    float3 toSrgb(float3 c)
-    {
-        c = max(c, 0.0);
-        return select(c <= 0.0031308, c * 12.92, 1.055 * pow(c, 1.0 / 2.4) - 0.055);
-    }
-
+    // OKLab from sRGB-encoded colour, with the direct linear-sRGB -> LMS matrix (Ottosson's). Skathi's
+    // `convert<Srgb, Oklab>` goes through XYZ with its own matrices and powers, which moved up to 2 of 255
+    // levels on ~0.15 % of the bar's pixels (measured), so the bar keeps its own pair.
     float3 toOklab(float3 srgb)
     {
-        float3 c = toLinear(srgb);
+        float3 c = Srgb.decode(srgb);
         float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
         float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
         float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
@@ -174,7 +176,7 @@ struct LiquidPlus : IEffect
         float3 c = float3(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
                           -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
                           -0.0041960863 * l - 0.7034186147 * m + 1.7076926071 * s);
-        return saturate(toSrgb(c));
+        return saturate(Srgb.encode(c));
     }
 
     // A refracted sample position `q` for the glass pixel `p`: when `p` lies outside the picture's
@@ -248,16 +250,23 @@ struct LiquidPlus : IEffect
 
             // `[loop]` here and below, not `[unroll]`: only the HLSL differs (Metal and WGSL are the same text), and
             // FXC builds the loops in 659 ms where unrolled took 1586, on the bar's first frame (KNOWN-ISSUES 100).
-            [loop] for (int k = 0; k < 16; k++)
+            // Every tap (full), every second (reduced) or every fourth (minimal) of the two rings. One loop with
+            // a stride rather than a loop per tier: FXC compiles this effect on the bar's first frame on Windows, and
+            // a loop per tier made that a third slower (681 -> 1010 ms, measured).
+            int fieldStep = quality < 0.5 ? 1 : (quality < 1.5 ? 2 : 4);
+            [loop] for (int k = 0; k < 16; k += fieldStep)
             {
                 float t = k * 0.392699 + 0.19635;
-                float rr = (k % 2 == 0) ? r0 : r0 * 0.5;
+                bool far = (k / fieldStep) % 2 == 0;
+                float rr = far ? r0 : r0 * 0.5;
                 float v = lum(bd(input, at + float2(cos(t), sin(t)) * rr));
                 float d = (v - lc) / 0.12;
-                float wt = exp(-d * d);
+                // A skipped tap's weight goes to the one read in its place, so the centre keeps its share of
+                // the field in every tier (times 1 in full: the same arithmetic as before the tiers).
+                float wt = exp(-d * d) * float(fieldStep);
                 sum += v * wt;
                 wsum += wt;
-                if (k % 2 == 1) nearMax = max(nearMax, v); else farMax = max(farMax, v);
+                if (far) farMax = max(farMax, v); else nearMax = max(nearMax, v);
             }
             around = lerp(around, sum / wsum, edgeAware);
             if (isolate > 0.5)
@@ -300,14 +309,18 @@ struct LiquidPlus : IEffect
         {
             float mean = 0.0;
             float top = 0.0;
-            [loop] for (int q = 0; q < 9; q++)
+            // The 3x3 grid over the bar, or its corners and middle below full.
+            int gridStep = quality < 0.5 ? 1 : 2;
+            float count = 0.0;
+            [loop] for (int q = 0; q < 9; q += gridStep)
             {
                 float2 f = float2((q % 3) * 0.35 + 0.15, (q / 3) * 0.35 + 0.15);
                 float v = lum(soft(input, f * input.size));
                 mean += v;
                 top = max(top, v);
+                count += 1.0;
             }
-            around = lerp(around, mean / 9.0, spread);
+            around = lerp(around, mean / count, spread);
             // The bar's level: the darkening eased toward one level from the brightest region, so a
             // large bright area does not darken as a blotch with its own edges. An isolated bright
             // feature may keep its own darkening where that is more (`isolate`).
@@ -322,12 +335,15 @@ struct LiquidPlus : IEffect
         if (r > 0.0)
         {
             float4 ring = c * 0.2;
-            [loop] for (int i = 0; i < 8; i++)
+            // Eight directions at full, four below it, each tap weighing as much more.
+            int ringStep = quality < 0.5 ? 1 : 2;
+            float w = 0.05 * ringStep;
+            [loop] for (int i = 0; i < 8; i += ringStep)
             {
                 float t = i * 0.785398 + 0.3927;
                 float2 d = float2(cos(t), sin(t));
-                ring += bd(input, at + d * r) * 0.05;
-                ring += bd(input, at + d * (0.5 * r)) * 0.05;
+                ring += bd(input, at + d * r) * w;
+                ring += bd(input, at + d * (0.5 * r)) * w;
             }
             c = ring;
         }
@@ -348,7 +364,7 @@ struct LiquidPlus : IEffect
             rgb.b += clamp(cb.b / max(cb.a, 1e-4) - c0.b / a0, -0.12, 0.12);
         }
 
-        float l = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+        float l = luminance709(rgb);
         // The boost fades in with the colour's own colourfulness: none for a near-neutral (a warm white
         // stays the white it was).
         float colourful = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
@@ -370,7 +386,7 @@ struct LiquidPlus : IEffect
             rgb *= 1.0 - darken;
             float sm = smoke * darken;
             float mm = around * (1.0 - darken);
-            float l2 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+            float l2 = luminance709(rgb);
             float3 vivid = l2 + (rgb - l2) * (1.0 + 0.8 * sm);
             vivid = mm + (vivid - mm) * (1.0 + 0.6 * sm);
             rgb = lerp(rgb, saturate(vivid) * float3(0.97, 0.985, 1.02), saturate(smoke));

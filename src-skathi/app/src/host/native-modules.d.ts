@@ -60,7 +60,7 @@ declare module 'native:mpv' {
   export function dataDir(): string;
   /** Whether mpv draws into a native layer under the page (the page then asks for a transparent backdrop). */
   export function layerRoute(): boolean;
-  /** FPUI_GLASS (prototype): `slang` when unset, `css`, `native`, `mpv`; `off` for none. */
+  /** FPUI_GLASS: `slang` when unset, `css`; `off` for none. */
   export function glass(): string;
   export function glassCycle(): string;
   export function glassDrive(): string;
@@ -99,6 +99,8 @@ declare module 'native:mpv' {
   export function prunePosters(keep: string[]): Promise<number>;
   export function cropDetect(path: string, positions: number[] | null): Promise<{ x: number; y: number; w: number; h: number } | null>;
   export function containerTitles(paths: string[]): Promise<(string | null)[]>;
+  /** The keyframe groups around `pos`, in seconds of the file, and physical memory in bytes (0: unknown). A whole file only. */
+  export function frameStepProbe(path: string, pos: number): Promise<{ start: number; next: number | null; prev: number | null; longest: number; ram: number }>;
   export function on(event: 'event', handler: (event: { event: string } & Record<string, Value>) => void): () => void;
   /** A Now Playing command (pause, play, toggle, next, previous, seek with `position`). */
   export function on(event: 'remote', handler: (command: { command: string; position?: number }) => void): () => void;

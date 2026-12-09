@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, commands, mpv, subtitle_fonts, sys, thumbs, velo};
+use crate::{accent, commands, frame_step, mpv, subtitle_fonts, sys, thumbs, velo};
 
 struct MpvModule {
     core: Arc<mpv::Core>,
@@ -251,8 +251,8 @@ impl MpvModule {
         matches!(self.core.route, mpv::Route::Layer | mpv::Route::SkLayer)
     }
 
-    /// FPUI_GLASS (prototype): the page's mode (`data-glass`, tauri-stub.ts), as on macOS. Windows: `css`,
-    /// `native` (glass.rs), `slang` (backdrop.rs, the liquid-plus bar).
+    /// FPUI_GLASS: the page's mode (`data-glass`, look.ts), as on macOS: `slang` (backdrop.rs, the liquid-plus
+    /// bar) when unset, `css`, or off.
     pub fn glass(&self) -> String {
         crate::glass::mode()
     }
@@ -664,6 +664,13 @@ impl MpvModule {
         thumbs::crop_detect(path, positions).map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
     }
 
+    /// The keyframe groups around `pos` and this machine's memory, for the frame stepper's
+    /// decision to decode backward (`frame_step.rs`).
+    #[task]
+    pub fn frame_step_probe(&self, path: String, pos: f64) -> Result<Value, String> {
+        frame_step::frame_step_probe(path, pos).map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
+    }
+
     #[task]
     pub fn container_titles(&self, paths: Vec<String>) -> Vec<Option<String>> {
         thumbs::container_titles(paths)
@@ -791,10 +798,6 @@ pub fn main() {
                     host.layer("video", move || Box::new(mpv::SkVideoLayer(shared.clone())));
                     // V2-12: the preview core's frame in the seekbar's hover tip, over the video's visual.
                     host.layer("preview", || Box::new(mpv::preview_layer::PreviewLayer));
-                    // glass-proto: <sk-layer name="glass"> in the control bar (FPUI_GLASS=native).
-                    if crate::glass::native_on() {
-                        host.layer("glass", || Box::new(crate::glass::GlassLayer::new(mpv::kick_sk)));
-                    }
                 }
                 // The window's handle, for the layer route.
                 #[allow(deprecated)]

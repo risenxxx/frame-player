@@ -13,6 +13,15 @@
 //! against the same file. [`SignedHttpSource`] fetches both files, verifies, and only then hands the
 //! feed to Velopack; a feed that names a file outside its folder is refused as well (velopack#1135).
 //!
+//! **The packages come from the GitHub release first.** The feed and its signature are a few
+//! kilobytes; a package is tens of megabytes, and some networks cut every long transfer from the
+//! bucket's host while letting short ones through — the check found the update and the download
+//! never finished. So a copy reading the built-in feed asks [`RELEASES_BASE`]`/v<version>/<file>`
+//! for each package (the release workflow attaches them to the version's pre-release) and falls
+//! back to the bucket when that fails, resuming what the first host left. The host is not a question
+//! of trust: [`crate::update_fetch`] holds the file to the signed feed's size and SHA-256 whichever
+//! host finished it, and Velopack checks it again after.
+//!
 //! **Overrides**, for tests: `FPUI_UPDATE_FEED` names another feed (an http(s) URL, verified the
 //! same way, or a local folder, which is not: whoever sets the variable owns the process anyway), and
 //! `FPUI_UPDATE_KEY` another public key (hex) for a throwaway feed signed with a throwaway key.
@@ -30,6 +39,9 @@ use velopack::{Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, Vel
 /// Where installed copies look, without the platform's folder. The bucket's public address
 /// (docs/v2-beta-release.md, "Hosting").
 pub const FEED_BASE: &str = "https://updates-v2.frameplayer.app";
+
+/// Where each version's packages are attached as release assets, by tag (`v<version>`).
+pub const RELEASES_BASE: &str = "https://github.com/risenxxx/frame-player/releases/download";
 
 /// The platform's folder in the bucket, and the first half of its channel name.
 pub const PLATFORM: &str = if cfg!(target_os = "macos") { "osx-arm64" } else { "win-x64" };
@@ -134,17 +146,42 @@ pub fn parse_feed(feed: &[u8], package: &str) -> Result<VelopackAssetFeed, Strin
     Ok(parsed)
 }
 
+/// Where a package of `version` named `file` sits on its GitHub release, or none when the version
+/// could not be a tag (it comes from the signed feed, but it becomes part of a URL).
+pub fn release_url(version: &str, file: &str) -> Option<String> {
+    let tag_safe = !version.is_empty()
+        && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'));
+    (tag_safe && safe_file_name(file)).then(|| format!("{RELEASES_BASE}/v{version}/{file}"))
+}
+
+/// How long the GitHub attempt at a package of `size` bytes may take before the bucket is tried: a
+/// minute to connect and start, plus the transfer at 128 KiB/s (about 1 Mbit/s). A valid package
+/// finishes well inside it on any connection an update is practical over (50 MB: under eight
+/// minutes); one that crawls gives way to the bucket, which resumes the bytes that came.
+pub fn release_budget_ms(size: u64) -> u64 {
+    const START_MS: u64 = 60_000;
+    const BYTES_PER_SECOND: u64 = 128 * 1024;
+    START_MS.saturating_add(size.saturating_mul(1000) / BYTES_PER_SECOND)
+}
+
 /// An http(s) feed: the feed read and verified here before Velopack sees it, and every package
 /// downloaded by [`crate::update_fetch`] (timeouts, retries, resume, progress by the byte) instead of
 /// Velopack's `HttpSource`, which has none of these.
 pub struct SignedHttpSource {
     base: String,
     keys: Vec<[u8; 32]>,
+    /// Try each package's GitHub release before the feed's folder: only for the built-in feed,
+    /// since a test feed's packages are on no release.
+    releases_first: bool,
 }
 
 impl SignedHttpSource {
     pub fn new(base: &str, keys: Vec<[u8; 32]>) -> Self {
-        Self { base: base.trim_end_matches('/').to_string(), keys }
+        let base = base.trim_end_matches('/').to_string();
+        // Exactly the built-in feed: another folder under the same host (an
+        // `FPUI_UPDATE_FEED` test feed) keeps its downloads to that folder.
+        let releases_first = base == format!("{FEED_BASE}/{PLATFORM}");
+        Self { base, keys, releases_first }
     }
 
     fn fetch(&self, name: &str) -> Result<Vec<u8>, Error> {
@@ -187,10 +224,37 @@ impl UpdateSource for SignedHttpSource {
             }
         }
         file_started(asset);
-        let url = format!("{}/{}", self.base, asset.FileName);
         let expect = crate::update_fetch::Expect { size: asset.Size, sha256: asset.SHA256.clone() };
-        crate::update_fetch::fetch(&url, local_file, &expect, &crate::update_fetch::Limits::default(), &|n| file_bytes(n))
-            .map_err(Error::Other)?;
+        if self.releases_first {
+            if let Some(url) = release_url(&asset.Version, &asset.FileName) {
+                // Fewer attempts than the bucket gets: this is the first of two hosts. What it leaves
+                // in the `.partial` is resumed from the bucket (the marker names the file, not the
+                // host), and the size and SHA-256 are checked at the end whichever host finished it.
+                // `total` bounds a host that keeps ending transfers after a little progress each: the
+                // attempt count alone starts over whenever bytes came.
+                // `deadline` bounds one that keeps sending, just slowly: the bucket may be faster, and
+                // it resumes what came.
+                let limits = crate::update_fetch::Limits {
+                    attempts: 2,
+                    total: 6,
+                    deadline: Some(Duration::from_millis(release_budget_ms(asset.Size))),
+                    ..Default::default()
+                };
+                match crate::update_fetch::fetch(&url, local_file, &expect, &limits, &|n| file_bytes(n)) {
+                    Ok(()) => {
+                        file_done(asset);
+                        return Ok(());
+                    }
+                    Err(e) => eprintln!("[update] {e}; trying the feed's folder"),
+                }
+            }
+        }
+        let url = format!("{}/{}", self.base, asset.FileName);
+        // The last host still gets a bound in all: a folder that answers each range with a little
+        // and then fails would otherwise hold the only download claim for as long as it trickles.
+        // What came stays in the `.partial` for the next attempt.
+        let limits = crate::update_fetch::Limits { total: 20, ..Default::default() };
+        crate::update_fetch::fetch(&url, local_file, &expect, &limits, &|n| file_bytes(n)).map_err(Error::Other)?;
         file_done(asset);
         Ok(())
     }
@@ -292,6 +356,8 @@ struct State {
     /// Windows: a portable copy (Velopack's `Portable.zip`), which the page does not update in the
     /// background. Velopack calls every macOS copy portable, so there it is always false.
     portable: bool,
+    /// The version whose deltas failed in this run of the player: its downloads take the full package.
+    full_only: Option<String>,
 }
 
 /// The bytes of the download under way, across its files: the deltas, then the full package if
@@ -361,16 +427,31 @@ fn planned_full() -> Option<String> {
 /// failed patch, the fallback to the full package).
 fn file_started(asset: &VelopackAsset) {
     let mut s = state().lock().unwrap();
+    if asset.Type.eq_ignore_ascii_case("Full") && !s.plan.files.iter().any(|f| f.0 == asset.FileName) {
+        // The deltas failed: a retry of this release goes to the full package directly, so it
+        // resumes the `.partial` this attempt leaves instead of running the deltas again (and their
+        // patcher clearing that `.partial`). Kept for this run of the player only: after a restart
+        // the deltas are tried again and a full-package `.partial` from before is dropped, which
+        // costs the bytes of that one interrupted fallback and nothing else.
+        s.full_only = Some(asset.Version.clone());
+    }
     s.plan.start(&asset.FileName, asset.Size);
     let p = s.plan.percent(0);
     s.phase = Phase::Downloading(p);
 }
 
+/// Bytes of the file under way. Once the plan's last byte is in, the phase is preparing: the file's
+/// SHA-256 is read next (a few hundred milliseconds on a slow disk), then the patch. A check that
+/// fails starts the file over, and the phase goes back to downloading at the percent it had.
 fn file_bytes(n: u64) {
     let mut s = state().lock().unwrap();
-    if matches!(s.phase, Phase::Downloading(_)) {
-        let p = s.plan.percent(n);
-        s.phase = Phase::Downloading(p);
+    if matches!(s.phase, Phase::Downloading(_) | Phase::Preparing) {
+        let total = s.plan.total();
+        s.phase = if total > 0 && s.plan.finished + n >= total {
+            Phase::Preparing
+        } else {
+            Phase::Downloading(s.plan.percent(n))
+        };
     }
 }
 
@@ -512,7 +593,10 @@ fn claim_download() -> Option<UpdateInfo> {
     let mut s = state().lock().unwrap();
     match (&s.phase, &s.info) {
         (Phase::Available | Phase::Failed(_), Some(info)) => {
-            let info = info.clone();
+            let mut info = info.clone();
+            if s.full_only.as_deref() == Some(info.TargetFullRelease.Version.as_str()) {
+                info = UpdateInfo { BaseRelease: None, DeltasToTarget: Vec::new(), ..info };
+            }
             s.plan = Plan::new(&info);
             s.phase = Phase::Downloading(0);
             Some(info)
@@ -538,9 +622,27 @@ fn run_download(log: &dyn Fn(&str), info: UpdateInfo) -> Value {
     let t = std::time::Instant::now();
     let result = (|| -> Result<(), String> {
         let um = manager(&feed)?;
-        // Progress comes from the source itself (SignedHttpSource); Velopack's own is in steps of
-        // 5 %, says nothing while deltas download, and then jumps to 70.
-        um.download_updates(&info, None).map_err(|e| e.to_string())
+        if feed.contains("://") {
+            // Progress comes from the source itself (SignedHttpSource); Velopack's own is in steps of
+            // 5 %, says nothing while deltas download, and then jumps to 70.
+            return um.download_updates(&info, None).map_err(|e| e.to_string());
+        }
+        // A folder feed (a test copy): FileSource reports only through Velopack's sender. Its
+        // percent goes into the state as it comes, never backwards; the sender is dropped when the
+        // download returns, which ends the thread.
+        let (tx, rx) = std::sync::mpsc::channel::<i16>();
+        let relay = std::thread::spawn(move || {
+            for p in rx {
+                let mut s = state().lock().unwrap();
+                if let Phase::Downloading(shown) = s.phase {
+                    let p = u8::try_from(p.clamp(0, 99)).unwrap_or(0);
+                    s.phase = Phase::Downloading(shown.max(p));
+                }
+            }
+        });
+        let r = um.download_updates(&info, Some(tx)).map_err(|e| e.to_string());
+        let _ = relay.join();
+        r
     })();
     match result {
         Ok(()) => {
@@ -750,6 +852,21 @@ mod tests {
             assert!(!safe_file_name(bad), "{bad:?}");
         }
         assert!(safe_file_name("FramePlayer2-2.0.0-beta.82-win-x64-stable-delta.nupkg"));
+        assert_eq!(
+            release_url("2.0.0-beta.82", "FramePlayer2-2.0.0-beta.82-win-x64-stable-full.nupkg").as_deref(),
+            Some("https://github.com/risenxxx/frame-player/releases/download/v2.0.0-beta.82/FramePlayer2-2.0.0-beta.82-win-x64-stable-full.nupkg")
+        );
+        assert_eq!(release_url("", "a.nupkg"), None);
+        assert_eq!(release_url("2.0/../x", "a.nupkg"), None);
+        assert_eq!(release_url("2.0.0", "../a.nupkg"), None);
+    }
+
+    #[test]
+    fn the_release_attempt_is_bounded_by_the_package_size() {
+        assert_eq!(release_budget_ms(0), 60_000);
+        // 50 MiB: a minute plus 400 s at 128 KiB/s.
+        assert_eq!(release_budget_ms(50 << 20), 460_000);
+        assert!(release_budget_ms(u64::MAX) > 0);
     }
 
     /// A real feed (beta.81's), signed by `scripts/feed-sign.mjs` with the key of `update-keys.txt`:

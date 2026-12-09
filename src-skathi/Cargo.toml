@@ -14,11 +14,12 @@ path = "src/main.rs"
 # `prod`: the production runtime. `storages`: localStorage. `clipboard`: navigator.clipboard.
 # Devtools need a bundle the published crate does not build, so they are off unless asked for (README).
 # The desktop services are Cargo features of the crate, all off without its defaults: these are the
-# ones the host is built with. `network` is also what tells a metered connection. `badge` is left
+# ones the host is built with. `network` is also what tells a metered connection; `battery` is what
+# tells `effect-quality: auto` (the glass bar, Overrides.svelte) that the machine runs on battery. `badge` is left
 # out on purpose: with it `appWindow.setProgressBar` works, which the page already calls (README,
 # "Skathi's own APIs"). The version is the JS packages' too (app/package.json): the host refuses a
 # payload another version built.
-skathi = { version = "0.12", default-features = false, features = ["prod", "storages", "clipboard", "tray", "notifications", "dialogs", "share", "webauthn", "media-session", "capture", "network", "power"] }
+skathi = { version = "0.12", default-features = false, features = ["prod", "storages", "clipboard", "tray", "notifications", "dialogs", "share", "webauthn", "media-session", "capture", "network", "power", "battery"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"
@@ -95,11 +96,13 @@ windows-registry = "0.100"
 # of net_route.rs (GetAdaptersAddresses), which tells a way out from a VPN adapter.
 # `Win32_Devices_Display` + `Win32_Graphics_Gdi`: whether the window's display is in HDR (sys.rs
 # `hdr_status`), version 1's DisplayConfig query as it is.
+# `Win32_System_SystemInformation`: physical memory for the frame stepper's budget (frame_step.rs).
 windows-sys = { version = "0.61.2", features = [
     "Win32_Devices_Display",
     "Win32_Graphics_Gdi",
     "Win32_Foundation",
     "Win32_System_Power",
+    "Win32_System_SystemInformation",
     "Win32_System_IO",
     "Win32_System_Ioctl",
     "Win32_Storage_FileSystem",

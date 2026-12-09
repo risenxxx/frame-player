@@ -26,6 +26,7 @@ mod dlna;
 mod feed;
 mod feedback;
 mod file_types;
+mod frame_step;
 mod lan_sweep;
 mod logs;
 mod net_route;

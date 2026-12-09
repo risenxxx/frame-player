@@ -2,12 +2,10 @@
      WebView2 draw from `src/` unchanged; none of them reaches version 1, which never loads this file.
      Measured against the same build in Playwright WebKit and Chromium (ui-port REPORT section 32). -->
 <style>
-  /* FPUI_GLASS (prototype): the control bar as a rounded glass panel over the video. The panel's
-     tint and rim are the page's in every mode; what is behind it is the mode's:
-     - css:    backdrop-filter, Skathi's snapshot of its own frame;
-     - slang:  --shading: liquid-plus(...) (shaders/liquid-plus.slang), the default;
-     - native: an NSVisualEffectView under the page at the bar's box (<sk-layer name="glass">);
-     - mpv:    a blurred copy drawn into mpv's own drawable at the bar's box (<sk-layer name="glass">). */
+  /* The control bar as a rounded glass panel over the video (`data-glass`, appearance.svelte.ts; FPUI_GLASS
+     for a run). The panel's tint and rim are the page's in every mode; what is behind it is the mode's:
+     - css:    backdrop-filter, Skathi's snapshot of its own frame (the matte bar);
+     - slang:  --shading: liquid-plus(...) (shaders/liquid-plus.slang), the glass bar. */
   :global(html[data-glass] .osc) {
     left: 16px;
     right: 16px;
@@ -55,6 +53,9 @@
   :global(html[data-glass='slang'] .osc),
   :global(html[data-glass='slang'] .start-glass) {
     --shading: liquid-plus(40px, 14px, 0.08, 3px, 0.6, 2px, 0.6, 24px, 1.25, 0.25, 1, 0, 3, 1, 0.75, 1, -100000px, -100000px, 100000px, 100000px, 2);
+    /* Skathi's tier for the effect's `[SkQuality]` slot: fewer taps on battery, in energy saving and
+       under CPU pressure (liquid-plus.slang, `quality`), the full bar otherwise. */
+    effect-quality: auto;
   }
   /* glass5: bar layouts (FPUI_GLASS_BAR_LAYOUT). `symmetric`: the top inset over the time row
      matches the bottom inset under the controls (whose 34px buttons leave ~8px under the icons).
@@ -609,29 +610,6 @@
   :global(html[data-glass][data-glass-ctl='clean40o'] .osc .controls button:disabled svg) {
     filter: drop-shadow(0 0 0.6px rgba(0, 0, 0, 0.7));
   }
-  :global(html[data-glass] .glass-layer) {
-    position: absolute;
-    /* The border box, not the padding box: the native view's corner must be the panel's own
-       outer corner, or the rim and the blur show two curves of different radius. */
-    inset: -1px;
-    border-radius: inherit;
-    z-index: -1;
-    pointer-events: none;
-    /* A layer's placement carries the element's own opacity, not its ancestors' (measured), so the
-       bar's fade is repeated here. */
-    transition: opacity var(--chrome-fade, 0.25s) ease;
-  }
-  :global(html[data-glass] .osc.hidden .glass-layer) {
-    opacity: 0;
-  }
-  /* Not `display: none` while the bar is gone: an element coming back from `display: none` has no
-     style to transition from, so the layer jumped to opacity 1 on the first frame of a reveal while
-     the bar faded in over 0.25 s (glass2 part A, measured: 1.000 against 0.017). At opacity 0 the
-     placement says 0 and the native view draws nothing. */
-  :global(html[data-glass-shown] .osc.hidden .glass-layer) {
-    opacity: 1;
-  }
-
   /* The bar's style (appearance.ts): `glass` is everything above; `matte` is the same panel as a dark
      plate over a blur of the picture, the seek preview's plate at the bar's size (`data-glass='css'`
      gives it `backdrop-filter`); `minimal` is version 1's bar, where `data-glass` is absent and no
@@ -746,9 +724,6 @@
     --shading: none;
     /* What stands over the seekbar, for the hover preview's place: the time row and its margin. */
     --bar-head: 18px;
-  }
-  :global(html .player.mini .osc.pip .glass-layer) {
-    opacity: 0 !important;
   }
   :global(html .player.mini .osc.pip .oscscrim),
   :global(html[data-glass] .player.mini .osc.pip .oscscrim) {

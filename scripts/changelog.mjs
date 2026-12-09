@@ -186,16 +186,20 @@ export function renderRelease({ version, date, changes, summary }) {
 
 const FRONTMATTER = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/;
 
-/** A release file's frontmatter and body. Only the three flat keys this format has. */
-export function readRelease(version) {
-  const path = join(RELEASES, `${version}.md`);
+/**
+ * A release file's frontmatter and body. Only the three flat keys this format has. `dir` is the
+ * folder of release files: version 1's `changelog/` unless told otherwise (version 2's release
+ * workflow reads `changelog-v2/` through `notes --dir`).
+ */
+export function readRelease(version, dir = RELEASES) {
+  const path = join(dir, `${version}.md`);
   const text = readFileSync(path, 'utf8').replace(/\r\n/g, '\n');
   const m = FRONTMATTER.exec(text);
-  if (!m) throw new Error(`changelog/${version}.md: no frontmatter`);
+  if (!m) throw new Error(`${path}: no frontmatter`);
   const data = {};
   for (const line of m[1].split('\n')) {
     const kv = /^(\w+):\s*(.*)$/.exec(line);
-    if (!kv) throw new Error(`changelog/${version}.md: cannot read the frontmatter line "${line}"`);
+    if (!kv) throw new Error(`${path}: cannot read the frontmatter line "${line}"`);
     let value = kv[2].trim();
     if (value.startsWith('"')) value = JSON.parse(value);
     else if (value.startsWith("'")) value = value.slice(1, -1).replace(/''/g, "'");
@@ -276,19 +280,27 @@ function preview() {
   console.log(renderRelease({ version: '<next>', date: new Date().toISOString().slice(0, 10), changes, summary }));
 }
 
-/** The notes as the GitHub release shows them: the summary as a lead, then the sections. */
-export function releaseNotes(version) {
-  const r = readRelease(version);
+/**
+ * The notes as the GitHub release shows them, and as the update packages carry them: the summary as
+ * a lead, then the sections — never the frontmatter.
+ */
+export function releaseNotes(version, dir = RELEASES) {
+  const r = readRelease(version, dir);
   return [r.summary, r.body].filter(Boolean).join('\n\n') + '\n';
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [cmd, arg] = process.argv.slice(2);
-  if (cmd === 'check') check();
-  else if (cmd === 'preview') preview();
-  else if (cmd === 'notes' && arg) process.stdout.write(releaseNotes(arg));
+  const args = process.argv.slice(2);
+  const at = args.indexOf('--dir');
+  // `--dir <folder>` (relative to the repository root) for `notes` only: check and preview are
+  // about version 1's changesets.
+  const dir = at >= 0 ? join(root, args.splice(at, 2)[1] ?? '') : RELEASES;
+  const [cmd, arg] = args;
+  if (cmd === 'check' && at < 0) check();
+  else if (cmd === 'preview' && at < 0) preview();
+  else if (cmd === 'notes' && arg && dir !== root) process.stdout.write(releaseNotes(arg, dir));
   else {
-    console.error('usage: changelog.mjs check | preview | notes <version>');
+    console.error('usage: changelog.mjs check | preview | notes <version> [--dir <folder>]');
     process.exit(2);
   }
 }

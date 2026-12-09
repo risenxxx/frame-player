@@ -36,7 +36,8 @@ export function applyLook(g: string): void {
   const shading = mpv.glassEnv('FPUI_GLASS_SHADING');
   if (shading) console.log(`[glass] shading ${shading}`);
   // FPUI_GLASS_ISOLATE=0|1|2: a lone bright blob's own darkening (glass-content.ts), 2 unless set.
-  if (g) startGlassContent(mpv, shading, shading ? 'html[data-glass] .osc' : "html[data-glass='slang'] .osc", mpv.glassEnv('FPUI_GLASS_ISOLATE'));
+  // FPUI_GLASS_QUALITY=full|reduced|minimal: the effect's quality tier fixed for the run, `auto` unless set.
+  if (g) startGlassContent(mpv, shading, shading ? 'html[data-glass] .osc' : "html[data-glass='slang'] .osc", mpv.glassEnv('FPUI_GLASS_ISOLATE'), mpv.glassEnv('FPUI_GLASS_QUALITY'));
   // FPUI_GLASS_BAR_LAYOUT=symmetric|compact (glass5): Overrides.svelte's bar layouts.
   // Unset with glass on: `v1` (glass7). `current` keeps the classic layout under the glass.
   const barLayout = mpv.glassEnv('FPUI_GLASS_BAR_LAYOUT') || (g ? 'v1' : '');

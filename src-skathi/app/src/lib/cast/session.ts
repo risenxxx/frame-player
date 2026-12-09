@@ -51,7 +51,7 @@ import { airplayFallback, airplayNeedsCopy, airplaySelection, prepareAirPlayCopy
 import { deviceKind, dlnaRefusal, dlnaRefused, loadSuperseded, extensionOf, mimeAdvertised, refusedKey, transportFor } from './devices';
 import { endCast, endSettled, stopPoll } from './handback';
 import { cannotOpenText, convertAudioIndex, convertFailureText, convertTarget } from './conversion';
-import { allowConversion, conversionAllowed, convertSignature, type ConvertSignature } from './convert-memory';
+import { allowConversion, conversionAllowed, convertSignature, type ConvertScope, type ConvertSignature } from './convert-memory';
 import { airplayVerdict, castVerdict, conversionLimit, resolveCastSource } from './ladder';
 import { castMode } from './prefs';
 import { dlnaSubtitle, hlsVariant, prepareForCast, prepareHls, selectedAudioParams } from './prepare';
@@ -150,7 +150,7 @@ export async function castCurrentFile(
       return offerConversion(device, reason, false, path, { why: ['refused'], container: extensionOf(src) });
     }
     // A container this renderer already failed to open in this run, and a conversion the viewer
-    // allowed for this television and this kind of file: converted without a second failure first.
+    // allowed for this television (or this kind of file on it): converted without a second failure first.
     if (dlnaRefused.has(refusedKey(device, extensionOf(src)))) {
       const sig = (await conversionLimit()) === null ? await signatureOf(device, 'refused', extensionOf(src)) : null;
       if (!live(mine)) return false;
@@ -1073,7 +1073,7 @@ async function withinRemembered(device: TvDevice, whys: readonly ConvertSignatur
  * Only where it can happen: a device with a transport for it, and a machine with a hardware
  * encoder (a computer without one is told so instead). `speak`: the reason is said on the OSD as
  * well, when nothing else said it. `kind`: what raised it, for the remembered answer — a viewer who
- * allowed this kind of file on this television is not asked again, and the conversion starts.
+ * allowed this kind of file (or every file) on this television is not asked again, and the conversion starts.
  */
 async function offerConversion(
   device: TvDevice,
@@ -1101,18 +1101,19 @@ async function offerConversion(
   const allowed = await rememberedFor(device, kind.why, kind.container);
   if (!live(mine) || player.filePath !== path) return false;
   cast.offer = { device, reason, target, path, signature };
-  // Allowed before for this television and this kind of file: no question. `acceptConversion`
+  // Allowed before for this television (or this kind of file on it): no question. `acceptConversion`
   // still leaves the dialog up when it cannot go ahead (a dub from a separate file is selected).
-  if (allowed) return acceptConversion(false, true);
+  if (allowed) return acceptConversion(null, true);
   if (speak) showOsd(reason);
   return false;
 }
 
 /// The viewer said yes: the session over the conversion — of the file it was asked about, and
-/// nothing if the player has moved to another since, which the viewer is told. `remember`: the
-/// dialog's "don't ask again" was on, so this television and this kind of file are not asked about
-/// again (`convert-memory.ts`); `remembered`: no question was asked, because one was answered so.
-export async function acceptConversion(remember = false, remembered = false): Promise<boolean> {
+/// nothing if the player has moved to another since, which the viewer is told. `remember`: what the
+/// dialog's "don't ask again" was set to — this kind of file on this television, or every file on it
+/// (`convert-memory.ts`), or `null` to ask next time; `remembered`: no question was asked, because one
+/// was answered so.
+export async function acceptConversion(remember: ConvertScope | null = null, remembered = false): Promise<boolean> {
   const offer = cast.offer;
   if (!offer) return false;
   const stale = () => {
@@ -1133,7 +1134,7 @@ export async function acceptConversion(remember = false, remembered = false): Pr
     return false;
   }
   cast.offer = null;
-  if (remember) allowConversion(offer.device, offer.signature);
+  if (remember) allowConversion(offer.device, offer.signature, remember);
   // Offered inside a live session (the queue reached a file the television cannot decode): the
   // connection it has is used when it is the one the conversion goes over, and ended when not.
   const over = offer.target === 'ts' ? 'dlna' : 'cast';

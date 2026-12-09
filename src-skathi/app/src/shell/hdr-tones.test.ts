@@ -2,16 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { brighter, HDR_TEXT_LEVEL, halfFloatAlpha, TONES } from './hdr-tones';
 
 describe('brighter', () => {
-  it('writes white as the level, in linear light', () => {
-    expect(brighter('#ffffff', HDR_TEXT_LEVEL)).toBe('color(srgb-linear 1.8000 1.8000 1.8000)');
+  it('asks the engine for the hex in linear light, each channel times the level', () => {
+    expect(brighter('#ffffff', HDR_TEXT_LEVEL)).toBe('color(from #ffffff srgb-linear calc(r * 1.8) calc(g * 1.8) calc(b * 1.8))');
+    expect(brighter('#808080', 2)).toBe('color(from #808080 srgb-linear calc(r * 2) calc(g * 2) calc(b * 2))');
   });
-  it('decodes sRGB before it multiplies', () => {
-    // #808080 is 0.2159 in linear light.
-    expect(brighter('#808080', 2)).toBe('color(srgb-linear 0.4317 0.4317 0.4317)');
-    expect(brighter('#000000', 2)).toBe('color(srgb-linear 0.0000 0.0000 0.0000)');
-  });
-  it('gives every tone a colour above white only through color()', () => {
-    for (const [, hex] of TONES) expect(brighter(hex, HDR_TEXT_LEVEL)).toMatch(/^color\(srgb-linear [\d.]+ [\d.]+ [\d.]+\)$/);
+  it('gives every tone a colour above white only through color() in srgb-linear', () => {
+    for (const [, hex] of TONES) expect(brighter(hex, HDR_TEXT_LEVEL)).toMatch(/^color\(from #[0-9a-f]{6} srgb-linear calc\(r \* [\d.]+\) calc\(g \* [\d.]+\) calc\(b \* [\d.]+\)\)$/);
   });
 });
 

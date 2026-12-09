@@ -14,7 +14,7 @@ fn main() {
 }
 
 fn macos() {
-    for fw in ["OpenGL", "IOSurface", "Metal", "AppKit", "QuartzCore", "CoreGraphics", "CoreFoundation", "MetalPerformanceShaders"] {
+    for fw in ["OpenGL", "IOSurface", "Metal", "AppKit", "QuartzCore", "CoreGraphics", "CoreFoundation"] {
         println!("cargo:rustc-link-lib=framework={fw}");
     }
     // A development build finds the thumbnail decoder's FFmpeg (version 1's dylibs, through
@@ -37,9 +37,9 @@ fn macos() {
     println!("cargo:rerun-if-changed=src/macos/edges.m");
     cc::Build::new().file("src/macos/edges.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_edges");
     // Quitting stops playback first (quit.rs).
-    // FPUI_GLASS=mpv (prototype): the blurred copy under the control bar (glass.rs).
-    println!("cargo:rerun-if-changed=src/macos/glass.m");
-    cc::Build::new().file("src/macos/glass.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_glass");
+    // FPUI_GLASS_STATS=1: the present command buffers' GPU time and the presented-time gaps (glass.rs).
+    println!("cargo:rerun-if-changed=src/macos/present_stats.m");
+    cc::Build::new().file("src/macos/present_stats.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_present_stats");
     // glass2 part C: mpv's drawable as a Skathi backdrop source (backdrop.rs).
     println!("cargo:rerun-if-changed=src/macos/backdrop.m");
     cc::Build::new().file("src/macos/backdrop.m").flag("-fobjc-arc").flag("-Wno-unused-parameter").compile("fp_backdrop");

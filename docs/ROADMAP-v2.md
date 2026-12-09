@@ -270,6 +270,16 @@ the one a viewer is interacting with.
 5. HDR content behind the glass. Backdrop values above 1.0 (scRGB or EDR)
    would make the glass glow, so the shader has to tone-map what it samples.
 
+**Measured, 2026-12-09 (item 2's GPU side, macOS, Apple Silicon, on mains power):** the
+process's GPU time (IORegistry's `accumulatedGPUTime` of its Metal clients, over 15 s of playback,
+three runs, medians) with the glass bar held shown against hidden: 1080p24 201 against 100 ms of GPU
+per second, 2160p24 HDR10 230 against 122. `liquid-plus` now declares `[SkQuality]` and reads fewer
+taps below the full tier (`FPUI_GLASS_QUALITY` fixes one for a run): reduced 186 and 222, minimal 186
+and 220 — under a sixth of what the bar adds, and inside the runs' spread (single runs ranged 177–240).
+Most of the bar's cost is therefore the whole-window backdrop snapshot, not the shader's taps; the
+region-limited snapshot asked of Skathi below is the lever. Power on battery (4.) is still not
+measured: it needs `powermetrics`, which needs root, on a machine off its charger.
+
 **Decision rule:** if cadence with the panels shown matches cadence without
 them, Glass is the default on macOS 26 and later. Otherwise the default is
 frost, and Glass stays an option.
@@ -1202,6 +1212,75 @@ joining its neighbours up to ~41.5 ms apart (one frame at 23.976).
 4. Not done: a DLNA stream-copy repair with `mpeg4_unpack_bframes` (packed B-frames are one reason a renderer that
    lists AVI fails on XviD); it would be cheaper than an encode, but nothing measured says which renderers it rescues.
 5. Version 1 has none of this; what it would need is listed in the hand-over of this item, not done.
+
+### V2-30. Casting a network stream: an HLS link to the television (considered, 2026-12-09)
+
+**Today a link cannot be cast at all.** `resolveCastSource` (`src/lib/cast/ladder.ts`) refuses every source whose
+scheme `isNetworkSource` matches (`http(s)`, `rtmp(s)`, `rtsp`, `srt`, `udp`, `mms(h)`) with `cast.local_only` ("only
+local files can be cast"), on all three transports, and `airplaySummary` shows the same line in the picker. The one
+exception is the torrent's loopback URL, which is recognised first and resolves to its file on disk or to a torrent
+stream. HLS in the cast code runs the other way only: `castHlsPrepare` and `airplayHlsPrepare` cut a *local* file into a rendition. The
+URL loads that exist (`castLoadUrl`, `dlnaLoadUrl`) carry the loopback torrent stream and nothing else. A `.m3u8` on
+disk passes the source check, because it is a path, and is then refused by its extension: `castVerdict` and
+`airplayVerdict` list no `m3u8` container and answer `cast.err_format`, so the prepare step never receives it.
+
+**What each transport could take.**
+- **Google Cast** opens an HLS URL itself, so the shortest route is the link handed over as it is. From the
+  documentation, not measured: the receiver is a web player, and it needs CORS headers on the playlist and on every
+  segment, which most sites do not send.
+- **AirPlay** opens HLS natively and needs no CORS.
+- **DLNA**: most renderers do not take HLS. It needs the stream repacked into one MPEG-TS: a stream copy when the
+  codecs are H.264/HEVC and AAC/AC-3, otherwise the V2-23 conversion.
+
+**Why a direct handoff is not enough on its own.**
+- mpv may open the stream with headers, cookies or a referrer (and, once the `ytdlp` feature is ported, with what
+  yt-dlp resolved); the television would ask without them and be refused.
+- Signed links expire, and some are tied to the address that asked for them.
+- The television must reach the host itself; a stream that only the computer reaches (a VPN, a local proxy) fails.
+- The link leaves the computer for the television, and with Cast for the receiver application. Against
+  `docs/rules/sources-and-privacy.md` this is a new kind of disclosure, and it needs its own rule rather than the
+  private-path token that `cast_load` applies to files.
+
+**The likely shape: a relay through the LAN server already in use.** The server fetches the playlist with the same
+headers as mpv, rewrites the segment and key URIs to its own token URLs, and passes the bytes through. That one path
+removes CORS, the headers, the reachability and most of the disclosure (the television sees a LAN token). DLNA gets the
+TS repack on top. Live streams need their own handling: there is no duration, and seeking and the hand-back (a seek to
+the television's position) do not mean the same thing there.
+
+**Open.** Which sources people actually cast (an HLS link, a site resolved through yt-dlp, IPTV playlists); one real
+Cast receiver against a CORS-less HLS, to confirm the refusal the documentation predicts; the privacy rule for a link
+sent to a device. Depends on V2-10 (the cast session ported) and, for DLNA, on V2-23.
+
+### V2-31. Saving a network video while watching it (to measure: a study first, 2026-12-09)
+
+**The idea.** A link being watched is written to disk at the same time, so watching it once also downloads it: no
+second download in another program, and the copy can then be watched offline, cast as a local file (which V2-30 needs
+no relay for) or kept. Nothing of this exists today. The only downloads in the player are yt-dlp updating itself
+(`link.ytdlp_*`) and the torrent session, which already keeps its data.
+
+**What the study has to answer, mechanism by mechanism.**
+- **mpv's `stream-record`**: writes the packets the demuxer reads into a file, remuxed. Cheap, with no second
+  connection. But a seek leaves a hole or a broken file, and the container it writes (and whether that container takes
+  every codec mpv reads) has to be measured.
+- **mpv's `dump-cache`** (with the cache large enough, or `cache-on-disk`): saves a range of what is already buffered.
+  Covers "save what I have watched" after the fact. The memory and disk bill of a cache big enough for a whole film is
+  the question.
+- **A second reader** (FFmpeg remuxing the same URL into MKV or MP4, or yt-dlp for a page link): a complete file
+  regardless of seeking, at the cost of downloading everything twice, with the same headers and cookies problem as
+  V2-30.
+- **Mixed**: record while playing, then fill the holes a seek left with ranged reads. This is the shape the torrent
+  already has (piece map plus playback priority), and it may be the one worth building if the others fall short.
+
+**To measure.** Per mechanism, against a plain progressive MP4, a VOD HLS (one rendition and several), a live HLS and
+a yt-dlp-resolved site: whether the file plays end to end, what a seek does to it, extra traffic, CPU, and whether the
+chosen audio and subtitle tracks survive.
+
+**Decisions it will need.**
+- Where copies go and who deletes them (the cast-copy and torrent cache rules apply).
+- Whether a private path or a private source may be recorded at all (`docs/rules/sources-and-privacy.md`).
+- How the start screen shows a copy in progress, the way a fetching torrent would (version 1's ROADMAP 31).
+- Scope: only what mpv already plays unencrypted. DRM-protected streams are out, and the player must not offer to
+  save what it cannot save.
 
 ## Presets
 
