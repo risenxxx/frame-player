@@ -3,6 +3,7 @@ import type { AstroIntegration } from 'astro'
 import { defineConfig } from 'astro/config'
 import mdx from '@astrojs/mdx'
 import { DOWNLOAD_PATHS, RELEASES_PAGE, release } from './src/release'
+import { DOWNLOAD_TARGETS, type DownloadTargets } from './src/update-source'
 
 /*
   One page, static output, no framework runtime. `SITE_ORIGIN` lets a preview
@@ -68,13 +69,31 @@ function headers(): AstroIntegration {
  * whatever `release()` resolved — the same targets as the buttons, fallback
  * to the GitHub release page included — and the release workflow rebuilds the
  * site, which is what moves them on.
+ *
+ * `_redirects` holds the GitHub targets, which is what an unknown country gets
+ * and what the assets answer with if the worker ever passes a download on.
+ * The worker itself answers `/download/*` (worker/index.ts), choosing between
+ * those and the bucket's copies by country, from `DOWNLOAD_TARGETS` written
+ * beside them.
  */
 function downloads(): AstroIntegration {
   return {
     name: 'site-downloads',
     hooks: {
       'astro:build:done': async ({ dir }) => {
-        const { windows, windowsArm, macos } = await release()
+        const { windows, windowsArm, macos, bucket } = await release()
+        const github: Record<string, string> = {
+          [DOWNLOAD_PATHS.windows]: windows,
+          [DOWNLOAD_PATHS.windowsArm]: windowsArm ?? RELEASES_PAGE,
+          [DOWNLOAD_PATHS.macos]: macos,
+          '/download/mac': macos,
+        }
+        const inBucket: Record<string, string> = {}
+        if (bucket?.windows) inBucket[DOWNLOAD_PATHS.windows] = bucket.windows
+        if (bucket?.windowsArm) inBucket[DOWNLOAD_PATHS.windowsArm] = bucket.windowsArm
+        if (bucket?.macos) inBucket[DOWNLOAD_PATHS.macos] = inBucket['/download/mac'] = bucket.macos
+        const targets: DownloadTargets = { github, bucket: inBucket }
+        await writeFile(new URL(DOWNLOAD_TARGETS.slice(1), dir), `${JSON.stringify(targets, null, 2)}\n`)
         const lines = [
           `${DOWNLOAD_PATHS.windows} ${windows} 302`,
           // Written even for a release with no ARM64 build, so the address a

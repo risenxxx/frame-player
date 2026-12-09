@@ -43,6 +43,48 @@ stale at the next release. `astro.config.ts` writes them into `_redirects` from 
 same `release()` the buttons use, and the release workflow rebuilds the site,
 which is what moves them on.
 
+### Which host a download comes from
+
+Outside the networks that cut it, the update bucket is the faster host — 19–36
+MB/s measured, against GitHub's 4–29 MB/s with stalls — so the choice is made
+per visitor, by country, in one place: `src/update-source.ts`.
+`GITHUB_FIRST_COUNTRIES` (today `RU`) get the GitHub Release; every other
+country gets the bucket; an unknown country (none, `XX`, `T1`) and every
+request that came by the mirror get GitHub, which is what everybody got before
+and works everywhere. Three things decide through `firstSource()`:
+
+- **`/download/*`** — the build also resolves each file in the bucket (kept
+  only when it answers) and writes both sets to `/download-targets.json`; the
+  worker answers `/download/*` itself from that file, a 302 with
+  `cache-control: no-store`. `_redirects` keeps the GitHub targets, which is
+  what the assets answer if the worker ever passes a download on.
+- **`/api/update-source`** — `{"first":"github"}` or `{"first":"bucket"}`,
+  `no-store`: what the v2 player asks before it downloads an update. The shape
+  is a contract with the player; change it in both or not at all.
+- **`updates.frameplayer.app/latest.json`** — the v1 updater's manifest, which
+  every installed copy reads. `updates/` is a worker routed to that one
+  address: it reads the object from that same host (a same-zone subrequest,
+  which reaches the bucket, not the worker) and, for a bucket-first country,
+  rewrites each platform's `url` from the release to the same file there —
+  only for files a `HEAD` finds (remembered per manifest). No R2 binding, so
+  no second bucket name can drift from the one the release uploads to. The
+  signatures are over the files, so they verify either way. The answer is
+  `no-store`, since no header a cache could key on carries the country; a
+  non-200 from the bucket passes through as it came, and if the worker throws
+  it passes the request on unchanged. `release.yml` is unaffected:
+  `check-version` reads only `.version` through it, the upload and the "never
+  backwards" check go to the bucket through the S3 API, past it.
+
+`site.yml` deploys `updates/` after the site. Rolling it back is its own
+operation — a site-only rollback leaves it in place: set the repository variable
+`UPDATES_BY_COUNTRY` to `off` and run the site workflow on `main` (Actions →
+Site → Run workflow, or `gh workflow run site.yml --ref main`; a pull request's
+run deploys nothing, so rerunning one does not roll back), and the worker passes
+the manifest through untouched (GitHub links for everyone, as before). Deleting
+its route in the dashboard works at once but does not last — the next deploy
+puts the route back. `bun run
+test` (Node's own runner) holds the choice and the rewrite.
+
 `/download/windows-arm64` is the Windows on ARM installer. It is linked only
 when `latest.json` has a `windows-aarch64` key — a release without that build
 gets no link, and the address itself falls back to the release page. Windows on

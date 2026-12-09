@@ -16,11 +16,15 @@
  * installation count: `/api/install` goes to the counter worker, and the home
  * page gets the current number written into it — see {@link installs}. Its
  * fourth is `/api/feedback`, a report or a request sent from the player, which
- * goes to the feedback worker — see {@link feedback}.
+ * goes to the feedback worker — see {@link feedback}. Its fifth is where a
+ * download comes from: `/download/*` redirects to the GitHub Release or the
+ * update bucket by the visitor's country, and `/api/update-source` tells the
+ * v2 player the same choice — see {@link download} and {@link updateSource}.
  */
 import { ANALYTICS_PREFIX, RYBBIT_UPSTREAM } from '../src/analytics.ts'
 import { INSTALLS_ATTR, installsLabel } from '../src/installs.ts'
 import { basePath, localeOf } from '../src/i18n/locales.ts'
+import { DOWNLOAD_TARGETS, downloadTarget, firstSource, type DownloadTargets, type UpdateSource } from '../src/update-source.ts'
 
 interface Env {
   ASSETS: { fetch: (request: Request | string | URL) => Promise<Response> }
@@ -51,13 +55,69 @@ function sameSecret(a: string, b: string): boolean {
  * `MIRROR_KEY`, and the address only when it is one.
  */
 function visitorAddress(request: Request, env: Env): string | null {
-  const key = env.MIRROR_KEY
-  const sent = request.headers.get('x-frame-player-mirror-key')
-  if (key && sent !== null && sameSecret(sent, key)) {
+  if (viaMirror(request, env)) {
     const visitor = (request.headers.get('x-frame-player-visitor-ip') ?? '').trim()
     if (/^[0-9a-f:.]{2,45}$/i.test(visitor) && (visitor.includes('.') || visitor.includes(':'))) return visitor
   }
   return request.headers.get('cf-connecting-ip')
+}
+
+/** Did this request come by the mirror? Only a matching key says so. */
+function viaMirror(request: Request, env: Env): boolean {
+  const sent = request.headers.get('x-frame-player-mirror-key')
+  return Boolean(env.MIRROR_KEY && sent !== null && sameSecret(sent, env.MIRROR_KEY))
+}
+
+/** The visitor's first download source (`update-source.ts`), from the country Cloudflare saw. */
+function sourceOf(request: Request, env: Env): UpdateSource {
+  const country = (request as Request & { cf?: { country?: string } }).cf?.country
+  return firstSource(country, viaMirror(request, env))
+}
+
+/**
+ * Not stored anywhere on the way: the answer depends on the asker's country,
+ * which no request header carries for a cache to key on.
+ */
+const BY_COUNTRY = { 'cache-control': 'no-store' }
+
+/**
+ * `GET /api/update-source` → `{"first":"github"}` or `{"first":"bucket"}`.
+ * The v2 player asks before it downloads an update and tries that source
+ * first. The shape is a contract with the player — change it in both or not at all.
+ */
+function updateSource(request: Request, env: Env): Response {
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    return new Response('method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
+  }
+  return new Response(request.method === 'HEAD' ? null : JSON.stringify({ first: sourceOf(request, env) }), {
+    headers: { 'content-type': 'application/json', ...BY_COUNTRY },
+  })
+}
+
+/** The build's targets, read once per isolate — they change only with a deploy. */
+let targetsCache: Promise<DownloadTargets | null> | null = null
+
+function downloadTargets(request: Request, env: Env): Promise<DownloadTargets | null> {
+  targetsCache ??= env.ASSETS.fetch(new URL(DOWNLOAD_TARGETS, request.url))
+    .then((res) => (res.ok ? (res.json() as Promise<DownloadTargets>) : null))
+    .catch(() => null)
+    .then((targets) => {
+      if (targets === null) targetsCache = null
+      return targets
+    })
+  return targetsCache
+}
+
+/**
+ * `/download/*`: the installer from wherever this visitor gets it first. An
+ * address the build wrote no targets for — or a build that wrote none — goes on
+ * to the assets, whose `_redirects` send everybody to the release.
+ */
+async function download(request: Request, env: Env, path: string): Promise<Response | null> {
+  const targets = await downloadTargets(request, env)
+  const target = targets && downloadTarget(targets, path, sourceOf(request, env))
+  if (!target) return null
+  return new Response(null, { status: 302, headers: { location: target, ...BY_COUNTRY } })
 }
 
 /** The part of the Workers runtime's `HTMLRewriter` used here; the DOM types do not know it. */
@@ -305,6 +365,11 @@ export default {
     if (url.pathname.startsWith(ANALYTICS_PREFIX)) return counter(request, env, url.pathname.slice(ANALYTICS_PREFIX.length))
     if (url.pathname === '/api/install') return installs(request, env)
     if (url.pathname === '/api/feedback') return feedback(request, env)
+    if (url.pathname === '/api/update-source') return updateSource(request, env)
+    if (url.pathname.startsWith('/download/') && (request.method === 'GET' || request.method === 'HEAD')) {
+      const redirect = await download(request, env, url.pathname)
+      if (redirect) return redirect
+    }
 
     /* `url.origin` is the site's own name on the mirror too: the mirror
        forwards under it rather than its own, so a canonical link, a redirect

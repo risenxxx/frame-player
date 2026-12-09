@@ -1,0 +1,20 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "frame-player-updates",
+  "compatibility_date": "2026-09-01",
+  /*
+    The update manifest by country (index.ts). One route, the manifest's own
+    address on the bucket's public domain; everything else on that host is the
+    bucket, untouched. No workers.dev address and no previews: the manifest has
+    one address, the one compiled into every player.
+  */
+  "main": "index.ts",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "updates.frameplayer.app/latest.json", "zone_name": "frameplayer.app" }]
+  /*
+    No R2 binding: the worker reads the manifest and checks the files through
+    the host it is routed on (index.ts), so no bucket name here can drift from
+    the one the release uploads to.
+  */
+}
