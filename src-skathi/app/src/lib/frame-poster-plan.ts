@@ -1,5 +1,6 @@
 /**
- * When a link's poster is taken — the pure half of `link-poster.ts`, fed one
+ * When the start screen's poster is taken from the picture on screen — the
+ * pure half of `frame-poster.ts`, fed one
  * tick a second and tested, because a schedule is the kind of thing that
  * breaks quietly: a frame taken every second, or never again after a pause.
  *
@@ -74,6 +75,12 @@ export class PosterClock {
   kept(pos: number) {
     this.shotAt = pos;
     this.failures = 0;
+  }
+
+  /// Whether a frame at `pos` is worth taking as the file closes: not when the
+  /// last kept one is this very place (a pause the schedule already took).
+  worthAtClose(pos: number): boolean {
+    return pos >= MIN_POS_S && (this.shotAt === null || Math.abs(pos - this.shotAt) >= 1);
   }
 
   /// The frame was refused as degenerate; the last kept one stays.

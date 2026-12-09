@@ -28,6 +28,14 @@ class Thumbs {
   /// is no grid, so nothing appears until the cursor rests, and only over a
   /// stretch that has arrived.
   partial = $state(false);
+  /// The source is a link (ROADMAP-v2 V2-12, step 4): no storyboard and no
+  /// frame service at all — either would pull the stream a second time — and
+  /// the one preview there is comes from the host's preview core, which opens
+  /// the link itself and answers a resting cursor with one seek, one request.
+  /// The setting is not asked: Off would leave a link with no preview at all,
+  /// while it exists to choose between two pictures a file has. Nothing under a
+  /// moving cursor, as for a file still downloading.
+  stream = $state(false);
   /// A storyboard is running and the hover popup is worth showing a frame in.
   /// **Not** the same as "the source is local": a torrent turns this on only
   /// once its file is complete, which happens some way into playback.
@@ -138,7 +146,7 @@ let autoOff: string | null = null;
 /// has no grid, so there the exact frame is the only preview there is and the
 /// setting does not get a say.
 function exactWanted(): boolean {
-  if (thumbs.partial) return true;
+  if (thumbs.partial || thumbs.stream) return true;
   if (thumbs.mode === 'auto') return autoOff === null || autoOff !== thumbPath;
   return thumbs.mode === 'always';
 }
@@ -219,10 +227,11 @@ export function maybeStartThumbs() {
   // Onboarding's demo has no frames to decode; its preview is dressed by hand.
   if (isDemoSource(src)) return;
 
-  // Never for a stream. The storyboard decodes the WHOLE file in the background
-  // to fill the hover previews — over a network source that means pulling the
-  // entire thing a second time, in an order unrelated to playback, while the
-  // player is trying to buffer the next thirty seconds of it.
+  // Never a storyboard for a stream. It decodes the WHOLE file in the
+  // background to fill the hover previews — over a network source that means
+  // pulling the entire thing a second time, in an order unrelated to playback,
+  // while the player is trying to buffer the next thirty seconds of it. A link
+  // gets the preview core's frame under a resting cursor instead (`startStream`).
   //
   // **A torrent is the exception, once the file has arrived.** Then it is an
   // ordinary file on this disk and decoding it costs nothing, so the reason for
@@ -232,11 +241,15 @@ export function maybeStartThumbs() {
   // one would be black frames and mush with nothing to say it went wrong.
   if (isNetworkSource(src)) {
     const ref = parseTorrentUrl(src);
+    if (!ref) {
+      startStream(src);
+      return;
+    }
     // `startedFor` is set only once something actually starts, so this stays
     // retryable: a torrent's file completes some way *into* playback, and the
     // status poll calls back here when it does. The in-flight guard is what
     // keeps a once-a-second poll from stacking lookups.
-    if (!ref || lookingUp === src) return;
+    if (lookingUp === src) return;
     lookingUp = src;
     void (async () => {
       const local = await torrentLocalPath<{ path: string; complete: boolean } | null>({ infoHash: ref.infoHash, index: ref.index },
@@ -284,6 +297,18 @@ let lookingUp: string | null = null;
 /// be decoded from it; a storyboard may not.
 let partialPath: string | null = null;
 
+/// A link: previews only from the preview core, only on a resting cursor
+/// (`thumbs.stream`). Not where this host has no core, and not for a live
+/// stream, which has no duration to place a cursor on.
+function startStream(src: string) {
+  if (!hasPreviewCore()) return;
+  startedFor = src;
+  resetThumbCache();
+  thumbPath = src;
+  thumbs.available = true;
+  thumbs.stream = true;
+}
+
 function startStoryboard(path: string, duration: number) {
   thumbPath = path;
   thumbs.available = true;
@@ -309,9 +334,10 @@ export function requestThumb(pos: number, hoverTime: () => number | null) {
     thumbs.live = null;
   }
   if (exactWanted()) settleTimer = setTimeout(fireExactThumb, SETTLE_MS);
-  // No grid exists for a file that is still downloading — there is no
-  // storyboard behind it — so the moving-cursor request would only ever miss.
-  if (!thumbs.partial) pumpGridThumb(pos, hoverTime);
+  // No grid exists for a file that is still downloading or for a link — there
+  // is no storyboard behind either — so the moving-cursor request would only
+  // ever miss.
+  if (!thumbs.partial && !thumbs.stream) pumpGridThumb(pos, hoverTime);
 }
 
 /// Grid frames while the cursor moves: throttled with a trailing call, because
@@ -387,6 +413,14 @@ async function issueExact(pos: number) {
   if (!path || thumbs.partial) return issueThumb(pos, true);
   if (!hasPreviewCore() || liveRefused === path) return fallback();
   const seq = ++reqSeq;
+  // A link has no grid frame on screen while its first frame comes over the
+  // network, so it says it is working, as a grid request does.
+  if (thumbs.stream) {
+    clearTimeout(loaderTimer);
+    loaderTimer = setTimeout(() => {
+      if (seq === reqSeq) thumbs.loading = true;
+    }, LOADER_DELAY_MS);
+  }
   previewAsked(seq, true);
   try {
     // `source` is what playback opened, by which the host knows the file's kind: a torrent's
@@ -396,11 +430,23 @@ async function issueExact(pos: number) {
       source: player.filePath ?? path,
       pos,
       width: LIVE_W * Math.max(1, window.devicePixelRatio || 1),
-      always: thumbs.mode === 'always',
+      always: thumbs.mode === 'always' || thumbs.stream,
       limitMs: thumbs.limitMs,
     });
   } catch (e) {
     if (thumbPath !== path) return;
+    if (seq === reqSeq) loaderOff();
+    if (thumbs.stream) {
+      // No other preview to fall back on: a link the core cannot open gets no
+      // popup frame at all, rather than an empty box at every rest.
+      if (isTransient(e)) console.warn('preview core, this rest:', e);
+      else {
+        liveRefused = path;
+        thumbs.available = false;
+        console.warn('preview core, link:', e);
+      }
+      return;
+    }
     if (isAutoOff(e)) autoOff = path;
     else if (isTransient(e)) console.warn('preview core, this rest:', e);
     else {
@@ -422,7 +468,9 @@ async function issueExact(pos: number) {
 }
 
 async function issueThumb(pos: number, exact: boolean) {
-  if (!thumbPath) return;
+  // A link is never decoded by the frame service: that would be the stream
+  // pulled a second time (`thumbs.stream`).
+  if (!thumbPath || thumbs.stream) return;
   // Decoding outside a downloaded stretch reads zeros out of the sparse file and
   // yields a black frame that looks like a real one. The gate is here rather
   // than at the call site so no future caller can skip it.
@@ -652,6 +700,7 @@ export function resetThumbCache() {
   // this already learned to avoid for streams.
   thumbs.available = false;
   thumbs.partial = false;
+  thumbs.stream = false;
   thumbPath = null;
   partialPath = null;
   clearTimeout(settleTimer);

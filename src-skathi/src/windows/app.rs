@@ -634,12 +634,7 @@ impl MpvModule {
         thumbs::poster_saved(id)
     }
 
-    #[task]
-    pub fn poster_capture(&self, id: String, path: String, positions: Vec<f64>) -> Result<bool, String> {
-        thumbs::poster_capture(id, path, positions)
-    }
-
-    /// Where mpv is to write the frame a link's poster is made from (emptied first).
+    /// Where mpv is to write the frame a poster is made from (emptied first).
     pub fn poster_frame_path(&self) -> String {
         thumbs::poster_frame_path()
     }

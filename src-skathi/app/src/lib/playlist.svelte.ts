@@ -19,6 +19,7 @@ import { audioTrackNumbers, containerTitles as containerTitlesHost, folderEntrie
 import { posterFrame } from '$host/thumbs';
 import { command, getProperty, setProperty } from '$host/mpv';
 
+import { beforeClose } from './before-close';
 import { raiseCurtain } from './curtain.svelte';
 import { baseName, displayName, extensionOf, normalizePath, samePath } from './format';
 import { latest } from './latest';
@@ -251,7 +252,8 @@ export async function playEntry(entry: PlaylistEntry) {
   // already opening the next one — see curtain.svelte.ts.
   // A queue built from one folder shares one answer, but a selection dropped
   // from several does not — so the entry's own folder is asked for alongside.
-  await Promise.all([raiseCurtain(), pointAtExternalTracks(entry.path)]);
+  // The poster of the file being left is taken meanwhile (before-close.ts).
+  await Promise.all([raiseCurtain(), pointAtExternalTracks(entry.path), beforeClose()]);
   await command('playlist-play-index', [String(entry.index)]).catch(() => {});
   // `keep-open` paused us at the end of the previous file, and pause survives a
   // file change — without this the next episode opens on a still frame.

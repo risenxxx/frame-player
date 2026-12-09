@@ -4,14 +4,13 @@
  */
 
 import { isDemoSource } from '../demo.svelte';
-import { torrentBuffered, torrentLocalPath, torrentPrefetch, torrentStatus } from '$host/torrents';
+import { torrentBuffered, torrentPrefetch, torrentStatus } from '$host/torrents';
 
 import { FINISHED_FRACTION } from '../history.svelte';
 import { latest } from '../latest';
 import { player } from '../player.svelte';
-import { parseTorrentUrl, torrentId } from '../source';
+import { parseTorrentUrl } from '../source';
 import { torrentVideos } from './files';
-import { POSTER_AFTER_S, captureTorrentPoster } from './poster';
 import { markWatched, torrentFileName } from './remembered';
 import { type TorrentStatus, torrent } from './state.svelte';
 
@@ -140,23 +139,6 @@ export function trackTorrentPlayback(onFileComplete: () => void = () => {}) {
           // because completion happens *during* playback — long after the
           // `path` and `duration` events anything else would hang off.
           onFileComplete();
-        } else if (player.timePos > POSTER_AFTER_S && player.duration > 0) {
-          // Still downloading: this is the only window in which a poster of it
-          // can be taken at all, because after the session ends the holes in the
-          // sparse file read back as zeros. Once per file, from what is on disk.
-          void torrentLocalPath<{ path: string; complete: boolean } | null>({
-            infoHash: ref.infoHash,
-            index: ref.index,
-          })
-            .then((local) => {
-              if (!local) return;
-              return captureTorrentPoster(
-                torrentId(ref.infoHash, ref.index),
-                local.path,
-                player.duration,
-              );
-            })
-            .catch(() => {});
         }
       } catch {
         if (!run.stale) torrent.status = null;

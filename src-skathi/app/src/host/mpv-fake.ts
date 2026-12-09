@@ -71,7 +71,6 @@ export const fake = {
   posterFrame: fail('poster_frame') as (p: string, pos: number) => Promise<Uint8Array>,
   posterFrameWide: fail('poster_frame_wide') as (p: string, pos: number) => Promise<Uint8Array>,
   posterSaved(_id: string): Uint8Array { throw new Error('poster_saved: no native module on this host'); },
-  posterCapture: (_id: string, _p: string, _pos: number[]) => Promise.resolve(false),
   posterFramePath(): string { throw new Error('poster_frame_path: no native module on this host'); },
   posterFromFrame: (_id: string, _source: string) => Promise.resolve(false),
   posterFrameReady: () => Promise.resolve(false),

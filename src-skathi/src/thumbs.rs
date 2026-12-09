@@ -798,7 +798,7 @@ pub fn forget_thumbs(path: String) {
 /// Delete the whole thumbnail disk cache (the "clear history" action).
 pub fn clear_thumb_cache() {
     // "Clear the thumbnail cache" means every frame this player kept, and a
-    // saved poster is a frame this player kept — as is a link's frame mpv
+    // saved poster is a frame this player kept — as is a frame mpv
     // wrote and nothing filed yet.
     sweep_poster_frames();
     if let Some(posters) = posters_dir() {
@@ -1497,43 +1497,7 @@ mod tests {
         }
     }
 
-    /// The poster scorer, against a real file: does it rank a lit frame above
-    /// a black one, and is the threshold in the right place?
-    /// `FP_TEST_VIDEO=<path> cargo test poster_score_smoke -- --nocapture`
-    #[test]
-    fn poster_score_smoke() {
-        let Ok(path) = std::env::var("FP_TEST_VIDEO") else {
-            return;
-        };
-        let _ = ffmpeg::init();
-        let mut s = ThumbSession::open(&path).expect("open session");
-        for pos in [0.0, 5.0, 30.0, 59.0] {
-            if s.seek_to_keyframe(pos).is_err() || !s.decode_next().unwrap_or(false) {
-                println!("pos={pos} -> no frame");
-                continue;
-            }
-            let rgb = s.scaled_rgb().expect("scale");
-            let luma: Vec<f64> = rgb
-                .as_chunks::<3>()
-                .0
-                .iter()
-                .map(|p| 0.299 * p[0] as f64 + 0.587 * p[1] as f64 + 0.114 * p[2] as f64)
-                .collect();
-            let mean = luma.iter().sum::<f64>() / luma.len() as f64;
-            let spread = luma.iter().map(|v| (v - mean).abs()).sum::<f64>() / luma.len() as f64;
-            let score = rgb_score(&rgb);
-            let jpeg = s.encode_current().expect("encode");
-            let out = std::env::temp_dir().join(format!("poster-{pos}.jpg"));
-            std::fs::write(&out, &jpeg).ok();
-            println!(
-                "pos={pos} mean={mean:.1} spread={spread:.1} score={score:.1} -> {}",
-                out.display()
-            );
-        }
-    }
-
-    /// A black frame must score below the threshold, or the whole point of
-    /// scoring is lost — this is the case the feature exists to avoid.
+    /// A black frame is refused, a dark but real scene is not.
     #[test]
     fn black_frames_are_refused() {
         // 320x180 of pure black, and of mid-gray noise, through the same maths
@@ -1554,7 +1518,6 @@ mod tests {
             })
             .collect();
         assert!(poster_usable(&dark));
-        assert!(rgb_score(&noisy) > rgb_score(&dark));
     }
 
     /// Rounding, and the clamp that keeps it from running off the end.
@@ -1883,30 +1846,11 @@ fn rgb_stats(rgb: &[u8]) -> (f64, f64) {
     (mean, spread)
 }
 
-/// How much of a *picture* a frame is, 0 upwards, on a packed RGB buffer.
-///
-/// The on-demand poster is whatever frame sits at the requested second, black
-/// frames and fades included — position is the only criterion there. This is
-/// the content one: mean absolute deviation of luma, which is high for a lit
-/// scene with detail and near zero for a black frame, a white flash or a flat
-/// title card. Deliberately crude, and computed on the already-scaled 320px RGB
-/// rather than the source frame: it only has to rank a handful of candidates
-/// against each other, and ffmpeg's own `thumbnail` filter picks by much the
-/// same idea (distance from the average histogram).
-fn rgb_score(rgb: &[u8]) -> f64 {
-    let (mean, spread) = rgb_stats(rgb);
-    // A frame can be busy and still be a bad poster: an almost-black scene with
-    // noise, or a blown-out flash. Weight the spread by how far the mean sits
-    // from either extreme, so the middle of the range wins ties.
-    let headroom = ((mean / 255.0) * (1.0 - mean / 255.0) * 4.0).clamp(0.0, 1.0);
-    spread * headroom
-}
-
-/// **A score is for ranking candidates, never for refusing them.** Measured on
-/// a real 4K HDR release, whose frames decode dark because nothing tone-maps
-/// them on the way to RGB: a perfectly legible scene scored 2.7 and a bright
-/// one 8.6, so any absolute threshold tuned on ordinary SDR content refuses
-/// most of an HDR film and the card keeps its link mark for ever. What is worth
+/// Whether a frame may be a poster. **Only the degenerate frame is refused,
+/// never a dark or a dull one.** Measured on a real 4K HDR release decoded
+/// without tone mapping: a perfectly legible scene had a luma spread of 2.7 and
+/// a bright one 8.6, so any absolute threshold tuned on ordinary SDR content
+/// refuses most of an HDR film and the card keeps its mark for ever. What is worth
 /// refusing is only the *degenerate* frame — the black one at the head of a
 /// release, a white flash, a flat card — and that is a fact about the pixels
 /// rather than a judgement about the scene.
@@ -1925,65 +1869,6 @@ fn poster_file(id: &str) -> Option<PathBuf> {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     id.hash(&mut h);
     Some(posters_dir()?.join(format!("{:016x}.fpp", h.finish())))
-}
-
-/// Decode a few candidate positions, keep the one that looks most like a
-/// picture, and save it under `id`.
-///
-/// The candidates come from the caller because only it knows which parts of the
-/// file are readable — for a torrent that is the buffered map, and asking for a
-/// second that has not arrived would decode zeros. Bounded work by construction:
-/// a handful of seeks, at the storyboard's background QoS, once per file.
-pub fn poster_capture(id: String, path: String, positions: Vec<f64>) -> Result<bool, String> {
-    init();
-    {
-        // The privacy gate is the same one the thumbnail cache uses: a file
-        // under an excluded root leaves nothing on disk.
-        if is_private(&path) || positions.is_empty() {
-            eprintln!("[poster] {id}: skipped (private or no candidates)");
-            return Ok(false);
-        }
-        let Some(file) = poster_file(&id) else {
-            return Ok(false);
-        };
-        background_qos();
-        let mut session = match ThumbSession::open(&path) {
-            Ok(s) => s,
-            Err(e) => {
-                eprintln!("[poster] {id}: cannot open {path}: {e}");
-                return Ok(false);
-            }
-        };
-        let mut best: Option<(f64, Vec<u8>)> = None;
-        for pos in positions.into_iter().take(6) {
-            if session.seek_to_keyframe(pos.max(0.0)).is_err()
-                || !session.decode_next().unwrap_or(false)
-            {
-                eprintln!("[poster] {id}: no frame at {pos:.1}s");
-                continue;
-            }
-            let Ok(rgb) = session.scaled_rgb() else { continue };
-            let score = rgb_score(&rgb);
-            let usable = poster_usable(&rgb);
-            eprintln!(
-                "[poster] {id}: {pos:.1}s score={score:.1} {}",
-                if usable { "usable" } else { "degenerate" }
-            );
-            if !usable || best.as_ref().is_some_and(|(b, _)| *b >= score) {
-                continue;
-            }
-            if let Ok(jpeg) = session.encode_current() {
-                best = Some((score, jpeg));
-            }
-        }
-        let Some((_, jpeg)) = best else {
-            eprintln!("[poster] {id}: nothing usable among the candidates");
-            return Ok(false);
-        };
-        std::fs::write(&file, poster_bytes(&path, &jpeg)).map_err(|e| e.to_string())?;
-        eprintln!("[poster] {id}: saved {}", file.display());
-        Ok(true)
-    }
 }
 
 /// The saved poster for `id`, if there is one. Answers with the same 8-byte
@@ -2013,14 +1898,15 @@ pub fn purge_posters(root: &str) {
     remove_posters_where(|source| source.is_none_or(|src| path_under(src, root)));
 }
 
-// ---- A link's poster, from the frame on screen ----------------------------
+// ---- A poster from the frame on screen -------------------------------------
 //
-// A card's picture is decoded from the file at the watch position, which a
-// link does not have, and decoding the URL would pull the stream a second time
-// while mpv buffers it. The frame on screen costs nothing more: mpv writes it
-// (`screenshot-to-file … video` with the `async` prefix, link-poster.ts), and
-// `poster_from_frame` scales it to the posters' width, refuses a degenerate one
-// and files it under the source id beside the torrents' saved posters.
+// The start screen's poster of every source, a file's, a link's and a
+// torrent's (ROADMAP-v2 V2-12, step 3): the frame playback shows, rendered and
+// tone-mapped by playback's renderer, where a decode here would be our own
+// colour and, for a link, the stream pulled a second time. mpv writes it
+// (`screenshot-to-file … video` with the `async` prefix, frame-poster.ts), and
+// `poster_from_frame` scales it to the wide cards' width, refuses a degenerate
+// one and files it under the source id.
 
 /// The frame mpv is writing for the capture under way, if one is. Ours rather
 /// than passed in: it is read and deleted, and neither is something to do to a
@@ -2113,8 +1999,10 @@ fn save_frame_poster(id: &str, source: &str, frame: &[u8]) -> Result<bool, Strin
     if w < 2 || h < 2 {
         return Ok(false);
     }
-    // The decoded posters' size, even sides like theirs.
-    let out_w = (THUMB_WIDTH.min(w)).max(2) & !1;
+    // The wide cards' size (`poster_frame_wide`), even sides like the decoded
+    // ones: a saved poster is read before anything is decoded, for the large
+    // cards too, so a smaller one would leave them blurred.
+    let out_w = (POSTER_WIDE.min(w)).max(2) & !1;
     let out_h = ((f64::from(h) * f64::from(out_w) / f64::from(w)).round() as u32).max(2) & !1;
     let small = image::imageops::resize(&decoded, out_w, out_h, image::imageops::FilterType::Triangle);
     let rgb = small.as_raw();

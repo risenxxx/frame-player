@@ -98,7 +98,6 @@ declare module 'native:mpv' {
   export function posterFrame(path: string, pos: number): Promise<Uint8Array>;
   export function posterFrameWide(path: string, pos: number): Promise<Uint8Array>;
   export function posterSaved(id: string): Uint8Array;
-  export function posterCapture(id: string, path: string, positions: number[]): Promise<boolean>;
   export function posterFramePath(): string;
   export function posterFromFrame(id: string, source: string): Promise<boolean>;
   export function posterFrameReady(): Promise<boolean>;

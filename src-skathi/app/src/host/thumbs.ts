@@ -105,11 +105,7 @@ export function posterSaved(arg: { id: string }): Promise<ArrayBuffer> {
   return call('thumbs.posterSaved', () => arrayBuffer(mpv.posterSaved(String(arg.id ?? ''))));
 }
 
-export function posterCapture(arg: { id: string; path: string; positions: number[] }): Promise<boolean> {
-  return call('thumbs.posterCapture', () => mpv.posterCapture(String(arg.id ?? ''), String(arg.path ?? ''), arg.positions ?? []));
-}
-
-/** Where mpv is to write the frame a link's poster is made from; emptied first. */
+/** Where mpv is to write the frame a poster is made from (frame-poster.ts); emptied first. */
 export function posterFramePath(): Promise<string> {
   return call('thumbs.posterFramePath', () => mpv.posterFramePath());
 }

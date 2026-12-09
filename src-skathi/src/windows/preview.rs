@@ -256,6 +256,50 @@ pub struct Settings {
     pub play: Option<(u32, u32)>,
     /// Time the hardware decoder against the software one on this file and keep the faster ([`Step`]).
     pub tune: bool,
+    /// A link's options, carried from playback (preview_link.rs); empty for a file.
+    pub carried: Vec<Arc<Carried>>,
+}
+
+/// One of playback's options, read as a node and set on the core as it is: a link's headers, cookies,
+/// proxy (`preview_link::CARRIED`). A node rather than a string, so a list keeps its items whole (a
+/// header with a comma in it) without escaping of our own.
+pub struct Carried {
+    name: CString,
+    node: super::Node,
+    api: Arc<Api>,
+}
+
+// The node is plain data mpv allocated for this caller, read and freed by whoever holds it.
+unsafe impl Send for Carried {}
+unsafe impl Sync for Carried {}
+
+impl Carried {
+    /// `name` as `handle` has it now; `None` when it has no value.
+    ///
+    /// # Safety
+    /// `handle` is a live mpv handle of `api`.
+    pub(super) unsafe fn read(api: &Arc<Api>, handle: Raw, name: &CStr) -> Option<Self> {
+        let mut node = super::Node { u: std::ptr::null_mut(), format: super::FORMAT_NONE };
+        if (api.get_property)(handle.0, name.as_ptr(), super::FORMAT_NODE, (&raw mut node).cast()) < 0 {
+            return None;
+        }
+        Some(Carried { name: name.to_owned(), node, api: api.clone() })
+    }
+
+    /// Sets it on a core not yet initialized.
+    fn set(&self, api: &Api, handle: Raw) {
+        let node = (&raw const self.node).cast_mut().cast();
+        let e = unsafe { (api.set_option)(handle.0, self.name.as_ptr(), super::FORMAT_NODE, node) };
+        if e < 0 {
+            eprintln!("[fpui preview] option {}: {}", self.name.to_string_lossy(), api.err(e));
+        }
+    }
+}
+
+impl Drop for Carried {
+    fn drop(&mut self) {
+        unsafe { (self.api.free_node_contents)(&raw mut self.node) };
+    }
 }
 
 /// One answered hover.
@@ -480,6 +524,9 @@ impl Preview {
             if e < 0 {
                 eprintln!("[fpui preview] option {k}={v}: {}", api.err(e));
             }
+        }
+        for carried in &settings.carried {
+            carried.set(&api, handle);
         }
         let e = unsafe { (api.initialize)(handle.0) };
         if e < 0 {
@@ -1439,6 +1486,7 @@ pub fn selftest(dll: &str, args: &[String]) -> i32 {
             luid: None,
             play: None,
             tune: false,
+            carried: Vec::new(),
         };
         // Playback's stand-in: plays the file at 3840x2160, hardware decoding as the player asks for it.
         let stand_in = if playback {

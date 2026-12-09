@@ -24,7 +24,7 @@ import { chrome, enterFullscreen, fullscreenPending, pokeUi, scheduleVeilRelease
 import { holdBarsForStart } from './curtain.svelte';
 import { home } from './home.svelte';
 import { flushPosition, loadHistoryPrefs, loadRecent, maybeRecordPosition } from './history.svelte';
-import { sweepLinkPosterFrames, tickLinkPoster } from './link-poster';
+import { initFramePosters, tickFramePoster } from './frame-poster';
 import { locale, onLocale } from './i18n.svelte';
 import { refreshLeveling } from './leveling.svelte';
 import {
@@ -236,7 +236,7 @@ export async function boot() {
 
   // Position bookkeeping rides the same timer as the resync: it needs fresh
   // mirrors, and one interval is easier to reason about than two.
-  sweepLinkPosterFrames();
+  initFramePosters();
   const resyncTimer = setInterval(() => {
     // Not while a seek gesture runs: its 34 reads each wait for mpv's core on
     // the page's thread, and a core busy with the gesture's seeks held the page
@@ -245,7 +245,7 @@ export async function boot() {
     if (seek.dragging || seek.scrubbing) return;
     void resyncState().then(() => {
       maybeRecordPosition();
-      tickLinkPoster();
+      tickFramePoster();
     });
   }, 1000);
   unlisteners.push(() => clearInterval(resyncTimer));
