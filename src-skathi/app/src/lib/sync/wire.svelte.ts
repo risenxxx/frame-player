@@ -454,9 +454,19 @@ const RESTATE_SLACK_S = 0.25;
 /// nobody putting it back.
 const RESTORE_WAIT_MS = 5000;
 let restoreWaitTimer: ReturnType<typeof setTimeout> | undefined;
+/// What this player held when it came back to a recreated room as a guest: if
+/// the host it waits for leaves before restoring (a socket of this same player,
+/// given up on and then admitted late, says goodbye), the room's host is this
+/// player, and the restore is its own to do (`members`).
+let heldForRestore: {
+  timeline: Timeline;
+  at: number;
+  rules: { hostOnly: boolean; shareAudio: boolean; shareSubs: boolean };
+} | null = null;
 function endRestoreWait() {
   clearTimeout(restoreWaitTimer);
   wire.awaitingRestore = false;
+  heldForRestore = null;
 }
 
 /** Whether `next` is a change of the room's state rather than a restatement of `prev`. */
@@ -1001,6 +1011,7 @@ function handle(msg: ServerMsg) {
       endRestoreWait();
       if (returning && !resumed && msg.timeline.rev === 0 && !msg.timeline.content && !wire.isHost && wire.members.length > 1) {
         wire.awaitingRestore = true;
+        heldForRestore = { timeline: held, at: heldAt, rules: heldRules };
         restoreWaitTimer = setTimeout(() => {
           if (!wire.awaitingRestore) return;
           wire.awaitingRestore = false;
@@ -1028,6 +1039,17 @@ function handle(msg: ServerMsg) {
       wire.host = msg.host;
       applyRules(msg);
       wire.waiting = msg.waiting;
+      // Made host while still waiting for the room to be put back, which is
+      // still empty: nobody else will restore it, so this player does, as its
+      // own welcome would have had it been host then.
+      if (wire.awaitingRestore && heldForRestore && wire.isHost && wire.timeline.rev === 0 && !wire.timeline.content) {
+        const { timeline: heldTl, at, rules } = heldForRestore;
+        endRestoreWait();
+        if (rules.hostOnly !== wire.hostOnly || rules.shareAudio !== wire.shareAudio || rules.shareSubs !== wire.shareSubs) {
+          setRoomRules(rules);
+        }
+        if (heldTl.content) restore(heldTl, at);
+      }
       // Nobody else left to restore the room: what plays here may be said.
       if (wire.members.length < 2) endRestoreWait();
       onRoomCb(false);
