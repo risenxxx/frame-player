@@ -177,7 +177,12 @@ fn fingerprint(path: &str, config: &Configuration) -> Result<Option<Arc<Fingerpr
 }
 
 fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, String> {
-    let mut ictx = ffmpeg::format::input(path).map_err(|e| format!("open: {e}"))?;
+    // Opening and probing count against the deadline too: FFmpeg asks the
+    // callback while it reads, so a file it is fighting is abandoned wherever
+    // the time runs out.
+    let deadline = std::time::Instant::now() + DEADLINE;
+    let mut ictx = ffmpeg::format::input_with_interrupt(path, move || std::time::Instant::now() >= deadline)
+        .map_err(|e| format!("open: {e}"))?;
     if (ictx.duration() as f64 / 1_000_000.0) < MIN_EPISODE_SECONDS {
         return Ok(None);
     }
@@ -185,11 +190,13 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
     let index = stream.index();
     let tb = stream.time_base();
     let tb = f64::from(tb.numerator()) / f64::from(tb.denominator());
-    // Times are counted from the stream's own start, as `frame_step.rs` does: a
-    // transport stream that begins at 900 s still has its opening in its first
-    // ten minutes.
-    let start_time = stream.start_time();
-    let offset = if start_time == ffmpeg::ffi::AV_NOPTS_VALUE { 0.0 } else { start_time as f64 * tb };
+    // Times are counted from the start of the file (the container's start, in
+    // AV_TIME_BASE units): a transport stream that begins at 900 s still has its
+    // opening in its first ten minutes, and a sound track that starts 5 s after
+    // the picture keeps those 5 s.
+    // SAFETY: a plain field of the open context, read while `ictx` is alive.
+    let file_start = unsafe { (*ictx.as_ptr()).start_time };
+    let offset = if file_start == ffmpeg::ffi::AV_NOPTS_VALUE { 0.0 } else { file_start as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE) };
     let context = ffmpeg::codec::context::Context::from_parameters(stream.parameters()).map_err(|e| format!("codec: {e}"))?;
     let mut decoder = context.decoder().audio().map_err(|e| format!("decoder: {e}"))?;
     let mut resampler = ffmpeg::software::resampling::Context::get2(
@@ -209,7 +216,6 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
     // Sound decoded so far, in seconds: the clock for frames without a
     // timestamp, so that a stream without any still stops at the limit.
     let mut heard = 0.0;
-    let deadline = std::time::Instant::now() + DEADLINE;
     'packets: for item in ictx.packets() {
         let Ok((s, packet)) = item else { break };
         if std::time::Instant::now() >= deadline {

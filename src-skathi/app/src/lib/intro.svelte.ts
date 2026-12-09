@@ -22,6 +22,7 @@ import { latest } from './latest';
 import { player } from './player.svelte';
 import { neighbour, playlist } from './playlist.svelte';
 import { isLocalFile, parseTorrentUrl } from './source';
+import { torrent } from './torrent/state.svelte';
 
 /// Started this long after a file opens: chapters arrive after `file-loaded`
 /// for some containers, and a file that has them needs none of this. It also
@@ -37,6 +38,15 @@ export interface FoundIntro {
 
 class Intro {
   found = $state<FoundIntro | null>(null);
+  /// The file playing is all on disk: always for a local file, and for a
+  /// torrent once its live figures say every byte has arrived. A boolean of its
+  /// own so the search starts again when a torrent completes during playback,
+  /// rather than on every poll of its figures.
+  whole = $derived.by(() => {
+    if (!parseTorrentUrl(player.filePath ?? '')) return true;
+    const status = torrent.status;
+    return !!status && status.file_size > 0 && status.file_done >= status.file_size;
+  });
 }
 
 export const intro = new Intro();
@@ -89,7 +99,7 @@ async function search(path: string, candidates: string[]) {
 export function initIntroDetect() {
   $effect(() => {
     const path = player.filePath;
-    if (!path || !player.hasFile || player.hasChapters || player.duration <= 0) return;
+    if (!path || !player.hasFile || player.hasChapters || player.duration <= 0 || !intro.whole) return;
     // The neighbours: the next episode first, the previous one when this is the
     // last. Re-read when the queue grows, which it does after a torrent's
     // first episode opens.
