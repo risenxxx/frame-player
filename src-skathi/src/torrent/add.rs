@@ -489,61 +489,14 @@ impl TorrentService {
     /// does end is the uploading and the peer connections, which must not
     /// outlive the viewing.
     ///
-    /// **The lock is dropped before the wait, and that is not tidiness.**
-    /// `session.pause` reaches `ManagedTorrent::pause`, which blocks on the
-    /// torrent's own state lock — a lock a stream read holds for the whole of
-    /// its `pread`, and which upstream refuses outright while the storage is
-    /// still borrowed. Held across that await, `inner` would be unavailable for
-    /// as long as any of it takes, and **every** torrent command waits on
-    /// `inner`: deleting a torrent, pruning its watched episodes, the status
-    /// poll, opening the next magnet. This runs at exactly the wrong moment for
-    /// that — leaving a film for the start screen — which is the click before
-    /// the viewer reaches for the delete button beside it. Every other lock in
-    /// this module is already taken this way; this was the one that was not.
-    ///
-    /// The session's own life is not decided here but by what the page says it
-    /// has open (`keep`); a release only reschedules the check.
-    ///
-    /// **A torrent the page has open is not paused**, whatever asked. A
-    /// release is a job and runs when the runtime gets to it, while `keep` is
-    /// applied in the page's own order: so a release sent before the same
-    /// torrent was opened again (a picker dismissed and the torrent reopened at
-    /// once) finds it back in the set and does nothing, instead of pausing the
-    /// stream that has just started. A torrent the page did let go of left the
-    /// set, and `keep` pauses it through here.
-    pub async fn release(self: &Arc<Self>, info_hash: &str) {
-        let target = {
-            let inner = self.inner.lock().await;
-            let open = self.open.lock().unwrap_or_else(|p| p.into_inner()).contains(info_hash);
-            match (inner.session.clone(), inner.torrents.get(info_hash)) {
-                (Some(session), Some(entry)) if !open => Some((session, entry.handle.clone())),
-                _ => None,
-            }
-        };
-        if let Some((session, handle)) = target {
-            if !handle.is_paused() && session.pause(&handle).await.is_ok() {
-                self.undo_if_reopened(&session, &handle, info_hash).await;
-            }
-        }
+    /// **Which torrents are paused is decided by `reconcile` alone**, from the
+    /// set the page says it has open (`keep`): a torrent in it is left as it
+    /// is, whoever asked to release it — a release sent before the same
+    /// torrent was opened again finds it back in the set — and one out of it
+    /// is paused. So a release is a reconcile, and the idle check rescheduled.
+    pub async fn release(self: &Arc<Self>, _info_hash: &str) {
+        self.reconcile().await;
         self.stop_when_idle();
-    }
-
-    /// The set is asked again once the pause is done: the page may have
-    /// opened the torrent again between the check above and the pause, and a
-    /// stream of the reopen that is already reading would wait on a paused
-    /// torrent with no new request to unpause it. Undone, then. Asking after
-    /// rather than holding a lock across the pause keeps `keep` a plain call
-    /// that never waits on librqbit.
-    pub(super) async fn undo_if_reopened(
-        &self,
-        session: &Arc<librqbit::Session>,
-        handle: &Arc<ManagedTorrent>,
-        info_hash: &str,
-    ) {
-        let reopened = self.open.lock().unwrap_or_else(|p| p.into_inner()).contains(info_hash);
-        if reopened && handle.is_paused() {
-            let _ = session.unpause(handle).await;
-        }
     }
 }
 

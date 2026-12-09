@@ -409,37 +409,71 @@ impl TorrentService {
         });
     }
 
-    /// What the page has open, said whole: replaces the last set, pauses what
-    /// left it, and schedules the idle check. A plain call on the page's
-    /// thread — a lock held for a copy — so two of them are applied in the
-    /// order the page made them.
-    ///
-    /// **A torrent that leaves the set is paused at once**, the one rule for
-    /// every way it can leave: mpv going on to another torrent's file (the
-    /// page's own release is of `torrent.info`, by then the new one), a picker
-    /// dismissed, a resolve overtaken by a newer one. Without it the old
-    /// torrent went on fetching its selected file behind the new film, its
-    /// session kept up by the new one. At once is safe because the set holds
-    /// the torrent of mpv's path: one that left it is not being read, and a
-    /// read would unpause it anyway (`select`). The pause runs on the network
-    /// runtime through `release`, which asks the set again first, so a torrent
-    /// opened again meanwhile stays as it is.
+    /// What the page has open, said whole: replaces the last set, has the
+    /// session brought in line with it (`reconcile`), and schedules the idle
+    /// check. The set is written here, on the page's thread, so two calls are
+    /// applied in the order the page made them; everything done *about* it
+    /// is `reconcile`'s.
     pub fn keep(self: &Arc<Self>, open: HashSet<String>) {
-        let left: Vec<String> = {
-            let mut current = self.open.lock().unwrap_or_else(|p| p.into_inner());
-            let left = current.difference(&open).cloned().collect();
-            *current = open;
-            left
-        };
-        if !left.is_empty() {
-            let me = self.clone();
-            crate::net_runtime::spawn(async move {
-                for hash in left {
-                    me.release(&hash).await;
-                }
-            });
-        }
+        *self.open.lock().unwrap_or_else(|p| p.into_inner()) = open;
+        let me = self.clone();
+        crate::net_runtime::spawn(async move { me.reconcile().await });
         self.stop_when_idle();
+    }
+
+    /// Bring the session in line with what the page has open, under `gate`.
+    ///
+    /// **A torrent that leaves the set is paused**, the one rule for every way
+    /// it can leave: mpv going on to another torrent's file (the page's own
+    /// release is of `torrent.info`, by then the new one), a picker dismissed,
+    /// a resolve overtaken by a newer one. Without it the old torrent went on
+    /// fetching its selected file behind the new film, its session kept up by
+    /// the new one. Safe at once because the set holds the torrent of mpv's
+    /// path: one that left it is not being read. **One this paused that is
+    /// back in the set is unpaused** — the page reopened it, and a stream of
+    /// the reopen already reading would otherwise wait on it with no new
+    /// request to unpause it (a torrent this did not pause is left to `select`,
+    /// which starts what is read).
+    ///
+    /// **Serialized and convergent, rather than checked and then acted on.**
+    /// Every pause and unpause made for the set happens here, one reconcile at
+    /// a time under `gate`, and each reads the set as it is *then*; every
+    /// change of the set spawns a reconcile of its own, which runs after the
+    /// one in progress. So whatever the order the runtime runs them in, the
+    /// last one runs after the last change and leaves the session as the
+    /// newest set says — no interleaving of a release, a reopen and a second
+    /// departure can leave a torrent paused while open or running while let
+    /// go of. The per-step checks and compensations this replaced each had
+    /// one such interleaving.
+    pub(super) async fn reconcile(&self) {
+        let mut paused = self.gate.lock().await;
+        let open = self.open.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        // The handles only: a pause waits on the torrent's own lock, which a
+        // stream read holds through its `pread` (see `release`), and `inner`
+        // must not wait with it.
+        let (session, torrents) = {
+            let inner = self.inner.lock().await;
+            let torrents: Vec<_> = inner
+                .torrents
+                .iter()
+                .map(|(hash, e)| (hash.clone(), e.handle.clone()))
+                .collect();
+            (inner.session.clone(), torrents)
+        };
+        let Some(session) = session else {
+            paused.clear();
+            return;
+        };
+        paused.retain(|hash| torrents.iter().any(|(h, _)| h == hash));
+        for (hash, handle) in torrents {
+            if open.contains(&hash) {
+                if paused.remove(&hash) && handle.is_paused() {
+                    let _ = session.unpause(&handle).await;
+                }
+            } else if !handle.is_paused() && session.pause(&handle).await.is_ok() {
+                paused.insert(hash);
+            }
+        }
     }
 
     /// Whether any torrent in the session is one the page has open.
@@ -456,6 +490,9 @@ impl TorrentService {
             return false;
         }
         let _lifecycle = self.lifecycle.lock().await;
+        // The set is read under the reconcile's lock too: decided against the
+        // same set the pauses were, never between a change and its reconcile.
+        let mut paused = self.gate.lock().await;
         if self.adding.load(Ordering::SeqCst) > 0 || self.idle_epoch.load(Ordering::SeqCst) != epoch {
             return false;
         }
@@ -470,6 +507,7 @@ impl TorrentService {
             eprintln!("[torrent] no torrent open: stopping the session");
             self.shutdown_session().await;
             self.stop_server().await;
+            paused.clear();
         }
         idle
     }

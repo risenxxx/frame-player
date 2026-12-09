@@ -959,22 +959,35 @@ fn an_idle_session_stops_and_comes_back() {
         service.release(&other.info_hash).await;
         assert!(!handle.is_paused(), "a late release paused an open torrent");
         assert!(!service.idle_check(epoch(&service)).await, "a late release stopped an open torrent");
-        // A pause in flight while the torrent re-enters the set ends unpaused:
-        // the release decided (not open), the page reopened it, then the pause
-        // landed — which is the moment `undo_if_reopened` asks again.
-        let session = service.inner.lock().await.session.clone().unwrap();
-        session.pause(&handle).await.unwrap();
-        assert!(handle.is_paused());
-        service.undo_if_reopened(&session, &handle, &other.info_hash).await;
+        // The set's changes in any order, each settled by a reconcile made
+        // here (it is idempotent, so the spawned ones change nothing after it):
+        // the session ends as the newest set says.
+        let other_open = open(&[&again.info_hash, &other.info_hash]);
+        let other_gone = open(&[&again.info_hash]);
+        // Let go of: paused.
+        service.keep(other_gone.clone());
+        service.reconcile().await;
+        assert!(handle.is_paused(), "a torrent that left the set was not paused");
+        // Reopened after the pause: started again, with no request to do it.
+        service.keep(other_open.clone());
+        service.reconcile().await;
         assert!(!handle.is_paused(), "a pause that crossed a reopen was left in place");
-        drop(session);
-        // Leaving the set pauses it at once.
-        service.keep(open(&[&again.info_hash]));
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while !handle.is_paused() {
-            assert!(std::time::Instant::now() < deadline, "a torrent that left the set was not paused");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        // Let go of, reopened and let go of again before any reconcile ran (the
+        // interleaving a check-then-unpause got wrong): paused.
+        service.keep(other_gone.clone());
+        service.keep(other_open.clone());
+        service.keep(other_gone.clone());
+        service.reconcile().await;
+        assert!(handle.is_paused(), "a torrent let go of twice was left running");
+        // And the reverse: open at the end, running at the end.
+        service.keep(other_open);
+        service.keep(other_gone.clone());
+        service.keep(open(&[&again.info_hash, &other.info_hash]));
+        service.reconcile().await;
+        assert!(!handle.is_paused(), "a torrent open at the end was left paused");
+        service.keep(other_gone);
+        service.reconcile().await;
+        assert!(handle.is_paused());
         drop(handle);
         assert_eq!(service.listen_port().await, bt_port);
 

@@ -231,6 +231,10 @@ pub struct TorrentService {
     /// page makes it. A stream request never adds to it, so a read arriving
     /// after mpv let go of a film cannot keep a swarm up.
     open: std::sync::Mutex<HashSet<String>>,
+    /// Held by `reconcile` (and the idle check) for the whole of a decision:
+    /// what it guards is the torrents it paused itself, the only ones it may
+    /// unpause when the page opens them again.
+    gate: AsyncMutex<HashSet<String>>,
     /// `IDLE_GRACE`, apart from the constant so a test can wait less.
     idle_grace: Duration,
     /// Tests only: a session with no DHT, no trackers and no local discovery,
@@ -247,6 +251,7 @@ impl Default for TorrentService {
             adding: AtomicUsize::new(0),
             idle_epoch: AtomicU64::new(0),
             open: std::sync::Mutex::default(),
+            gate: AsyncMutex::default(),
             idle_grace: IDLE_GRACE,
             offline: false,
         }
