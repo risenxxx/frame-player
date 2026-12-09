@@ -119,10 +119,10 @@ pub fn set(on: bool) -> Result<Ownership, String> {
 pub fn register(exe: &str) -> Result<(), String> {
     // The marker says "finished" ([`ownership`]), so an old one goes first: a run that stops part
     // of the way must not be read as complete because an earlier run had finished.
-    if let Ok(key) = open_rw(MARKERS) {
-        if key.get_string(exe).is_ok() {
-            key.remove_value(exe).map_err(|e| format!("{MARKERS}: {e}"))?;
-        }
+    // Read-only first: no marker (or no key) is nothing to remove; one that is there has to go,
+    // and failing to open the key for writing is then an error like failing to remove it.
+    if CURRENT_USER.open(MARKERS).and_then(|k| k.get_string(exe)).is_ok() {
+        open_rw(MARKERS).and_then(|k| k.remove_value(exe)).map_err(|e| format!("{MARKERS}: {e}"))?;
     }
     let groups = file_types::groups();
     for v in fixed_values(exe, groups) {
