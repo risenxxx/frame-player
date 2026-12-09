@@ -391,6 +391,14 @@
       "summary": "Adds MPV_RENDER_API_TYPE_VULKAN to the render API (include/mpv/render_vk.h, video/out/vulkan/libmpv_vk.c): mpv renders with the gpu-next renderer into Vulkan images the host application owns, on MoltenVK. It also adds an overlay target, so that subtitles and the OSD can be drawn apart from the picture, and a picture layout in which the whole of the element's layout is scaled to the picture image."
     },
     {
+      "file": "mpv-vtsuperres.diff",
+      "project": "mpv",
+      "platform": "macOS",
+      "base": "mpv pull request #18845 at aade20e8cd7cbe43e39f4ffc4e00da8e044119c1, after mpv-vulkan-render-api.diff",
+      "build": "scripts/build-macos-libs.sh --v2 applies it",
+      "summary": "Adds a video filter, vtsuperres: Apple VideoToolbox's low-latency super resolution scaler (macOS 26, Apple silicon) enlarging the decoded frame twice before mpv's renderer, on the pixel buffers VideoToolbox decoding produces. It reports its state through the filter's metadata, passes frames through unchanged where the scaler does not take the source, and exports a probe that says whether the system offers the scaler and for what sizes."
+    },
+    {
       "file": "mpv-d3d11-overlay.diff",
       "project": "mpv",
       "platform": "Windows",
