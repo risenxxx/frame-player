@@ -181,7 +181,16 @@ pub fn unregister(exe: &str) {
             // [`ownership`] would say "none", and nothing would retry. An extension this build
             // lists and an older one never wrote has nothing to give back (opened, not created).
             let path = classes(&format!(".{ext}"));
-            if CURRENT_USER.open(&path).is_ok() {
+            let exists = match CURRENT_USER.open(&path) {
+                Ok(_) => true,
+                Err(e) if e.code().0 == NOT_FOUND => false,
+                // There, but not readable: kept with the ProgId, as below.
+                Err(_) => {
+                    gone = false;
+                    continue;
+                }
+            };
+            if exists {
                 let Ok(key) = open_rw(&path) else {
                     // Kept with the ProgId: "some", so the next start takes it back again.
                     gone = false;
@@ -217,6 +226,10 @@ pub fn unregister(exe: &str) {
     }
     notify_shell();
 }
+
+/// `ERROR_FILE_NOT_FOUND` as an HRESULT: a key that is not there, as opposed to one there and not
+/// opened.
+const NOT_FOUND: i32 = 0x8007_0002_u32 as i32;
 
 /// An existing key opened for writing: `CURRENT_USER.open` is read-only, and a `remove_value`
 /// through it fails with access denied.
