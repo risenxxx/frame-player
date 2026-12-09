@@ -94,8 +94,9 @@ export function torrentOfflineFile<R>(arg: FileRef): Promise<R> {
 export function torrentPrefetch<R = void>(arg: FileRef): Promise<R> {
   return job('torrents.prefetch', (m, n) => m.torrentPrefetch(n, arg.infoHash, arg.index));
 }
-export function torrentRelease<R = void>(arg: { infoHash: string }): Promise<R> {
-  return job('torrents.release', (m, n) => m.torrentRelease(n, arg.infoHash));
+/** `hold`: the add's `hold`, so a release meant for an earlier open of the torrent does nothing; 0 when unknown. */
+export function torrentRelease<R = void>(arg: { infoHash: string; hold: number }): Promise<R> {
+  return job('torrents.release', (m, n) => m.torrentRelease(n, arg.infoHash, arg.hold));
 }
 export function torrentRelocate<R = void>(arg: { oldHash: string; newHash: string }): Promise<R> {
   return job('torrents.relocate', (m, n) => m.torrentRelocate(n, arg.oldHash, arg.newHash));

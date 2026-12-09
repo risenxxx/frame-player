@@ -102,6 +102,10 @@ pub struct TorrentInfo {
     /// and on a network where the DHT is filtered that is the difference
     /// between resolving in a second and not resolving at all.
     pub trackers: Vec<String>,
+    /// The hold this add took on the torrent (see `Entry::hold`): what the
+    /// page hands back to `release`, so a release meant for an earlier open of
+    /// the same torrent cannot let go of this one.
+    pub hold: u64,
 }
 
 /// A torrent's data as it exists **on disk**, which is deliberately a separate
@@ -185,11 +189,16 @@ struct Entry {
     /// because librqbit takes the whole set on every update, so adding one
     /// means knowing the others.
     selected: HashSet<usize>,
-    /// The page holds this torrent: `add` sets it, `release` clears it. What
-    /// keeps the session alive (`stop_when_idle`), and deliberately *not* set by
-    /// a stream request: a read that arrives after the release (mpv letting go
-    /// of the previous film) must not be able to keep a swarm up for ever.
-    held: bool,
+    /// The page holds this torrent: each `add` gives it a new non-zero number
+    /// (`Inner::holds`) and answers it, a `release` carrying that number sets
+    /// it back to zero. What keeps the session alive (`stop_when_idle`), and
+    /// deliberately *not* set by a stream request: a read that arrives after
+    /// the release (mpv letting go of the previous film) must not be able to
+    /// keep a swarm up for ever. A number rather than a flag because an add
+    /// and a release are independent jobs on the host: a release sent before
+    /// the same torrent was opened again can run after that add, and must find
+    /// the number moved on rather than let go of the new open.
+    hold: u64,
 }
 
 /// How long the session outlives the last torrent the page let go of.
@@ -244,6 +253,12 @@ struct Inner {
     /// The local server's accept loop, which owns its listener. See
     /// `stop_server`.
     server: Option<crate::net_runtime::JoinHandle<()>>,
+    /// Which start of the local server this is. A connection carries the one
+    /// it was accepted under, and one accepted before an idle stop is refused
+    /// by the server that follows (`serve`).
+    server_gen: u64,
+    /// The last hold number given out (`Entry::hold`).
+    holds: u64,
     /// By info hash, lower-case hex.
     torrents: HashMap<String, Entry>,
     /// What the **live session** was built with. Not the preferences — what is

@@ -329,22 +329,25 @@ impl TorrentService {
 
         let mut inner = self.inner.lock().await;
         // Held whether it is new or was already in the session: an add is the
-        // page saying it has this torrent open again.
+        // page saying it has this torrent open again — under a new number.
+        inner.holds += 1;
+        let hold = inner.holds;
         inner
             .torrents
             .entry(info_hash.clone())
             .or_insert(Entry {
                 handle,
                 selected: HashSet::new(),
-                held: true,
+                hold,
             })
-            .held = true;
+            .hold = hold;
 
         Ok(TorrentInfo {
             info_hash,
             name,
             files,
             trackers,
+            hold,
         })
     }
 
@@ -435,7 +438,7 @@ impl TorrentService {
     /// leaves the old folder exactly as it was, and `folder_for` finds it by
     /// hash regardless — the readable name is a convenience, never the way back
     /// to the data.
-    async fn rename_legacy_folder(&self, dirs: &Dirs, hash: &str, name: &str) {
+    async fn rename_legacy_folder(self: &Arc<Self>, dirs: &Dirs, hash: &str, name: &str) {
         let hash = hash.to_ascii_lowercase();
         // In whichever root it turns up in, and renamed **in place** — moving it
         // to the current root would be a copy across volumes for a folder that
@@ -511,13 +514,18 @@ impl TorrentService {
     ///
     /// And when it was the last torrent held, the session itself goes after
     /// `IDLE_GRACE` — see `stop_when_idle`.
-    pub async fn release(self: &Arc<Self>, info_hash: &str) {
+    ///
+    /// `hold` is the number the add answered (`TorrentInfo::hold`); a release
+    /// carrying an older one is late — the torrent was opened again since —
+    /// and does nothing. Zero is a release from a page that does not know the
+    /// number (one reloaded since the add), and lets go of whatever hold there is.
+    pub async fn release(self: &Arc<Self>, info_hash: &str, hold: u64) {
         let target = {
             let mut inner = self.inner.lock().await;
             let session = inner.session.clone();
             match (session, inner.torrents.get_mut(info_hash)) {
-                (Some(session), Some(entry)) => {
-                    entry.held = false;
+                (Some(session), Some(entry)) if hold == 0 || entry.hold == hold => {
+                    entry.hold = 0;
                     Some((session, entry.handle.clone()))
                 }
                 _ => None,

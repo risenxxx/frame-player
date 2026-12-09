@@ -38,6 +38,9 @@ export async function addTorrent(source: string): Promise<TorrentInfo> {
         route: effectiveRoute(),
       },
     });
+    // Before anything can read it: a reopen of a torrent still held is a new
+    // hold, and the old number is what a late release would carry.
+    if (info.hold !== undefined) holds.set(info.info_hash, info.hold);
     torrent.info = info;
     return info;
   } finally {
@@ -98,26 +101,67 @@ export async function releaseTorrent() {
   const hash = torrent.info?.info_hash;
   torrent.info = null;
   torrent.status = null;
-  if (hash) await torrentRelease({ infoHash: hash }).catch(() => {});
+  if (hash) releaseHold(hash);
+}
+
+/// The holds this page has on the host's torrents: info hash → the `hold` its
+/// add answered. The host keeps its session up for as long as any torrent is
+/// held (torrent/session.rs `stop_when_idle`), so every one of these has to be
+/// let go of once nothing here wants it.
+const holds = new Map<string, number>();
+
+/// How long a torrent may be wanted by nothing before its hold goes. Long
+/// enough for every moment a torrent is legitimately in nobody's hands: a
+/// resolve that finished just before mpv was handed its file, a newer resolve
+/// overwriting `torrent.info` while the file it belongs to is still loading.
+/// A torrent let go of meanwhile would play unheld, and the host would stop
+/// its session under it.
+export const ORPHAN_GRACE_MS = 10_000;
+const orphans = new Map<string, ReturnType<typeof setTimeout>>();
+let wantedNow: ReadonlySet<string> = new Set();
+
+/// Let go of the host's hold on one torrent (a no-op for one this page holds
+/// no number for, which the host treats as any).
+function releaseHold(hash: string) {
+  clearTimeout(orphans.get(hash));
+  orphans.delete(hash);
+  const hold = holds.get(hash) ?? 0;
+  holds.delete(hash);
+  void torrentRelease({ infoHash: hash, hold }).catch(() => {});
 }
 
 /**
- * Let go of the torrent mpv has just stopped playing when the page has already
- * moved on to another one.
+ * Let go of every torrent nothing on the page wants any more, after
+ * `ORPHAN_GRACE_MS`.
  *
- * `releaseTorrent` lets go of `torrent.info`, and by the time mpv leaves a
- * torrent's file for another torrent's, `torrent.info` is already the new
- * one: the add finished before the file was handed to mpv. So the torrent
- * that was playing was never released — it stayed live, its selected file
- * downloading behind the new film, and held, which keeps the host's session
- * up for good (the session stops only once nothing is held: torrent/session.rs
- * `stop_when_idle`). `left` is the torrent of the path mpv had, `now` the
- * torrent of the path it has (null for none, or a file that is not a torrent).
+ * `wanted` is what the page has open: `torrent.info`, the torrent of mpv's
+ * path, the one the file picker shows. `releaseTorrent` covers the ordinary
+ * way out (back to the start screen), and only for `torrent.info`; these are
+ * the ways a hold was left behind by nobody's decision, each one keeping the
+ * host's session — its port, the DHT, the router mapping — up until the app
+ * quits:
+ * - mpv leaving a torrent's file for another torrent's: by then `torrent.info`
+ *   is already the new one, so the old one was never released;
+ * - a multi-file torrent whose picker was dismissed, then another opened;
+ * - a resolve that finished after a newer one began, whose result nobody plays.
  *
- * Called on the `path` change, not when the add returns: until mpv lets go of
- * the old file it is still reading it, and a read unpauses what it reads.
+ * Called from an effect on all three (`trackTorrentPlayback`); a torrent
+ * wanted again before its grace ends keeps its hold.
  */
-export function releaseLeftBehind(left: string | null, now: string | null) {
-  if (!left || left === now || left === torrent.info?.info_hash) return;
-  void torrentRelease({ infoHash: left }).catch(() => {});
+export function reconcileHolds(wanted: ReadonlySet<string>) {
+  wantedNow = wanted;
+  for (const hash of holds.keys()) {
+    if (wanted.has(hash)) {
+      clearTimeout(orphans.get(hash));
+      orphans.delete(hash);
+    } else if (!orphans.has(hash)) {
+      orphans.set(
+        hash,
+        setTimeout(() => {
+          orphans.delete(hash);
+          if (!wantedNow.has(hash)) releaseHold(hash);
+        }, ORPHAN_GRACE_MS),
+      );
+    }
+  }
 }

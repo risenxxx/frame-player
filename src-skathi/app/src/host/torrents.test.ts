@@ -81,7 +81,7 @@ describe('a torrent call', () => {
   });
 
   it('rejects at once when the module refuses to start, and leaves nothing waiting', async () => {
-    await expect(host.torrentRelease({ infoHash: 'abc' })).rejects.toBe('bad call');
+    await expect(host.torrentRelease({ infoHash: 'abc', hold: 1 })).rejects.toBe('bad call');
   });
 });
 

@@ -50,6 +50,11 @@ impl TorrentService {
             .map_err(|e| format!("cannot read local stream port: {e}"))?
             .port();
 
+        let gen = {
+            let mut inner = self.inner.lock().await;
+            inner.server_gen += 1;
+            inner.server_gen
+        };
         let service = self.clone();
         let accept = crate::net_runtime::spawn(async move {
             loop {
@@ -64,7 +69,7 @@ impl TorrentService {
                             io,
                             service_fn(move |req| {
                                 let service = service.clone();
-                                async move { Ok::<_, std::convert::Infallible>(service.serve(req).await) }
+                                async move { Ok::<_, std::convert::Infallible>(service.serve(gen, req).await) }
                             }),
                         )
                         .await;
@@ -79,18 +84,34 @@ impl TorrentService {
     }
 
     /// Close the loopback server: the accept loop, and the listener with it.
-    /// A connection already accepted runs to its end on its own task, and has
-    /// nothing left to serve.
+    ///
+    /// A connection already accepted is not reached from here — it runs on its
+    /// own task — so it is closed by what it asks next instead: its requests
+    /// carry the start of the server they were accepted under, and `serve`
+    /// refuses one from a server that has been stopped. Without that a
+    /// keep-alive connection from before the stop would go on being served by
+    /// the session that follows. A response already under way ends with the
+    /// session it reads from.
     pub(super) async fn stop_server(&self) {
         let mut inner = self.inner.lock().await;
         if let Some(accept) = inner.server.take() {
             accept.abort();
         }
         inner.port = 0;
+        inner.server_gen += 1;
     }
 
     /// The one route: `/t/<infohash>/<index>/<anything>`.
-    async fn serve(self: Arc<Self>, req: Request<hyper::body::Incoming>) -> Response<Body> {
+    async fn serve(self: Arc<Self>, gen: u64, req: Request<hyper::body::Incoming>) -> Response<Body> {
+        // A connection accepted by a server since stopped (`stop_server`).
+        // `Connection: close` ends the connection with this answer.
+        if self.inner.lock().await.server_gen != gen {
+            return Response::builder()
+                .status(StatusCode::SERVICE_UNAVAILABLE)
+                .header(header::CONNECTION, "close")
+                .body(empty())
+                .unwrap();
+        }
         if req.method() != Method::GET && req.method() != Method::HEAD {
             return simple(StatusCode::METHOD_NOT_ALLOWED);
         }

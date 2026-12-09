@@ -401,26 +401,34 @@ impl TorrentService {
         let me = self.clone();
         crate::net_runtime::spawn(async move {
             tokio::time::sleep(me.idle_grace).await;
-            if me.idle_epoch.load(Ordering::SeqCst) != epoch {
-                return;
-            }
-            let _lifecycle = me.lifecycle.lock().await;
-            if me.adding.load(Ordering::SeqCst) > 0 || me.idle_epoch.load(Ordering::SeqCst) != epoch {
-                return;
-            }
-            let idle = {
-                let inner = me.inner.lock().await;
-                // The server counts on its own: an add that failed building
-                // the session has started it all the same.
-                (inner.session.is_some() || inner.port != 0)
-                    && !inner.torrents.values().any(|e| e.held)
-            };
-            if idle {
-                eprintln!("[torrent] no torrent open: stopping the session");
-                me.shutdown_session().await;
-                me.stop_server().await;
-            }
+            me.idle_check(epoch).await;
         });
+    }
+
+    /// The decision `stop_when_idle` makes at the end of its grace, for the
+    /// check scheduled as `epoch`: apart so a test can make it at a moment of
+    /// its own choosing instead of racing a timer. Answers whether it stopped.
+    pub(super) async fn idle_check(&self, epoch: u64) -> bool {
+        if self.idle_epoch.load(Ordering::SeqCst) != epoch {
+            return false;
+        }
+        let _lifecycle = self.lifecycle.lock().await;
+        if self.adding.load(Ordering::SeqCst) > 0 || self.idle_epoch.load(Ordering::SeqCst) != epoch {
+            return false;
+        }
+        let idle = {
+            let inner = self.inner.lock().await;
+            // The server counts on its own: an add that failed building
+            // the session has started it all the same.
+            (inner.session.is_some() || inner.port != 0)
+                && !inner.torrents.values().any(|e| e.hold != 0)
+        };
+        if idle {
+            eprintln!("[torrent] no torrent open: stopping the session");
+            self.shutdown_session().await;
+            self.stop_server().await;
+        }
+        idle
     }
 
     /// Apply the seeding preference to whatever is running.
@@ -434,7 +442,7 @@ impl TorrentService {
     ///
     /// Turning it **on** needs no such urgency, but goes down the same path so
     /// there is only one rule to reason about.
-    pub async fn set_seeding(&self, seeding: bool) -> bool {
+    pub async fn set_seeding(self: &Arc<Self>, seeding: bool) -> bool {
         self.rebuild_if(|inner| inner.prefs.seeding != seeding).await
     }
 
@@ -448,7 +456,7 @@ impl TorrentService {
     /// directions cost the running torrent — which is what the hint warns about.
     /// The mapping itself lapses by itself once the forwarder stops renewing it
     /// (librqbit takes a 60 s lease).
-    pub async fn set_port_forward(&self, on: bool) -> bool {
+    pub async fn set_port_forward(self: &Arc<Self>, on: bool) -> bool {
         self.rebuild_if(|inner| inner.prefs.port_forward != on).await
     }
 
@@ -461,7 +469,7 @@ impl TorrentService {
     /// this proxy" while pieces keep arriving straight from the swarm would be
     /// a lie about where this machine's traffic is going, which is the whole
     /// reason somebody typed an address into it.
-    pub async fn set_proxy(&self, url: String) -> bool {
+    pub async fn set_proxy(self: &Arc<Self>, url: String) -> bool {
         self.rebuild_if(|inner| inner.prefs.proxy != url).await
     }
 
@@ -470,7 +478,7 @@ impl TorrentService {
     /// running torrent. Cheapest of the four to change one's mind about, and
     /// the only one where the *middle* setting is the answer for almost
     /// everybody — see `Encryption`.
-    pub async fn set_encryption(&self, mode: Encryption) -> bool {
+    pub async fn set_encryption(self: &Arc<Self>, mode: Encryption) -> bool {
         self.rebuild_if(|inner| inner.prefs.encryption != mode).await
     }
 
@@ -479,14 +487,19 @@ impl TorrentService {
     /// urgency the proxy has in reverse — a setting reading "through the VPN"
     /// while pieces still arrive past it would be a lie about the one thing
     /// somebody turned a VPN on for.
-    pub async fn set_route(&self, route: crate::net_route::Route) -> bool {
+    pub async fn set_route(self: &Arc<Self>, route: crate::net_route::Route) -> bool {
         self.rebuild_if(|inner| inner.prefs.route != route).await
     }
 
     /// Tear the session down when a preference baked into it has changed.
     /// Returns whether it did, which the frontend turns into "the current
     /// torrent stopped", since it did.
-    async fn rebuild_if(&self, changed: impl FnOnce(&Inner) -> bool) -> bool {
+    ///
+    /// The torrents go with the session, so the idle check is scheduled after
+    /// it: the loopback server stays for a torrent opened again within the
+    /// grace (the page reopens the one that stopped, `turnOnPortForwarding`),
+    /// and goes with nothing opened.
+    async fn rebuild_if(self: &Arc<Self>, changed: impl FnOnce(&Inner) -> bool) -> bool {
         let _lifecycle = self.lifecycle.lock().await;
         let needed = {
             let inner = self.inner.lock().await;
@@ -494,6 +507,7 @@ impl TorrentService {
         };
         if needed {
             self.shutdown_session().await;
+            self.stop_when_idle();
         }
         needed
     }

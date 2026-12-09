@@ -59,7 +59,7 @@ import { cancelStep, schedulePrewarm, step, USE_STEP_ENGINE } from './step-engin
 import { syncNoteFileLoaded, syncNoteLoadFailed, syncNoteLoadStarting, syncNotePlaybackRestart } from './sync/apply.svelte';
 import { maybeStartThumbs } from './thumbs.svelte';
 import { slideTitle, title } from './title.svelte';
-import { attachTorrentSubtitles, releaseLeftBehind, releaseTorrent, torrent } from './torrent.svelte';
+import { attachTorrentSubtitles, releaseTorrent, torrent } from './torrent.svelte';
 import { applyTiming, restoreTrackChoice } from './tracks.svelte';
 import { restoreUpscale, upscaleSourceChanged } from './upscale.svelte';
 import { exitMini, scheduleShape } from './window-prefs.svelte';
@@ -71,10 +71,6 @@ export const CAST_GLOW = { color: 0.26, white: 0.12 } as const;
 
 /** The file playing before the last `filename` change; null at the start screen. */
 let lastFilename: string | null = null;
-
-/// The torrent of the path mpv had before the last `path` change (null for
-/// none): what `releaseLeftBehind` lets go of when the next path is another's.
-let lastPathTorrent: string | null = null;
 
 /// Throttles the Windows taskbar progress bar to about once a second.
 let lastTaskbarUpdate = 0;
@@ -254,11 +250,7 @@ function onPlayerProperty(name: ObservedName) {
       // keeps the recent-links list readable without asking anyone anything.
       if (player.mediaTitle && player.filePath) rememberTitle(player.filePath, player.mediaTitle);
       break;
-    case 'path': {
-      // A torrent mpv no longer plays, when the page holds another by now.
-      const pathTorrent = player.filePath ? (parseTorrentUrl(player.filePath)?.infoHash ?? null) : null;
-      releaseLeftBehind(lastPathTorrent, pathTorrent);
-      lastPathTorrent = pathTorrent;
+    case 'path':
       // The net under `raiseCurtain`: a file that reached mpv by a way that
       // does not pass through one of our verbs.
       // A real file over onboarding's demo: the file wins.
@@ -272,7 +264,6 @@ function onPlayerProperty(name: ObservedName) {
       resetSkipGuard();
       maybeStartThumbs();
       break;
-    }
     case 'playlist-pos':
       if (player.playlistPos !== title.lastPlaylistPos) {
         title.slideDir = player.playlistPos > title.lastPlaylistPos ? 'next' : 'prev';

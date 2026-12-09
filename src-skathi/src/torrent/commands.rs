@@ -117,10 +117,12 @@ pub async fn torrent_prefetch(
     service().prefetch(&info_hash, index).await
 }
 
+/// `hold`: the number the add answered (`TorrentInfo::hold`), or 0 when not known.
 pub async fn torrent_release(
     info_hash: String,
+    hold: u64,
 ) -> Result<(), String> {
-    service().release(&info_hash).await;
+    service().release(&info_hash, hold).await;
     Ok(())
 }
 

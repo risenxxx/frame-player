@@ -193,8 +193,10 @@
   // torrent file is an ordinary file on disk, so the seekbar can have previews —
   // but the torrent client has no business knowing that a thumbnail service
   // exists. `maybeStartThumbs` is idempotent, which this needs, since the poll
-  // reports completion every second from then on.
-  trackTorrentPlayback(maybeStartThumbs);
+  // reports completion every second from then on. The picker's torrent is
+  // handed in the same way: it is the opener's state, and a torrent shown there
+  // is one the page still has open (the holds, `reconcileHolds`).
+  trackTorrentPlayback(maybeStartThumbs, () => opening.pick?.info_hash ?? null);
 
   // The window shell's standing effects — the cursor hide, the macOS traffic
   // lights, and the title bar's side measurement. Started from here rather than

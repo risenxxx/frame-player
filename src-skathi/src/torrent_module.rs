@@ -148,8 +148,10 @@ impl TorrentModule {
         job(id, async move { torrent::torrent_prefetch(info_hash, index(file)?).await });
     }
 
-    pub fn torrent_release(&self, id: f64, info_hash: String) {
-        job(id, async move { torrent::torrent_release(info_hash).await });
+    /// `hold`: the add's `hold` (a release meant for an earlier open of the torrent does nothing), or 0.
+    pub fn torrent_release(&self, id: f64, info_hash: String, hold: f64) {
+        let hold = if hold.is_finite() && hold > 0.0 { hold as u64 } else { 0 };
+        job(id, async move { torrent::torrent_release(info_hash, hold).await });
     }
 
     /// A re-upload replaces a torrent: the data moves to the new hash's folder.
