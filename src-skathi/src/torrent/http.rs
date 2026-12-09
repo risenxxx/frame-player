@@ -104,13 +104,8 @@ impl TorrentService {
     /// The one route: `/t/<infohash>/<index>/<anything>`.
     async fn serve(self: Arc<Self>, gen: u64, req: Request<hyper::body::Incoming>) -> Response<Body> {
         // A connection accepted by a server since stopped (`stop_server`).
-        // `Connection: close` ends the connection with this answer.
         if self.inner.lock().await.server_gen != gen {
-            return Response::builder()
-                .status(StatusCode::SERVICE_UNAVAILABLE)
-                .header(header::CONNECTION, "close")
-                .body(empty())
-                .unwrap();
+            return retired();
         }
         if req.method() != Method::GET && req.method() != Method::HEAD {
             return simple(StatusCode::METHOD_NOT_ALLOWED);
@@ -130,8 +125,17 @@ impl TorrentService {
             .get(header::RANGE)
             .and_then(|v| v.to_str().ok())
             .map(|v| v.to_string());
-        self.serve_file(hash, index, &name, range, req.method() == Method::HEAD)
-            .await
+        let res = self
+            .serve_file(hash, index, &name, range, req.method() == Method::HEAD)
+            .await;
+        // Asked again once the torrent is found: a request admitted just before
+        // the server stopped may have waited (a torrent initializing) through
+        // the stop and a reopen, and found the torrent in the session that
+        // followed — which is not the one it was admitted for.
+        if self.inner.lock().await.server_gen != gen {
+            return retired();
+        }
+        res
     }
 
     /// Serve one file of one torrent, Range and all. Split out of the route so
@@ -320,6 +324,16 @@ fn mime_for(name: &str) -> &'static str {
 
 fn empty() -> Body {
     BoxBody::new(Empty::<Bytes>::new().map_err(|e| match e {}))
+}
+
+/// The answer to a request on a connection of a server since stopped:
+/// `Connection: close` ends the connection with it.
+fn retired() -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header(header::CONNECTION, "close")
+        .body(empty())
+        .unwrap()
 }
 
 fn simple(status: StatusCode) -> Response<Body> {

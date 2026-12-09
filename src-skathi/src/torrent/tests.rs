@@ -850,7 +850,8 @@ fn torrent_folder_is_the_one_on_disk_or_not_known() {
 /// is made with `idle_check` at moments the test chooses rather than by racing
 /// the grace's timer: a torrent the page has open keeps the session; one the
 /// page says it has open again overtakes the check scheduled when it was let
-/// go of, and a release alone decides nothing; once nothing is open it stops — the
+/// go of, and a release alone decides nothing; one that leaves the set is
+/// paused; once nothing is open it stops — the
 /// BitTorrent port, the DHT, the loopback server and its open connections —
 /// and the port is free again; the next add builds it all again. The timer
 /// itself is checked last, on a service with a short grace.
@@ -950,9 +951,21 @@ fn an_idle_session_stops_and_comes_back() {
         let first = answer(&mut kept);
         assert!(first.starts_with("HTTP/1.1 200"), "the kept connection was not served: {first}");
 
-        // Closed for good: everything goes.
-        service.release(&again.info_hash).await;
+        // Live, then closed for good: leaving the set pauses it at once…
+        let (session, handle) = {
+            let inner = service.inner.lock().await;
+            (inner.session.clone().unwrap(), inner.torrents[&again.info_hash].handle.clone())
+        };
+        session.unpause(&handle).await.unwrap();
+        assert!(!handle.is_paused());
         service.keep(open(&[]));
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !handle.is_paused() {
+            assert!(std::time::Instant::now() < deadline, "a torrent that left the set was not paused");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        drop((session, handle));
+        // …and then everything goes.
         assert!(service.idle_check(epoch(&service)).await, "the idle session did not stop");
         {
             let inner = service.inner.lock().await;

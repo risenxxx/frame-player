@@ -407,11 +407,39 @@ impl TorrentService {
         });
     }
 
-    /// What the page has open, said whole: replaces the last set and schedules
-    /// the idle check. A plain call on the page's thread — a lock held for a
-    /// copy — so two of them are applied in the order the page made them.
+    /// What the page has open, said whole: replaces the last set, pauses what
+    /// left it, and schedules the idle check. A plain call on the page's
+    /// thread — a lock held for a copy — so two of them are applied in the
+    /// order the page made them.
+    ///
+    /// **A torrent that leaves the set is paused at once**, the one rule for
+    /// every way it can leave: mpv going on to another torrent's file (the
+    /// page's own release is of `torrent.info`, by then the new one), a picker
+    /// dismissed, a resolve overtaken by a newer one. Without it the old
+    /// torrent went on fetching its selected file behind the new film, its
+    /// session kept up by the new one. At once is safe because the set holds
+    /// the torrent of mpv's path: one that left it is not being read, and a
+    /// read would unpause it anyway (`select`). The pause runs on the network
+    /// runtime and asks the set again first, so a torrent opened again
+    /// meanwhile stays as it is.
     pub fn keep(self: &Arc<Self>, open: HashSet<String>) {
-        *self.open.lock().unwrap_or_else(|p| p.into_inner()) = open;
+        let left: Vec<String> = {
+            let mut current = self.open.lock().unwrap_or_else(|p| p.into_inner());
+            let left = current.difference(&open).cloned().collect();
+            *current = open;
+            left
+        };
+        if !left.is_empty() {
+            let me = self.clone();
+            crate::net_runtime::spawn(async move {
+                for hash in left {
+                    let reopened = me.open.lock().unwrap_or_else(|p| p.into_inner()).contains(&hash);
+                    if !reopened {
+                        me.release(&hash).await;
+                    }
+                }
+            });
+        }
         self.stop_when_idle();
     }
 

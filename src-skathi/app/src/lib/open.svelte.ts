@@ -638,6 +638,25 @@ function overtaken(run: Attempt, got: { info_hash: string } | null | undefined):
 }
 
 /**
+ * Let go of a torrent an open brought back and will not play: no video in it,
+ * or its file picker dismissed. Only while it is still the torrent the page
+ * follows and not the one mpv plays — a newer open or the film on screen is
+ * somebody else's. Without this `torrent.info` kept naming it, and what the
+ * page has open (`keepTorrents`) kept the host's session up for it.
+ */
+function letGoOf(info: TorrentInfo) {
+  const playing = player.filePath ? parseTorrentUrl(player.filePath)?.infoHash : undefined;
+  if (torrent.info?.info_hash === info.info_hash && playing !== info.info_hash) void releaseTorrent();
+}
+
+/** The file picker closed without a choice. */
+export function dismissPick() {
+  const info = opening.pick;
+  opening.pick = null;
+  if (info) letGoOf(info);
+}
+
+/**
  * Ask the site for a name, but only when mpv came up empty-handed.
  *
  * mpv normally supplies `media-title` — yt-dlp resolved the page on the way in —
@@ -707,6 +726,7 @@ export async function openTorrent(source: string, origin?: CatalogOrigin) {
       // Raised for the same reason the failure below raises it: a torrent
       // that did not come from the box would otherwise end in silence.
       opening.linkOpen = true;
+      letGoOf(info);
       return;
     }
     if (videos.length === 1) {
@@ -1058,6 +1078,7 @@ export async function openRememberedTorrent(row: TorrentRow) {
       // Raised for the same reason the failure below raises it: a torrent
       // that did not come from the box would otherwise end in silence.
       opening.linkOpen = true;
+      letGoOf(info);
       return;
     }
     const wanted =
