@@ -98,7 +98,11 @@ pub fn startup() {
         .on_before_uninstall_fast_callback(|v| {
             log(&format!("hook before-uninstall {v}"));
             match shell::exe() {
-                Ok(exe) => shell::unregister(&exe),
+                Ok(exe) => {
+                    if let Err(e) = shell::unregister_for_uninstall(&exe) {
+                        log(&format!("file types: {e}"));
+                    }
+                }
                 Err(e) => log(&format!("file types: {e}")),
             }
         })
@@ -117,8 +121,17 @@ pub fn startup() {
 }
 
 /// The file types (shell.rs), written by the install and update hooks for the executable they run
-/// as, which is the installed one.
+/// as, which is the installed one. A portable copy's update hook writes them again only when the
+/// viewer had registered it, wholly (shell.rs `Ownership::All`): it never registers itself unasked,
+/// and a part left by an interrupted "off" is the page's to take back, not this hook's to redo.
 fn register_types() {
+    if commands::portable_root().is_some() {
+        match shell::exe() {
+            Ok(exe) if shell::ownership(&exe) == shell::Ownership::All => {}
+            Ok(_) => return log("file types: a portable copy, not registered"),
+            Err(e) => return log(&format!("file types: {e}")),
+        }
+    }
     match shell::exe().and_then(|exe| shell::register(&exe)) {
         Ok(()) => log("file types registered"),
         Err(e) => log(&format!("file types: {e}")),

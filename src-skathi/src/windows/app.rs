@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, commands, credits, frame_step, intro, mpv, subtitle_fonts, sys, thumbs, velo};
+use crate::{accent, commands, credits, frame_step, intro, mpv, shell, subtitle_fonts, sys, thumbs, velo};
 
 struct MpvModule {
     core: Arc<mpv::Core>,
@@ -271,6 +271,30 @@ impl MpvModule {
     /// Version 2's data directory, for the paths the interface asks Tauri for.
     pub fn data_dir(&self) -> String {
         commands::data_dir().to_string_lossy().into_owned()
+    }
+
+    /// Whether this is a portable copy and where its state is: `{ portable, installed, location }`
+    /// (commands.rs `portable_state`).
+    pub fn portable_state(&self) -> Value {
+        commands::portable_state()
+    }
+
+    /// Whether the file types open this copy now: `all`, `some` (a registration that went part of
+    /// the way) or `none` (shell.rs `ownership`). A task: it reads a ProgId per extension.
+    #[task]
+    pub fn shell_handler_state(&self) -> String {
+        shell::exe().map_or(shell::Ownership::None, |exe| shell::ownership(&exe)).as_str().to_string()
+    }
+
+    /// A portable copy's switch: register it for the file types, or take that back (shell.rs `set`).
+    /// Answers what `shell_handler_state` would afterwards. Refused for any other copy: an
+    /// installation's registration is its installer's.
+    #[task]
+    pub fn shell_handler_set(&self, on: bool) -> Result<String, String> {
+        if commands::portable_root().is_none() {
+            return Err("not a portable copy".into());
+        }
+        shell::set(on).map(|o| o.as_str().to_string())
     }
 
     /// Whether mpv draws into a layer under the window (the page then asks for a transparent backdrop).
@@ -759,8 +783,6 @@ pub fn main() {
     crate::torrent_module::raise_fd_limit();
     crate::commands::move_old_caches();
     crate::rz::start_note("main");
-    // An installed copy whose file types were never registered, or by an older scheme (shell.rs).
-    crate::shell::refresh();
     // `frameplayer --thumb-selftest OUT_DIR FILE…`: the thumbnail commands on real files, no window.
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--thumb-selftest") {
@@ -829,6 +851,11 @@ pub fn main() {
         .setup({
             let core = core.clone();
             move |host| {
+                // An installed copy whose file types were never registered, by an older scheme, or
+                // taken by another copy (shell.rs). Here, not at the top of `main`: setup runs only in
+                // the instance that stays, so a launch handed to a running copy (single instance)
+                // never starts rewriting the associations and then exits halfway through.
+                crate::shell::refresh();
                 let _ = core.ui.set(host.handle());
                 crate::cast_module::attach(host.handle());
                 crate::catalog_module::attach(host.handle());
