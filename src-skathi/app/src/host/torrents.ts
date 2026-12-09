@@ -102,8 +102,10 @@ export function torrentRelease<R = void>(arg: { infoHash: string }): Promise<R> 
  * (torrent/session.rs `keep`). The one plain call into the module: it only replaces a set, so it is
  * answered at once and in the order the page makes it.
  */
-export function torrentKeep(arg: { infoHashes: string[] }): Promise<void> {
-  return call('torrents.keep', () => torrents?.torrentKeep(arg.infoHashes.map(String)));
+export function torrentKeep(arg: { infoHashes: string[]; playing: string | null }): Promise<void> {
+  return call('torrents.keep', () =>
+    torrents?.torrentKeep(arg.infoHashes.map(String), arg.playing ?? ''),
+  );
 }
 export function torrentRelocate<R = void>(arg: { oldHash: string; newHash: string }): Promise<R> {
   return job('torrents.relocate', (m, n) => m.torrentRelocate(n, arg.oldHash, arg.newHash));

@@ -230,7 +230,7 @@ pub struct TorrentService {
     /// `keep` is a plain call, answered on the page's thread in the order the
     /// page makes it. A stream request never adds to it, so a read arriving
     /// after mpv let go of a film cannot keep a swarm up.
-    open: std::sync::Mutex<HashSet<String>>,
+    open: std::sync::Mutex<Open>,
     /// Held by `reconcile` (and the idle check) for the whole of a decision:
     /// what it guards is the torrents it paused itself, the only ones it may
     /// unpause when the page opens them again.
@@ -248,9 +248,21 @@ pub struct TorrentService {
     offline: bool,
 }
 
+/// What the page has open (`TorrentService::keep`), the two halves written
+/// together so a reconcile never reads one without the other.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Open {
+    /// Every torrent the page holds: kept in the session, never paused by
+    /// `reconcile`.
+    pub(super) keep: HashSet<String>,
+    /// The torrent of mpv's current file, the one being read: the only one
+    /// `reconcile` starts again after pausing it.
+    pub(super) playing: Option<String>,
+}
+
 #[cfg(test)]
 type ReconcileHook = (
-    HashSet<String>,
+    Open,
     tokio::sync::oneshot::Sender<()>,
     tokio::sync::oneshot::Receiver<()>,
 );

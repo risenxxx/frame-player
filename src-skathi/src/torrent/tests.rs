@@ -937,22 +937,22 @@ fn an_idle_session_stops_and_comes_back() {
         assert_ne!(bt_port, 0, "no listener after an add");
 
         // Open: the check finds it and leaves the session up.
-        service.keep(open(&[&info.info_hash]));
+        service.keep(open(&[&info.info_hash]), None);
         assert!(!service.idle_check(epoch(&service)).await, "an open torrent lost its session");
 
         // Let go of, then reopened before the check that scheduled.
         service.release(&info.info_hash).await;
-        service.keep(open(&[]));
+        service.keep(open(&[]), None);
         let scheduled = epoch(&service);
         let again = service.add(&dirs, magnet.clone(), &SessionPrefs::default()).await.unwrap();
-        service.keep(open(&[&again.info_hash]));
+        service.keep(open(&[&again.info_hash]), None);
         assert_eq!(again.files[0].url, info.files[0].url, "a reopen rebuilt the server");
         assert!(!service.idle_check(scheduled).await, "the earlier check outlived the reopen");
         // A late release decides nothing: what is open is what the page says,
         // and an open torrent is not paused by it — seen on the partial one,
         // opened and started the way a stream request starts it.
         let other = service.add(&dirs, partial_magnet, &SessionPrefs::default()).await.unwrap();
-        service.keep(open(&[&again.info_hash, &other.info_hash]));
+        service.keep(open(&[&again.info_hash, &other.info_hash]), Some(other.info_hash.clone()));
         let handle = service.select(&other.info_hash, 0).await.unwrap();
         assert!(!handle.is_paused(), "selecting a missing file did not start the torrent");
         service.release(&info.info_hash).await;
@@ -963,29 +963,36 @@ fn an_idle_session_stops_and_comes_back() {
         // here (it is idempotent, so the spawned ones change nothing after it):
         // the session ends as the newest set says.
         let other_open = open(&[&again.info_hash, &other.info_hash]);
+        let play = Some(other.info_hash.clone());
         let other_gone = open(&[&again.info_hash]);
         // Let go of: paused.
-        service.keep(other_gone.clone());
+        service.keep(other_gone.clone(), None);
         service.reconcile().await;
         assert!(handle.is_paused(), "a torrent that left the set was not paused");
-        // Reopened after the pause: started again, with no request to do it.
-        service.keep(other_open.clone());
+        // Back in the set but not what mpv plays (the file picker showing it):
+        // left paused — its old selection would download behind the picker.
+        service.keep(other_open.clone(), None);
+        service.reconcile().await;
+        assert!(handle.is_paused(), "a torrent only the picker holds was started again");
+        // Reopened and played after the pause: started again, with no request
+        // to do it.
+        service.keep(other_open.clone(), play.clone());
         service.reconcile().await;
         assert!(!handle.is_paused(), "a pause that crossed a reopen was left in place");
         // Let go of, reopened and let go of again before any reconcile ran (the
         // interleaving a check-then-unpause got wrong): paused.
-        service.keep(other_gone.clone());
-        service.keep(other_open.clone());
-        service.keep(other_gone.clone());
+        service.keep(other_gone.clone(), None);
+        service.keep(other_open.clone(), play.clone());
+        service.keep(other_gone.clone(), None);
         service.reconcile().await;
         assert!(handle.is_paused(), "a torrent let go of twice was left running");
         // And the reverse: open at the end, running at the end.
-        service.keep(other_open);
-        service.keep(other_gone.clone());
-        service.keep(open(&[&again.info_hash, &other.info_hash]));
+        service.keep(other_open.clone(), play.clone());
+        service.keep(other_gone.clone(), None);
+        service.keep(open(&[&again.info_hash, &other.info_hash]), play.clone());
         service.reconcile().await;
         assert!(!handle.is_paused(), "a torrent open at the end was left paused");
-        service.keep(other_gone.clone());
+        service.keep(other_gone.clone(), None);
         service.reconcile().await;
         assert!(handle.is_paused());
         // The set changing *while* a reconcile is in progress, forced: the
@@ -997,10 +1004,11 @@ fn an_idle_session_stops_and_comes_back() {
         let reopened = open(&[&again.info_hash, &other.info_hash]);
         let (reached_tx, reached) = tokio::sync::oneshot::channel();
         let (go, go_rx) = tokio::sync::oneshot::channel();
-        *service.reconcile_hook.lock().unwrap() = Some((reopened.clone(), reached_tx, go_rx));
-        service.keep(reopened);
+        let read = Open { keep: reopened.clone(), playing: play.clone() };
+        *service.reconcile_hook.lock().unwrap() = Some((read, reached_tx, go_rx));
+        service.keep(reopened, play.clone());
         reached.await.expect("no reconcile read the reopened set");
-        service.keep(other_gone);
+        service.keep(other_gone, None);
         go.send(()).unwrap();
         // Queued behind both under the gate, so it returns after them.
         service.reconcile().await;
@@ -1036,7 +1044,7 @@ fn an_idle_session_stops_and_comes_back() {
         assert!(first.starts_with("HTTP/1.1 200"), "the kept connection was not served: {first}");
 
         // Closed for good: everything goes.
-        service.keep(open(&[]));
+        service.keep(open(&[]), None);
         assert!(service.idle_check(epoch(&service)).await, "the idle session did not stop");
         {
             let inner = service.inner.lock().await;
@@ -1082,8 +1090,8 @@ fn an_idle_session_stops_and_comes_back() {
             ..Default::default()
         });
         let info = quick.add(&dirs, magnet, &SessionPrefs::default()).await.unwrap();
-        quick.keep(open(&[&info.info_hash]));
-        quick.keep(open(&[]));
+        quick.keep(open(&[&info.info_hash]), None);
+        quick.keep(open(&[]), None);
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
         while quick.inner.lock().await.port != 0 {
             assert!(std::time::Instant::now() < deadline, "the grace's timer did not stop the session");

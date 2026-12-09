@@ -31,9 +31,17 @@ describe('keepTorrents', () => {
     keepTorrents(new Set([B, A]));
     keepTorrents(new Set([A, B]));
     expect(torrentKeep).toHaveBeenCalledTimes(1);
-    expect(torrentKeep).toHaveBeenCalledWith({ infoHashes: [A, B] });
+    expect(torrentKeep).toHaveBeenCalledWith({ infoHashes: [A, B], playing: null });
     keepTorrents(new Set());
-    expect(torrentKeep).toHaveBeenLastCalledWith({ infoHashes: [] });
+    expect(torrentKeep).toHaveBeenLastCalledWith({ infoHashes: [], playing: null });
+    // The torrent mpv plays is part of what is said: the same set with it
+    // named is a change, said once.
+    keepTorrents(new Set([A]), A);
+    keepTorrents(new Set([A]), A);
+    keepTorrents(new Set([A]));
+    expect(torrentKeep).toHaveBeenCalledTimes(4);
+    expect(torrentKeep).toHaveBeenNthCalledWith(3, { infoHashes: [A], playing: A });
+    expect(torrentKeep).toHaveBeenLastCalledWith({ infoHashes: [A], playing: null });
   });
 });
 

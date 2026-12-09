@@ -8,7 +8,7 @@ use std::time::Duration;
 use librqbit::{Session, SessionOptions};
 
 use super::dirs::Dirs;
-use super::{Inner, TorrentService};
+use super::{Inner, Open, TorrentService};
 
 /// librqbit's own session store, inside our cache so `torrent_clear_cache`
 /// takes it with everything else. A dot name so `torrent_list` skips it — it is
@@ -414,8 +414,8 @@ impl TorrentService {
     /// check. The set is written here, on the page's thread, so two calls are
     /// applied in the order the page made them; everything done *about* it
     /// is `reconcile`'s.
-    pub fn keep(self: &Arc<Self>, open: HashSet<String>) {
-        *self.open.lock().unwrap_or_else(|p| p.into_inner()) = open;
+    pub fn keep(self: &Arc<Self>, keep: HashSet<String>, playing: Option<String>) {
+        *self.open.lock().unwrap_or_else(|p| p.into_inner()) = Open { keep, playing };
         let me = self.clone();
         crate::net_runtime::spawn(async move { me.reconcile().await });
         self.stop_when_idle();
@@ -429,11 +429,14 @@ impl TorrentService {
     /// a resolve overtaken by a newer one. Without it the old torrent went on
     /// fetching its selected file behind the new film, its session kept up by
     /// the new one. Safe at once because the set holds the torrent of mpv's
-    /// path: one that left it is not being read. **One this paused that is
-    /// back in the set is unpaused** — the page reopened it, and a stream of
-    /// the reopen already reading would otherwise wait on it with no new
-    /// request to unpause it (a torrent this did not pause is left to `select`,
-    /// which starts what is read).
+    /// path: one that left it is not being read. **One this paused is
+    /// unpaused only once it is the torrent mpv plays** (`playing`) — a stream
+    /// of a reopen already reading would otherwise wait on it with no new
+    /// request to unpause it. Back in the set for any other reason (the file
+    /// picker showing it, `torrent.info` following it) it stays paused: the
+    /// reopen keeps its old selection, and unpausing it there downloaded the
+    /// previous episode while the viewer was still choosing. A torrent this
+    /// did not pause is left to `select`, which starts what is read.
     ///
     /// **Serialized and convergent, rather than checked and then acted on.**
     /// Every pause and unpause made for the set happens here, one reconcile at
@@ -483,8 +486,8 @@ impl TorrentService {
         };
         paused.retain(|hash| torrents.iter().any(|(h, _)| h == hash));
         for (hash, handle) in torrents {
-            if open.contains(&hash) {
-                if paused.remove(&hash) && handle.is_paused() {
+            if open.keep.contains(&hash) {
+                if open.playing.as_ref() == Some(&hash) && paused.remove(&hash) && handle.is_paused() {
                     let _ = session.unpause(&handle).await;
                 }
             } else if !handle.is_paused() && session.pause(&handle).await.is_ok() {
@@ -496,7 +499,7 @@ impl TorrentService {
     /// Whether any torrent in the session is one the page has open.
     fn is_open(&self, inner: &Inner) -> bool {
         let open = self.open.lock().unwrap_or_else(|p| p.into_inner());
-        inner.torrents.keys().any(|h| open.contains(h))
+        inner.torrents.keys().any(|h| open.keep.contains(h))
     }
 
     /// The decision `stop_when_idle` makes at the end of its grace, for the

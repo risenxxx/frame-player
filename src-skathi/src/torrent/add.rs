@@ -385,6 +385,14 @@ impl TorrentService {
         let wanted = {
             let mut inner = self.inner.lock().await;
             let entry = inner.torrents.get_mut(info_hash).ok_or("unknown torrent")?;
+            // The entry this records on must be the one whose handle is
+            // selected on below: a session stopped and rebuilt while this
+            // waited has a new entry under the same hash, and a selection
+            // written there for the old handle would make a later request for
+            // this file skip selecting it on the new one.
+            if !Arc::ptr_eq(&entry.handle, &handle) {
+                return Err("torrent replaced".into());
+            }
             entry.selected.insert(index).then(|| entry.selected.clone())
         };
         if let Some(wanted) = wanted {

@@ -155,8 +155,9 @@ impl TorrentModule {
     /// The info hashes the page has open, said whole; what keeps the session up. The one plain call
     /// here, and that is the point of it: it only replaces a set behind a lock, so it is answered at
     /// once and in the order the page makes it, which two jobs would not be.
-    pub fn torrent_keep(&self, info_hashes: Vec<String>) {
-        torrent::torrent_keep(info_hashes);
+    /// `playing` is the torrent of mpv's current file, empty for none.
+    pub fn torrent_keep(&self, info_hashes: Vec<String>, playing: String) {
+        torrent::torrent_keep(info_hashes, playing);
     }
 
     /// A re-upload replaces a torrent: the data moves to the new hash's folder.
