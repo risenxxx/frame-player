@@ -2,8 +2,9 @@
  * The page's start-up and teardown: everything that used to be its `onMount`
  * and `onDestroy`, in the same order — the order is the point. What has to
  * happen before the window is shown (the files it was opened with, the
- * restored geometry, a complete start screen) comes first; mpv comes up next,
- * then the listeners. See the comments along the way for why each step sits
+ * restored geometry, a complete start screen) comes first; mpv is armed next
+ * (and created at once only when there is something to play), then the
+ * listeners. See the comments along the way for why each step sits
  * where it does.
  *
  * Out of the page's script. A plain module: it reads and writes the runes
@@ -27,6 +28,7 @@ import { flushPosition, loadHistoryPrefs, loadRecent, maybeRecordPosition } from
 import { sweepLinkPosterFrames, tickLinkPoster } from './link-poster';
 import { locale, onLocale } from './i18n.svelte';
 import { refreshLeveling } from './leveling.svelte';
+import { refreshAudioOutput } from './audio-output.svelte';
 import {
   armClickSuppression,
   clearClickSuppression,
@@ -39,7 +41,7 @@ import { opening, openResumeSnapshot, refreshTorrents } from './open.svelte';
 import { menuLog, menuLogOn, noteMenuCause } from './menu-log';
 import { dismissMenus, dismissOnOutsideClick, overlays } from './overlays.svelte';
 import { IS_MAC } from './platform';
-import { initPlayer, loadFiles, player, resyncState } from './player.svelte';
+import { initPlayer, loadFiles, player, resyncState, startPlayer } from './player.svelte';
 import { loadPlaylistPrefs } from './playlist.svelte';
 import { initPortable } from './portable.svelte';
 import { initWhatsNew } from './whats-new.svelte';
@@ -93,6 +95,55 @@ async function drainPendingFiles() {
   } finally {
     drainingFiles = false;
   }
+}
+
+/**
+ * What the page sets up on a running mpv, once it is up (`startPlayer` runs it
+ * before the first file is handed over): its scripts, the upscaler's shaders,
+ * and the timers that read it. None of it is started before: on the start
+ * screen there is no mpv to read, and a timer that polls nothing still wakes
+ * the process.
+ */
+async function mpvStarted() {
+  void refreshLeveling();
+  // The device mpv.conf names, now that mpv can say which one it opened
+  // (audio-output.svelte.ts): before, the system's default stood in.
+  void refreshAudioOutput();
+
+  // Atomic zoom+pan: load-script at runtime (unlike the init option it
+  // returns an error if the build has no Lua or the path is wrong)
+  try {
+    const luaPath = await join(await resourceDir(), 'lua', 'zoompan.lua');
+    await command('load-script', [luaPath]);
+    markZoomLuaLoaded();
+  } catch (e) {
+    console.warn('zoompan.lua not loaded, zoom falls back:', e);
+  }
+  // The second subtitle's drawer (second-line.ts). No fallback: mpv's own
+  // drawing of the line could only pin it to the frame's edge, and a build
+  // without Lua has already lost the zoom above.
+  try {
+    await command('load-script', [await join(await resourceDir(), 'lua', 'sublines.lua')]);
+    secondSub.drawer = true;
+  } catch (e) {
+    console.warn('sublines.lua not loaded, no second subtitle:', e);
+  }
+  initUpscale(await join(await resourceDir(), 'shaders'));
+
+  // Position bookkeeping rides the same timer as the resync: it needs fresh
+  // mirrors, and one interval is easier to reason about than two.
+  const resyncTimer = setInterval(() => {
+    // Not while a seek gesture runs: its 34 reads each wait for mpv's core on
+    // the page's thread, and a core busy with the gesture's seeks held the page
+    // 22 to 77 ms at once, a hitch of the knob a second (KNOWN-ISSUES 66). The
+    // gesture owns the position meanwhile; the next tick after it resyncs.
+    if (seek.dragging || seek.scrubbing) return;
+    void resyncState().then(() => {
+      maybeRecordPosition();
+      tickLinkPoster();
+    });
+  }, 1000);
+  unlisteners.push(() => clearInterval(resyncTimer));
 }
 
 export async function boot() {
@@ -200,60 +251,32 @@ export async function boot() {
     .then(() => mainWindow.setFocus())
     .catch(() => {});
 
-  // mpv comes up here; the module owns the option surface and the mirrors,
-  // and hands back everything that has to be torn down.
   unlisteners.push(
     onYtdlpProgress((percent) => {
       if (opening.ytdlpBusy) opening.ytdlpPct = percent;
     }),
   );
 
-  unlisteners.push(
-    ...(await initPlayer(playerHooks)),
-  );
-  if (player.initError) return;
-  void refreshLeveling();
+  // mpv is armed here and created on the first open (`startPlayer`): on the
+  // start screen it would only cost wakeups. The module owns the option surface
+  // and the mirrors, and hands back everything that has to be torn down.
+  unlisteners.push(...initPlayer(playerHooks, mpvStarted));
+  // Launched with something to play (a file, the resume after an update, the
+  // onboarding's demo): mpv is created here, where it always was, so the first
+  // frame comes no later than it did — the open below waits on this same start.
+  if (initial.length || resumeRaw || onboard) void startPlayer();
 
-  // Atomic zoom+pan: load-script at runtime (unlike the init option it
-  // returns an error if the build has no Lua or the path is wrong)
-  try {
-    const luaPath = await join(await resourceDir(), 'lua', 'zoompan.lua');
-    await command('load-script', [luaPath]);
-    markZoomLuaLoaded();
-  } catch (e) {
-    console.warn('zoompan.lua not loaded, zoom falls back:', e);
-  }
-  // The second subtitle's drawer (second-line.ts). No fallback: mpv's own
-  // drawing of the line could only pin it to the frame's edge, and a build
-  // without Lua has already lost the zoom above.
-  try {
-    await command('load-script', [await join(await resourceDir(), 'lua', 'sublines.lua')]);
-    secondSub.drawer = true;
-  } catch (e) {
-    console.warn('sublines.lua not loaded, no second subtitle:', e);
-  }
-  initUpscale(await join(await resourceDir(), 'shaders'));
-
-  // Position bookkeeping rides the same timer as the resync: it needs fresh
-  // mirrors, and one interval is easier to reason about than two.
   sweepLinkPosterFrames();
-  const resyncTimer = setInterval(() => {
-    // Not while a seek gesture runs: its 34 reads each wait for mpv's core on
-    // the page's thread, and a core busy with the gesture's seeks held the page
-    // 22 to 77 ms at once, a hitch of the knob a second (KNOWN-ISSUES 66). The
-    // gesture owns the position meanwhile; the next tick after it resyncs.
-    if (seek.dragging || seek.scrubbing) return;
-    void resyncState().then(() => {
-      maybeRecordPosition();
-      tickLinkPoster();
-    });
-  }, 1000);
-  unlisteners.push(() => clearInterval(resyncTimer));
 
   unlisteners.push(
     mainWindow.onDragDrop((event) => {
       // What the home screen says over itself while files hang over it.
-      if (event.type === 'enter') home.dragging = true;
+      if (event.type === 'enter') {
+        home.dragging = true;
+        // Something is about to be dropped: mpv is created while it is carried
+        // in (`pickAndLoadFiles` says why).
+        void startPlayer();
+      }
       else if (event.type !== 'over') home.dragging = false;
       if (event.type === 'drop' && event.paths.length > 0) {
         void loadFiles(event.paths);

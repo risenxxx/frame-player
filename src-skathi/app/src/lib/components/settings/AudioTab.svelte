@@ -12,6 +12,12 @@
 
   let { mpv }: Props = $props();
 
+  // The output devices are mpv's list, and mpv is created on the first open:
+  // opened before anything was played, this tab creates it to have one.
+  $effect(() => {
+    if (!player.ready) void mpv.loadAudioDevices(true);
+  });
+
   const bitstream = $derived(Boolean(mpv.settingsValues['audio-spdif']));
 </script>
 

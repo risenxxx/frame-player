@@ -51,6 +51,7 @@ import {
   pickAndLoadFiles,
   player,
   refreshYtdlp,
+  startPlayer,
   ytdlp,
 } from './player.svelte';
 import { queueTorrent } from './playlist.svelte';
@@ -400,6 +401,9 @@ export async function offerLink(url: string) {
  * from a torrent that failed an hour ago goes with it.
  */
 export async function openLinkDialog() {
+  // A link is on its way: mpv is created while it is pasted (`pickAndLoadFiles`
+  // says why).
+  void startPlayer();
   opening.box.value = '';
   opening.box.failed = false;
   opening.box.torrentError = null;
@@ -673,6 +677,9 @@ export async function openTorrent(source: string, origin?: CatalogOrigin) {
   opening.box.torrentError = null;
   opening.pick = null;
   opening.lastLink = source;
+  // mpv is created on the first open (`startPlayer`): started now, while the
+  // swarm is asked for the torrent, rather than after it answers.
+  void startPlayer();
   const run = opens.begin();
   try {
     const info = await addTorrent(source);
@@ -978,6 +985,9 @@ export async function openRecent(item: Pick<RecentItem, 'id' | 'path'>) {
 /// swarm is gone — and the viewer has already been told so.
 async function openTorrentById(id: string): Promise<boolean> {
   opening.busy = true;
+  // mpv is created on the first open (`startPlayer`): started now, while the
+  // swarm is asked for the torrent, rather than after it answers.
+  void startPlayer();
   const run = opens.begin();
   const resolved = await resolveTorrentFile(id);
   if (overtaken(run)) return false;
@@ -1043,6 +1053,9 @@ export async function openRememberedTorrent(row: TorrentRow) {
   const resume = torrentResume(row);
   opening.rowOpening = row.folder;
   opening.box.torrentError = null;
+  // mpv is created on the first open (`startPlayer`): started now, while the
+  // swarm is asked for the torrent, rather than after it answers.
+  void startPlayer();
   const run = opens.begin();
   try {
     const info = await addTorrent(magnet);

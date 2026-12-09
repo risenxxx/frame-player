@@ -1,7 +1,8 @@
 /**
- * Booting mpv and handing it files: `initPlayer` (options, observers, events),
- * the hooks the page passes it, and `loadFiles`, which reads those hooks too —
- * the reason the two share a module.
+ * Booting mpv and handing it files: `initPlayer` (observers, events, the
+ * hooks the page passes it), `startPlayer` (options and creation, on the first
+ * open), and `loadFiles`, which reads those hooks too — the reason they share
+ * a module.
  */
 
 import { audioDurations } from '$host/files';
@@ -10,6 +11,7 @@ import { subtitleFontsDir as subtitleFontsDirHost } from '$host/subtitle-fonts';
 import { open } from '$host/dialogs';
 import {
   command,
+  createOnOpen,
   getProperty,
   init,
   listenEvents,
@@ -80,22 +82,102 @@ async function libmpvLoadError(): Promise<string | null> {
 }
 
 /**
- * Boots mpv and subscribes to it. Returns the teardown callbacks.
+ * Subscribes to mpv and arms its creation. Returns the teardown callbacks.
  *
- * The caller shows the window afterwards: `force-window=yes` gives mpv a black
- * field before the first frame, and the window is transparent until then.
+ * mpv itself is **not** created here: it comes up on the first open of
+ * something to play (`startPlayer`), because on the start screen it has
+ * nothing to do and its core, scripts, render thread and the host's polls of
+ * it cost a few hundred wakeups a second for as long as the start screen
+ * stands. What this does is what the page needs from the first frame whether
+ * or not mpv exists: the hooks, the event subscriptions (a signal, so they
+ * need no mpv to be made and catch its first events), and the mirrors the
+ * start screen can show with the values mpv will be given.
+ *
+ * `started` runs once mpv is up, before the first file is handed to it: what
+ * the page sets up on a running mpv (its scripts, its timers) and could not set
+ * up before.
  */
-export async function initPlayer(config: PlayerHooks): Promise<Array<() => void>> {
+export function initPlayer(config: PlayerHooks, started?: () => Promise<void>): Array<() => void> {
   hooks = config;
+  afterStart = started ?? null;
   const unlisteners: Array<() => void> = [];
 
   // Before the options: both the ceiling and the restored volume depend on it,
   // and a volume saved at 140 must not come back louder than the switch allows.
   player.amplify = loadAmplify();
-  const savedVolume = Math.min(
-    volumeCeiling(),
-    Number(localStorage.getItem('frameplayer.volume') ?? '100'),
+  player.loopMode = loadLoopMode();
+  // The volume mpv will be started with, in the mirror from the start: a
+  // control that shows it before the first file shows the right number.
+  player.volume = savedVolume();
+
+  // An open that reaches mpv by another way than `loadFiles` (a demo, a
+  // developer driver) creates it as well (`$host/mpv`).
+  createOnOpen(startPlayer);
+
+  unlisteners.push(
+    observeProperties(OBSERVED, (ev) => {
+      applyProperty(ev);
+      // Outside `applyProperty`, and that is the whole reason the two paths can
+      // share it: this hook is where the *page* acts on a change — flushing a
+      // position, releasing a torrent, resetting the seek probe — and the 1 s
+      // sweep must move a stale mirror without pretending the event happened.
+      hooks.property?.(ev.name, ev.data as never);
+    }),
   );
+
+  unlisteners.push(
+    listenEvents((event) => {
+      if (event.event === 'file-loaded') {
+        void loadTracks();
+        void loadChapters();
+        applyPendingAttachments();
+        hooks.fileLoaded?.();
+      }
+      // A local file that fails to open at least leaves the start screen up.
+      // A URL fails with no trace at all: nothing loads, nothing changes, and
+      // the player looks like it ignored the paste.
+      if (event.event === 'end-file' && event.reason === 'error') {
+        hooks.loadFailed?.();
+      }
+      if (event.event === 'playback-restart') hooks.playbackRestart?.();
+      if (event.event === 'queue-overflow') {
+        void resyncState();
+        void loadTracks();
+        void loadChapters();
+      }
+    }),
+  );
+
+  return unlisteners;
+}
+
+/// What `initPlayer` was handed to run once mpv is up.
+let afterStart: (() => Promise<void>) | null = null;
+/// The one creation of mpv: every open waits on the same promise.
+let starting: Promise<boolean> | null = null;
+
+/// The saved volume, held under the ceiling the amplification switch sets.
+function savedVolume(): number {
+  return Math.min(volumeCeiling(), Number(localStorage.getItem('frameplayer.volume') ?? '100'));
+}
+
+/**
+ * Create mpv, once: every caller gets the same promise, which says whether
+ * there is a player. Called on the first open — as early as the open is known,
+ * so that whatever else the open does (a torrent's metadata, the folder's
+ * external tracks) runs while mpv starts — and at start when the player was
+ * launched with something to play, where it stands where the creation always
+ * stood. Not torn down when the viewer goes back to the start screen: a second
+ * creation would cost the next open what the first one did, and an mpv with
+ * no file is quiet on the page's side (its polls stand on `player.hasFile`).
+ */
+export function startPlayer(): Promise<boolean> {
+  starting ??= createPlayer();
+  return starting;
+}
+
+async function createPlayer(): Promise<boolean> {
+  const volume = savedVolume();
   // Where yt-dlp is, if anywhere. Asked for BEFORE init because the answer goes
   // into the initial options — mpv reads `ytdl_hook-ytdl_path` when the hook
   // loads, not when a URL is opened.
@@ -105,7 +187,6 @@ export async function initPlayer(config: PlayerHooks): Promise<Array<() => void>
   // The hook reads `ytdl_path` when it runs, not when it loads, so applying the
   // path a moment later is in time for any link a human could open.
   void refreshYtdlp().then(applyYtdlpPath);
-  player.loopMode = loadLoopMode();
 
   const initialOptions: Record<string, string | number | boolean> = {
     'vo': 'gpu-next',
@@ -167,7 +248,7 @@ export async function initPlayer(config: PlayerHooks): Promise<Array<() => void>
     // A 10-bit source doubles all of these, because screenshots of it are
     // written as 16-bit PNG.
     'screenshot-png-compression': 3,
-    'volume': savedVolume,
+    'volume': volume,
     // Explicit rather than inherited. The CLI enables the ytdl hook by default;
     // for the client API the manual is ambiguous about it, and a feature that
     // silently depends on which side of that line libmpv falls is not worth the
@@ -300,7 +381,7 @@ export async function initPlayer(config: PlayerHooks): Promise<Array<() => void>
     }
   };
 
-  if (!(await start())) return unlisteners;
+  if (!(await start())) return false;
   player.ready = true;
   // Said out loud rather than left in the console: the viewer's settings are
   // silently not in force, and the alternative to a popup is finding out weeks
@@ -318,49 +399,18 @@ export async function initPlayer(config: PlayerHooks): Promise<Array<() => void>
     .then(setHdrHint)
     .catch(() => {});
 
-  unlisteners.push(
-    observeProperties(OBSERVED, (ev) => {
-      applyProperty(ev);
-      // Outside `applyProperty`, and that is the whole reason the two paths can
-      // share it: this hook is where the *page* acts on a change — flushing a
-      // position, releasing a torrent, resetting the seek probe — and the 1 s
-      // sweep must move a stale mirror without pretending the event happened.
-      hooks.property?.(ev.name, ev.data as never);
-    }),
-  );
-
-  unlisteners.push(
-    listenEvents((event) => {
-      if (event.event === 'file-loaded') {
-        void loadTracks();
-        void loadChapters();
-        applyPendingAttachments();
-        hooks.fileLoaded?.();
-      }
-      // A local file that fails to open at least leaves the start screen up.
-      // A URL fails with no trace at all: nothing loads, nothing changes, and
-      // the player looks like it ignored the paste.
-      if (event.event === 'end-file' && event.reason === 'error') {
-        hooks.loadFailed?.();
-      }
-      if (event.event === 'playback-restart') hooks.playbackRestart?.();
-      if (event.event === 'queue-overflow') {
-        void resyncState();
-        void loadTracks();
-        void loadChapters();
-      }
-    }),
-  );
-
   // mpv sends the initial value of every observed property the moment it is
-  // observed — and that happens inside init(), before the listener above
-  // exists. Tauri does not queue events for late subscribers, so the whole
-  // initial burst is lost: without this resync the mirrors kept their JS
-  // defaults (pause, volume, loop, vo-configured) until the page's 1 s resync
-  // timer made the first correction — visibly late.
+  // observed, inside init(). The listeners are in place by then (`initPlayer`
+  // subscribes long before the first open), but nothing queues an event a
+  // listener missed, and a mirror left at its JS default (pause, volume, loop,
+  // vo-configured) stays wrong until the 1 s resync — visibly late. One sweep
+  // now costs nothing and settles it.
   void resyncState();
 
-  return unlisteners;
+  // The page's own set-up on a running mpv, before the first file reaches it:
+  // the scripts the file is drawn with have to be loaded by then.
+  await afterStart?.().catch((e) => console.warn('after mpv start:', e));
+  return true;
 }
 
 /// External tracks waiting for the file they belong to. `sub-add` before
@@ -384,6 +434,12 @@ function applyPendingAttachments() {
  */
 export async function loadFiles(paths: string[]) {
   if (paths.length === 0) return;
+  // mpv is created on the first open: started now, so that it comes up while
+  // the rest of this (the durations of a drop's audio, `beforeLoad`'s look at
+  // the folder) runs, and waited for just before the file is handed over. A
+  // drop of subtitles alone onto the start screen creates it too, harmlessly:
+  // it is said to have nothing to attach to below.
+  const ready = startPlayer();
   const videos: string[] = [];
   const subs: string[] = [];
   const audios: string[] = [];
@@ -440,6 +496,9 @@ export async function loadFiles(paths: string[]) {
   }
 
   await hooks.beforeLoad?.(videos[0]);
+  // A player that could not be created leaves `player.initError` on screen;
+  // the loadfile below is then refused, as an open into it always was.
+  await ready;
   pendingAttach = [
     ...subs.map((path) => ({ kind: 'sub' as const, path })),
     ...audios.map((path) => ({ kind: 'audio' as const, path })),
@@ -454,6 +513,11 @@ export async function loadFiles(paths: string[]) {
 
 /** File picker for videos. Returns once the selection has been handed to mpv. */
 export async function pickAndLoadFiles() {
+  // An open is under way: mpv is created while the viewer picks, which takes
+  // longer than its start (about 0.4 s to the first frame of a fresh mpv on a
+  // Mac, its video output being made), so the file plays as soon as it is
+  // chosen. A cancelled dialog leaves it up, as it always was before.
+  void startPlayer();
   const sel = await open({
     multiple: true,
     filters: [

@@ -41,7 +41,7 @@ import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
 import { overlays } from '../overlays.svelte';
-import { hasYtdlp, isNetworkSource, loadFiles, player, positionNow } from '../player.svelte';
+import { hasYtdlp, isNetworkSource, loadFiles, player, positionNow, startPlayer } from '../player.svelte';
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
@@ -681,6 +681,8 @@ async function openContent(ref: ContentRef | null) {
       await loadFiles([ref.url]);
       if (run.stale) return;
     } else {
+      // mpv is created on the first open: started while the swarm answers.
+      void startPlayer();
       const info = await addTorrent(ref.magnet);
       if (run.stale) return;
       const videos = torrentVideos(info);

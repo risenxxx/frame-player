@@ -19,7 +19,7 @@ import { refreshLeveling } from '$lib/leveling.svelte';
 import { IS_MAC } from '$lib/platform';
 import { t, type MessageKey } from '$lib/i18n.svelte';
 import { mpvLangValue, parseLangList } from '$lib/languages';
-import { readList } from '$lib/player.svelte';
+import { player, readList, startPlayer } from '$lib/player.svelte';
 import { showOsd } from '$lib/osd.svelte';
 import { opacityOf, withOpacity } from '$lib/settings/sub-color';
 
@@ -414,7 +414,13 @@ export class MpvSettings {
    * wants it can name the device in mpv.conf — which is what the footer of this
    * dialog already says is where mpv's own settings live.
    */
-  async loadAudioDevices() {
+  async loadAudioDevices(create = false) {
+    // mpv is created on the first open, so before it there is no list to read.
+    // Only the Audio tab, which shows the list, creates it to have one: the
+    // sheet opening on another tab leaves the start screen without mpv.
+    if (!player.ready) {
+      if (!create || !(await startPlayer())) return;
+    }
     const all = await readList('audio-device-list', async (base) => {
       const name = await getProperty(`${base}/name`, 'string').catch(() => null);
       if (!name) return null;

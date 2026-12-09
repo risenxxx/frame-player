@@ -54,6 +54,10 @@ export const stalls = new Stalls();
  */
 export function initStallWatch() {
   $effect(() => {
+    // Only once mpv is up (it is created on the first open): what this is for
+    // is telling its lost frames apart, and a 100 ms timer on the start screen
+    // is ten wakeups a second for nothing.
+    if (!player.ready) return;
     let due = performance.now() + TICK_MS;
     const timer = setInterval(() => {
       const now = performance.now();
