@@ -682,7 +682,7 @@ export async function openTorrent(source: string, origin?: CatalogOrigin) {
   opening.lastLink = source;
   const run = opens.begin();
   try {
-    const info = await addTorrent(source);
+    const info = await addTorrent(source, { claim: run });
     if (overtaken(run)) return;
     // **What is remembered is a magnet, whatever was handed over.** A dropped
     // `.torrent` file is a path that can be moved or deleted and a `.torrent`
@@ -843,7 +843,7 @@ export async function turnOnPortForwarding() {
   const replaced = () => player.filePath !== null && player.filePath !== src;
   if (!stopped || !open || !magnet || run.stale || replaced()) return;
   try {
-    const fresh = await addTorrent(magnet);
+    const fresh = await addTorrent(magnet, { claim: run });
     if (overtaken(run) || replaced()) return;
     const file = fresh.files.find((f) => f.index === open.index);
     if (file) await playTorrentFile(fresh, file, run);
@@ -1074,7 +1074,7 @@ export async function openRememberedTorrent(row: TorrentRow) {
   opening.box.torrentError = null;
   const run = opens.begin();
   try {
-    const info = await addTorrent(magnet);
+    const info = await addTorrent(magnet, { claim: run });
     if (overtaken(run)) return;
     rememberTorrent(info, magnet);
     const videos = torrentVideos(info);

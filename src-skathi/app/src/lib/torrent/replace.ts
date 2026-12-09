@@ -105,7 +105,10 @@ export async function updateTorrent(
   // the best there is, and its stem is the same anyway.
   if (old.feed && !expectedFeeds.has(newHash)) expectFeed(newHash, old.feed);
 
-  const info = await addTorrent(magnet);
+  // Plays nothing (the picker follows, and a pick creates mpv as any open
+  // does), so it does not wait for mpv: the data has just been handed over,
+  // and a player that cannot start must not leave the records on the old hash.
+  const info = await addTorrent(magnet, { player: false });
   const moved = migratePositions(old.infoHash, info);
   delete torrent.feedUpdates[old.infoHash];
   forgetRememberedTorrent(old.infoHash);
