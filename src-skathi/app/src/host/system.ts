@@ -50,6 +50,49 @@ export async function hdrStatus(): Promise<{ supported: boolean; enabled: boolea
   }
 }
 
+/**
+ * What the graphics driver of the adapter the picture is drawn on can do to video by itself (Windows: the vendor
+ * extensions of the D3D11 video processor, which mpv's `d3d11vpp` filter switches on): RTX Video Super Resolution,
+ * RTX Video HDR, Intel Video Super Resolution; macOS: VideoToolbox's super resolution, `apple`). A capability of the card and its driver, not of the display. All
+ * false where the host has none or the call failed: nothing is offered that may not be there.
+ */
+export async function systemUpscalers(): Promise<{
+  rtx: boolean;
+  rtxHdr: boolean;
+  intel: boolean;
+  apple: boolean;
+  appleMax: { w: number; h: number } | null;
+}> {
+  count('system.systemUpscalers');
+  try {
+    const caps = await mpv.systemUpscalers();
+    const max = caps?.appleMax;
+    const appleMax = max && max.w > 0 && max.h > 0 ? { w: max.w, h: max.h } : null;
+    return { rtx: !!caps?.rtx, rtxHdr: !!caps?.rtxHdr, intel: !!caps?.intel, apple: !!caps?.apple && !!appleMax, appleMax };
+  } catch {
+    return { rtx: false, rtxHdr: false, intel: false, apple: false, appleMax: null };
+  }
+}
+
+/**
+ * Whether the NVIDIA driver is applying its video upscaler and its SDR-to-HDR conversion right now, found by
+ * processing a test frame with and without each (the driver accepts the request either way, and does nothing while
+ * "RTX Video Enhancements" is off in the NVIDIA app). Null for what could not be told, which is everything on a host
+ * without the probe: not knowing is not "switched off", and the page says nothing then. `rtxHdrPeak`: the peak in nits
+ * the conversion is set to in the NVIDIA app (its "Peak brightness"), null where the host could not read one.
+ */
+export async function systemUpscalersActive(): Promise<{ rtx: boolean | null; rtxHdr: boolean | null; rtxHdrPeak: number | null }> {
+  count('system.systemUpscalersActive');
+  const known = (v: unknown) => (typeof v === 'boolean' ? v : null);
+  const nits = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+  try {
+    const st = await mpv.systemUpscalersActive?.();
+    return { rtx: known(st?.rtx), rtxHdr: known(st?.rtxHdr), rtxHdrPeak: nits(st?.rtxHdrPeak) };
+  } catch {
+    return { rtx: null, rtxHdr: null, rtxHdrPeak: null };
+  }
+}
+
 /** Feature `audioOutput`. */
 export function audioOutputDefault<R>(): Promise<R> {
   return notYet('audioOutput', 'system.audioOutputDefault');

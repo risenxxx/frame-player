@@ -58,6 +58,9 @@ pub mod preview_layer;
 /// The storyboard's HDR cells tone-mapped as mpv maps the picture (V2-12, step 5).
 #[path = "tonemap.rs"]
 pub mod tonemap;
+/// Which of the drivers' video processors (`d3d11vpp`'s vendor extensions) the adapter accepts (V2-28).
+#[path = "upscalers.rs"]
+pub mod upscalers;
 
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};

@@ -12,6 +12,7 @@
   import StepOverlay from '$lib/components/StepOverlay.svelte';
   import Tooltip from '$lib/components/Tooltip.svelte';
   import Osd from '$lib/components/Osd.svelte';
+  import RtxBadge from '$lib/components/RtxBadge.svelte';
   import Curtain from '$lib/components/Curtain.svelte';
   import Dialogs from '$lib/components/Dialogs.svelte';
   import PreciseHint from '$lib/components/PreciseHint.svelte';
@@ -140,6 +141,7 @@
     mini,
   } from '$lib/window-prefs.svelte';
   import {
+    initUpscaleDisplayWatch,
     initUpscaleWatch,
     upscale,
   } from '$lib/upscale.svelte';
@@ -252,7 +254,10 @@
   initStallWatch();
   // Says so while mpv compiles the upscaler, which stops the picture for
   // seconds the first time on Windows — see upscale.svelte.ts.
-  initUpscaleWatch();
+  onDestroy(initUpscaleWatch());
+  // Follows Windows HDR being switched under the player while the SDR-to-HDR
+  // conversion is on.
+  onDestroy(initUpscaleDisplayWatch());
   // Restores the remembered audio/subtitle choice as the track list fills up —
   // a standing effect, not a one-shot, because external subtitles arrive after
   // `file-loaded`.
@@ -450,6 +455,8 @@
   {/if}
 
   <div class="veil" class:on={chrome.fsTransition}></div>
+
+  <RtxBadge on={upscale.rtxOn} mini={mini.on} />
 
   {#if osdState}
     <Osd state={osdState.state} leaving={osdState.leaving} mini={mini.on} line={endOfFile.shown && bars.windowPx < 480 && !mini.on} />

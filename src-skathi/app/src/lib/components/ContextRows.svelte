@@ -61,6 +61,11 @@
   } from '$lib/picture-adjust.svelte';
   import { chrome } from '$lib/chrome.svelte';
   import {
+    refreshUpscaleApplied,
+    refreshUpscaleDisplay,
+    rtxHdrStatus,
+    setAnimeModel,
+    setRtxHdr,
     setUpscale,
     setUpscaleScope,
     upscale,
@@ -68,7 +73,7 @@
     upscaleNote,
     upscaleStatus,
   } from '$lib/upscale.svelte';
-  import { UPSCALE_MODES } from '$lib/upscale-plan';
+  import { ANIME_MODELS, isSystemMode } from '$lib/upscale-plan';
   import {
     fitWindowToVideo,
     setWindowFit,
@@ -104,6 +109,14 @@
 
   const role = $derived(roles ? ('menuitem' as const) : undefined);
   const hasFile = $derived(player.hasFile);
+
+  /// The SDR-to-HDR row speaks about the display as it is now: Windows HDR may
+  /// have been switched since the file loaded.
+  $effect(() => {
+    if (part !== 'picture') return;
+    void refreshUpscaleDisplay();
+    void refreshUpscaleApplied();
+  });
 
   /// The mode in force. "Auto" is ticked whether or not this file turned out
   /// to have bars — the mode is on, and the next file will be measured too. A
@@ -353,21 +366,43 @@
   </button>
 {:else if part === 'picture'}
   <div class="menu-title">{t('upscale.title')}</div>
-  {#if upscale.userShaders}
-    <div class="crop-note">{t('upscale.user_conf')}</div>
-  {:else}
+  <!-- One row of what this machine has: the shaders anywhere, the driver's own
+       upscaler only where the host found it. A shader list set in mpv.conf is
+       the viewer's, so the shader modes are out of reach beside it, and a
+       system upscaler (a filter, not a shader) still works. -->
+  {@const shadersTaken = upscale.userShaders}
+  {#if !shadersTaken || upscale.offered.some(isSystemMode)}
     <div class="speedrow">
-      {#each UPSCALE_MODES as m (m)}
+      {#each upscale.offered as m (m)}
+        {@const off = shadersTaken && m !== 'off' && !isSystemMode(m)}
         <button role={role}
           class="speedopt"
           class:sel={upscale.mode === m}
-          data-tip={t(`upscale.${m}_tip`)}
+          class:rtx-on={m === 'rtx' && upscale.rtxOn}
+          disabled={off} aria-disabled={roles && (off) ? 'true' : undefined}
+          data-tip={t(off ? 'upscale.user_conf' : `upscale.${m}_tip`)}
           onclick={() => setUpscale(m)}
         >
-          {upscaleModeLabel(m)}
+          {m === 'rtx' && upscale.rtxOn ? t('upscale.rtx_on') : upscaleModeLabel(m)}
         </button>
       {/each}
     </div>
+    <!-- Which network draws animation: the player's choice, not this file's,
+         so it sits under the mode it belongs to and nowhere else. -->
+    {#if upscale.mode === 'anime'}
+      <div class="speedrow">
+        {#each ANIME_MODELS as model (model)}
+          <button role={role}
+            class="speedopt"
+            class:sel={upscale.model === model}
+            data-tip={t(`upscale.model_${model}_tip`)}
+            onclick={() => setAnimeModel(model)}
+          >
+            {t(`upscale.model_${model}`)}
+          </button>
+        {/each}
+      </div>
+    {/if}
     <!-- Whether the shader runs is its own per-frame decision from the size
          on screen, so a mode that is on can still be doing nothing — and says
          so, or the switch would look broken exactly where it is not needed. -->
@@ -392,6 +427,25 @@
         </button>
       {/each}
     </div>
+  {:else}
+    <div class="crop-note">{t('upscale.user_conf')}</div>
+  {/if}
+  <!-- Not an upscaler, and it runs with any of them or with none: a switch of
+       its own, for every file, on a machine whose driver and display have it. -->
+  {#if upscale.caps.rtxHdr && upscale.display.hdrCapable}
+    {@const why = rtxHdrStatus()}
+    <!-- Apart from the upscaler and its two scopes: this one is the player's,
+         on for every SDR file, and the line under it says so. -->
+    <div class="menu-sep"></div>
+    <button role={role}
+      class="menu-item"
+      class:active={upscale.hdr}
+      data-tip={t('upscale.hdr_tip')}
+      onclick={() => setRtxHdr(!upscale.hdr)}
+    >
+      {t('upscale.hdr')}
+    </button>
+    <div class="crop-note">{why ?? t('upscale.hdr_all')}</div>
   {/if}
   <div class="menu-sep"></div>
   <div class="menu-title">{t('ctx.color')}</div>
@@ -485,6 +539,19 @@
 {/if}
 
 <style>
+
+  /* "RTX ON": the upscaler's cell while NVIDIA's upscaler really has the picture, in the green its
+     corner plate ends on (RtxBadge.svelte). White on it like the plate, and heavier for that.
+     The green is also an inset shadow, painted over the cell's own ground: in a menu level of
+     their own (Windows) Skathi gave the cell app.css's `.speedopt:hover` ground under the
+     pointer although this rule outweighs it, so the cell went grey while it was pointed at. */
+  .speedopt.sel.rtx-on,
+  .speedopt.sel.rtx-on:hover {
+    background: #76b900;
+    box-shadow: inset 0 0 0 40px #76b900;
+    color: #fff;
+    font-weight: 700;
+  }
 
   /* A row with a glyph before its name: the same row as a submenu's head (ContextMenu.svelte,
      PopupContextMenu.svelte), which has the reasons. */

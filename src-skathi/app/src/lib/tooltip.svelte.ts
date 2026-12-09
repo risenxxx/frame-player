@@ -9,6 +9,7 @@
  */
 
 import { tick } from 'svelte';
+import { OWN_WINDOW_ROOTS } from './dom';
 import { flipAxis, shiftAxis } from './floating';
 
 class Tips {
@@ -16,16 +17,28 @@ class Tips {
   // Custom tooltips: one delegated mechanism for every [data-tip]
   tooltip = $state<{ text: string; pos: { x: number; y: number } | null } | null>(null);
   /// The window the anchor is drawn in when that is not the player's: the root
-  /// of a window of the page's own (the settings', `SettingsHost`). The tip is
+  /// of a window of the page's own (the settings', `SettingsHost`; a level of
+  /// the right-click menu, `PopupContextMenu`). The tip is
   /// drawn there, by that window's own `Tooltip`, and placed inside its box:
   /// an element's rectangle is counted from the window that paints it, and
   /// `innerWidth` is the player's whoever asks.
   host = $state<Element | null>(null);
+  /// The widest the tip may be in `host`, or null in the player's window,
+  /// where the style's own limit holds. A window of the page's own can be
+  /// narrower than a tip (a menu level is 256px), and what does not fit in it
+  /// is not drawn at all.
+  maxWidth = $state<number | null>(null);
 }
 
 export const tips = new Tips();
 
+/// The room kept between a tip and the edges of a window of the page's own.
+const TIP_EDGE = 6;
+
 let tipTimer: ReturnType<typeof setTimeout> | undefined;
+/// The window of the page's own whose anchor the pending timer is for (null:
+/// the player's window, or nothing pending).
+let waitingIn: Element | null = null;
 
 /// The anchor a press took the tip down on, which stays quiet until the
 /// pointer is over something else. A button that swaps its icon on click
@@ -47,6 +60,12 @@ let replaceQueued = false;
 
 function clearTip() {
   clearTimeout(tipTimer);
+  waitingIn = null;
+  takeDown();
+}
+
+/// The tip on screen comes down; one still waiting for its delay is left alone.
+function takeDown() {
   tips.tooltip = null;
   watcher?.disconnect();
   shown = null;
@@ -97,6 +116,31 @@ function releaseHeld(x: number, y: number) {
   if (over !== el) clearTip();
 }
 
+/// Waits until the tip's box in a window of the page's own reads the same two
+/// frames running (at most a few frames). Such a window lays its page out at
+/// its own frame, and a box just given a new text read, until then, the size
+/// of the tip shown before it in that window (measured on Windows, a menu
+/// level: a long tip after a short one centred as if short, and cut off by
+/// the level's edge). The size read on the frame after the change was still
+/// the old one, the next frame's the new one.
+/// A box with a text in it is never 0×0, so 0×0 is a box the window has not
+/// laid out yet — a tip mounted afresh after the last one was taken down — and
+/// never counts as settled: two such reads in a row were taken for the size,
+/// and the tip went above its row at the anchor's middle, over the row and cut
+/// off by the level's edge (Windows, a busy frame; 2 hovers in 40).
+async function settledSize(box: HTMLElement): Promise<void> {
+  let last = '';
+  for (let i = 0; i < 8; i++) {
+    await nextFrame();
+    // Taken down meanwhile (the pointer left, or its window is being resized):
+    // nothing is left to measure.
+    if (!tips.tooltip || !box.isConnected) return;
+    const now = `${box.offsetWidth}x${box.offsetHeight}`;
+    if (now === last && box.offsetWidth > 0) return;
+    last = now;
+  }
+}
+
 /// Shows `el`'s tip, placed against it. Run when the hover delay is over, and
 /// again whenever the anchor's text changes while its tip is up: a new text is
 /// a new width, so it is measured and centred afresh, before paint as the
@@ -119,13 +163,21 @@ async function place(el: HTMLElement) {
   // clamp that followed then read that wrapped width and called it a
   // fit. It is placed with a transform for the same reason — a transform
   // moves the box after layout instead of deciding it.
-  const host = el.closest('.sk-window-root');
+  // Every root of a window of the page's own, not the settings' alone: a tip
+  // of a menu level placed in the player's window by the level's own
+  // coordinates came up in the player's top left corner.
+  const host = el.closest(OWN_WINDOW_ROOTS);
   tips.host = host;
+  tips.maxWidth = host ? Math.max(120, host.clientWidth - 2 * TIP_EDGE) : null;
   tips.tooltip = { text, pos: null };
+  const mine = tips.tooltip;
+  ++passes;
   await tick();
+  if (host && tips.el) await settledSize(tips.el);
   // `tooltip` already null means something else cleared it — a click, or
-  // the pointer leaving — and this pass has simply been overtaken.
-  if (!tips.el || !tips.tooltip) return;
+  // the pointer leaving — and this pass has simply been overtaken; another
+  // tooltip than this pass's, that a later pass has taken over.
+  if (!tips.el || !tips.tooltip || tips.tooltip !== mine) return;
   // Checked again on this side of the await, because `tick()` is exactly
   // when a pending unmount flushes: the anchor can be connected when the
   // timer fires and gone one line later.
@@ -133,32 +185,101 @@ async function place(el: HTMLElement) {
     clearTip();
     return;
   }
+  const pass = ++passes;
+  let used = position(el, host, text);
+  if (shown !== el) {
+    watcher?.disconnect();
+    shown = el;
+    watcher?.observe(el, { attributes: true, attributeFilter: ['data-tip'] });
+  }
+  // In a window of the page's own the size just read may still be the last
+  // tip's, also after two equal reads. And the row under a tip moves while it
+  // is up: a choice that adds a row above it (Anime adds its models' row), a
+  // status line that grows a line — and the tip stayed where the row had been,
+  // over it or under its neighbour, until the hover moved on (Windows, a menu
+  // level). So for as long as it is up, the tip is placed again whenever its
+  // size or its anchor's box is not the one it was placed from.
+  if (!host) return;
+  // Without end only in a menu level, whose rows move and whose window nobody
+  // resizes by hand. Any other window of the page's own (the settings') gets
+  // the late size and no more: a tip left up over its resize edge would read
+  // layout on every frame of the resize.
+  const frames = host.matches('.popmenu') ? Infinity : LATE_SIZE_FRAMES;
+  for (let i = 0; i < frames; i++) {
+    await nextFrame();
+    if (pass !== passes || !tips.el || !tips.tooltip || !el.isConnected) return;
+    if (placedFrom(el) !== used) used = position(el, host, text);
+  }
+}
+
+/// How many frames a tip outside a menu level is watched for a size that
+/// arrives late.
+const LATE_SIZE_FRAMES = 20;
+/// The placement in force: a later one ends an earlier one's watch.
+let passes = 0;
+
+/// What a placement depends on, as one string: the tip's size and its
+/// anchor's box.
+function placedFrom(el: HTMLElement): string {
   const r = el.getBoundingClientRect();
-  const w = tips.el.offsetWidth;
-  const h = tips.el.offsetHeight;
+  return `${tips.el!.offsetWidth}x${tips.el!.offsetHeight} ${r.left},${r.top},${r.width},${r.height}`;
+}
+
+const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+
+/// Puts the tip against its anchor from the sizes that read now; returns what
+/// it was placed from (`placedFrom`).
+function position(el: HTMLElement, host: Element | null, text: string): string {
+  const box = tips.el!;
+  const r = el.getBoundingClientRect();
+  const w = box.offsetWidth;
+  const h = box.offsetHeight;
   // Above by default, which is right for anything in a bar: the tip
   // appears over the picture rather than over the next control. An
   // element opts out with `data-tip-below` when the thing it names is
   // *above* it and would be covered — a recents card, where the tip
   // belongs to the poster it would otherwise hide. Only the preference
   // moves; flipAxis still puts the tip on whichever side has the room.
+  // In a menu level it is below: a row's neighbours above it are the title
+  // and the choice it belongs to, and under it there is nearly always room.
   const v = flipAxis({
     near: r.top,
     far: r.bottom,
     size: h,
     limit: host ? host.clientHeight : window.innerHeight,
     gap: 7,
-    preferBefore: !el.hasAttribute('data-tip-below'),
+    preferBefore: !host?.matches('.popmenu') && !el.hasAttribute('data-tip-below'),
   });
   tips.tooltip = {
     text,
     pos: { x: shiftAxis(r.left + r.width / 2 - w / 2, w, host ? host.clientWidth : window.innerWidth), y: v.pos },
   };
-  if (shown !== el) {
-    watcher?.disconnect();
-    shown = el;
-    watcher?.observe(el, { attributes: true, attributeFilter: ['data-tip'] });
+  return `${w}x${h} ${r.left},${r.top},${r.width},${r.height}`;
+}
+
+/// The pointer has left the window `root` is the root of, or that window is
+/// closing: a tip drawn there comes down. Such a window hears no `pointerout`
+/// when the pointer goes from an anchor straight past its edge, and the tip of
+/// a menu level's cell stayed up over a menu the pointer had left.
+export function leaveTipHost(root: Element) {
+  if (held) return;
+  // Also a tip still waiting for its delay: `tips.host` is not this window
+  // yet, and the timer drew the tip in a menu the pointer had already left.
+  if (waitingIn === root) {
+    clearTimeout(tipTimer);
+    waitingIn = null;
   }
+  // Only what is drawn there: `tips.host` outlives its tip, and a tip waiting
+  // in the player's window is not this window's to cancel.
+  if (tips.host === root) takeDown();
+}
+
+/// The window `root` is the root of is being resized by hand: its tip comes
+/// down and one waiting there is dropped, so no measuring of either reads
+/// layout through the resize. The pointer is on the window's edge by then, off
+/// any anchor, and such a window sends no `pointerout` for it.
+export function resizeTipHost(root: Element) {
+  leaveTipHost(root);
 }
 
 /// Registers the window's listeners and returns their removal.
@@ -190,7 +311,14 @@ export function initTooltips(): () => void {
       clearTip();
       return;
     }
+    // Another anchor than the one whose tip is up: that tip goes now, not when
+    // this one's delay is over. A window of the page's own sends no
+    // `pointerout` from one cell to the next, and a menu level's tip stayed up
+    // over the neighbour the pointer had moved to — or, the row having moved
+    // under a still pointer, under a row it was not about.
+    if (shown && shown !== el) clearTip();
     clearTimeout(tipTimer);
+    waitingIn = el.closest(OWN_WINDOW_ROOTS);
     tipTimer = setTimeout(() => void place(el), 450);
   };
   const onTipOut = (e: PointerEvent) => {

@@ -1,6 +1,6 @@
 // The test sequence: steps of the page's own actions at given times, in process, each logged with
 // the host's clock. The measurement scripts are written against these steps and the lines they print.
-import { calls } from '$host/calls';
+import { callWindow, calls } from '$host/calls';
 import { IS_WINDOWS, appWindow, mpv } from '$host/native';
 
 export function installSeq(): void {
@@ -732,7 +732,7 @@ export function installSeq(): void {
           else if (act.startsWith('exactlimit:')) void import('$lib/thumbs.svelte').then((m) => m.setExactLimit(Number(act.slice(11))));
           else if (act === 'exact' || act.startsWith('exact:'))
             void import('$lib/thumbs.svelte').then((m) => m.setExactMode(act === 'exact' ? 'always' : (act.slice(6) as never)));
-          // upscale:<off|video|anime|strong>: the upscaler's mode, as the picture panel sets it (this file's
+          // upscale:<off|video|anime|rtx|intel|apple> (`strong`: `anime`): the upscaler's mode, as the picture panel sets it (this file's
           // scope). From the first such step on, every report of a long render call and its end is an
           // `[upscale] busy` / `[upscale] done` line (render_watch.rs), the first with the call's start, the
           // second with how long the plate was up; both with the epoch clock of `Date.now()`.
@@ -746,8 +746,38 @@ export function installSeq(): void {
                 since = s;
               });
             }
-            m.setUpscale(act.slice(8) as never);
+            // `strong` is what older sequences call the mode that is `anime` now.
+            const asked = act.slice(8);
+            m.setUpscale((asked === 'strong' ? 'anime' : asked) as never);
             console.log(`[upscale] mode ${m.upscale.mode} shader ${m.upscale.shader ?? '-'} engaged ${m.upscale.engaged} at=${Date.now()}`);
+          });
+          // upscalescope:<file|folder>: move the mode on screen to this file or to its playlist, as the panel's
+          // scope switch does.
+          else if (act.startsWith('upscalescope:')) void import('$lib/upscale.svelte').then((m) => {
+            m.setUpscaleScope(act.slice(13) as never);
+            console.log(`[upscale] scope ${m.upscale.scope} mode ${m.upscale.mode} at=${Date.now()}`);
+          });
+          // vtlog:<ms>: for so long, every second, what our VideoToolbox filter says (`vf-metadata/fpvpp`), the
+          // size it hands on, and mpv's counters of dropped, delayed and mistimed frames and A/V sync: one
+          // `[vtsr]` line each.
+          else if (act.startsWith('vtlog:')) void import('$host/mpv').then((p) => {
+            const keys = ['state', 'reason', 'path', 'frames', 'passed', 'skipped', 'errors', 'ms', 'ms-max', 'start-ms'];
+            const props = ['video-params/w', 'video-params/h', 'video-out-params/w', 'video-out-params/h', 'hwdec-current',
+              'frame-drop-count', 'decoder-frame-drop-count', 'vo-delayed-frame-count', 'mistimed-frame-count', 'avsync',
+              'estimated-vf-fps', 'display-fps', 'speed', 'time-pos'];
+            const t0 = Date.now();
+            const iv = setInterval(async () => {
+              const meta = await Promise.all(keys.map((k) => p.getProperty(`vf-metadata/fpvpp/${k}`, 'string').catch(() => null)));
+              const vals = await Promise.all(props.map((k) => p.getProperty(k, 'string').catch(() => null)));
+              console.log(`[vtsr] t=${Date.now() - t0} ${keys.map((k, i) => `${k}=${meta[i] ?? '-'}`).join(' ')} ${props.map((k, i) => `${k}=${vals[i] ?? '-'}`).join(' ')}`);
+              if (Date.now() - t0 >= Number(act.slice(6))) clearInterval(iv);
+            }, 1000);
+          });
+          // animemodel:<fast|detail>: the network the anime mode runs. rtxhdr:<on|off>: the SDR-to-HDR switch.
+          else if (act.startsWith('animemodel:')) void import('$lib/upscale.svelte').then((m) => m.setAnimeModel(act.slice(11) as never));
+          else if (act.startsWith('rtxhdr:')) void import('$lib/upscale.svelte').then((m) => {
+            m.setRtxHdr(act.slice(7) === 'on');
+            console.log(`[upscale] hdr ${m.upscale.hdr} active ${m.upscale.hdrActive} caps ${JSON.stringify(m.upscale.caps)} display ${JSON.stringify(m.upscale.display)}`);
           });
           else if (act === 'unhover') {
             document.documentElement.removeAttribute('data-seek-hover');
@@ -1054,6 +1084,14 @@ export function installSeq(): void {
           }
           // calls: every command the page has sent to the host so far, with how many times (for comparing two runs).
           else if (act === 'calls') console.log(`[glass] calls ${JSON.stringify(Object.fromEntries(Object.entries(calls).sort(([a], [b]) => a.localeCompare(b))))}`);
+          // ctime: how long each function held the page's thread since the last `ctime` (count, sum and
+          // longest, ms), then cleared, so two of them bracket a window (`upscale:apple`, `upscale:off`).
+          else if (act === 'ctime') {
+            const held = Object.entries(callWindow).sort(([a], [b]) => a.localeCompare(b))
+              .map(([id, c]) => `${id}=${c.n}/${c.total.toFixed(1)}/${c.max.toFixed(1)}`);
+            console.log(`[glass] ctime at=${Date.now()} ${held.join(' ')}`);
+            for (const id of Object.keys(callWindow)) delete callWindow[id];
+          }
           else if (act === 'geo') {
             const box = (name: string, el: Element | null | undefined) => {
               const b = el?.getBoundingClientRect();

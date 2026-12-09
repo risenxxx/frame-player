@@ -22,6 +22,8 @@
   import { popupLevel, popupMaterialShown, popupSubmenuTrigger, popupWatch } from '$host/popup-menu';
   import { firstMenuOfSession, menuLog, menuLogOn, noteMenuCause, recentCauses, rowOfTarget } from '$lib/menu-log';
   import { popupMenu } from '$lib/popup-menu.svelte';
+  import Tooltip from '$lib/components/Tooltip.svelte';
+  import { leaveTipHost, tips } from '$lib/tooltip.svelte';
   import { appearance } from '$lib/appearance.svelte';
   import { chrome } from '$lib/chrome.svelte';
   import { blockContextMenu, holdSlider } from '$lib/dom';
@@ -250,6 +252,12 @@
   function leaveTop() {
     setHot(null);
   }
+  /// A level's tip goes with the pointer leaving the level, and with the level.
+  const leaveTip = (e: MouseEvent) => leaveTipHost(e.currentTarget as Element);
+
+  /// The levels' roots, for the tip each draws for its own rows.
+  let topEl = $state<HTMLElement>();
+  const subEl = $state<Partial<Record<CtxSub, HTMLElement>>>({});
 
   function attachTop(el: HTMLElement) {
     top.attach(el);
@@ -257,8 +265,11 @@
     el.addEventListener('mousemove', onTopPointer);
     el.addEventListener('mouseover', onTopPointer);
     el.addEventListener('mouseleave', leaveTop);
+    el.addEventListener('mouseleave', leaveTip);
     window.addEventListener('keydown', leaveTop, true);
     return () => {
+      el.removeEventListener('mouseleave', leaveTip);
+      leaveTipHost(el);
       el.removeEventListener('mousemove', onTopPointer);
       el.removeEventListener('mouseover', onTopPointer);
       el.removeEventListener('mouseleave', leaveTop);
@@ -273,7 +284,10 @@
       subEls[key] = el;
       levels[key].attach(el);
       const unlisten = listenRows(el, key);
+      el.addEventListener('mouseleave', leaveTip);
       return () => {
+        el.removeEventListener('mouseleave', leaveTip);
+        leaveTipHost(el);
         unlisten();
         levels[key].attach(null);
         if (subEls[key] === el) delete subEls[key];
@@ -300,6 +314,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
     class="popmenu"
+    bind:this={topEl}
     use:menuEnds
     class:peek={!!peeking}
     class:win={IS_WINDOWS}
@@ -315,6 +330,7 @@
     oncontextmenu={blockContextMenu}
   >
     <ContextRows part="top" roles close={closeByRow} {actions} {head} {peeking} onpeek={startPeek} closeSubmenu={() => {}} />
+    {@render tip(topEl)}
   </div>
 {/if}
 
@@ -323,6 +339,7 @@
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
       class="popmenu sub"
+      bind:this={subEl[key]}
       use:menuEnds
       class:peek={!!peeking}
       class:win={IS_WINDOWS}
@@ -341,9 +358,18 @@
       oncontextmenu={blockContextMenu}
     >
       <ContextRows part={key} roles close={closeByRow} {actions} {peeking} onpeek={startPeek} closeSubmenu={() => levels[key].close()} />
+      {@render tip(subEl[key])}
     </div>
   {/if}
 {/each}
+
+<!-- A row's tip is drawn in the level the row is in: each level is a window of
+     its own, and a rectangle measured in it means nothing in the player's. -->
+{#snippet tip(level: HTMLElement | undefined)}
+  {#if tips.tooltip && level && tips.host === level}
+    <Tooltip tooltip={tips.tooltip} bind:el={tips.el} maxWidth={tips.maxWidth} />
+  {/if}
+{/snippet}
 
 {#snippet head(key: CtxSub, glyph: GlyphName, label: string, disabled: boolean)}
   <!-- The engine opens the submenu: on a hover that rests on the row, on the

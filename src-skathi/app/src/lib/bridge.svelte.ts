@@ -193,6 +193,7 @@ function onPlayerProperty(name: ObservedName) {
       break;
     case 'video-params/w':
     case 'video-params/h':
+    case 'video-params/gamma':
       upscaleSourceChanged();
       break;
     case 'filename': {

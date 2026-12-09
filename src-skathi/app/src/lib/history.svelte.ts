@@ -32,7 +32,7 @@ import { type Attempt, latest } from './latest';
 import { isNetworkSource, isSong, player, type TrackWish } from './player.svelte';
 import { neighbours, type RecentItem } from './recents';
 import { isLocalFile, parseTorrentUrl, sourceId, torrentFolderKey } from './source';
-import type { UpscaleMode } from './upscale-plan';
+import { storedMode, type UpscaleMode } from './upscale-plan';
 
 /// Seconds to rewind when resuming, so playback starts just before where the
 /// viewer left off rather than exactly on it.
@@ -584,8 +584,8 @@ export function upscaleScopes(path: string): {
   const folderKey = folderScopeKey(path);
   const priv = isPrivatePath(path);
   return {
-    file: priv ? null : (entriesLoad(TRACKS_KEY)[sourceId(path)]?.upscale ?? null),
-    folder: priv || !folderKey ? null : (entriesLoad(FOLDER_TRACKS_KEY)[folderKey]?.upscale ?? null),
+    file: priv ? null : storedMode(entriesLoad(TRACKS_KEY)[sourceId(path)]?.upscale),
+    folder: priv || !folderKey ? null : storedMode(entriesLoad(FOLDER_TRACKS_KEY)[folderKey]?.upscale),
     hasFolder: !!folderKey,
   };
 }

@@ -45,7 +45,7 @@
     windowFailed,
     windowReports,
   } from '$lib/settings-place.svelte';
-  import { hideTooltip, tips } from '$lib/tooltip.svelte';
+  import { hideTooltip, resizeTipHost, tips } from '$lib/tooltip.svelte';
   import { mini, miniWay, windowPrefs } from '$lib/window-prefs.svelte';
 
   interface Props {
@@ -295,6 +295,7 @@
       onfocus={() => windowReports({ key: true })}
       onblur={onWindowBlur}
       onresize={(m) => {
+        if (root) resizeTipHost(root);
         size = { width: m.width, height: m.height };
         windowReports({ width: m.width });
       }}
@@ -316,7 +317,7 @@
       {@render children()}
       {@render layers()}
       {#if tips.tooltip && tips.host && tips.host === root}
-        <Tooltip tooltip={tips.tooltip} bind:el={tips.el} />
+        <Tooltip tooltip={tips.tooltip} bind:el={tips.el} maxWidth={tips.maxWidth} />
       {/if}
     </HostWindow>
   {/if}

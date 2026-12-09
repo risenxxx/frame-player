@@ -33,6 +33,16 @@ declare module 'native:mpv' {
    */
   /** Null when the system does not say. */
   export function hdrStatus(): { supported: boolean; enabled: boolean } | null | Promise<{ supported: boolean; enabled: boolean } | null>;
+  /**
+   * What the driver of the adapter the picture is drawn on accepts: RTX Video Super Resolution, RTX Video HDR, Intel
+   * Video Super Resolution (ROADMAP-v2 V2-28). Asked once. `apple`: VideoToolbox's super resolution, macOS only.
+   */
+  export function systemUpscalers(): { rtx: boolean; rtxHdr: boolean; intel: boolean; apple?: boolean; appleMax?: { w: number; h: number } | null } | null | Promise<{ rtx: boolean; rtxHdr: boolean; intel: boolean; apple?: boolean; appleMax?: { w: number; h: number } | null } | null>;
+  /**
+   * Whether the driver applies each now, from a test frame (Windows; absent elsewhere). Null: could not tell.
+   * `rtxHdrPeak`: RTX Video HDR's peak in nits as the NVIDIA app has it set; null where none is written.
+   */
+  export const systemUpscalersActive: undefined | (() => { rtx: boolean | null; rtxHdr: boolean | null; rtxHdrPeak?: number | null } | null | Promise<{ rtx: boolean | null; rtxHdr: boolean | null; rtxHdrPeak?: number | null } | null>);
   export function debugLogState(): { verbose: boolean; since: number | null; from_env: boolean };
   export function debugLogSet(on: boolean): { verbose: boolean; since: number | null; from_env: boolean };
   /** logs.rs: mpv's `log-file` for this session (cache folder `logs/mpv.log`; last session's kept as `mpv.prev.log`). */

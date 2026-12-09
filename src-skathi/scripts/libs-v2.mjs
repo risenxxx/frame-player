@@ -46,6 +46,7 @@ const SETS = {
     inputs: () => [
       stripComments(readFileSync(join(repo, 'scripts/build-macos-libs-v2.sh'), 'utf8')),
       readFileSync(join(skathi, 'patches/mpv-vulkan-render-api.diff')),
+      readFileSync(join(skathi, 'patches/mpv-vtsuperres.diff')),
     ],
     dirs: ['lib', 'ffmpeg-macos'],
     marker: 'lib/libmpv.dylib',

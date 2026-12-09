@@ -151,6 +151,27 @@ impl MpvModule {
         sys::hdr_status(hwnd).map_or(Value::Null, |(supported, enabled)| serde_json::json!({ "supported": supported, "enabled": enabled }))
     }
 
+    /// Which of the drivers' own video processors the adapter the picture is drawn on accepts, for
+    /// mpv's `d3d11vpp` (mpv.rs `upscalers`, V2-28): `{ rtx, rtxHdr, intel }`. The GPU and its driver,
+    /// not whether the viewer enabled it in the vendor's control panel (no driver call says) nor
+    /// whether Windows has HDR on now (`hdr_status`). A task: the first call makes a D3D11 device;
+    /// the answer is kept per adapter.
+    #[task]
+    pub fn system_upscalers(&self) -> Value {
+        mpv::upscalers::system_upscalers().to_json()
+    }
+
+    /// Whether the driver applies RTX Video Super Resolution and RTX Video HDR now, i.e. whether the
+    /// viewer has them on in the NVIDIA App (System > Video > RTX Video Enhancements): `{ rtx, rtxHdr,
+    /// rtxHdrPeak }`, the first two `true`, `false`, or null where it cannot be told (not an NVIDIA RTX
+    /// adapter, an error), the third the App's RTX Video HDR peak in nits, or null where it has none. A
+    /// synthetic frame through a throw-away video processor, with the extension and without (mpv.rs
+    /// `upscalers::system_upscalers_active`); never cached. A task: never on the render thread.
+    #[task]
+    pub fn system_upscalers_active(&self) -> Value {
+        mpv::upscalers::system_upscalers_active().to_json()
+    }
+
     pub fn double_click_time(&self) -> u32 {
         sys::double_click_ms()
     }

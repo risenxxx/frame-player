@@ -9,14 +9,18 @@
   interface Props {
     tooltip: { text: string; pos: { x: number; y: number } | null };
     el: HTMLDivElement | undefined;
+    /// The widest it may be, where the window it is drawn in is narrower than
+    /// the style's own limit (a menu level).
+    maxWidth?: number | null;
   }
 
-  let { tooltip, el = $bindable() }: Props = $props();
+  let { tooltip, el = $bindable(), maxWidth = null }: Props = $props();
 </script>
 
 <div
   class="tip afloat"
   bind:this={el}
+  style:max-width={maxWidth ? `${maxWidth}px` : undefined}
   style={tooltip.pos
     ? `transform: translate3d(${tooltip.pos.x}px, ${tooltip.pos.y}px, 0)`
     : 'visibility: hidden'}
