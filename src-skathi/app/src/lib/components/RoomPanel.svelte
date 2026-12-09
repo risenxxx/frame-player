@@ -21,6 +21,7 @@
   import { endOfFile } from '$lib/endscreen.svelte';
   import { formatTime } from '$lib/format';
   import { joinList, t } from '$lib/i18n.svelte';
+  import { roomSpin } from '$lib/loop';
   import { onboarding } from '$lib/onboarding.svelte';
   import { openFileDialog } from '$lib/open.svelte';
   import { showOsd } from '$lib/osd.svelte';
@@ -354,7 +355,7 @@
       <div class="room-body">
         {#if face === 'lost'}
           <div class="note" role="status">
-            <span class="spin" aria-hidden="true"></span>
+            <span class="spin" aria-hidden="true" {@attach roomSpin}></span>
             <div class="note-text">
               <b>{t('sync.lost')}</b>
               {#if player.hasFile}<span>{t('sync.lost_hint')}</span>{/if}
@@ -407,7 +408,7 @@
             </div>
           {:else if sync.opening}
             <div class="note" role="status">
-              <span class="spin" aria-hidden="true"></span>
+              <span class="spin" aria-hidden="true" {@attach roomSpin}></span>
               <div class="note-text"><b>{t('sync.opening')}</b></div>
             </div>
           {:else if noCopy}
@@ -850,7 +851,6 @@
     border: 2px solid var(--line-hi);
     border-top-color: var(--accent-hi);
     border-radius: 50%;
-    animation: room-spin 0.9s linear infinite;
   }
 
   .room-sub {
@@ -1154,12 +1154,6 @@
     from {
       opacity: 0;
       transform: translateX(8px);
-    }
-  }
-
-  @keyframes room-spin {
-    to {
-      transform: rotate(360deg);
     }
   }
 

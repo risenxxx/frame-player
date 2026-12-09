@@ -42,6 +42,7 @@ Each line is the rule; the chapter it links to is the whole of it.
 A rule of version 2's page (`src-skathi/app/src/lib/thumbs.svelte.ts`) and of Skathi's image handling; version 1's popup is one element.
 
 - **Every frame of the preview is an element of its own, and the picture behind the popup must never show through one.** An `<img>` paints nothing until its source decodes, `load` comes before that, and Skathi hands a source back the moment no element shows it — so the last painted frame stays under the newest (`thumbs.base`), shown frames stay as hidden elements until the popup closes (`thumbs.kept`), and the popup stays in the document between hovers. → [thumbnails](../../docs/rules/thumbnails.md)
+- **Background reading is lowered on both systems, and what it makes is kept on disk under the thumbnail cache's rules.** `background_qos` is UTILITY on macOS and the thread's background mode on Windows (disk and memory priority too); a job on a Skathi worker takes `background_qos_scoped`, which puts the thread back. The storyboard's `.ktb` is saved at 15 s, 30 s, then every minute while it is made, and on moving to another file; the opening's fingerprints (`intro.rs` `disk`) are kept in `<cache>/intro`, never for a private file, cleared, forgotten and purged with the thumbnails. → [thumbnails](../../docs/rules/thumbnails.md)
 
 ## Commands
 

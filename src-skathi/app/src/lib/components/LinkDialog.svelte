@@ -10,6 +10,7 @@
   import ScrollFade from '$lib/components/ScrollFade.svelte';
   import { isFeedLink } from '$lib/feed';
   import { displayName, readableLink } from '$lib/format';
+  import { spin } from '$lib/loop';
   import { linkHost } from '$lib/recents';
   import { t } from '$lib/i18n.svelte';
   import { torrent } from '$lib/torrent.svelte';
@@ -75,12 +76,12 @@
        resolve that may follow it has its own line below. -->
   {#if feedBusy}
     <div class="link-progress">
-      <span class="loading-spin"></span>
+      <span class="loading-spin" {@attach spin}></span>
       <span>{t('feed.reading')}</span>
     </div>
   {:else if torrent.resolving}
     <div class="link-progress">
-      <span class="loading-spin"></span>
+      <span class="loading-spin" {@attach spin}></span>
       <span>{t('torrent.resolving')}</span>
     </div>
     <div class="setting-hint">{t('torrent.resolving_hint')}</div>

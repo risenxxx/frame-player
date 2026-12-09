@@ -19,7 +19,7 @@ declare module 'native:mpv' {
   export function screenshotDir(): string;
   export function screenshotClipPath(): string;
   export function screenshotToClipboard(path: string): Promise<void>;
-  export function trashFile(path: string): void;
+  export function trashFile(path: string): Promise<void>;
   export function primaryButtonDown(): boolean;
   /** macOS, FPUI_PTR_TEST=1: a pointer event fed in process (0 move, 1 press, 2 release, 3 drag, 4 leave); the cursor the window takes goes to stderr. */
   export function testPointer(kind: number, x: number, y: number, tag: string): void;
@@ -92,7 +92,7 @@ declare module 'native:mpv' {
   export function thumbStart(path: string, duration: number): Promise<void>;
   export function thumbGet(path: string, pos: number, exact: boolean): Promise<Uint8Array>;
   export function setPrivatePaths(paths: string[], all: boolean): void;
-  export function forgetThumbs(path: string): void;
+  export function forgetThumbs(path: string): Promise<void>;
   export function forgetThumbsUnder(folder: string): Promise<number>;
   export function clearThumbCache(): Promise<void>;
   export function posterFrame(path: string, pos: number): Promise<Uint8Array>;

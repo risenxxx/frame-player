@@ -1072,6 +1072,14 @@ export function forgetRecent(path: string) {
   // Thumbnails are addressed in Rust by a hash of the file path, so this half
   // is the one thing that legitimately still speaks in paths.
   void forgetThumbs({ path }).catch(() => {});
+  // A torrent episode is played from a loopback URL, but its storyboard and its
+  // opening's fingerprint were made from the file on disk, under that path.
+  const torrent = parseTorrentUrl(path);
+  if (torrent) {
+    void torrentOfflineFile<{ path: string } | null>({ infoHash: torrent.infoHash, index: torrent.index })
+      .then((local) => (local?.path ? forgetThumbs({ path: local.path }) : undefined))
+      .catch(() => {});
+  }
   dropRecent((r) => r.id === id);
   return restore;
 }

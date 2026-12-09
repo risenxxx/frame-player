@@ -42,3 +42,9 @@ Each line is the rule; the chapter it links to is the whole of it.
 - **A surface that has faded out must leave the page, not stay transparent.** WebKit paints a layer at `opacity: 0` like a visible one, and the hidden control bar's seekbar was written on every video frame — ~200 MB in WebKit's GPU process for the whole of playback, on macOS. `faded()` adds a `gone` class (`visibility: hidden`) a timer after the fade; a delayed `visibility` *transition* hangs while the app is not frontmost. → [css](../../docs/rules/css.md)
 - **Animating `opacity` on a small glyph makes it twitch, and no amount of measuring geometry will find it.** The torrent list's delete cross was reported "jumping and coming back" on hover. → [css](../../docs/rules/css.md)
 - **Accent colors** (version 1; version 2's are tokens, `v2-host.md`): indigo `#6366f1` (fills) / `#818cf8` (hover/active/focus); white text on accent surfaces. → [css](../../docs/rules/css.md)
+
+## Version 2 only
+
+A rule of version 2's page and of Skathi's animator; version 1's engines stop an animation with its element.
+
+- **An endless animation on an element that can be removed is a Web Animation, cancelled when the element goes — never an `animation: … infinite` rule.** Skathi 0.12 keeps a removed node until the script's garbage collector lets it go, and its animator keeps counting a CSS animation on it: one spinner shown once left the window drawing every frame until quit (a quarter to half a core). `spin`, `chipPulse`, `fadeTo` and `loop` in `lib/loop.ts` are attachments that start the motion and cancel it on teardown. → [css](../../docs/rules/css.md)
