@@ -648,6 +648,12 @@
     line-height: 1.4;
   }
 
+  /* Under a switch row ("SDR to HDR") the line had nothing between it and the
+     row; a segmented row above one leaves 6px with its margin, and so does this. */
+  .menu-item + .crop-note {
+    margin-top: 6px;
+  }
+
   .adj-question {
     padding: 6px 10px 2px;
     max-width: 280px;
