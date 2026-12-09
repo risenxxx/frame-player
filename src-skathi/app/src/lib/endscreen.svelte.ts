@@ -304,6 +304,10 @@ function driveAutoSkip(pos: number) {
   const step = autoStep(endOfFile.auto, offer, pos);
   // Every report while it counts (it carries the last position, which tells
   // playback from a seek); nothing written while there is none.
+  if (step.stopped) {
+    refuseAutoSkip();
+    return;
+  }
   if (step.auto || endOfFile.auto) endOfFile.auto = step.auto;
   if (step.fire) takeSkip();
 }

@@ -38,10 +38,20 @@ export interface AutoOffer {
   start: number;
 }
 
-/// One position report: the countdown afterwards, and whether to take the
-/// offer now. `offer` is null when nothing is offered or it is not to be taken
+/// One position report: the countdown afterwards, whether to take the offer
+/// now, and whether it was stopped for good (`stopped`: a seek, which the
+/// caller keeps as a refusal so it does not start again inside the window).
+///
+/// Every seek a viewer makes is a key or a press, and those stop the countdown
+/// before any report arrives (`refuseAutoSkip`); this is the net under them,
+/// for a seek from elsewhere (a room's host, a chapter list). A seek shorter
+/// than a report gap is not told from playback and counts as such. `offer` is null when nothing is offered or it is not to be taken
 /// by itself (switched off, refused, a room or a television in charge).
-export function autoStep(current: AutoSkip | null, offer: AutoOffer | null, pos: number): { auto: AutoSkip | null; fire: boolean } {
+export function autoStep(
+  current: AutoSkip | null,
+  offer: AutoOffer | null,
+  pos: number,
+): { auto: AutoSkip | null; fire: boolean; stopped?: boolean } {
   if (!offer) return { auto: null, fire: false };
   if (!current || current.from !== offer.from) {
     const into = pos - offer.start;
@@ -50,7 +60,7 @@ export function autoStep(current: AutoSkip | null, offer: AutoOffer | null, pos:
   }
   // A seek forward inside the offer is the viewer choosing a place in it: the
   // countdown stops, as it would not have started for a seek into it.
-  if (pos > current.last + AUTO_JUMP_SECONDS) return { auto: null, fire: false };
+  if (pos > current.last + AUTO_JUMP_SECONDS) return { auto: null, fire: false, stopped: true };
   // A step back inside the offer starts the countdown again from there.
   if (pos < current.start) return { auto: { from: current.from, start: pos, last: pos }, fire: false };
   if (pos >= current.start + AUTO_SKIP_SECONDS) return { auto: null, fire: true };

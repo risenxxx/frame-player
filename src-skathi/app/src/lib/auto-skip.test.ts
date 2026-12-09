@@ -29,7 +29,9 @@ describe('autoStep', () => {
   });
 
   it('stops for a seek forward inside the offer instead of counting it', () => {
-    expect(autoStep({ from: 3, start: 100, last: 101 }, offer, 110)).toEqual({ auto: null, fire: false });
+    expect(autoStep({ from: 3, start: 100, last: 101 }, offer, 110)).toEqual({ auto: null, fire: false, stopped: true });
+    // Inside the arming window too: stopped for good, which the caller keeps.
+    expect(autoStep({ from: 3, start: 100, last: 100 }, offer, 101.6)).toEqual({ auto: null, fire: false, stopped: true });
   });
 
   it('belongs to one offer: another one starts its own', () => {
