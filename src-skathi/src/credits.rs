@@ -346,22 +346,22 @@ fn embedded_cues(ictx: &mut ffmpeg::format::context::Input, from: f64, to: f64, 
 /// (`[music playing]`, `(door slams)`, `♪ … ♪`), or nothing at all. Override
 /// tags (`{\an8}`, `<i>`) are not text.
 fn is_description(text: &str) -> bool {
+    // Formatting tags and bracketed sound descriptions are dropped alike: a cue
+    // is a description when nothing is left but them. `[door slams] Do not
+    // leave me. [footsteps]` keeps its line.
     let mut plain = String::with_capacity(text.len());
     let mut depth = 0i32;
     for c in text.replace("\\N", " ").replace("\\n", " ").chars() {
         match c {
-            '{' | '<' => depth += 1,
-            '}' | '>' => depth = (depth - 1).max(0),
+            '{' | '<' | '[' | '(' => depth += 1,
+            '}' | '>' | ']' | ')' => depth = (depth - 1).max(0),
             _ if depth == 0 => plain.push(c),
             _ => {}
         }
     }
-    // Right-to-left marks lead a Hebrew or Arabic line; a dash leads a speaker.
-    let plain = plain.trim().trim_start_matches(['-', '\u{202b}', '\u{200f}', ' ']).trim();
-    plain.is_empty()
-        || plain.contains(['♪', '♫'])
-        || (plain.starts_with('[') && plain.ends_with(']'))
-        || (plain.starts_with('(') && plain.ends_with(')'))
+    // What is left of a description is punctuation, a speaker's dash and the
+    // marks that lead a right-to-left line; a lyric is marked by its note.
+    plain.contains(['♪', '♫']) || !plain.chars().any(char::is_alphanumeric)
 }
 
 /// The timing of an external SRT, WebVTT, ASS or SSA file. Anything else, or a
@@ -579,6 +579,9 @@ mod tests {
         assert!(is_description("♪ la la ♪"));
         assert!(is_description("<i>(door slams)</i>"));
         assert!(!is_description("{\\an8}- Bye."));
+        assert!(!is_description("[door slams]\nDo not leave me.\n[footsteps]"));
+        assert!(is_description("- [door slams]\\N- (footsteps)"));
+        assert!(is_description("\u{202b}[צעקות]"));
     }
 
     #[test]
