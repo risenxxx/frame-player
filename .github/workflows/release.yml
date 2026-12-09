@@ -751,8 +751,16 @@ jobs:
           base="${base%/}"
           [ -n "$base" ] || { echo "R2_PUBLIC_URL_UPDATES is not set" >&2; exit 1; }
           mine=$(jq -r '.version' dist/latest.json)
-          live=$(curl -fsSL --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "$base/latest.json?check=$(date +%s)" | jq -r '.version // empty') \
+          # A 404 is an empty bucket (the very first release): nothing to
+          # protect. Anything else that is not a manifest is a failure.
+          code=$(curl -sSL --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' -o live.json -w '%{http_code}' "$base/latest.json?check=$(date +%s)") \
             || { echo "could not read the live latest.json" >&2; exit 1; }
+          case "$code" in
+            200) live=$(jq -r '.version // empty' live.json) || { echo "the live latest.json is not JSON" >&2; exit 1; } ;;
+            404) live="" ;;
+            *) echo "the live latest.json answered $code" >&2; exit 1 ;;
+          esac
+          rm -f live.json
           if [ -n "$live" ] && [ "$live" != "$mine" ] \
             && [ "$(printf '%s\n%s\n' "$live" "$mine" | sort -V | tail -n1)" = "$live" ]; then
             echo "latest.json already names $live, newer than $mine: not replacing it" >&2
