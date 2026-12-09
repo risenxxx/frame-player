@@ -12,6 +12,7 @@
   /// existing the moment a cast starts.
   import { formatTime } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
+  import { fadeTo } from '$lib/loop';
   import { cast, disconnectCast, castStateLabel } from '$lib/cast.svelte';
   import { seek } from '$lib/seek.svelte';
   import { mini } from '$lib/window-prefs.svelte';
@@ -36,6 +37,8 @@
   ]);
   /// The dot before the state: steady while it plays, dim while paused, the accent and pulsing while
   /// the television is not yet playing (connecting, preparing, converting, buffering).
+  /** The waiting dot's pulse (1.2 s each way, to 0.25; still under reduced motion). */
+  const dotWait = fadeTo(0.25, 1200, true);
   const dot = $derived(cast.state === 'playing' ? 'play' : cast.state === 'paused' ? 'hold' : 'wait');
 
   function endCast(e: MouseEvent) {
@@ -106,7 +109,7 @@
       </span>
       <span class="castscreen-title">{title}</span>
       <span class="castscreen-state">
-        <i class="castscreen-dot {dot}"></i>
+        <i class="castscreen-dot {dot}" {@attach dot === 'wait' ? dotWait : null}></i>
         <Parts line={stateLine} wrap center />
       </span>
       <button
@@ -215,20 +218,6 @@
 
   .castscreen-dot.wait {
     background: var(--accent-hi);
-    animation: castscreen-pulse 1.2s ease-in-out infinite alternate;
-  }
-
-  /* Its own keyframes: Svelte scopes them with the component's rules. */
-  @keyframes castscreen-pulse {
-    to {
-      opacity: 0.25;
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .castscreen-dot.wait {
-      animation: none;
-    }
   }
 
   /* A quiet outlined button (`.btn-outline`), the glyph before the words. */

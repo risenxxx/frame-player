@@ -23,7 +23,7 @@
 
 import { untrack } from 'svelte';
 
-import { creditsFind, introFind } from '$host/thumbs';
+import { creditsFind, introFind, thumbCacheClears } from '$host/thumbs';
 import { torrentLocalPath } from '$host/torrents';
 import { latest } from './latest';
 import { player } from './player.svelte';
@@ -97,11 +97,15 @@ const creditsSearches = latest();
 
 async function searchIntro(path: string, candidates: string[]) {
   const run = introSearches.begin();
+  // One search, one admission: each `introFind` binds its own writes to the
+  // host's clear count, and a clear between two neighbours ends the search
+  // rather than letting the next one write a fingerprint after it.
+  const clears = thumbCacheClears();
   const here = await wholeOnDisk(path);
   if (!here || run.stale) return;
   for (const candidate of candidates) {
     const there = await wholeOnDisk(candidate);
-    if (run.stale) return;
+    if (run.stale || thumbCacheClears() !== clears) return;
     if (!there) continue;
     const span = await introFind({ path: here, neighbour: there }).catch(() => null);
     if (run.stale) return;

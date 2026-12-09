@@ -32,6 +32,7 @@
     type PictureKind,
   } from '$lib/airplay-choice';
   import { t } from '$lib/i18n.svelte';
+  import { spin } from '$lib/loop';
   import Parts from './Parts.svelte';
   import { IS_MAC } from '$lib/platform';
   import CastIcon from './CastIcon.svelte';
@@ -145,7 +146,7 @@
               class="tv-sweep"
               data-tip={t('cast.looking_for_transports')}
               aria-label={t('cast.looking_for_transports')}
-            ></div>
+            ><span class="tv-sweep-ring" {@attach spin}></span></div>
           {:else if device.cast && device.dlna}
             <button
               class="tv-gear"
@@ -219,7 +220,7 @@
              forward was to close it and open it again. It now says what is
              true: still looking, and an allowed prompt will be picked up. -->
         <div class="cast-empty">
-          <span class="cast-spin"></span>
+          <span class="cast-spin" {@attach spin}></span>
           {castSearchLong ? t('cast.still_looking') : t('cast.searching')}
         </div>
       {/each}
@@ -371,14 +372,12 @@
     justify-content: center;
   }
 
-  .tv-sweep::after {
-    content: '';
+  .tv-sweep-ring {
     width: 12px;
     height: 12px;
     border-radius: 50%;
     border: 2px solid var(--line-hi);
     border-top-color: var(--fg);
-    animation: spin 0.8s linear infinite;
   }
 
   .tv-gear {
@@ -457,7 +456,6 @@
     border-radius: 50%;
     border: 2px solid var(--line-hi);
     border-top-color: var(--fg);
-    animation: spin 0.8s linear infinite;
   }
 
   .cast-empty {
