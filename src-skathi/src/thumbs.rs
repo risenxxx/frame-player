@@ -753,7 +753,8 @@ struct Purges {
     count: u64,
     /// The count at the last clear of the caches.
     cleared: u64,
-    /// The count at which each path was last forgotten; emptied by a clear,
+    /// The count at which each path — a file, or a folder for everything in
+    /// it — was last forgotten; emptied by a clear,
     /// which revokes everything older anyway.
     forgotten: Option<HashMap<String, u64>>,
 }
@@ -775,7 +776,7 @@ pub(crate) fn cache_epoch() -> u64 {
 /// drops itself.
 pub(crate) fn commit_cache_write(source: &str, epoch: u64, commit: impl FnOnce() -> bool) -> bool {
     let gate = cache_gate();
-    let forgotten = gate.forgotten.as_ref().and_then(|f| f.get(source)).is_some_and(|at| *at > epoch);
+    let forgotten = gate.forgotten.iter().flatten().any(|(what, at)| *at > epoch && path_under(source, what));
     if is_private(source) || gate.cleared > epoch || forgotten {
         return false;
     }
@@ -883,6 +884,17 @@ pub fn forget_thumbs_under(folder: String) -> usize {
     removed
 }
 
+/// A torrent's folder whose data the player is deleting (torrent/storage.rs):
+/// the openings' fingerprints of the files in it go with it, and so does any
+/// still being made. Their names are hashes of paths that will not exist any
+/// more, so this is the one time they can be found by folder.
+pub fn forget_deleted_folder(dir: &Path) {
+    let dir = dir.to_string_lossy();
+    let mut gate = cache_gate();
+    revoke(&mut gate, &dir);
+    crate::intro::disk::forget_under(&dir);
+}
+
 /// `all` means history is off entirely. A separate flag rather than a `/`
 /// root: such a root gets trimmed to an empty string and would match nothing.
 pub fn set_private_paths(paths: Vec<String>, all: bool) {
@@ -897,15 +909,33 @@ fn thumbs_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// Forget one file: delete its storyboard, and its opening's fingerprint, from disk.
-pub fn forget_thumbs(path: String) {
-    let mut gate = cache_gate();
-    // A write of this file already under way (a fingerprint being made, a
-    // storyboard handed to its saving thread) is revoked, not raced.
+/// A write already under way for `what` (a file, or anything in a folder) —
+/// a fingerprint being made, a storyboard handed to its saving thread — is
+/// revoked, not raced: its commit sees this (`commit_cache_write`).
+fn revoke(gate: &mut Purges, what: &str) {
     gate.count += 1;
     let at = gate.count;
-    gate.forgotten.get_or_insert_with(HashMap::new).insert(path.clone(), at);
-    if let Some(file) = cache_path_for(&path) {
+    gate.forgotten.get_or_insert_with(HashMap::new).insert(what.to_string(), at);
+}
+
+/// Forget one file: delete its storyboard, and its opening's fingerprint, from disk.
+pub fn forget_thumbs(path: String) {
+    let storyboard = cache_path_for(&path);
+    forget_named(path, storyboard);
+}
+
+/// `forget_thumbs` for a file about to go to the trash, from the page's
+/// thread: the storyboard's name is read now, while the file's size and mtime
+/// can still give it, and the rest is done on a thread of its own.
+pub fn forget_thumbs_soon(path: String) {
+    let storyboard = cache_path_for(&path);
+    std::thread::spawn(move || forget_named(path, storyboard));
+}
+
+fn forget_named(path: String, storyboard: Option<PathBuf>) {
+    let mut gate = cache_gate();
+    revoke(&mut gate, &path);
+    if let Some(file) = storyboard {
         let _ = std::fs::remove_file(file);
     }
     if let Some(dir) = thumbs_dir() {

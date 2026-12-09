@@ -124,8 +124,9 @@ impl MpvModule {
         // trash.rs: the storyboard lets go of the file first, or it writes a cache for a file that is gone.
         thumbs::release_file(thumbs::state(), &path);
         // Forgotten while the file is still there: the storyboard's name needs its size and mtime,
-        // and a save of it handed off when playback moved on is revoked.
-        thumbs::forget_thumbs(path.clone());
+        // and a save of it handed off when playback moved on is revoked. The purge itself is not
+        // done on the page's thread.
+        thumbs::forget_thumbs_soon(path.clone());
         commands::trash_file(&path)
     }
 

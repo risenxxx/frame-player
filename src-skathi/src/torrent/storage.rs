@@ -265,6 +265,7 @@ impl TorrentService {
         // (`thumbs::release_under`); on Windows that handle alone fails the
         // whole delete.
         crate::thumbs::release_under(crate::thumbs::state(), &path);
+        crate::thumbs::forget_deleted_folder(&path);
 
         let size = dir_size(&path);
         std::fs::remove_dir_all(&path).map_err(|e| format!("{e}"))?;
@@ -319,6 +320,7 @@ impl TorrentService {
         // And the storyboard's handle, as in `forget`: on Windows the unlink
         // of a file it holds fails, and this reports nothing freed.
         crate::thumbs::release_under(crate::thumbs::state(), &path);
+        crate::thumbs::forget_deleted_folder(&path);
 
         let mut freed = 0u64;
         remove_named_files(&path, &wanted, &mut freed);
@@ -388,6 +390,7 @@ pub(super) fn clear_all(dirs: &Dirs) -> u64 {
                     continue;
                 }
                 crate::thumbs::release_under(crate::thumbs::state(), &path);
+                crate::thumbs::forget_deleted_folder(&path);
                 let size = dir_size(&path);
                 std::fs::remove_dir_all(&path).is_ok().then_some(size)
             } else if in_state {

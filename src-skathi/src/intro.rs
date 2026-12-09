@@ -492,8 +492,8 @@ pub(crate) mod disk {
     /// Every one made for a file inside `folder` — and every one that cannot say
     /// what it was made for, which is nothing a current build can read either.
     pub fn forget_under(folder: &str) -> usize {
-        let Some(dir) = dir() else { return 0 };
-        let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+        // Not `dir()`: a store that was never made has nothing to forget.
+        let Ok(entries) = std::fs::read_dir(crate::commands::cache_dir().join("intro")) else { return 0 };
         let mut removed = 0;
         for entry in entries.flatten() {
             let file = entry.path();
