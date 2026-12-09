@@ -44,11 +44,10 @@ impl TorrentService {
         source: String,
         prefs: &SessionPrefs,
     ) -> Result<TorrentInfo, String> {
-        // Counted from before the session is asked for until the torrent is
-        // held (or the add has failed), so the idle check cannot stop the
-        // session under a resolve. The guard also schedules a check when it
+        // Counted from before the session is asked for until the add answers,
+        // so the idle check cannot stop the session under a resolve. The guard also schedules a check when it
         // goes, whatever the outcome: an add that failed, or panicked inside
-        // librqbit, may have just built a session nothing holds.
+        // librqbit, may have just built a session nothing has open.
         let _adding = AddGuard::new(self);
         self.add_inner(dirs, source, prefs).await
     }
@@ -328,26 +327,16 @@ impl TorrentService {
         let name = handle.name();
 
         let mut inner = self.inner.lock().await;
-        // Held whether it is new or was already in the session: an add is the
-        // page saying it has this torrent open again — under a new number.
-        inner.holds += 1;
-        let hold = inner.holds;
-        inner
-            .torrents
-            .entry(info_hash.clone())
-            .or_insert(Entry {
-                handle,
-                selected: HashSet::new(),
-                hold,
-            })
-            .hold = hold;
+        inner.torrents.entry(info_hash.clone()).or_insert(Entry {
+            handle,
+            selected: HashSet::new(),
+        });
 
         Ok(TorrentInfo {
             info_hash,
             name,
             files,
             trackers,
-            hold,
         })
     }
 
@@ -512,22 +501,13 @@ impl TorrentService {
     /// the viewer reaches for the delete button beside it. Every other lock in
     /// this module is already taken this way; this was the one that was not.
     ///
-    /// And when it was the last torrent held, the session itself goes after
-    /// `IDLE_GRACE` — see `stop_when_idle`.
-    ///
-    /// `hold` is the number the add answered (`TorrentInfo::hold`); a release
-    /// carrying an older one is late — the torrent was opened again since —
-    /// and does nothing. Zero is a release from a page that does not know the
-    /// number (one reloaded since the add), and lets go of whatever hold there is.
-    pub async fn release(self: &Arc<Self>, info_hash: &str, hold: u64) {
+    /// The session's own life is not decided here but by what the page says it
+    /// has open (`keep`); a release only reschedules the check.
+    pub async fn release(self: &Arc<Self>, info_hash: &str) {
         let target = {
-            let mut inner = self.inner.lock().await;
-            let session = inner.session.clone();
-            match (session, inner.torrents.get_mut(info_hash)) {
-                (Some(session), Some(entry)) if hold == 0 || entry.hold == hold => {
-                    entry.hold = 0;
-                    Some((session, entry.handle.clone()))
-                }
+            let inner = self.inner.lock().await;
+            match (inner.session.clone(), inner.torrents.get(info_hash)) {
+                (Some(session), Some(entry)) => Some((session, entry.handle.clone())),
                 _ => None,
             }
         };

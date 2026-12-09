@@ -623,11 +623,15 @@ let departures = 0;
  * A resolve that finishes after the viewer has left has still added the
  * torrent to the session, where it would sit connected to its swarm with
  * nothing playing it. Released only when nothing else has a claim on the
- * session: no newer resolve under way, nothing playing, no picker open.
+ * session: no newer resolve under way, nothing playing, no picker open — and
+ * only when the torrent the page follows is the one this open brought back
+ * (`got`): a resolve that was itself overtaken never became `torrent.info`,
+ * and the one there is somebody else's.
  */
-function overtaken(run: Attempt): boolean {
+function overtaken(run: Attempt, got: { info_hash: string } | null | undefined): boolean {
   if (!run.stale) return false;
-  if (!torrent.resolving && !player.hasFile && !opening.pick && torrent.info) {
+  const mine = !!got && torrent.info?.info_hash === got.info_hash;
+  if (mine && !torrent.resolving && !player.hasFile && !opening.pick) {
     void releaseTorrent();
   }
   return true;
@@ -676,7 +680,7 @@ export async function openTorrent(source: string, origin?: CatalogOrigin) {
   const run = opens.begin();
   try {
     const info = await addTorrent(source);
-    if (overtaken(run)) return;
+    if (overtaken(run, info)) return;
     // **What is remembered is a magnet, whatever was handed over.** A dropped
     // `.torrent` file is a path that can be moved or deleted and a `.torrent`
     // URL is a page that can go down, while the info hash names the torrent for
@@ -836,7 +840,7 @@ export async function turnOnPortForwarding() {
   if (!stopped || !open || !magnet || run.stale || replaced()) return;
   try {
     const fresh = await addTorrent(magnet);
-    if (overtaken(run) || replaced()) return;
+    if (overtaken(run, fresh) || replaced()) return;
     const file = fresh.files.find((f) => f.index === open.index);
     if (file) await playTorrentFile(fresh, file);
   } catch (e) {
@@ -980,7 +984,7 @@ async function openTorrentById(id: string): Promise<boolean> {
   opening.busy = true;
   const run = opens.begin();
   const resolved = await resolveTorrentFile(id);
-  if (overtaken(run)) return false;
+  if (overtaken(run, resolved?.info)) return false;
   if (!resolved) {
     opening.busy = false;
     showOsd(t('start.torrent_lost'));
@@ -1046,7 +1050,7 @@ export async function openRememberedTorrent(row: TorrentRow) {
   const run = opens.begin();
   try {
     const info = await addTorrent(magnet);
-    if (overtaken(run)) return;
+    if (overtaken(run, info)) return;
     rememberTorrent(info, magnet);
     const videos = torrentVideos(info);
     if (!videos.length) {

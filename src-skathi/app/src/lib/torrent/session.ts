@@ -4,7 +4,7 @@
  * nothing is watching.
  */
 
-import { torrentAdd, torrentRelease } from '$host/torrents';
+import { torrentAdd, torrentKeep, torrentRelease } from '$host/torrents';
 
 import { t } from '../i18n.svelte';
 import { latest } from '../latest';
@@ -38,10 +38,11 @@ export async function addTorrent(source: string): Promise<TorrentInfo> {
         route: effectiveRoute(),
       },
     });
-    // Before anything can read it: a reopen of a torrent still held is a new
-    // hold, and the old number is what a late release would carry.
-    if (info.hold !== undefined) holds.set(info.info_hash, info.hold);
-    torrent.info = info;
+    // Only the newest resolve is the torrent the page follows. One overtaken
+    // by a newer resolve (or let go of) is its caller's to use or drop:
+    // written here it replaced the newer one under a film already loading,
+    // and kept a result nobody plays open (`keepTorrents`).
+    if (!run.stale) torrent.info = info;
     return info;
   } finally {
     // Only the newest resolve may say that resolving is over: one that was
@@ -101,67 +102,30 @@ export async function releaseTorrent() {
   const hash = torrent.info?.info_hash;
   torrent.info = null;
   torrent.status = null;
-  if (hash) releaseHold(hash);
+  if (hash) await torrentRelease({ infoHash: hash }).catch(() => {});
 }
 
-/// The holds this page has on the host's torrents: info hash → the `hold` its
-/// add answered. The host keeps its session up for as long as any torrent is
-/// held (torrent/session.rs `stop_when_idle`), so every one of these has to be
-/// let go of once nothing here wants it.
-const holds = new Map<string, number>();
-
-/// How long a torrent may be wanted by nothing before its hold goes. Long
-/// enough for every moment a torrent is legitimately in nobody's hands: a
-/// resolve that finished just before mpv was handed its file, a newer resolve
-/// overwriting `torrent.info` while the file it belongs to is still loading.
-/// A torrent let go of meanwhile would play unheld, and the host would stop
-/// its session under it.
-export const ORPHAN_GRACE_MS = 10_000;
-const orphans = new Map<string, ReturnType<typeof setTimeout>>();
-let wantedNow: ReadonlySet<string> = new Set();
-
-/// Let go of the host's hold on one torrent (a no-op for one this page holds
-/// no number for, which the host treats as any).
-function releaseHold(hash: string) {
-  clearTimeout(orphans.get(hash));
-  orphans.delete(hash);
-  const hold = holds.get(hash) ?? 0;
-  holds.delete(hash);
-  void torrentRelease({ infoHash: hash, hold }).catch(() => {});
-}
+let keptKey: string | null = null;
 
 /**
- * Let go of every torrent nothing on the page wants any more, after
- * `ORPHAN_GRACE_MS`.
+ * Tell the host which torrents the page has open: what keeps its session — the
+ * listening port, the DHT, the router mapping — up (torrent/session.rs
+ * `stop_when_idle`). Once the set is empty the session stops after the host's
+ * grace, and the next add builds it again.
  *
- * `wanted` is what the page has open: `torrent.info`, the torrent of mpv's
- * path, the one the file picker shows. `releaseTorrent` covers the ordinary
- * way out (back to the start screen), and only for `torrent.info`; these are
- * the ways a hold was left behind by nobody's decision, each one keeping the
- * host's session — its port, the DHT, the router mapping — up until the app
- * quits:
- * - mpv leaving a torrent's file for another torrent's: by then `torrent.info`
- *   is already the new one, so the old one was never released;
- * - a multi-file torrent whose picker was dismissed, then another opened;
- * - a resolve that finished after a newer one began, whose result nobody plays.
- *
- * Called from an effect on all three (`trackTorrentPlayback`); a torrent
- * wanted again before its grace ends keeps its hold.
+ * `wanted` is the whole of it, from an effect in `trackTorrentPlayback`: the
+ * torrent the page follows (`torrent.info`), the one mpv plays, the one the
+ * file picker shows. **Said whole, not as an add and a release per torrent**,
+ * because the per-torrent version had a way to go wrong for every way a
+ * torrent leaves the page: mpv leaving one for another torrent's file, a
+ * picker dismissed, a resolve overtaken by a newer one, a release arriving
+ * after the same torrent was opened again. The host applies these in the
+ * order they are made (a plain call), and only a change is sent.
  */
-export function reconcileHolds(wanted: ReadonlySet<string>) {
-  wantedNow = wanted;
-  for (const hash of holds.keys()) {
-    if (wanted.has(hash)) {
-      clearTimeout(orphans.get(hash));
-      orphans.delete(hash);
-    } else if (!orphans.has(hash)) {
-      orphans.set(
-        hash,
-        setTimeout(() => {
-          orphans.delete(hash);
-          if (!wantedNow.has(hash)) releaseHold(hash);
-        }, ORPHAN_GRACE_MS),
-      );
-    }
-  }
+export function keepTorrents(wanted: ReadonlySet<string>) {
+  const hashes = [...wanted].map((h) => h.toLowerCase()).sort();
+  const key = hashes.join(',');
+  if (key === keptKey) return;
+  keptKey = key;
+  void torrentKeep({ infoHashes: hashes }).catch(() => {});
 }

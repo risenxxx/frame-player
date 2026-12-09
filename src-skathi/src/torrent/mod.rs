@@ -15,7 +15,7 @@
 //! magnet, and a video player that joins a peer-to-peer network on startup is
 //! not one people would keep. So it is built on the first `torrent_add` and not
 //! before — and, for the same reason, **it does not outlive the torrents**: once
-//! the last one the page holds is let go of and nothing has asked for one for
+//! the page has none of them open (`keep`) and nothing has asked for one for
 //! `IDLE_GRACE`, the session is stopped (`stop_when_idle` in session.rs), and
 //! the next `torrent_add` builds it again.
 //!
@@ -102,10 +102,6 @@ pub struct TorrentInfo {
     /// and on a network where the DHT is filtered that is the difference
     /// between resolving in a second and not resolving at all.
     pub trackers: Vec<String>,
-    /// The hold this add took on the torrent (see `Entry::hold`): what the
-    /// page hands back to `release`, so a release meant for an earlier open of
-    /// the same torrent cannot let go of this one.
-    pub hold: u64,
 }
 
 /// A torrent's data as it exists **on disk**, which is deliberately a separate
@@ -189,16 +185,6 @@ struct Entry {
     /// because librqbit takes the whole set on every update, so adding one
     /// means knowing the others.
     selected: HashSet<usize>,
-    /// The page holds this torrent: each `add` gives it a new non-zero number
-    /// (`Inner::holds`) and answers it, a `release` carrying that number sets
-    /// it back to zero. What keeps the session alive (`stop_when_idle`), and
-    /// deliberately *not* set by a stream request: a read that arrives after
-    /// the release (mpv letting go of the previous film) must not be able to
-    /// keep a swarm up for ever. A number rather than a flag because an add
-    /// and a release are independent jobs on the host: a release sent before
-    /// the same torrent was opened again can run after that add, and must find
-    /// the number moved on rather than let go of the new open.
-    hold: u64,
 }
 
 /// How long the session outlives the last torrent the page let go of.
@@ -208,7 +194,9 @@ struct Entry {
 /// replaced by its re-upload, the room's film after a film of one's own —
 /// find the session still up and cost nothing; short enough that closing a
 /// film and going on with something else does not leave a listening port, the
-/// DHT and a router mapping behind it for the rest of the run.
+/// DHT and a router mapping behind it for the rest of the run. It also covers
+/// the moment between an add answering and the page saying the torrent is
+/// open (`keep`), when the torrent is in nobody's hands.
 const IDLE_GRACE: Duration = Duration::from_secs(45);
 
 pub struct TorrentService {
@@ -229,6 +217,20 @@ pub struct TorrentService {
     /// to find it moved knows something happened since and leaves the decision
     /// to the newer one.
     idle_epoch: AtomicU64,
+    /// The torrents the page has open, by info hash, as it last said
+    /// (`keep`). What keeps the session alive (`stop_when_idle`).
+    ///
+    /// **Declared whole rather than counted per add and release.** The page
+    /// knows what it has open — the torrent it follows, the one mpv plays, the
+    /// one the file picker shows — and the host cannot: an add whose result
+    /// nobody plays (a dismissed picker, a resolve overtaken by a newer one),
+    /// a file mpv leaves for another torrent's, a release that arrives after
+    /// the same torrent was opened again, each left a per-torrent hold wrong
+    /// in its own way. A set replaced as a whole has no order to get wrong:
+    /// `keep` is a plain call, answered on the page's thread in the order the
+    /// page makes it. A stream request never adds to it, so a read arriving
+    /// after mpv let go of a film cannot keep a swarm up.
+    open: std::sync::Mutex<HashSet<String>>,
     /// `IDLE_GRACE`, apart from the constant so a test can wait less.
     idle_grace: Duration,
 }
@@ -240,6 +242,7 @@ impl Default for TorrentService {
             lifecycle: AsyncMutex::default(),
             adding: AtomicUsize::new(0),
             idle_epoch: AtomicU64::new(0),
+            open: std::sync::Mutex::default(),
             idle_grace: IDLE_GRACE,
         }
     }
@@ -257,8 +260,6 @@ struct Inner {
     /// it was accepted under, and one accepted before an idle stop is refused
     /// by the server that follows (`serve`).
     server_gen: u64,
-    /// The last hold number given out (`Entry::hold`).
-    holds: u64,
     /// By info hash, lower-case hex.
     torrents: HashMap<String, Entry>,
     /// What the **live session** was built with. Not the preferences — what is

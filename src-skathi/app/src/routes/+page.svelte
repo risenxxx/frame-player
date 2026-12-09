@@ -195,7 +195,7 @@
   // exists. `maybeStartThumbs` is idempotent, which this needs, since the poll
   // reports completion every second from then on. The picker's torrent is
   // handed in the same way: it is the opener's state, and a torrent shown there
-  // is one the page still has open (the holds, `reconcileHolds`).
+  // is one the page still has open (`keepTorrents`).
   trackTorrentPlayback(maybeStartThumbs, () => opening.pick?.info_hash ?? null);
 
   // The window shell's standing effects — the cursor hide, the macOS traffic

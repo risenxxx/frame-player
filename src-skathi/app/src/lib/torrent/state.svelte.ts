@@ -26,10 +26,6 @@ export interface TorrentInfo {
   /// Only ever used to build a magnet for somebody *else* to open — see
   /// `magnetFor`.
   trackers: string[];
-  /// The hold this add took on the torrent in the host (torrent/mod.rs
-  /// `Entry::hold`), handed back when it is released. Absent from an info the
-  /// page made up itself.
-  hold?: number;
 }
 
 export interface TorrentStatus {

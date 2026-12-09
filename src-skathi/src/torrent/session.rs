@@ -1,6 +1,7 @@
 //! The librqbit session: the preferences baked into it, building it, tearing it down.
 
 use std::sync::atomic::Ordering;
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -360,7 +361,8 @@ impl TorrentService {
         }
     }
 
-    /// Stop the session once nothing holds a torrent, after `IDLE_GRACE`.
+    /// Stop the session once the page has no torrent in it open (`keep`), after
+    /// `IDLE_GRACE`.
     ///
     /// **The session is lazy at the start, and it has to be lazy at the end
     /// too.** Measured on Windows before this: after the first torrent the
@@ -373,8 +375,8 @@ impl TorrentService {
     /// router mapping, which belong to the session.
     ///
     /// **Seeding does not keep it either.** What is seeded is what the page
-    /// holds: a released torrent is paused, and a paused torrent uploads
-    /// nothing, so with nothing held there is nothing to seed and the session
+    /// has open: a released torrent is paused, and a paused torrent uploads
+    /// nothing, so with nothing open there is nothing to seed and the session
     /// on with seeding is the same empty session as one without. The data stays
     /// on disk and `fastresume` with it: the next add builds a session that
     /// restores it (paused, `pause_restored`) in milliseconds.
@@ -388,12 +390,12 @@ impl TorrentService {
     /// already run without one, `torrent_offline_file` reads it without one by
     /// design, and a preference changed while it is down has nothing to rebuild
     /// (`rebuild_if`) — the next add builds with it. A torrent cast to a
-    /// television stays held: the page keeps its file loaded, paused, for the
+    /// television stays open: the page keeps its file loaded, paused, for the
     /// length of the cast.
     ///
     /// The check is made at the end of the grace, and made again, rather than
     /// trusted from the moment it was scheduled: an add that began since
-    /// (`idle_epoch`, `adding`) or a torrent held again leaves it up. Decided
+    /// (`idle_epoch`, `adding`), a `keep` since, or a torrent open leaves it up. Decided
     /// and stopped under `lifecycle`, so an add arriving meanwhile waits and
     /// builds a fresh session.
     pub(super) fn stop_when_idle(self: &Arc<Self>) {
@@ -403,6 +405,20 @@ impl TorrentService {
             tokio::time::sleep(me.idle_grace).await;
             me.idle_check(epoch).await;
         });
+    }
+
+    /// What the page has open, said whole: replaces the last set and schedules
+    /// the idle check. A plain call on the page's thread — a lock held for a
+    /// copy — so two of them are applied in the order the page made them.
+    pub fn keep(self: &Arc<Self>, open: HashSet<String>) {
+        *self.open.lock().unwrap_or_else(|p| p.into_inner()) = open;
+        self.stop_when_idle();
+    }
+
+    /// Whether any torrent in the session is one the page has open.
+    fn is_open(&self, inner: &Inner) -> bool {
+        let open = self.open.lock().unwrap_or_else(|p| p.into_inner());
+        inner.torrents.keys().any(|h| open.contains(h))
     }
 
     /// The decision `stop_when_idle` makes at the end of its grace, for the
@@ -421,7 +437,7 @@ impl TorrentService {
             // The server counts on its own: an add that failed building
             // the session has started it all the same.
             (inner.session.is_some() || inner.port != 0)
-                && !inner.torrents.values().any(|e| e.hold != 0)
+                && !self.is_open(&inner)
         };
         if idle {
             eprintln!("[torrent] no torrent open: stopping the session");

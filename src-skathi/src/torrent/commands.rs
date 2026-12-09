@@ -117,13 +117,17 @@ pub async fn torrent_prefetch(
     service().prefetch(&info_hash, index).await
 }
 
-/// `hold`: the number the add answered (`TorrentInfo::hold`), or 0 when not known.
 pub async fn torrent_release(
     info_hash: String,
-    hold: u64,
 ) -> Result<(), String> {
-    service().release(&info_hash, hold).await;
+    service().release(&info_hash).await;
     Ok(())
+}
+
+/// The torrents the page has open, by info hash: what keeps the session up
+/// (`TorrentService::keep`).
+pub fn torrent_keep(info_hashes: Vec<String>) {
+    service().keep(info_hashes.into_iter().map(|h| h.to_ascii_lowercase()).collect());
 }
 
 /// Blocking: it measures every folder (`torrent_module.rs` runs it on the blocking pool).

@@ -13,7 +13,7 @@ import { parseTorrentUrl, torrentId } from '../source';
 import { torrentVideos } from './files';
 import { POSTER_AFTER_S, captureTorrentPoster } from './poster';
 import { markWatched, torrentFileName } from './remembered';
-import { reconcileHolds } from './session';
+import { keepTorrents } from './session';
 import { type TorrentStatus, torrent } from './state.svelte';
 
 /// How often the status is re-read while a torrent is playing.
@@ -99,9 +99,9 @@ export function trackTorrentPlayback(
   onFileComplete: () => void = () => {},
   picked: () => string | null = () => null,
 ) {
-  // What the page has open, for the holds it keeps on the host's torrents
-  // (`reconcileHolds`): the torrent it follows, the one mpv plays, the one
-  // the file picker shows (`picked`, the picker's state being the opener's).
+  // What the page has open, which is what keeps the host's torrent session up
+  // (`keepTorrents`): the torrent it follows, the one mpv plays, the one the
+  // file picker shows (`picked`, the picker's state being the opener's).
   $effect(() => {
     const wanted = new Set<string>();
     if (torrent.info) wanted.add(torrent.info.info_hash);
@@ -109,7 +109,7 @@ export function trackTorrentPlayback(
     if (playing) wanted.add(playing.infoHash);
     const pick = picked();
     if (pick) wanted.add(pick);
-    reconcileHolds(wanted);
+    keepTorrents(wanted);
   });
 
   $effect(() => {

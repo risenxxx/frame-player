@@ -110,7 +110,7 @@ impl TorrentService {
             inner.torrents.remove(hash);
             inner.session.clone()
         };
-        // The entry may have been the last one held (a torrent deleted from the
+        // The entry may have been the last one open (a torrent deleted from the
         // start screen before its release arrived): scheduled here, before any
         // return below, and decided after the grace like every other check.
         self.stop_when_idle();

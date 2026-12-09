@@ -94,9 +94,16 @@ export function torrentOfflineFile<R>(arg: FileRef): Promise<R> {
 export function torrentPrefetch<R = void>(arg: FileRef): Promise<R> {
   return job('torrents.prefetch', (m, n) => m.torrentPrefetch(n, arg.infoHash, arg.index));
 }
-/** `hold`: the add's `hold`, so a release meant for an earlier open of the torrent does nothing; 0 when unknown. */
-export function torrentRelease<R = void>(arg: { infoHash: string; hold: number }): Promise<R> {
-  return job('torrents.release', (m, n) => m.torrentRelease(n, arg.infoHash, arg.hold));
+export function torrentRelease<R = void>(arg: { infoHash: string }): Promise<R> {
+  return job('torrents.release', (m, n) => m.torrentRelease(n, arg.infoHash));
+}
+/**
+ * The torrents the page has open, by info hash, said whole: what keeps the host's session up
+ * (torrent/session.rs `keep`). The one plain call into the module: it only replaces a set, so it is
+ * answered at once and in the order the page makes it.
+ */
+export function torrentKeep(arg: { infoHashes: string[] }): Promise<void> {
+  return call('torrents.keep', () => torrents?.torrentKeep(arg.infoHashes.map(String)));
 }
 export function torrentRelocate<R = void>(arg: { oldHash: string; newHash: string }): Promise<R> {
   return job('torrents.relocate', (m, n) => m.torrentRelocate(n, arg.oldHash, arg.newHash));
