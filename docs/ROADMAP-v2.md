@@ -561,12 +561,12 @@ shared by libmpv, the decoder and the tool.
   Media Foundation's software H.264 encoded there); then the set is published (`docs/v2-beta-release.md`) and the
   item is done.
 
-### V2-12. Previews and posters through a preview core of mpv (done but the posters, 2026-12-09; required for version 2)
+### V2-12. Previews and posters through a preview core of mpv (done but the posters and links, 2026-12-09; required for version 2)
 
 **Where it stands (2026-12-09):** built on both systems, from #94 on: the second libmpv core, the HDR storyboard,
-the exact frame with its Auto / Always / Off verdict, the crop. One step is left: the home screen's poster from the
-last frame playback presented (step 3); posters still come from `thumbs.rs`. The steps and measurements below are
-the record of how it got there.
+the exact frame with its Auto / Always / Off verdict, the crop. Two steps are left: the home screen's poster from the
+last frame playback presented (step 3; posters still come from `thumbs.rs`), and previews for network sources
+(step 4; a link still has none). The steps and measurements below are the record of how it got there.
 
 The owner's decision: version 2 ships with this. Today the seekbar's previews, the exact frame under a resting
 cursor and the home screen's posters are decoded by our own FFmpeg session (`src-skathi/src/thumbs.rs`, version 1's
