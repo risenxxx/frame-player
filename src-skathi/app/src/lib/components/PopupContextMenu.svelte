@@ -23,7 +23,7 @@
   import { firstMenuOfSession, menuLog, menuLogOn, noteMenuCause, recentCauses, rowOfTarget } from '$lib/menu-log';
   import { popupMenu } from '$lib/popup-menu.svelte';
   import Tooltip from '$lib/components/Tooltip.svelte';
-  import { tips } from '$lib/tooltip.svelte';
+  import { leaveTipHost, tips } from '$lib/tooltip.svelte';
   import { appearance } from '$lib/appearance.svelte';
   import { chrome } from '$lib/chrome.svelte';
   import { blockContextMenu, holdSlider } from '$lib/dom';
@@ -252,6 +252,8 @@
   function leaveTop() {
     setHot(null);
   }
+  /// A level's tip goes with the pointer leaving the level, and with the level.
+  const leaveTip = (e: MouseEvent) => leaveTipHost(e.currentTarget as Element);
 
   /// The levels' roots, for the tip each draws for its own rows.
   let topEl = $state<HTMLElement>();
@@ -263,8 +265,11 @@
     el.addEventListener('mousemove', onTopPointer);
     el.addEventListener('mouseover', onTopPointer);
     el.addEventListener('mouseleave', leaveTop);
+    el.addEventListener('mouseleave', leaveTip);
     window.addEventListener('keydown', leaveTop, true);
     return () => {
+      el.removeEventListener('mouseleave', leaveTip);
+      leaveTipHost(el);
       el.removeEventListener('mousemove', onTopPointer);
       el.removeEventListener('mouseover', onTopPointer);
       el.removeEventListener('mouseleave', leaveTop);
@@ -279,7 +284,10 @@
       subEls[key] = el;
       levels[key].attach(el);
       const unlisten = listenRows(el, key);
+      el.addEventListener('mouseleave', leaveTip);
       return () => {
+        el.removeEventListener('mouseleave', leaveTip);
+        leaveTipHost(el);
         unlisten();
         levels[key].attach(null);
         if (subEls[key] === el) delete subEls[key];
