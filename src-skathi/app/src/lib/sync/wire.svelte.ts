@@ -653,18 +653,34 @@ function open(url: string) {
         // A first join's `hello` may have been admitted with its `welcome`
         // still on the way: say goodbye on the same socket, which the relay
         // reads in that member's own loop, so a late admission frees its seat
-        // instead of holding it beside the retry as a second member. Never on
-        // a resume — that `bye` would take the member (and a host's role) out
-        // of the room the retry is about to resume into. A dead socket loses
-        // it, and then there was no admission to free.
-        if (!resuming && sock.readyState === WebSocket.OPEN) {
-          try {
-            sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
-          } catch {
-            // closing regardless
-          }
+        // instead of holding it beside the retry as a second member. A dead
+        // socket loses it, and then there was no admission to free.
+        if (!resuming || sock.readyState !== WebSocket.OPEN) {
+          sayBye(sock);
+          sock.close();
+          return;
         }
-        sock.close();
+        // A resume is decided by the relay's answer, not by the token sent: a
+        // token that has expired is admitted as a new member (or a recreated
+        // room's host). The retry starts now; this socket stays to hear its
+        // late `welcome`, if one comes — a fresh admission is said goodbye to,
+        // a real resume is left to be replaced by the retry's own resume
+        // (a `bye` there would take the member, and a host's role, out of the
+        // room the retry is coming back to).
+        socket = null;
+        sock.onclose = null;
+        sock.onmessage = (ev) => {
+          let msg: ServerMsg;
+          try {
+            msg = JSON.parse(String(ev.data)) as ServerMsg;
+          } catch {
+            return;
+          }
+          if (msg.t === 'welcome' && msg.me !== lastMe) sayBye(sock);
+          if (msg.t === 'welcome' || msg.t === 'error') sock.close();
+        };
+        setTimeout(() => sock.close(), LATE_WELCOME_MS);
+        lost(target, url);
       }
     }, ms);
   }
@@ -710,21 +726,7 @@ function open(url: string) {
   sock.onclose = () => {
     if (socket !== sock) return;
     socket = null;
-    clearTimeout(pingTimer);
-    clearTimeout(openTimer);
-    wire.via = '';
-    // A refusal has already set the error and cleared `wantJoin`; anything else
-    // is the network, and the network comes back.
-    if (!wantJoin) {
-      wire.phase = 'off';
-      return;
-    }
-    wire.phase = 'connecting';
-    // Lost or never made: the next attempt goes to the relay's other name, if
-    // it has one. Both are the same relay, so a drop that was the relay's own
-    // costs nothing by it.
-    noteFailed(target);
-    retry(url);
+    lost(target, url);
   };
 
   sock.onerror = () => {
@@ -876,6 +878,37 @@ function releaseSeat(urls: readonly string[], room: string, token: string) {
     clearTimeout(give);
     if (!opened) next();
   };
+}
+
+/// How long a socket given up on during a resume waits for its late `welcome`.
+const LATE_WELCOME_MS = 15_000;
+
+function sayBye(sock: WebSocket) {
+  if (sock.readyState !== WebSocket.OPEN) return;
+  try {
+    sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
+  } catch {
+    // closing regardless
+  }
+}
+
+/// The current socket is gone (closed, or given up on): retry, or stop.
+function lost(target: string, url: string) {
+  clearTimeout(pingTimer);
+  clearTimeout(openTimer);
+  wire.via = '';
+  // A refusal has already set the error and cleared `wantJoin`; anything else
+  // is the network, and the network comes back.
+  if (!wantJoin) {
+    wire.phase = 'off';
+    return;
+  }
+  wire.phase = 'connecting';
+  // Lost or never made: the next attempt goes to the relay's other name, if
+  // it has one. Both are the same relay, so a drop that was the relay's own
+  // costs nothing by it.
+  noteFailed(target);
+  retry(url);
 }
 
 function send(msg: ClientMsg) {

@@ -171,7 +171,7 @@ async fn send_to(url: &str, body: String, timeout: Duration, connect: Duration) 
         .send()
         .await
         .map_err(|e| {
-            let word = failure(e.is_connect(), e.is_timeout());
+            let word = failure(e.is_connect());
             eprintln!("[feedback] not sent ({word}): {e}");
             word.to_string()
         })?;
@@ -194,15 +194,11 @@ async fn send_to(url: &str, body: String, timeout: Duration, connect: Duration) 
     Ok(sent)
 }
 
-/// The error word for a request that got no answer. A connection never made sent nothing; a
-/// timeout after it may come after the body went out — the intake may have kept it, and the viewer
-/// is told so rather than told to send it again.
-fn failure(connect: bool, timeout: bool) -> &'static str {
-    if timeout && !connect {
-        "unconfirmed"
-    } else {
-        "unreachable"
-    }
+/// The error word for a request that got no answer. A connection never made sent nothing; any
+/// failure after it — a timeout, a connection lost — may come after the body went out: the intake
+/// may have kept it, and the viewer is told so rather than told to send it again.
+fn failure(connect: bool) -> &'static str {
+    if connect { "unreachable" } else { "unconfirmed" }
 }
 
 #[cfg(test)]
@@ -222,9 +218,8 @@ mod tests {
 
     #[test]
     fn a_connection_never_made_is_unreachable_and_a_late_answer_unconfirmed() {
-        assert_eq!(failure(true, true), "unreachable");
-        assert_eq!(failure(false, true), "unconfirmed");
-        assert_eq!(failure(false, false), "unreachable");
+        assert_eq!(failure(true), "unreachable");
+        assert_eq!(failure(false), "unconfirmed");
     }
 
     /// A server that takes the request and never answers (the endless "Sending…" of a report that
