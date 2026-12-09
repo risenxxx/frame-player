@@ -115,7 +115,7 @@ function releaseHeld(x: number, y: number) {
 /// the level's edge). The size read on the frame after the change was still
 /// the old one, the next frame's the new one.
 async function settledSize(box: HTMLElement): Promise<void> {
-  const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+  const frame = nextFrame;
   let last = '';
   for (let i = 0; i < 4; i++) {
     await frame();
@@ -155,6 +155,7 @@ async function place(el: HTMLElement) {
   tips.maxWidth = host ? Math.max(120, host.clientWidth - 2 * TIP_EDGE) : null;
   tips.tooltip = { text, pos: null };
   const mine = tips.tooltip;
+  ++passes;
   await tick();
   if (host && tips.el) await settledSize(tips.el);
   // `tooltip` already null means something else cleared it — a click, or
@@ -168,32 +169,62 @@ async function place(el: HTMLElement) {
     clearTip();
     return;
   }
+  const pass = ++passes;
+  let used = position(el, host, text);
+  if (shown !== el) {
+    watcher?.disconnect();
+    shown = el;
+    watcher?.observe(el, { attributes: true, attributeFilter: ['data-tip'] });
+  }
+  // In a window of the page's own the size just read may still be the last
+  // tip's, also after two equal reads (seen on Windows: a two-line tip placed
+  // as one line, above its row, and so drawn over the row and its neighbours).
+  // So the tip is watched for a while after it is placed, and placed again
+  // from the size it turns out to have.
+  if (!host) return;
+  for (let i = 0; i < WATCH_FRAMES; i++) {
+    await nextFrame();
+    if (pass !== passes || !tips.el || !tips.tooltip || !el.isConnected) return;
+    if (`${tips.el.offsetWidth}x${tips.el.offsetHeight}` !== used) used = position(el, host, text);
+  }
+}
+
+/// How many frames a tip in a window of the page's own is watched for a size
+/// that arrives late.
+const WATCH_FRAMES = 20;
+/// The placement in force: a later one ends an earlier one's watch.
+let passes = 0;
+
+const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+
+/// Puts the tip against its anchor from the sizes that read now; returns the
+/// tip's size as it was used.
+function position(el: HTMLElement, host: Element | null, text: string): string {
+  const box = tips.el!;
   const r = el.getBoundingClientRect();
-  const w = tips.el.offsetWidth;
-  const h = tips.el.offsetHeight;
+  const w = box.offsetWidth;
+  const h = box.offsetHeight;
   // Above by default, which is right for anything in a bar: the tip
   // appears over the picture rather than over the next control. An
   // element opts out with `data-tip-below` when the thing it names is
   // *above* it and would be covered — a recents card, where the tip
   // belongs to the poster it would otherwise hide. Only the preference
   // moves; flipAxis still puts the tip on whichever side has the room.
+  // In a menu level it is below: a row's neighbours above it are the title
+  // and the choice it belongs to, and under it there is nearly always room.
   const v = flipAxis({
     near: r.top,
     far: r.bottom,
     size: h,
     limit: host ? host.clientHeight : window.innerHeight,
     gap: 7,
-    preferBefore: !el.hasAttribute('data-tip-below'),
+    preferBefore: !host?.matches('.popmenu') && !el.hasAttribute('data-tip-below'),
   });
   tips.tooltip = {
     text,
     pos: { x: shiftAxis(r.left + r.width / 2 - w / 2, w, host ? host.clientWidth : window.innerWidth), y: v.pos },
   };
-  if (shown !== el) {
-    watcher?.disconnect();
-    shown = el;
-    watcher?.observe(el, { attributes: true, attributeFilter: ['data-tip'] });
-  }
+  return `${w}x${h}`;
 }
 
 /// The pointer has left the window `root` is the root of, or that window is
