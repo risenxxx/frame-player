@@ -107,17 +107,26 @@ pub fn credits_find(path: String, subtitles: Vec<String>) -> Result<Option<Span>
     if duration < MIN_FILE_SECONDS {
         return Ok(None);
     }
-    let samples = sample_backward(&mut ictx, duration, deadline)?;
+    // Every time here is counted from the start of the file, which is where the
+    // player counts from: a transport stream's timestamps begin at 900 s, and
+    // seeks and packets are shifted by its start (`intro.rs` does the same).
+    // SAFETY: a plain field of the open context, read while `ictx` is alive.
+    let file_start = unsafe { (*ictx.as_ptr()).start_time };
+    let origin = if file_start == ffmpeg::ffi::AV_NOPTS_VALUE { 0.0 } else { file_start as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE) };
+    let samples = sample_backward(&mut ictx, duration, origin, deadline)?;
     let Some((start, last_dark)) = run_from_samples(&samples, duration) else { return Ok(None) };
     let mut cues: Vec<Cue> = subtitles.iter().flat_map(|p| external_cues(p)).collect();
-    cues.extend(embedded_cues(&mut ictx, start, duration, deadline));
+    // Subtitles that could not be read to the end say nothing about whether
+    // somebody is still talking, so the run is not offered on their silence.
+    let Some(embedded) = embedded_cues(&mut ictx, start, duration, origin, deadline) else { return Ok(None) };
+    cues.extend(embedded);
     let Some(start) = after_dialogue(start, last_dark, &cues, &samples) else { return Ok(None) };
     Ok(Some(Span { start, end: duration }))
 }
 
 /// Keyframes from the end backward, newest first, until the run of black ends
 /// (`run_from_samples` would not change with more) or a limit is reached.
-fn sample_backward(ictx: &mut ffmpeg::format::context::Input, duration: f64, deadline: Instant) -> Result<Vec<Sample>, String> {
+fn sample_backward(ictx: &mut ffmpeg::format::context::Input, duration: f64, origin: f64, deadline: Instant) -> Result<Vec<Sample>, String> {
     let stream = ictx.streams().best(ffmpeg::media::Type::Video).ok_or("no video")?;
     let index = stream.index();
     let tb = stream.time_base();
@@ -132,7 +141,7 @@ fn sample_backward(ictx: &mut ffmpeg::format::context::Input, duration: f64, dea
     let floor = (duration - MAX_TAIL_SECONDS).max(0.0);
     let mut at = duration - 1.0;
     while at > floor && samples.len() < MAX_DECODES && Instant::now() < deadline {
-        let ts = (at * 1_000_000.0) as i64;
+        let ts = ((at + origin) * 1_000_000.0) as i64;
         if ictx.seek(ts, ..=ts).is_err() {
             at -= STEP_SECONDS;
             continue;
@@ -147,7 +156,7 @@ fn sample_backward(ictx: &mut ffmpeg::format::context::Input, duration: f64, dea
             if s.index() != index || !packet.is_key() {
                 continue;
             }
-            keyframe = Some((packet.pts().or(packet.dts()).unwrap_or(0) as f64 * tb, packet));
+            keyframe = Some((packet.pts().or(packet.dts()).unwrap_or(0) as f64 * tb - origin, packet));
             break;
         }
         let Some((t, packet)) = keyframe else { break };
@@ -281,7 +290,9 @@ fn after_dialogue(start: f64, last_dark: f64, cues: &[Cue], samples: &[Sample]) 
 
 /// Text subtitle streams inside the file, from `from` to the end: read, not
 /// decoded — a packet's time is the line's time.
-fn embedded_cues(ictx: &mut ffmpeg::format::context::Input, from: f64, to: f64, deadline: Instant) -> Vec<Cue> {
+/// `None` when they could not be read to the end: the deadline ran out or the
+/// file would not seek.
+fn embedded_cues(ictx: &mut ffmpeg::format::context::Input, from: f64, to: f64, origin: f64, deadline: Instant) -> Option<Vec<Cue>> {
     let text: Vec<(usize, f64, bool)> = ictx
         .streams()
         .filter(|s| {
@@ -295,21 +306,21 @@ fn embedded_cues(ictx: &mut ffmpeg::format::context::Input, from: f64, to: f64, 
         })
         .collect();
     if text.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let ts = (from * 1_000_000.0) as i64;
-    if ictx.seek(ts, ..=ts).is_err() {
-        return Vec::new();
-    }
+    let ts = ((from + origin) * 1_000_000.0) as i64;
+    ictx.seek(ts, ..=ts).ok()?;
     let mut cues = Vec::new();
     for item in ictx.packets() {
+        // A read the interrupt cut short ends here too, and is told apart from
+        // the end of the file by the clock below.
         let Ok((s, packet)) = item else { break };
         if Instant::now() >= deadline {
-            break;
+            return None;
         }
         let Some(&(_, tb, ass)) = text.iter().find(|(i, _, _)| *i == s.index()) else { continue };
         let Some(pts) = packet.pts() else { continue };
-        let start = pts as f64 * tb;
+        let start = pts as f64 * tb - origin;
         if start > to {
             break;
         }
@@ -322,7 +333,10 @@ fn embedded_cues(ictx: &mut ffmpeg::format::context::Input, from: f64, to: f64, 
         }
         cues.push(Cue { start, end: start + packet.duration().max(0) as f64 * tb });
     }
-    cues
+    if Instant::now() >= deadline {
+        return None;
+    }
+    Some(cues)
 }
 
 /// Not somebody speaking: a sound or music described for the hard of hearing
