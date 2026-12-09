@@ -220,7 +220,9 @@ impl UpdateSource for SignedHttpSource {
                 // Fewer attempts than the bucket gets: this is the first of two hosts. What it leaves
                 // in the `.partial` is resumed from the bucket (the marker names the file, not the
                 // host), and the size and SHA-256 are checked at the end whichever host finished it.
-                let limits = crate::update_fetch::Limits { attempts: 2, ..Default::default() };
+                // `total` bounds a host that keeps ending transfers after a little progress each: the
+                // attempt count alone starts over whenever bytes came.
+                let limits = crate::update_fetch::Limits { attempts: 2, total: 6, ..Default::default() };
                 match crate::update_fetch::fetch(&url, local_file, &expect, &limits, &|n| file_bytes(n)) {
                     Ok(()) => {
                         file_done(asset);
@@ -329,6 +331,8 @@ struct State {
     phase: Phase,
     info: Option<UpdateInfo>,
     plan: Plan,
+    /// The version whose deltas failed in this run of the player: its downloads take the full package.
+    full_only: Option<String>,
 }
 
 /// The bytes of the download under way, across its files: the deltas, then the full package if
@@ -398,16 +402,29 @@ fn planned_full() -> Option<String> {
 /// failed patch, the fallback to the full package).
 fn file_started(asset: &VelopackAsset) {
     let mut s = state().lock().unwrap();
+    if asset.Type.eq_ignore_ascii_case("Full") && !s.plan.files.iter().any(|f| f.0 == asset.FileName) {
+        // The deltas failed: a retry of this release goes to the full package directly, so it
+        // resumes the `.partial` this attempt leaves instead of running the deltas again (and their
+        // patcher clearing that `.partial`).
+        s.full_only = Some(asset.Version.clone());
+    }
     s.plan.start(&asset.FileName, asset.Size);
     let p = s.plan.percent(0);
     s.phase = Phase::Downloading(p);
 }
 
+/// Bytes of the file under way. Once the plan's last byte is in, the phase is preparing: the file's
+/// SHA-256 is read next (a few hundred milliseconds on a slow disk), then the patch. A check that
+/// fails starts the file over, and the phase goes back to downloading at the percent it had.
 fn file_bytes(n: u64) {
     let mut s = state().lock().unwrap();
-    if matches!(s.phase, Phase::Downloading(_)) {
-        let p = s.plan.percent(n);
-        s.phase = Phase::Downloading(p);
+    if matches!(s.phase, Phase::Downloading(_) | Phase::Preparing) {
+        let total = s.plan.total();
+        s.phase = if total > 0 && s.plan.finished + n >= total {
+            Phase::Preparing
+        } else {
+            Phase::Downloading(s.plan.percent(n))
+        };
     }
 }
 
@@ -548,7 +565,10 @@ fn claim_download() -> Option<UpdateInfo> {
     let mut s = state().lock().unwrap();
     match (&s.phase, &s.info) {
         (Phase::Available | Phase::Failed(_), Some(info)) => {
-            let info = info.clone();
+            let mut info = info.clone();
+            if s.full_only.as_deref() == Some(info.TargetFullRelease.Version.as_str()) {
+                info = UpdateInfo { BaseRelease: None, DeltasToTarget: Vec::new(), ..info };
+            }
             s.plan = Plan::new(&info);
             s.phase = Phase::Downloading(0);
             Some(info)
@@ -574,9 +594,27 @@ fn run_download(log: &dyn Fn(&str), info: UpdateInfo) -> Value {
     let t = std::time::Instant::now();
     let result = (|| -> Result<(), String> {
         let um = manager(&feed)?;
-        // Progress comes from the source itself (SignedHttpSource); Velopack's own is in steps of
-        // 5 %, says nothing while deltas download, and then jumps to 70.
-        um.download_updates(&info, None).map_err(|e| e.to_string())
+        if feed.contains("://") {
+            // Progress comes from the source itself (SignedHttpSource); Velopack's own is in steps of
+            // 5 %, says nothing while deltas download, and then jumps to 70.
+            return um.download_updates(&info, None).map_err(|e| e.to_string());
+        }
+        // A folder feed (a test copy): FileSource reports only through Velopack's sender. Its
+        // percent goes into the state as it comes, never backwards; the sender is dropped when the
+        // download returns, which ends the thread.
+        let (tx, rx) = std::sync::mpsc::channel::<i16>();
+        let relay = std::thread::spawn(move || {
+            for p in rx {
+                let mut s = state().lock().unwrap();
+                if let Phase::Downloading(shown) = s.phase {
+                    let p = u8::try_from(p.clamp(0, 99)).unwrap_or(0);
+                    s.phase = Phase::Downloading(shown.max(p));
+                }
+            }
+        });
+        let r = um.download_updates(&info, Some(tx)).map_err(|e| e.to_string());
+        let _ = relay.join();
+        r
     })();
     match result {
         Ok(()) => {

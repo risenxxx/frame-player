@@ -34,11 +34,14 @@ pub struct Limits {
     pub attempts: u32,
     /// The first pause between attempts; each next one doubles, up to [`MAX_BACKOFF`].
     pub backoff: Duration,
+    /// Failed requests in all, progress or not, before the download fails: a host that keeps ending
+    /// transfers after a few bytes each would otherwise be retried for as long as it trickles.
+    pub total: u32,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { connect: Duration::from_secs(15), idle: Duration::from_secs(30), attempts: 5, backoff: Duration::from_secs(1) }
+        Self { connect: Duration::from_secs(15), idle: Duration::from_secs(30), attempts: 5, backoff: Duration::from_secs(1), total: u32::MAX }
     }
 }
 
@@ -147,6 +150,7 @@ async fn fetch_async(url: &str, partial: &Path, expect: &Expect, limits: &Limits
 
     let mut checked_once = false;
     let mut fails = 0u32;
+    let mut failed_in_all = 0u32;
     let mut restarts = 0u32;
     loop {
         let before = have;
@@ -183,8 +187,12 @@ async fn fetch_async(url: &str, partial: &Path, expect: &Expect, limits: &Limits
                     fails = 0;
                 }
                 fails += 1;
+                failed_in_all += 1;
                 if fails >= limits.attempts {
                     return Err(format!("{e} (after {fails} attempts)"));
+                }
+                if failed_in_all >= limits.total {
+                    return Err(format!("{e} ({failed_in_all} failed requests in all)"));
                 }
                 let pause = limits.backoff.saturating_mul(1 << (fails - 1).min(8)).min(MAX_BACKOFF);
                 tokio::time::sleep(pause).await;
@@ -405,7 +413,7 @@ mod tests {
     }
 
     fn fast() -> Limits {
-        Limits { connect: Duration::from_secs(2), idle: Duration::from_millis(300), attempts: 4, backoff: Duration::from_millis(10) }
+        Limits { connect: Duration::from_secs(2), idle: Duration::from_millis(300), attempts: 4, backoff: Duration::from_millis(10), total: u32::MAX }
     }
 
     fn tmp(name: &str) -> PathBuf {
