@@ -112,6 +112,13 @@ impl MpvModule {
         v
     }
 
+    /// This copy's version and its package's notes, for "what's new" after an update:
+    /// `{ version, notes, restarted }`. A file read: a task.
+    #[task]
+    pub fn update_installed_notes(&self) -> Value {
+        crate::update::installed_notes()
+    }
+
     pub fn update_state(&self) -> Value {
         let mut v = crate::update::snapshot();
         v["blocked"] = velo::not_updatable().into();

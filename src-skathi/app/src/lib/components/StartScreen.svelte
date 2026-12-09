@@ -31,6 +31,7 @@
   import { t } from '$lib/i18n.svelte';
   import { showOsd } from '$lib/osd.svelte';
   import { onboardingOffered, startOnboarding } from '$lib/onboarding.svelte';
+  import { whatsNewBadge } from '$lib/whats-new.svelte';
   import { IS_MAC } from '$lib/platform';
   import { answers, groupRecents, groupTitle, homeOrder, ofTorrent, pinnedFirst, searchGroups, searchWords, type RecentGroup } from '$lib/recents';
   import { isLocalFile } from '$lib/source';
@@ -295,7 +296,7 @@
 />
 
 {#snippet nameBlock(left: boolean)}
-  <NameBlock {left} size={size.size} low={size.low} {first} {onOpenFile} {onOpenLink} {onOpenCatalog} {onOpenRoom} {onOpenSettings} onOnboarding={beta && onboardingOffered() ? () => void startOnboarding() : null} />
+  <NameBlock {left} size={size.size} low={size.low} {first} news={whatsNewBadge()} {onOpenFile} {onOpenLink} {onOpenCatalog} {onOpenRoom} {onOpenSettings} onOnboarding={beta && onboardingOffered() ? () => void startOnboarding() : null} />
 {/snippet}
 
 {#snippet offNote()}

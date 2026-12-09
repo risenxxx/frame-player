@@ -103,7 +103,10 @@ pub fn startup() {
             }
         })
         .on_first_run(|v| log(&format!("first run {v}")))
-        .on_restarted(|v| log(&format!("restarted after update {v}")))
+        .on_restarted(|v| {
+            log(&format!("restarted after update {v}"));
+            update::note_restarted(&v.to_string());
+        })
         .run();
     if !installed {
         return;

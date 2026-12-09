@@ -712,6 +712,32 @@ pub fn apply_on_quit(log: &dyn Fn(&str), blocked: Option<String>) {
     }
 }
 
+/// The version Velopack says this process was restarted into after an update (its `on_restarted`
+/// hook, `{macos,windows}/velo.rs`), for the page's "what's new" on a start that has no version of
+/// its own remembered yet.
+fn restarted_into() -> &'static OnceLock<String> {
+    static R: OnceLock<String> = OnceLock::new();
+    &R
+}
+
+/// Called from Velopack's `on_restarted` hook.
+pub fn note_restarted(version: &str) {
+    let _ = restarted_into().set(version.to_string());
+}
+
+/// What this copy is and what its package says changed: `{ version, notes, restarted }`. The notes are
+/// the installed package's own (`releaseNotes` of its Velopack manifest, which `vpk pack --releaseNotes`
+/// wrote), so they are there without a network; null for a development build or a package packed
+/// without them. `restarted` is true when Velopack restarted the player into this version.
+pub fn installed_notes() -> Value {
+    let manifest = velopack::locator::auto_locate_app_manifest(velopack::locator::LocationContext::FromCurrentExe)
+        .ok()
+        .map(|l| l.get_manifest());
+    let version = manifest.as_ref().map(|m| m.version.to_string());
+    let notes = manifest.map(|m| m.release_notes).filter(|n| !n.trim().is_empty());
+    json!({ "version": version, "notes": notes, "restarted": restarted_into().get().is_some() })
+}
+
 /// The headless path of the earlier test builds, kept for the test scripts: with `FPUI_UPDATE_DELAY`
 /// set (seconds), one check that downloads and applies by itself, then `close`. `blocked` says why
 /// this copy cannot be replaced, if it cannot (macOS: run from the disk image); then the download

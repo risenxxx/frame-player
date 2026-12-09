@@ -551,6 +551,15 @@ that fails says nothing: the button offers the release, and the next check tries
 again when the network comes back or stops being metered (`watchConnection`), besides 3 s after the
 start and every 6 hours.
 
+**What's new.** The update button's tooltip is the release's summary and the headlines of its changes
+(`release-notes.ts`). After an update, the first start of the new version says "Updated to X" once (an
+OSD), and the home screen's announcement place (`NewsBadge`, over the name) offers "What's new in X"
+for that run; it opens a small panel (`WhatsNewDialog`) with the summary, the headlines and "Full
+changelog", the release on GitHub. The notes are the installed package's own (`releaseNotes` of its
+Velopack manifest, `update::installed_notes`), so no network is needed. The version seen last is
+`frameplayer.last-seen-version`; with none kept yet, only a start Velopack restarted into the version
+(`on_restarted`) announces it, so a fresh install says nothing.
+
 **The download** (2026-12-09) is the host's own, not Velopack's `HttpSource`: that one sets no
 timeout (`TimeoutMilliseconds: 0` is "never", velopack `download.rs`), truncates the `.partial` on
 each attempt, does not retry and reports in 5 % steps — a connection that died without a reset left
