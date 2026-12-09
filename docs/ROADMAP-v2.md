@@ -1665,23 +1665,31 @@ What was decided (2026-12-10) and built:
    what an installation does: "Open with", Default apps, and the default only
    for a type nobody chose one for; Windows lets the viewer alone make it the
    default for the rest, through the "Open Settings" button beside it. The
-   switch reads what the registry says (`shell::ownership`: all, some or none
-   of the ProgIds open this copy, "all" only with this executable's marker
-   written; `register` removes the marker first and writes it last, so a
-   registration stopped part of the way is never taken for a finished one), not what was asked, on start, when General
-   opens and when the window comes back to the front, and a read that began
-   before a change of the registration does not overwrite that change's
-   result. It is on only for all. A registration that stopped part of the way
-   therefore shows off; a click on it asks for on and finishes it, and the
-   switch itself cannot take a partial one back: the next start does, when the
-   saved preference is off.
+   switch is the viewer's choice, saved in the folder, so it can always be
+   taken back. What the registry says is read separately
+   (`shell::ownership`: all, some or none of the ProgIds open this copy, "all"
+   only with this executable's marker written; `register` and `unregister`
+   both remove the marker first and `register` writes it last, so a run
+   stopped part of the way is never taken for a whole registration, and the
+   after-update hook never rewrites one the viewer was turning off). It is
+   read on start, when General opens and when the window comes back to the
+   front, and a read that began before a change does not overwrite that
+   change's result. On but not held (another copy took the types) is said
+   under the switch; the next start takes them back. The start finishes any
+   partial state toward the saved choice.
    With an installed copy beside it, the last one to register holds the types,
    and an installed copy takes them back at its next start when a portable one
    let go of them. The ProgIds (`FramePlayer2.<ext>`) are shared by the two
    copies, so this holds for a type the viewer chose Frame Player 2 for in
    Windows Settings too: the choice names the ProgId, and the ProgId opens the
    copy that registered last. Turning the switch off puts back the defaults the
-   player displaced in `Classes`, not a choice made in Windows Settings; a copy moved to another folder re-registers at its new path at
+   player displaced in `Classes`, not a choice made in Windows Settings.
+   Accepted with that rule, and not guarded against: an installed copy's
+   Velopack hook registering in the very moment a portable copy takes its
+   registration back can lose the installed copy's entries until its next
+   start; and the command names a path, so a registered copy on a stick that
+   is pulled out leaves types that open nothing until it is turned off or
+   another copy registers; a copy moved to another folder re-registers at its new path at
    its next start, and the old path's marker is dropped.
 3. **Beside a version 1 portable copy.** Nothing moves one: version 2 keeps
    its own folder (step 1) and never writes version 1's `.data`; reading it is

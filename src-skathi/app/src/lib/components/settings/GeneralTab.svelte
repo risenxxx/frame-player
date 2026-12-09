@@ -233,15 +233,19 @@
   <!-- Only a portable copy has this, and only because Windows gives it no
        choice: a file type is a machine-side registration, so the one thing a
        folder cannot carry is being found by the system. Off until the viewer
-       turns it on. The switch shows what is true rather than what was asked
-       for — another copy may have taken the association since. -->
+       turns it on. The switch is the viewer's choice, so it can always be
+       taken back; when another copy has taken the types since, the note
+       under it says so. -->
   {#if portable.active}
     <SwitchRow
       id="set.handler"
       hint={t('set.handler_hint')}
-      on={portable.handler}
-      onclick={() => void setHandler(!portable.handler)}
+      on={portable.wanted}
+      onclick={() => void setHandler(!portable.wanted)}
     />
+    {#if portable.wanted && !portable.handler}
+      <div class="settings-foot set-note">{t('set.handler_elsewhere')}</div>
+    {/if}
   {/if}
 </div>
 

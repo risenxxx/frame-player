@@ -163,6 +163,11 @@ pub fn register(exe: &str) -> Result<(), String> {
 /// Takes the registration back. A ProgId whose command is no longer this executable's belongs to
 /// a copy that registered since, and is left with everything pointing at it.
 pub fn unregister(exe: &str) {
+    // The marker goes first, as in [`register`]: a take-back that stops part of the way then reads
+    // as "some", never as a whole registration the after-update hook would write again (velo.rs).
+    if let Ok(key) = open_rw(MARKERS) {
+        let _ = key.remove_value(exe);
+    }
     let command = crate::file_types::registry::command(exe);
     let mut gone = true;
     for group in file_types::groups() {
@@ -220,9 +225,6 @@ pub fn unregister(exe: &str) {
         if let Ok(key) = open_rw(REGISTERED_APPLICATIONS) {
             let _ = key.remove_value(REGISTERED_NAME);
         }
-    }
-    if let Ok(key) = open_rw(MARKERS) {
-        let _ = key.remove_value(exe);
     }
     notify_shell();
 }

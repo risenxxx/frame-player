@@ -1069,6 +1069,8 @@ export const en = {
     'Register this copy for video files',
   'set.handler_hint':
     'Off until you turn it on, so a copy run from a USB stick leaves the computer as it found it. On, this copy appears in “Open with” and in Windows’ Default apps, and opens the video types no default was chosen for; to make it the default for the rest, choose it with “Open Settings” above. Windows ties a file type to one specific path, so with an ordinary installation beside this copy, whichever ran last is registered.',
+  'set.handler_elsewhere':
+    'Another copy opens these files now. This copy takes them back when it next starts; turn the switch off to leave them where they are.',
   'set.portable_foot': 'Settings, watch history and caches are in {path}',
   'set.licenses_foot':
     'Frame Player 2 runs on mpv, FFmpeg and other free software libraries — covered by the LGPL and other licenses, whose full texts ship with the application.',

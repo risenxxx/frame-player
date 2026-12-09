@@ -30,10 +30,14 @@ class Portable {
   /// Where that state is — shown in the settings sheet either way, so that
   /// which of the two modes a given folder is in is never a mystery.
   location = $state('');
-  /// Whether the shell points at *this* copy right now. Read back from the
-  /// registry rather than from the preference: with an ordinary installation
-  /// beside a portable copy, whichever ran last owns the association, so the
-  /// switch has to show what is true and not what was last asked for.
+  /// The viewer's choice, saved in the folder: register this copy. What the
+  /// switch shows and toggles, so a choice can always be taken back, even
+  /// while another copy holds the types.
+  wanted = $state(false);
+  /// Whether every file type opens *this* copy right now, read back from the
+  /// registry: with an ordinary installation beside a portable copy, whichever
+  /// ran last owns the association. Wanted and not held is said under the
+  /// switch; this copy takes the types back at its next start.
   handler = $state(false);
 }
 
@@ -58,6 +62,7 @@ export async function initPortable() {
   // On only if it was turned on: a first run has nothing stored, and a copy
   // nobody asked to register writes nothing into the machine's registry.
   const wanted = localStorage.getItem(HANDLER_KEY) === 'on';
+  portable.wanted = wanted;
   const now = await readHandler();
   // Both ways, so the preference is what is true rather than what was once
   // asked for. "On" is every type opening this copy: a registration that
@@ -79,6 +84,7 @@ let generation = 0;
 
 export async function setHandler(on: boolean) {
   localStorage.setItem(HANDLER_KEY, on ? 'on' : 'off');
+  portable.wanted = on;
   generation++;
   await shellHandlerSet({ on }).catch((e) => {
     console.warn('could not change the shell handler:', e);
