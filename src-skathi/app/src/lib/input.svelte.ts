@@ -32,7 +32,7 @@ import { ActivationGate } from './activation';
 import { chrome, closeWindow, exitFullscreen, pokeUi, toggleFullscreen } from './chrome.svelte';
 import { backToStart } from './start-screen.svelte';
 import { copiesSelection, dropStraySelection, inTextField } from './dom';
-import { endOfFile, openFromEnd, takeSkip } from './endscreen.svelte';
+import { endOfFile, openFromEnd, refuseAutoSkip, takeSkip } from './endscreen.svelte';
 import { menuTakesSettings } from './app-menu';
 import { actionFor, chordOf, isDigitJump, type ActionId } from './keys.svelte';
 import { toggleLeveling } from './leveling.svelte';
@@ -770,7 +770,9 @@ export function onKeydown(e: KeyboardEvent) {
     // keeps mpv's mirror honest, and letting AppKit do it instead is the path
     // that leaves `isFullscreen()` disagreeing with the button (macos_chrome.rs).
     e.preventDefault();
-    closeTopmost();
+    // A skip counting down is the innermost thing on screen while it runs (the
+    // button is not offered over a menu or a sheet): Escape stops it first.
+    if (!refuseAutoSkip()) closeTopmost();
     pokeUi();
   }
   // Any other key is not ours, and it does not raise the controls either. It

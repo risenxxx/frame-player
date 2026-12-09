@@ -1,0 +1,40 @@
+import { describe, expect, it } from 'vitest';
+import { AUTO_SKIP_SECONDS, autoLeft, autoStep } from './auto-skip';
+
+const offer = { from: 3, start: 100 };
+
+describe('autoStep', () => {
+  it('starts when the film plays into the offer, and takes it after the countdown', () => {
+    let s = autoStep(null, offer, 100.3);
+    expect(s).toEqual({ auto: { from: 3, start: 100.3 }, fire: false });
+    s = autoStep(s.auto, offer, 103);
+    expect(s.fire).toBe(false);
+    s = autoStep(s.auto, offer, 100.3 + AUTO_SKIP_SECONDS);
+    expect(s).toEqual({ auto: null, fire: true });
+  });
+
+  it('does not start for a seek into the middle of the offer', () => {
+    expect(autoStep(null, offer, 130).auto).toBeNull();
+    expect(autoStep(null, offer, 99).auto).toBeNull();
+  });
+
+  it('stops when the offer goes away or is no longer to be taken', () => {
+    expect(autoStep({ from: 3, start: 100 }, null, 102)).toEqual({ auto: null, fire: false });
+  });
+
+  it('restarts from a step back inside the offer', () => {
+    expect(autoStep({ from: 3, start: 104 }, offer, 101).auto).toEqual({ from: 3, start: 101 });
+  });
+
+  it('belongs to one offer: another one starts its own', () => {
+    expect(autoStep({ from: 2, start: 50 }, offer, 100.5).auto).toEqual({ from: 3, start: 100.5 });
+  });
+});
+
+describe('autoLeft', () => {
+  it('counts down in shares and whole seconds, never below one second', () => {
+    expect(autoLeft({ from: 3, start: 100 }, 100)).toEqual({ share: 1, seconds: 5 });
+    expect(autoLeft({ from: 3, start: 100 }, 102.5)).toEqual({ share: 0.5, seconds: 3 });
+    expect(autoLeft({ from: 3, start: 100 }, 104.9).seconds).toBe(1);
+  });
+});
