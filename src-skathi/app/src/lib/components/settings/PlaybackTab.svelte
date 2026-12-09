@@ -229,6 +229,13 @@
     on={playlist.autoAdvance}
     onclick={() => setPlaylistPref('autoAdvance', !playlist.autoAdvance)}
   />
+
+  <SwitchRow
+    id="set.autoskip_intro"
+    hint={t('set.autoskip_intro_hint')}
+    on={playlist.autoSkipIntro}
+    onclick={() => setPlaylistPref('autoSkipIntro', !playlist.autoSkipIntro)}
+  />
 </div>
 
 <style>

@@ -73,6 +73,7 @@
     initEndScreen,
     openFromEnd,
     takeSkip,
+    refuseAutoSkip,
   } from '$lib/endscreen.svelte';
   import {
     deleteTorrent,
@@ -467,7 +468,7 @@
        viewer is not touching. Its offset is fixed rather than tied to the bar,
        so it does not hop when the OSC comes and goes. -->
   {#if endOfFile.hint}
-    <SkipButton hint={endOfFile.hint} mini={mini.on} onskip={takeSkip} />
+    <SkipButton hint={endOfFile.hint} mini={mini.on} auto={endOfFile.autoShown} onskip={takeSkip} onwatch={refuseAutoSkip} />
   {/if}
 
   <MiniButton />

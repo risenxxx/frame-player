@@ -21,7 +21,7 @@ import { diag } from './cast-diagnosis.svelte';
 import { whatsNew } from './whats-new.svelte';
 import { catalog, closeCatalog, closeTitle } from './catalog.svelte';
 import { chrome, exitFullscreen } from './chrome.svelte';
-import { dismissEnd, endOfFile } from './endscreen.svelte';
+import { dismissEnd, dropAutoSkip, endOfFile } from './endscreen.svelte';
 import { home, unwindHome } from './home.svelte';
 import { opening } from './open.svelte';
 import { menuLog } from './menu-log';
@@ -118,6 +118,12 @@ export const overlays = new Overlays();
  * and wrong for a menu hanging off the OSC.
  */
 export function initOverlays() {
+  $effect(() => {
+    // The room's panel too when it does not cover the picture, and the open-a-
+    // link field: each takes Escape for itself, so the countdown could not be
+    // stopped from there.
+    if (overlays.any || overlays.ctxAt || overlays.room || opening.linkOpen) dropAutoSkip();
+  });
   $effect(() => {
     chrome.overlayOpen = overlays.any;
     chrome.sheetOpen =

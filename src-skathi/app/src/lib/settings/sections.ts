@@ -139,6 +139,7 @@ export const ROWS: readonly RowDef[] = [
   ...card('playback', 'sec.queue', [
     ['set.queue', ['set.queue_hint']],
     ['set.autoadvance', ['set.autoadvance_hint']],
+    ['set.autoskip_intro', ['set.autoskip_intro_hint']],
   ]),
 
   ...card('video', 'sec.picture', [

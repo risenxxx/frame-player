@@ -20,6 +20,7 @@
  * has to import a dialog.
  */
 
+import { autoLeft, autoStep, type AutoSkip } from './auto-skip';
 import { chrome } from './chrome.svelte';
 import { curtain } from './curtain.svelte';
 import { secondsLeft } from './end-layout';
@@ -78,6 +79,9 @@ interface SkipHint {
   kind: SkipKind;
   /// What `skipUsed` becomes once it is taken.
   from: number;
+  /// Where what it offers to skip begins: the countdown that takes it by
+  /// itself starts only when the film plays into it (`auto-skip.ts`).
+  start: number;
   chapter: Chapter | null;
   to: number | null;
   entry: PlaylistEntry | null;
@@ -96,6 +100,7 @@ function foundIntroHint(now: number, used: number): SkipHint | null {
   return {
     kind: 'intro',
     from: FOUND_INTRO,
+    start: found.start,
     chapter: null,
     to: found.end,
     entry: null,
@@ -118,6 +123,7 @@ function foundCreditsHint(now: number, used: number): SkipHint | null {
   return {
     kind: 'credits',
     from: FOUND_CREDITS,
+    start: found.start,
     chapter: null,
     to: null,
     entry: after,
@@ -141,6 +147,21 @@ class EndOfFile {
   /// skip a chapter the viewer never saw. It is a race guard and nothing more:
   /// coming back to an opening on purpose has to offer the button again.
   skipUsed = $state(-1);
+
+  /// The skip that takes itself, while its countdown runs (`auto-skip.ts`).
+  auto = $state<AutoSkip | null>(null);
+  /// The offers whose countdown the viewer stopped ("Watch credits", Escape):
+  /// each stays a plain button for the rest of this file.
+  autoRefused = $state<number[]>([]);
+
+  /// What the skip button shows of a running countdown: seconds for its label
+  /// and a share for its fill. Null with no countdown, or one for another
+  /// offer than the one on screen.
+  autoShown = $derived.by(() => {
+    const a = this.auto;
+    if (!a || this.hint?.from !== a.from) return null;
+    return autoLeft(a, playback.position);
+  });
 
   /// The viewer put the end screen away to look at the last frame. Lasts until
   /// this ending is over — a rewind out of it or the next file (`resetEnd`) —
@@ -217,6 +238,7 @@ class EndOfFile {
     return {
       kind,
       from: here.index,
+      start: here.time,
       chapter,
       to: null,
       entry,
@@ -246,6 +268,7 @@ let endHandled = false;
 export function takeSkip() {
   const hint = endOfFile.hint;
   if (!hint) return;
+  endOfFile.auto = null;
   endOfFile.skipUsed = hint.from;
   // Both halves follow the session by themselves: a chapter jump becomes a
   // remote seek and the next episode goes to the television rather than
@@ -253,6 +276,59 @@ export function takeSkip() {
   if (hint.chapter) jumpToChapter(hint.chapter);
   else if (hint.to !== null) seekToTime(hint.to);
   else if (hint.entry) openEntry(hint.entry);
+}
+
+/// Which offers take themselves. Credits roll on to what follows them when the
+/// queue does at the end of a file (the same switch: "the next one starts by
+/// itself"); an opening and a recap only with their own switch, off at first —
+/// the opening of a season's first episode is often new, and a wrong guess at
+/// the start of an episode costs more than one at its end. The rest (a preview,
+/// a trailer, an ad) keeps its button.
+function takesItself(hint: SkipHint): boolean {
+  if (endOfFile.autoRefused.includes(hint.from)) return false;
+  // A guest of a room the host drives does not move the room. And not with a
+  // cast session at all, preparing included: local playback runs on while the
+  // television gets ready, and the next episode opened under it would go to
+  // the television in the middle of its hand-over.
+  if (playback.session || roomHolds()) return false;
+  if (hint.kind === 'credits') return playlist.autoAdvance;
+  if (hint.kind === 'intro' || hint.kind === 'recap') return playlist.autoSkipIntro;
+  return false;
+}
+
+/// Run the skip button's countdown on a position report, and take the offer
+/// when it runs out.
+function driveAutoSkip(pos: number) {
+  const hint = endOfFile.hint;
+  const offer = hint && takesItself(hint) ? { from: hint.from, start: hint.start } : null;
+  const step = autoStep(endOfFile.auto, offer, pos);
+  // Every report while it counts (it carries the last position, which tells
+  // playback from a seek); nothing written while there is none.
+  if (step.stopped) {
+    refuseAutoSkip();
+    return;
+  }
+  if (step.auto || endOfFile.auto) endOfFile.auto = step.auto;
+  if (step.fire) takeSkip();
+}
+
+/// Stop the countdown on the skip button and leave the button: "Watch
+/// credits", or Escape. False when none was running, so Escape can go on to
+/// what it otherwise does.
+export function refuseAutoSkip(): boolean {
+  const a = endOfFile.auto;
+  if (!a) return false;
+  if (!endOfFile.autoRefused.includes(a.from)) endOfFile.autoRefused = [...endOfFile.autoRefused, a.from];
+  endOfFile.auto = null;
+  return true;
+}
+
+/// Something opened over the player (a sheet, a menu, the right-click menu,
+/// the room's panel): the viewer has a hand on it, and a countdown left
+/// running would act under it. Kept as a refusal of that offer, so a paused
+/// film does not count down again from the same place once the menu closes.
+export function dropAutoSkip() {
+  refuseAutoSkip();
 }
 
 export function cancelAdvance() {
@@ -380,6 +456,8 @@ export function resetEnd() {
 /// suppress the skip button in the new file.
 export function resetSkipGuard() {
   endOfFile.skipUsed = -1;
+  endOfFile.auto = null;
+  endOfFile.autoRefused = [];
 }
 
 /// Release the skip button's mute once the position has actually left the
@@ -390,6 +468,7 @@ export function noteLocalPosition() {
   if (endOfFile.skipUsed !== -1 && !insideSkipped(player.timePos)) {
     endOfFile.skipUsed = -1;
   }
+  driveAutoSkip(player.timePos);
   // Decode the next entry's poster shortly before it is needed: it is a
   // keyframe decode, and starting it when the end screen is already up means
   // the card appears empty and fills in afterwards. `ensurePoster` is a no-op
@@ -420,6 +499,26 @@ export function initEndScreen() {
       endHandled = false;
       onReachedEnd();
     }
+  });
+  // A press anywhere else (the picture, the bar, a menu) is a hand on the
+  // player: the countdown stops and the button stays. Capture, so a handler
+  // that stops the event cannot keep it from here. Not on the skip row: its
+  // two buttons answer by their click, and stopping on the press would shorten
+  // the counting label under the pointer (the row is anchored on the right),
+  // so a press on its left end would lose its click.
+  $effect(() => {
+    const press = (e: PointerEvent) => {
+      if (e.target instanceof Element && e.target.closest('.skiprow')) return;
+      refuseAutoSkip();
+    };
+    window.addEventListener('pointerdown', press, true);
+    return () => window.removeEventListener('pointerdown', press, true);
+  });
+  // The offer went away, or a cast session began: the countdown goes at once,
+  // not at the next position report, which a paused film never sends.
+  $effect(() => {
+    const a = endOfFile.auto;
+    if (a && (endOfFile.hint?.from !== a.from || playback.session || roomHolds())) endOfFile.auto = null;
   });
   $effect(() => {
     // The early return is load-bearing rather than tidy: without it the effect

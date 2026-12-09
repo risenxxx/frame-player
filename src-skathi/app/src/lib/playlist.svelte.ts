@@ -70,6 +70,9 @@ class PlaylistState {
   queueFolder = $state(true);
   /// Roll on to the next entry by itself when a file ends.
   autoAdvance = $state(true);
+  /// Take the "Skip intro" (and recap) offer by itself after a short
+  /// countdown, as the credits are with `autoAdvance`.
+  autoSkipIntro = $state(false);
 
   get hasQueue(): boolean {
     return player.playlistCount > 1;
@@ -82,22 +85,23 @@ export function loadPlaylistPrefs() {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (!raw) return;
-    const saved = JSON.parse(raw) as { queueFolder?: boolean; autoAdvance?: boolean };
+    const saved = JSON.parse(raw) as { queueFolder?: boolean; autoAdvance?: boolean; autoSkipIntro?: boolean };
     if (typeof saved.queueFolder === 'boolean') playlist.queueFolder = saved.queueFolder;
     if (typeof saved.autoAdvance === 'boolean') playlist.autoAdvance = saved.autoAdvance;
+    if (typeof saved.autoSkipIntro === 'boolean') playlist.autoSkipIntro = saved.autoSkipIntro;
   } catch {
     // corrupt entry — the defaults stay
   }
 }
 
-export function setPlaylistPref(key: 'queueFolder' | 'autoAdvance', value: boolean) {
+export function setPlaylistPref(key: 'queueFolder' | 'autoAdvance' | 'autoSkipIntro', value: boolean) {
   playlist[key] = value;
   // Off: a look already reading the folder must not add to the queue after it.
   if (key === 'queueFolder' && !value) forgetFolder();
   try {
     localStorage.setItem(
       PREFS_KEY,
-      JSON.stringify({ queueFolder: playlist.queueFolder, autoAdvance: playlist.autoAdvance }),
+      JSON.stringify({ queueFolder: playlist.queueFolder, autoAdvance: playlist.autoAdvance, autoSkipIntro: playlist.autoSkipIntro }),
     );
   } catch {
     // not critical: the choice simply will not survive a restart

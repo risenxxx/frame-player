@@ -27,6 +27,14 @@
     ad: 'skip.ad',
   } as const;
 
+  /// The way out of a countdown, named after what it lets play. Only the kinds
+  /// that take themselves (`takesItself` in endscreen.svelte.ts) have one.
+  const WATCH_LABEL: Partial<Record<keyof typeof SKIP_LABEL, 'skip.watch_intro' | 'skip.watch_recap' | 'skip.watch_credits'>> = {
+    intro: 'skip.watch_intro',
+    recap: 'skip.watch_recap',
+    credits: 'skip.watch_credits',
+  };
+
   interface Props {
     /// `left` drives the draining wash and `fade` the tail, both computed from
     /// the position rather than from a CSS clock — see the note above.
@@ -38,26 +46,50 @@
       entry: PlaylistEntry | null;
     };
     mini: boolean;
+    /// A countdown that takes the offer by itself: whole seconds for the label,
+    /// and the share left, which the fill grows against. Null without one.
+    auto: { share: number; seconds: number } | null;
     onskip: () => void;
+    /// Stop the countdown and let it play.
+    onwatch: () => void;
   }
 
-  let { hint, mini, onskip }: Props = $props();
+  let { hint, mini, auto, onskip, onwatch }: Props = $props();
+
+  /// On the last chapter the button leaves the file entirely, and saying
+  /// "skip credits" for something that starts the next episode would be a lie
+  /// about where the click leads.
+  const label = $derived(t(hint.entry ? 'skip.next_episode' : SKIP_LABEL[hint.kind]));
+  const watch = $derived(WATCH_LABEL[hint.kind]);
 </script>
 
-<button
-  class="skipbtn afloat" class:mini
-  style="--skip-left: {hint.left}; opacity: {hint.fade}"
-  onclick={(e) => {
-    e.stopPropagation();
-    onskip();
-  }}
-  ondblclick={(e) => e.stopPropagation()}
->
-  <!-- On the last chapter the button leaves the file entirely, and saying
-       "skip credits" for something that starts the next episode would be a
-       lie about where the click leads. -->
+<div class="skiprow afloat" class:mini style="opacity: {hint.fade}">
+  {#if auto && watch}
+    <button
+      class="skipwatch"
+      onclick={(e) => {
+        e.stopPropagation();
+        onwatch();
+      }}
+      ondblclick={(e) => e.stopPropagation()}
+    >
+      {t(watch)}
+    </button>
+  {/if}
+  <!-- While it counts down the wash fills towards the moment it is taken,
+       instead of draining with the time the offer stays up: the same bar,
+       read the other way, because now it says when, not how long. -->
+  <button
+    class="skipbtn" class:counting={auto !== null}
+    style="--skip-left: {auto ? 1 - auto.share : hint.left}"
+    onclick={(e) => {
+      e.stopPropagation();
+      onskip();
+    }}
+    ondblclick={(e) => e.stopPropagation()}
+  >
   <span class="skip-label">
-    {t(hint.entry ? 'skip.next_episode' : SKIP_LABEL[hint.kind])}
+    {auto ? t('skip.auto_in', { action: label, seconds: auto.seconds }) : label}
   </span>
   <!-- Filled, like every other glyph in this player. The stroked chevrons
        that were here read as a web-page affordance among a set of solid
@@ -66,14 +98,15 @@
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path fill="currentColor" d="M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z" />
   </svg>
-</button>
+  </button>
+</div>
 
 <style>
   /* Sits where the track menus do (same right edge, just above the bar), and is
      hidden whenever one of them is open rather than fighting it for the space.
      The surface is the shared plate, not an accent fill — over arbitrary
      video the accent shouts, and it means "on/selected" everywhere else. */
-  .skipbtn {
+  .skiprow {
     position: absolute;
     /* The window's edge line — see `.controls` in Controls.svelte — unless the
        bar is a panel standing further in than that, or the room's panel is
@@ -89,6 +122,20 @@
        its own — so without a z-index the gradient washes over the top half of
        the button, tinting it unevenly against its own shadow. */
     z-index: 20;
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    transition: opacity 0.3s ease;
+    /* Entrance only, and a fixed duration: the button's lifetime is now the
+       chapter's, so anything keyed to percentages of it would stretch a 0.2 s
+       fade into three seconds on a minute-long opening. The exit is the fade
+       carried by the inline opacity, which is driven by the same clock as the
+       bar. */
+    animation: skip-in 0.18s ease;
+  }
+
+  .skipbtn,
+  .skipwatch {
     display: flex;
     align-items: center;
     gap: 10px;
@@ -115,20 +162,30 @@
        times a second — the transition is what turns those steps into a glide.
        It also means the bar cannot lie after a seek, and that a paused film
        freezes it without anyone arranging for that. */
-    transition:
-      background-size 0.3s linear,
-      opacity 0.3s ease;
+    transition: background-size 0.3s linear;
     box-shadow: var(--shade);
     color: var(--fg);
     font-size: 15px;
     font-weight: 500;
     cursor: pointer;
-    /* Entrance only, and a fixed duration: the button's lifetime is now the
-       chapter's, so anything keyed to percentages of it would stretch a 0.2 s
-       fade into three seconds on a minute-long opening. The exit is the fade
-       carried by the inline opacity, which is driven by the same clock as the
-       bar. */
-    animation: skip-in 0.18s ease;
+  }
+
+  /* A countdown fills brighter than the offer's drain: it is about to act. */
+  .skipbtn.counting {
+    background-image: linear-gradient(rgba(255, 255, 255, 0.2), rgba(255, 255, 255, 0.2));
+  }
+
+  /* The way out: the same plate without a fill, and quieter text, so the eye
+     goes to what will happen and the hand finds how to stop it. */
+  .skipwatch {
+    background-image: none;
+    color: var(--fg2);
+  }
+
+  .skipwatch:hover {
+    background-color: #2a2a33;
+    border-color: rgba(255, 255, 255, 0.24);
+    color: var(--fg);
   }
 
   /* Only the color: `background` shorthand here would drop the drain gradient. */
@@ -153,19 +210,24 @@
     opacity: 1;
   }
 
-  .skipbtn.mini {
+  .skiprow.mini {
     right: max(12px, var(--bar-inset-x, 0px));
     /* 13px over the shortened bar, which is 75px tall: 6px of padding, a
        34px play row with its 4px margin, and a seek row of a 14px timecode
        line above a ~19px track. At 72 from the window's edge the pill sat on
        the timecodes. */
     bottom: calc(var(--bar-reach, 75px) + 13px);
+    gap: 6px;
+  }
+
+  .mini .skipbtn,
+  .mini .skipwatch {
     gap: 8px;
     padding: 9px 16px;
     font-size: 13px;
   }
 
-  .skipbtn.mini svg {
+  .mini .skipbtn svg {
     width: 15px;
     height: 15px;
   }

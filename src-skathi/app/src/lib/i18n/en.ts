@@ -198,6 +198,12 @@ export const en = {
   'skip.credits': 'Skip credits',
   'skip.ad': 'Skip ad',
   'skip.next_episode': 'Next episode',
+  // The skip button counting down to taking itself: {action} is one of the
+  // labels above.
+  'skip.auto_in': '{action} in {seconds} s',
+  'skip.watch_intro': 'Watch intro',
+  'skip.watch_recap': 'Watch recap',
+  'skip.watch_credits': 'Watch credits',
 
   'end.next': 'Up next',
   'end.prev': 'Previous',
@@ -1192,7 +1198,10 @@ export const en = {
     'Opening one file queues the other videos in its folder, in name order.',
   'set.autoadvance': 'Auto-play the next file',
   'set.autoadvance_hint':
-    'At the end of a file the next one starts by itself after a few seconds; it can be canceled.',
+    'At the end of a file the next one starts by itself after a few seconds. Credits found in an episode count down on their button and go on to the next one; it can be canceled.',
+  'set.autoskip_intro': 'Skip intros automatically',
+  'set.autoskip_intro_hint':
+    'The "Skip intro" button counts down a few seconds and skips the opening (and a recap) automatically. "Watch intro" or Esc lets it play.',
   'set.history': 'Watch history',
   'set.history_hint': 'Playback position, the “Continue watching” list and thumbnails on disk.',
   'set.home_layout': 'Layout',
