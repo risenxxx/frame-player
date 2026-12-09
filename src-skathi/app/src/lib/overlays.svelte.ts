@@ -119,7 +119,9 @@ export const overlays = new Overlays();
  */
 export function initOverlays() {
   $effect(() => {
-    if (overlays.any || overlays.ctxAt) dropAutoSkip();
+    // The room's panel too when it does not cover the picture: its code field
+    // takes Escape for itself, so the countdown could not be stopped from there.
+    if (overlays.any || overlays.ctxAt || overlays.room) dropAutoSkip();
   });
   $effect(() => {
     chrome.overlayOpen = overlays.any;

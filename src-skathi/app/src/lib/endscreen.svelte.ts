@@ -319,12 +319,12 @@ export function refuseAutoSkip(): boolean {
   return true;
 }
 
-/// Something opened over the player (a sheet, a menu, the right-click menu):
-/// the viewer has a hand on it, and a countdown left running would act under
-/// it. Not remembered as a refusal; the film has moved on past where one
-/// starts by the time the menu closes.
+/// Something opened over the player (a sheet, a menu, the right-click menu,
+/// the room's panel): the viewer has a hand on it, and a countdown left
+/// running would act under it. Kept as a refusal of that offer, so a paused
+/// film does not count down again from the same place once the menu closes.
 export function dropAutoSkip() {
-  if (endOfFile.auto) endOfFile.auto = null;
+  refuseAutoSkip();
 }
 
 export function cancelAdvance() {
