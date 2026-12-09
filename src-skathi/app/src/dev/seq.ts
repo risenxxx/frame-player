@@ -1,6 +1,6 @@
 // The test sequence: steps of the page's own actions at given times, in process, each logged with
 // the host's clock. The measurement scripts are written against these steps and the lines they print.
-import { calls } from '$host/calls';
+import { callTime, calls } from '$host/calls';
 import { IS_WINDOWS, appWindow, mpv } from '$host/native';
 
 export function installSeq(): void {
@@ -1082,6 +1082,14 @@ export function installSeq(): void {
           }
           // calls: every command the page has sent to the host so far, with how many times (for comparing two runs).
           else if (act === 'calls') console.log(`[glass] calls ${JSON.stringify(Object.fromEntries(Object.entries(calls).sort(([a], [b]) => a.localeCompare(b))))}`);
+          // ctime: how long each function held the page's thread since the last `ctime` (count, sum and
+          // longest, ms), then cleared, so two of them bracket a window (`upscale:apple`, `upscale:off`).
+          else if (act === 'ctime') {
+            const held = Object.entries(callTime).sort(([a], [b]) => a.localeCompare(b))
+              .map(([id, c]) => `${id}=${c.n}/${c.total.toFixed(1)}/${c.max.toFixed(1)}`);
+            console.log(`[glass] ctime at=${Date.now()} ${held.join(' ')}`);
+            for (const id of Object.keys(callTime)) delete callTime[id];
+          }
           else if (act === 'geo') {
             const box = (name: string, el: Element | null | undefined) => {
               const b = el?.getBoundingClientRect();

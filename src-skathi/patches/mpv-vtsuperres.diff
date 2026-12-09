@@ -1,13 +1,15 @@
 diff --git a/filters/f_output_chain.c b/filters/f_output_chain.c
-index e42c7a1..dc9e6f6 100644
+index e42c7a1..079a397 100644
 --- a/filters/f_output_chain.c
 +++ b/filters/f_output_chain.c
-@@ -522,6 +522,20 @@ bool mp_output_chain_command(struct mp_output_chain *c, const char *target,
+@@ -522,6 +522,23 @@ bool mp_output_chain_command(struct mp_output_chain *c, const char *target,
      return mp_filter_command(f->f, cmd);
  }
  
-+// Tell every user filter where an hr-seek is going (MP_FILTER_COMMAND_SET_START_PTS).
-+void mp_output_chain_set_start_pts(struct mp_output_chain *c, double pts)
++// Tell every user filter where an hr-seek is going and where playback ends
++// (MP_FILTER_COMMAND_SET_START_PTS).
++void mp_output_chain_set_start_pts(struct mp_output_chain *c, double pts,
++                                   double end_pts)
 +{
 +    struct chain *p = c->f->priv;
 +
@@ -15,6 +17,7 @@ index e42c7a1..dc9e6f6 100644
 +        struct mp_filter_command cmd = {
 +            .type = MP_FILTER_COMMAND_SET_START_PTS,
 +            .start_pts = pts,
++            .end_pts = end_pts,
 +        };
 +        mp_filter_command(p->user_filters[n]->f, &cmd);
 +    }
@@ -24,41 +27,46 @@ index e42c7a1..dc9e6f6 100644
  // supports it, reset *speed, then keep setting the speed on the other filters.
  // The purpose of this is to make sure only 1 filter changes speed.
 diff --git a/filters/f_output_chain.h b/filters/f_output_chain.h
-index a9c0227..3fbe946 100644
+index a9c0227..dce3392 100644
 --- a/filters/f_output_chain.h
 +++ b/filters/f_output_chain.h
-@@ -65,6 +65,9 @@ void mp_output_chain_set_ao(struct mp_output_chain *p, struct ao *ao);
+@@ -65,6 +65,11 @@ void mp_output_chain_set_ao(struct mp_output_chain *p, struct ao *ao);
  bool mp_output_chain_command(struct mp_output_chain *p, const char *target,
                               struct mp_filter_command *cmd);
  
-+// Tell the user filters the target of an hr-seek (MP_FILTER_COMMAND_SET_START_PTS).
-+void mp_output_chain_set_start_pts(struct mp_output_chain *p, double pts);
++// Tell the user filters the target of an hr-seek and the end of playback
++// (MP_FILTER_COMMAND_SET_START_PTS).
++void mp_output_chain_set_start_pts(struct mp_output_chain *p, double pts,
++                                   double end_pts);
 +
  // Perform a seek reset _and_ reset all filter failure states, so that future
  // filtering continues normally.
  void mp_output_chain_reset_harder(struct mp_output_chain *p);
 diff --git a/filters/filter.h b/filters/filter.h
-index 5bf1e48..697723c 100644
+index 5bf1e48..cf9a662 100644
 --- a/filters/filter.h
 +++ b/filters/filter.h
-@@ -372,6 +372,10 @@ enum mp_filter_command_type {
+@@ -372,6 +372,11 @@ enum mp_filter_command_type {
      MP_FILTER_COMMAND_SET_SPEED_RESAMPLE,
      MP_FILTER_COMMAND_SET_SPEED_DROP,
      MP_FILTER_COMMAND_IS_ACTIVE,
 +    // The player is skipping to an hr-seek target: frames before it will not
-+    // be shown (except the last one before it, for a backstep). Sent after the
++    // be shown (except the last one before it, for a backstep, or the last one
++    // before the end of playback, when the target is past it). Sent after the
 +    // filters were reset for the seek; MP_NOPTS_VALUE for none.
 +    MP_FILTER_COMMAND_SET_START_PTS,
  };
  
  struct mp_filter_command {
-@@ -390,6 +394,9 @@ struct mp_filter_command {
+@@ -390,6 +395,11 @@ struct mp_filter_command {
  
      // For MP_FILTER_COMMAND_IS_ACTIVE
      bool is_active;
 +
-+    // For MP_FILTER_COMMAND_SET_START_PTS
++    // For MP_FILTER_COMMAND_SET_START_PTS: the target, and where playback
++    // ends (--end, --length, the A-B loop's B; MP_NOPTS_VALUE: nowhere).
 +    double start_pts;
++    double end_pts;
  };
  
  // Run a command on the filter. Returns success. For libavfilter.
@@ -128,7 +136,7 @@ index 3211082..98be4f5 100644
  # macOS features
  option('macos-10-15-4-features', type: 'feature', value: 'auto', description: 'macOS 10.15.4 SDK Features')
 diff --git a/player/playloop.c b/player/playloop.c
-index 84bbaa3..7350314 100644
+index 84bbaa3..9972024 100644
 --- a/player/playloop.c
 +++ b/player/playloop.c
 @@ -36,6 +36,7 @@
@@ -139,23 +147,26 @@ index 84bbaa3..7350314 100644
  #include "filters/filter_internal.h"
  #include "input/input.h"
  #include "misc/dispatch.h"
-@@ -437,6 +438,10 @@ static void mp_seek(MPContext *mpctx, struct seek_params seek)
+@@ -437,6 +438,13 @@ static void mp_seek(MPContext *mpctx, struct seek_params seek)
              if (dec && hrseek_framedrop)
                  mp_decoder_wrapper_set_start_pts(dec, mpctx->hrseek_pts);
          }
 +
-+        // Video filters may spare the frames the skip will drop.
-+        if (mpctx->vo_chain && mpctx->play_dir > 0)
-+            mp_output_chain_set_start_pts(mpctx->vo_chain->filter, mpctx->hrseek_pts);
++        // Video filters may spare the frames the skip will drop. A target
++        // past the end of playback shows the last frame before that end.
++        if (mpctx->vo_chain && mpctx->play_dir > 0) {
++            mp_output_chain_set_start_pts(mpctx->vo_chain->filter, mpctx->hrseek_pts,
++                                          get_play_end_pts(mpctx));
++        }
      }
  
      if (mpctx->stop_play == AT_END_OF_FILE)
 diff --git a/video/filter/vf_vtsuperres.m b/video/filter/vf_vtsuperres.m
 new file mode 100644
-index 0000000..b5be259
+index 0000000..7c7a326
 --- /dev/null
 +++ b/video/filter/vf_vtsuperres.m
-@@ -0,0 +1,885 @@
+@@ -0,0 +1,1005 @@
 +/*
 + * VideoToolbox's low-latency super resolution as a video filter.
 + *
@@ -187,7 +198,9 @@ index 0000000..b5be259
 + * a session that is still starting) goes out as it came in, and the reason is
 + * in its metadata (vf-metadata/<label>/state and /reason). A session is
 + * started on a queue of its own, because the first one on a machine loads
-+ * the model and takes over a second; frames pass through meanwhile.
++ * the model and takes over a second; frames pass through meanwhile. Removing
++ * the filter does not wait for that start: what the start writes is a
++ * reference-counted state of its own, which the filter lets go of.
 + *
 + * Input: VideoToolbox frames are used as they are when they are '420v' with
 + * the padding the processor asks for, else converted on the GPU with a
@@ -198,6 +211,8 @@ index 0000000..b5be259
 + */
 +
 +#include <math.h>
++#include <stdatomic.h>
++#include <stdlib.h>
 +
 +#import <Foundation/Foundation.h>
 +#import <CoreVideo/CoreVideo.h>
@@ -241,11 +256,19 @@ index 0000000..b5be259
 +    ST_PASS,        // frames pass through; `reason` says why
 +};
 +
-+struct priv {
-+    struct opts *opts;
-+    dispatch_queue_t queue;
-+
-+    mp_mutex lock;              // guards the session fields the queue writes
++/*
++ * What a session start on the queue shares with the filter. The filter holds
++ * one reference and every block on the queue that reads it one more, so the
++ * filter is removed without waiting for a start still running (the first in a
++ * process loads the model: about half a second, which a synchronous `vf`
++ * command would otherwise spend on the caller's thread). A start that ends
++ * after the filter is gone finds `f` NULL, ends its own session and wakes
++ * nobody.
++ */
++struct shared {
++    atomic_int refs;
++    mp_mutex lock;              // guards everything below
++    struct mp_filter *f;        // NULL once the filter is gone
 +    int generation;             // bumped whenever the session is dropped
 +    bool session_ready;
 +    bool session_failed;
@@ -253,6 +276,12 @@ index 0000000..b5be259
 +    double session_start_ms;
 +    id processor;               // VTFrameProcessor, retained
 +    id config;                  // VTLowLatencySuperResolutionScalerConfiguration, retained
++};
++
++struct priv {
++    struct opts *opts;
++    dispatch_queue_t queue;
++    struct shared *sh;
 +
 +    // Owned by the filter thread.
 +    int sess_w, sess_h;         // the source size the session is for (0: none)
@@ -268,6 +297,7 @@ index 0000000..b5be259
 +    bool fit;                   // and its answer
 +    int64_t frames, passed, errors, consec_errors, skipped;
 +    double start_pts;           // the hr-seek's target (MP_NOPTS_VALUE: none)
++    double end_pts;             // where playback ends (MP_NOPTS_VALUE: nowhere)
 +    struct mp_image *held;      // a frame before it, waiting to know if it is the last
 +    struct mp_image *last_out;  // the last frame enlarged, which stands in for a dropped one
 +    double ms_sum, ms_max, ms_last;
@@ -345,26 +375,61 @@ index 0000000..b5be259
 +    return ok;
 +}
 +
++static struct shared *shared_new(struct mp_filter *f)
++{
++    struct shared *sh = calloc(1, sizeof(*sh));
++    if (!sh)
++        return NULL;
++    atomic_init(&sh->refs, 1);
++    mp_mutex_init(&sh->lock);
++    sh->f = f;
++    return sh;
++}
++
++static struct shared *shared_ref(struct shared *sh)
++{
++    atomic_fetch_add(&sh->refs, 1);
++    return sh;
++}
++
++static void end_processor(id proc, id cfg)
++{
++#if HAVE_VTSR_SDK
++    if (@available(macOS 26.0, *))
++        [(VTFrameProcessor *)proc endSession];
++#endif
++    [proc release];
++    [cfg release];
++}
++
++static void shared_unref(struct shared *sh)
++{
++    if (atomic_fetch_sub(&sh->refs, 1) != 1)
++        return;
++    // The filter dropped its session before letting go; this is for safety.
++    if (sh->processor || sh->config)
++        end_processor(sh->processor, sh->config);
++    mp_mutex_destroy(&sh->lock);
++    free(sh);
++}
++
 +static void drop_session(struct priv *p)
 +{
 +    TA_FREEP(&p->last_out);
-+    mp_mutex_lock(&p->lock);
-+    p->generation++;
-+    id proc = p->processor, cfg = p->config;
-+    p->processor = nil;
-+    p->config = nil;
-+    p->session_ready = false;
-+    p->session_failed = false;
-+    mp_mutex_unlock(&p->lock);
++    struct shared *sh = p->sh;
++    mp_mutex_lock(&sh->lock);
++    sh->generation++;
++    id proc = sh->processor, cfg = sh->config;
++    sh->processor = nil;
++    sh->config = nil;
++    sh->session_ready = false;
++    sh->session_failed = false;
++    mp_mutex_unlock(&sh->lock);
 +    if (proc || cfg) {
-+        // Ended on the queue: after a start still running there.
++        // Ended on the queue: after a start still running there. The block
++        // holds only the two objects, so it may run after the filter is gone.
 +        dispatch_async(p->queue, ^{
-+#if HAVE_VTSR_SDK
-+            if (@available(macOS 26.0, *))
-+                [(VTFrameProcessor *)proc endSession];
-+#endif
-+            [proc release];
-+            [cfg release];
++            end_processor(proc, cfg);
 +        });
 +    }
 +    if (p->src_pool)
@@ -397,13 +462,15 @@ index 0000000..b5be259
 +    p->out_w = (int)lrintf(w * p->opts->scale);
 +    p->out_h = (int)lrintf(h * p->opts->scale);
 +
-+    mp_mutex_lock(&p->lock);
-+    int gen = p->generation;
-+    mp_mutex_unlock(&p->lock);
++    struct shared *sh = shared_ref(p->sh);
++    mp_mutex_lock(&sh->lock);
++    int gen = sh->generation;
++    mp_mutex_unlock(&sh->lock);
 +    float scale = p->opts->scale;
-+    struct mp_log *log = f->log;
 +    MP_VERBOSE(f, "starting a session for %dx%d x%g\n", w, h, scale);
 +
++    // Reads nothing of the filter's but `sh`: the filter may be gone when it
++    // ends, and then `sh->f` is NULL.
 +    dispatch_async(p->queue, ^{
 +#if HAVE_VTSR_SDK
 +        if (@available(macOS 26.0, *)) {
@@ -415,52 +482,119 @@ index 0000000..b5be259
 +                NSError *err = nil;
 +                BOOL ok = proc && [proc startSessionWithConfiguration:cfg error:&err];
 +                double ms = (mp_time_sec() * 1e3) - t0;
-+                mp_mutex_lock(&p->lock);
-+                if (gen != p->generation) {
-+                    // Dropped while starting.
-+                    mp_mutex_unlock(&p->lock);
-+                    if (ok)
-+                        [proc endSession];
-+                    [proc release];
-+                    [cfg release];
++                mp_mutex_lock(&sh->lock);
++                if (gen != sh->generation) {
++                    // Dropped while starting, or the filter is gone.
++                    mp_mutex_unlock(&sh->lock);
++                    if (ok) {
++                        end_processor(proc, cfg);
++                    } else {
++                        [proc release];
++                        [cfg release];
++                    }
++                    shared_unref(sh);
 +                    return;
 +                }
-+                p->session_start_ms = ms;
++                sh->session_start_ms = ms;
 +                if (ok) {
-+                    p->processor = proc;
-+                    p->config = cfg;
-+                    p->session_ready = true;
++                    sh->processor = proc;
++                    sh->config = cfg;
++                    sh->session_ready = true;
 +                } else {
-+                    snprintf(p->session_error, sizeof(p->session_error), "%s",
++                    snprintf(sh->session_error, sizeof(sh->session_error), "%s",
 +                             err ? err.localizedDescription.UTF8String : "no configuration");
-+                    p->session_failed = true;
++                    sh->session_failed = true;
 +                    [proc release];
 +                    [cfg release];
 +                }
-+                mp_mutex_unlock(&p->lock);
-+                mp_msg(log, ok ? MSGL_V : MSGL_WARN, "session %s in %.1f ms\n",
-+                       ok ? "started" : "failed", ms);
-+                mp_filter_wakeup(f);
++                // Under the lock: the filter clears `f` under it before it is freed.
++                if (sh->f) {
++                    MP_MSG(sh->f, ok ? MSGL_V : MSGL_WARN, "session %s in %.1f ms\n",
++                           ok ? "started" : "failed", ms);
++                    mp_filter_wakeup(sh->f);
++                }
++                mp_mutex_unlock(&sh->lock);
 +            }
++            shared_unref(sh);
 +            return;
 +        }
 +#endif
-+        mp_mutex_lock(&p->lock);
-+        if (gen == p->generation)
-+            p->session_failed = true;
-+        mp_mutex_unlock(&p->lock);
-+        mp_filter_wakeup(f);
++        mp_mutex_lock(&sh->lock);
++        if (gen == sh->generation) {
++            sh->session_failed = true;
++            if (sh->f)
++                mp_filter_wakeup(sh->f);
++        }
++        mp_mutex_unlock(&sh->lock);
++        shared_unref(sh);
 +    });
++}
++
++/*
++ * The two pools and the output frames context, made together and kept only
++ * when every one of them exists: a half-made set would pass for a usable
++ * session on the next frame (a source pool or a frames context missing under
++ * a destination pool that is there). A failure lets go of what was made, so
++ * frames pass through and the next one tries the whole set again.
++ */
++static const char *make_resources(struct priv *p, id config)
++{
++    CVPixelBufferPoolRef src = NULL, dst = NULL;
++    AVBufferRef *frames = NULL;
++    const char *why = NULL;
++#if HAVE_VTSR_SDK
++    if (@available(macOS 26.0, *)) {
++        VTLowLatencySuperResolutionScalerConfiguration *c = config;
++        src = make_pool(c.sourcePixelBufferAttributes);
++        dst = make_pool(c.destinationPixelBufferAttributes);
++    }
++#endif
++    if (!src || !dst) {
++        why = "pool";
++        goto fail;
++    }
++    if (!p->hw_device &&
++        av_hwdevice_ctx_create(&p->hw_device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, NULL, NULL, 0) < 0)
++    {
++        why = "device";
++        goto fail;
++    }
++    frames = av_hwframe_ctx_alloc(p->hw_device);
++    if (!frames) {
++        why = "device";
++        goto fail;
++    }
++    AVHWFramesContext *fc = (void *)frames->data;
++    fc->format = AV_PIX_FMT_VIDEOTOOLBOX;
++    fc->sw_format = AV_PIX_FMT_NV12;
++    fc->width = p->out_w;
++    fc->height = p->out_h;
++    if (av_hwframe_ctx_init(frames) < 0) {
++        why = "device";
++        goto fail;
++    }
++    p->src_pool = src;
++    p->dst_pool = dst;
++    p->hw_frames = frames;
++    return NULL;
++
++fail:
++    if (src)
++        CVPixelBufferPoolRelease(src);
++    if (dst)
++        CVPixelBufferPoolRelease(dst);
++    av_buffer_unref(&frames);
++    return why;
 +}
 +
 +// Whether a session is usable now; makes the pools on the first ready frame.
 +static bool session_usable(struct mp_filter *f)
 +{
 +    struct priv *p = f->priv;
-+    mp_mutex_lock(&p->lock);
-+    bool ready = p->session_ready, failed = p->session_failed;
-+    id cfg = p->config;
-+    mp_mutex_unlock(&p->lock);
++    mp_mutex_lock(&p->sh->lock);
++    bool ready = p->sh->session_ready, failed = p->sh->session_failed;
++    id cfg = p->sh->config; // only drop_session, on this thread, releases it
++    mp_mutex_unlock(&p->sh->lock);
 +    if (failed) {
 +        p->state = ST_PASS;
 +        p->reason = "session";
@@ -472,38 +606,10 @@ index 0000000..b5be259
 +        return false;
 +    }
 +    if (!p->dst_pool) {
-+#if HAVE_VTSR_SDK
-+        if (@available(macOS 26.0, *)) {
-+            VTLowLatencySuperResolutionScalerConfiguration *c = cfg;
-+            p->src_pool = make_pool(c.sourcePixelBufferAttributes);
-+            p->dst_pool = make_pool(c.destinationPixelBufferAttributes);
-+        }
-+#endif
-+        if (!p->src_pool || !p->dst_pool) {
++        const char *why = make_resources(p, cfg);
++        if (why) {
 +            p->state = ST_PASS;
-+            p->reason = "pool";
-+            return false;
-+        }
-+        if (!p->hw_device &&
-+            av_hwdevice_ctx_create(&p->hw_device, AV_HWDEVICE_TYPE_VIDEOTOOLBOX, NULL, NULL, 0) < 0)
-+        {
-+            p->state = ST_PASS;
-+            p->reason = "device";
-+            return false;
-+        }
-+        p->hw_frames = av_hwframe_ctx_alloc(p->hw_device);
-+        if (p->hw_frames) {
-+            AVHWFramesContext *fc = (void *)p->hw_frames->data;
-+            fc->format = AV_PIX_FMT_VIDEOTOOLBOX;
-+            fc->sw_format = AV_PIX_FMT_NV12;
-+            fc->width = p->out_w;
-+            fc->height = p->out_h;
-+            if (av_hwframe_ctx_init(p->hw_frames) < 0)
-+                av_buffer_unref(&p->hw_frames);
-+        }
-+        if (!p->hw_frames) {
-+            p->state = ST_PASS;
-+            p->reason = "device";
++            p->reason = why;
 +            return false;
 +        }
 +    }
@@ -752,9 +858,9 @@ index 0000000..b5be259
 +                par = [[[NSClassFromString(@"VTLowLatencySuperResolutionScalerParameters") alloc]
 +                        initWithSourceFrame:sf destinationFrame:df] autorelease];
 +            }
-+            mp_mutex_lock(&p->lock);
-+            VTFrameProcessor *proc = [[p->processor retain] autorelease];
-+            mp_mutex_unlock(&p->lock);
++            mp_mutex_lock(&p->sh->lock);
++            VTFrameProcessor *proc = [[p->sh->processor retain] autorelease];
++            mp_mutex_unlock(&p->sh->lock);
 +            NSError *err = nil;
 +            double t0 = (mp_time_sec() * 1e3);
 +            ok = par && proc && [proc processWithParameters:par error:&err];
@@ -788,6 +894,14 @@ index 0000000..b5be259
 +{
 +    return p->start_pts != MP_NOPTS_VALUE && mpi->pts != MP_NOPTS_VALUE &&
 +           mpi->pts < p->start_pts - .005;
++}
++
++// Whether a frame is at or past the end of playback, where the player stops
++// and shows the frame it skipped last (video.c, the same comparison).
++static bool past_end(struct priv *p, struct mp_image *mpi)
++{
++    return p->end_pts != MP_NOPTS_VALUE && mpi->pts != MP_NOPTS_VALUE &&
++           mpi->pts >= p->end_pts;
 +}
 +
 +// Enlarge a frame, or hand it on as it is with the reason; takes mpi.
@@ -869,8 +983,9 @@ index 0000000..b5be259
 + * before the target, the held one is dropped by the player whatever it holds
 + * (it is neither the frame shown nor, for a backstep, the one before the
 + * target) and goes out as a stand-in of the right size; otherwise, and at the
-+ * end of the stream (an hr-seek past the end shows the last frame), it is
-+ * enlarged as any other.
++ * end of the stream or of playback (an hr-seek past the end shows the last
++ * frame before it: past --end that is the held one, whatever the target), it
++ * is enlarged as any other.
 + */
 +static void f_process(struct mp_filter *f)
 +{
@@ -884,7 +999,8 @@ index 0000000..b5be259
 +    if (p->held) {
 +        struct mp_image *held = p->held;
 +        p->held = NULL;
-+        bool dropped = frame.type == MP_FRAME_VIDEO && before_target(p, frame.data);
++        bool dropped = frame.type == MP_FRAME_VIDEO && before_target(p, frame.data) &&
++                       !past_end(p, frame.data);
 +        mp_pin_out_unread(f->ppins[0], frame);
 +        mp_filter_internal_mark_progress(f);
 +        struct mp_image *out = dropped ? standin(p, held) : NULL;
@@ -911,8 +1027,10 @@ index 0000000..b5be259
 +        mp_filter_internal_mark_progress(f);
 +        return;
 +    }
-+    if (!before_target(p, mpi))
++    if (!before_target(p, mpi)) {
 +        p->start_pts = MP_NOPTS_VALUE;
++        p->end_pts = MP_NOPTS_VALUE;
++    }
 +    emit(f, mpi);
 +}
 +
@@ -930,6 +1048,7 @@ index 0000000..b5be259
 +{
 +    struct priv *p = f->priv;
 +    p->start_pts = MP_NOPTS_VALUE;
++    p->end_pts = MP_NOPTS_VALUE;
 +    TA_FREEP(&p->held);
 +}
 +
@@ -938,6 +1057,7 @@ index 0000000..b5be259
 +    struct priv *p = f->priv;
 +    if (cmd->type == MP_FILTER_COMMAND_SET_START_PTS) {
 +        p->start_pts = cmd->start_pts;
++        p->end_pts = cmd->end_pts;
 +        return true;
 +    }
 +    if (cmd->type != MP_FILTER_COMMAND_GET_META)
@@ -956,11 +1076,11 @@ index 0000000..b5be259
 +    mp_tags_set_str(t, "ms", mp_tprintf(40, "%.2f", p->frames ? p->ms_sum / p->frames : 0.0));
 +    mp_tags_set_str(t, "ms-max", mp_tprintf(40, "%.2f", p->ms_max));
 +    mp_tags_set_str(t, "ms-last", mp_tprintf(40, "%.2f", p->ms_last));
-+    mp_mutex_lock(&p->lock);
-+    mp_tags_set_str(t, "start-ms", mp_tprintf(40, "%.1f", p->session_start_ms));
-+    if (p->session_failed)
-+        mp_tags_set_str(t, "error", p->session_error);
-+    mp_mutex_unlock(&p->lock);
++    mp_mutex_lock(&p->sh->lock);
++    mp_tags_set_str(t, "start-ms", mp_tprintf(40, "%.1f", p->sh->session_start_ms));
++    if (p->sh->session_failed)
++        mp_tags_set_str(t, "error", p->sh->session_error);
++    mp_mutex_unlock(&p->sh->lock);
 +    *(struct mp_tags **)cmd->res = t;
 +    return true;
 +}
@@ -968,17 +1088,23 @@ index 0000000..b5be259
 +static void f_destroy(struct mp_filter *f)
 +{
 +    struct priv *p = f->priv;
++    if (!p->sh) // creation failed before anything was made
++        return;
 +    TA_FREEP(&p->held);
 +    drop_session(p);
-+    // The queue ends the session; wait for it so nothing outlives the filter.
-+    dispatch_sync(p->queue, ^{});
++    // Not waited for: a start still running on the queue ends its own session
++    // when it sees the generation moved, and wakes nobody once `f` is NULL.
++    mp_mutex_lock(&p->sh->lock);
++    p->sh->f = NULL;
++    mp_mutex_unlock(&p->sh->lock);
++    shared_unref(p->sh);
++    // Blocks still queued keep the queue alive until they have run.
 +    dispatch_release(p->queue);
 +    if (p->xfer) {
 +        VTPixelTransferSessionInvalidate(p->xfer);
 +        CFRelease(p->xfer);
 +    }
 +    av_buffer_unref(&p->hw_device);
-+    mp_mutex_destroy(&p->lock);
 +}
 +
 +static const struct mp_filter_info vf_vtsuperres_filter = {
@@ -1003,7 +1129,12 @@ index 0000000..b5be259
 +    struct priv *p = f->priv;
 +    p->opts = talloc_steal(p, options);
 +    p->start_pts = MP_NOPTS_VALUE;
-+    mp_mutex_init(&p->lock);
++    p->end_pts = MP_NOPTS_VALUE;
++    p->sh = shared_new(f);
++    if (!p->sh) {
++        talloc_free(f);
++        return NULL;
++    }
 +    p->queue = dispatch_queue_create("mpv.vtsuperres", DISPATCH_QUEUE_SERIAL);
 +
 +    // The renderer loads its VideoToolbox interop when a decoder asks for it;

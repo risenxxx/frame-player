@@ -13,7 +13,7 @@ neither half of that yet, so the libmpv version 2 loads is built from:
 | Patch | Platform | What it adds |
 |---|---|---|
 | `mpv-vulkan-render-api.diff` | macOS | `MPV_RENDER_API_TYPE_VULKAN` (`include/mpv/render_vk.h`, `video/out/vulkan/libmpv_vk.c`): mpv renders with gpu-next into Vulkan images the caller owns, on MoltenVK. Adds an overlay target (subtitles and OSD apart from the picture) and `picture_layout` (the element's whole layout scaled to the picture image). 9 files |
-| `mpv-vtsuperres.diff` | macOS | The `vtsuperres` video filter (`video/filter/vf_vtsuperres.m`): VideoToolbox's low-latency super resolution (macOS 26, Apple silicon), x2, for 8-bit and 10-bit SDR 4:2:0 sources up to 960×960; VideoToolbox frames out, which the renderer maps without a copy. A frame it cannot take passes through, the reason in `vf-metadata/<label>`. Exports `mpv_fp_vtsuperres_support` for the host. Tells the user filters where an hr-seek is going (`MP_FILTER_COMMAND_SET_START_PTS`, from `player/playloop.c`), so that the frames the player will drop are not enlarged. Built only with the macOS 26 SDK; the library loads on macOS 15, where the filter passes everything through. 9 files |
+| `mpv-vtsuperres.diff` | macOS | The `vtsuperres` video filter (`video/filter/vf_vtsuperres.m`): VideoToolbox's low-latency super resolution (macOS 26, Apple silicon), x2, for 8-bit and 10-bit SDR 4:2:0 sources up to 960×960; VideoToolbox frames out, which the renderer maps without a copy. A frame it cannot take passes through, the reason in `vf-metadata/<label>`. Exports `mpv_fp_vtsuperres_support` for the host. Tells the user filters where an hr-seek is going and where playback ends (`MP_FILTER_COMMAND_SET_START_PTS`, from `player/playloop.c`), so that the frames the player will drop are not enlarged, while the last frame before an `end`, `length` or A–B mark that a seek past it shows still is. A session starts on a queue of its own, in a reference-counted state, so removing the filter never waits for it. Built only with the macOS 26 SDK; the library loads on macOS 15, where the filter passes everything through. 9 files |
 | `mpv-d3d11-overlay.diff` | Windows | `MPV_RENDER_PARAM_D3D11_OVERLAY_FBO` (`render_d3d11.h`): subtitles and OSD drawn for a size the caller names into a second texture, left out of the picture. 7 files |
 
 And three patches to a dependency of the Windows build, applied in this order:
@@ -49,7 +49,10 @@ only x2 on macOS 26.5 (`supportedScaleFactorsForFrameWidth:frameHeight:` answers
 nothing for 1280×720 and above), only `'420v'`, and a size the class bounds by
 `maximumDimensions` (960×960) and `minimumDimensions` (96×96). The first session in
 a process takes about 0.5 s (the model is loaded; up to 1.5 s seen in a probe), later
-ones 20–65 ms; frames pass through meanwhile. Per frame: 2.1–3.5 ms on average, 5.7 ms at
+ones 20–65 ms; frames pass through meanwhile. `vf remove` during that start used to wait
+for its end on the caller's thread, the page's: 252 ms measured on a cold start, and
+549–573 ms with the start held at 800 ms on purpose; it no longer waits (0.4–23 ms, the
+chain's rebuild, in the same runs). Per frame: 2.1–3.5 ms on average, 5.7 ms at
 most outside a start, for 480p, 576p and 540p at 24 and 60 fps, with no dropped,
 delayed or mistimed frame. A frame-back-step costs 31–33 ms with the filter against
 22 ms without (215 ms before the filter learned where an hr-seek goes). The full
