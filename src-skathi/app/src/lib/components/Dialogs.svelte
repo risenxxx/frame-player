@@ -22,7 +22,7 @@
   import TorrentPickDialog from '$lib/components/TorrentPickDialog.svelte';
   import TorrentUpdateDialog from '$lib/components/TorrentUpdateDialog.svelte';
   import VpnRouteDialog from '$lib/components/VpnRouteDialog.svelte';
-  import { acceptConversion, cast, declineConversion } from '$lib/cast.svelte';
+  import { acceptConversion, cast, convertKind, declineConversion } from '$lib/cast.svelte';
   import { copyDiagnosis, diag } from '$lib/cast-diagnosis.svelte';
   import { catalog, closeCatalog } from '$lib/catalog.svelte';
   import { chrome, toggleFullscreen } from '$lib/chrome.svelte';
@@ -235,7 +235,7 @@
     subtitles={player.subTracks.some((track) => track.selected || track.secondary)}
     ownAudio={player.audioTracks.some((track) => track.selected && track.external) ? player.audioTracks.filter((track) => !track.external) : []}
     onPickAudio={(track) => selectTrack('audio', track)}
-    rememberable={cast.offer.signature.size !== null}
+    kind={convertKind(cast.offer.signature)}
     onAnswer={(convert, remember) => (convert ? void acceptConversion(remember) : declineConversion())}
   />
 {/if}

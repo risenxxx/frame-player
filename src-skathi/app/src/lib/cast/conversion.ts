@@ -9,6 +9,7 @@ import type { ConvertInfo } from '$host/cast';
 
 import { t } from '../i18n.svelte';
 import type { Track } from '../player.svelte';
+import { sizeLabel, type ConvertSignature, type SizeClass } from './convert-memory';
 import type { TvDevice } from './state.svelte';
 
 /// The sound track a conversion is asked for, by its place among the file's own tracks — the host
@@ -115,4 +116,16 @@ export function conversionText(info: ConvertInfo, speed: number): string {
   const shape = info.target === 'hls' ? 'HLS (TS segments)' : 'progressive MPEG-TS';
   const pace = speed > 0 ? `, ${speed.toFixed(1)}× real time` : '';
   return `${info.encoder} → H.264 ${info.width}×${info.height} ${info.bitrate} kbit/s, ${shape} from ${Math.round(info.start)} s, audio ${info.audio}${pace}`;
+}
+
+/// A kind of file as a remembered "convert without asking" holds it — "MPEG-4 up to 720p", "VC-1 in
+/// WMV up to 1080p" — for the dialog's line and the settings' list; `null` for a picture of no known
+/// size, which no such answer covers.
+export function convertKind(sig: Pick<ConvertSignature, 'codec' | 'container'> & { size: SizeClass | null }): string | null {
+  if (sig.size === null) return null;
+  const codec = codecName(sig.codec);
+  const size = sizeLabel(sig.size);
+  return sig.container
+    ? t('cast.convert_kind_in', { codec, container: sig.container.toUpperCase(), size })
+    : t('cast.convert_kind', { codec, size });
 }

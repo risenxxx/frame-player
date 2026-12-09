@@ -196,8 +196,15 @@ export function issueSeek(pos: number, exact: boolean): Promise<unknown> {
   // A frame-stepping session has to hand mpv back first (forward, hardware
   // decoder) — and before the seek is sent, or the seek is lost to the one the
   // turn queues. Null outside a session, which keeps this synchronous.
+  // Once, not asked again: what the gate waited for is done, and a gate that
+  // failed (mpv refused to turn forward) drops this seek — sent, it would run
+  // backward — leaving the next one to try the turn again.
   const settle = frameStepBeforeSeek();
-  if (settle) return settle.then(() => issueSeek(pos, exact));
+  if (settle) return settle.then(() => sendSeek(pos, exact), () => {});
+  return sendSeek(pos, exact);
+}
+
+function sendSeek(pos: number, exact: boolean): Promise<unknown> {
   const startedAt = performance.now();
   return command('seek', [pos, exact ? 'absolute+exact' : 'absolute+keyframes'])
     .catch(() => {})
@@ -599,9 +606,14 @@ export function seekRelative(delta: number, exact = false) {
   // to the absolute one the turn queued.
   const settle = frameStepBeforeSeek();
   if (settle) {
-    void settle.then(() => seekRelative(delta, exact));
+    void settle.then(() => seekRelativeNow(delta, exact), () => {});
     return;
   }
+  seekRelativeNow(delta, exact);
+}
+
+function seekRelativeNow(delta: number, exact: boolean) {
+  if (!player.hasFile) return;
   const wrapped = wrapInAbLoop(player.timePos + delta);
   if (wrapped !== null) {
     // An absolute seek: the point is precisely that it is no longer `delta`
