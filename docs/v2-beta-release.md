@@ -452,8 +452,8 @@ An installed copy downloads each package from that release (`RELEASES_BASE`/`v<v
 feed's file name) and from the bucket, one after the other, every attempt held to the signed feed's size
 and SHA-256: some networks cut long transfers from the bucket's host while the feed, a few kilobytes,
 gets through. Which goes first is the site's hint: each check of the built-in feed asks
-`https://frameplayer.app/api/update-source` (`HINT_URL`; the mirror's `HINT_MIRROR_URL` only when the
-first name gives no HTTP answer at all), 2.5 s per address, and gets `{"first":"github"}` or
+`https://frameplayer.app/api/update-source` (`HINT_URL`, never by the site's mirror, which would answer
+by the mirror's own country), within 2.5 s, and gets `{"first":"github"}` or
 `{"first":"bucket"}` by the request's country. Only an exact `"bucket"` puts the bucket first — the
 bucket is faster and steadier where both get through (19–36 MB/s against GitHub's 4–29 MB/s with
 stalls); no answer, an error status, bad JSON or another value keeps GitHub first, which is also what a

@@ -24,7 +24,7 @@
 //!
 //! **Which host goes first is the site's hint.** GitHub is slower and less steady than the bucket
 //! where both get through (measured 4–29 MB/s with stalls, against 19–36 MB/s), so each check of the
-//! built-in feed asks [`HINT_URL`] (then [`HINT_MIRROR_URL`] if the first name is not reached) once,
+//! built-in feed asks [`HINT_URL`] once,
 //! within a few seconds, which host to try first; the site answers by the request's country. Only an
 //! exact `{"first":"bucket"}` puts the bucket first: anything else — no answer, a timeout, an error,
 //! another value — keeps the GitHub release first. Whichever goes first is bounded the same way
@@ -56,10 +56,9 @@ pub const RELEASES_BASE: &str = "https://github.com/risenxxx/frame-player/releas
 /// by the request's country, `no-store`.
 pub const HINT_URL: &str = "https://frameplayer.app/api/update-source";
 
-/// The same answer by the site's other name (the same worker by another way, as `MIRROR_URL` in
-/// `feedback.rs`), asked only when the first name is not reached at all.
-pub const HINT_MIRROR_URL: &str = "https://mirror.frameplayer.app/api/update-source";
-
+/// Deliberately not asked by the site's other name: the mirror forwards to the site, which would
+/// then answer by the *mirror's* country. A copy that cannot reach the site's own name is most
+/// likely on a network that cuts it, where the bucket is cut too — the GitHub release goes first.
 /// What one address of the hint may take, connection included: the check waits for it.
 const HINT_TIMEOUT: Duration = Duration::from_millis(2500);
 
@@ -251,31 +250,25 @@ fn hint() -> &'static Mutex<Option<Source>> {
     H.get_or_init(Default::default)
 }
 
-/// Asks the site which host goes first: [`HINT_URL`], then [`HINT_MIRROR_URL`] only when the first
-/// name gave no HTTP answer at all (an error status is an answer: the hint is not there). None on
-/// anything but a hint.
+/// Asks the site which host goes first, at [`HINT_URL`] only. None on anything but a hint.
 fn ask_hint(log: &dyn Fn(&str)) -> Option<Source> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(HINT_TIMEOUT))
         .user_agent(concat!("FramePlayer2/", env!("CARGO_PKG_VERSION")))
         .build()
         .into();
-    for url in [HINT_URL, HINT_MIRROR_URL] {
-        let body = agent.get(url).call().and_then(|mut r| r.body_mut().with_config().limit(HINT_LIMIT).read_to_vec());
-        match body {
-            Ok(b) => {
-                let h = parse_hint(&b);
-                log(&format!("hint {url}: {h:?}"));
-                return h;
-            }
-            Err(e @ ureq::Error::StatusCode(_)) => {
-                log(&format!("hint {url}: {e}"));
-                return None;
-            }
-            Err(e) => log(&format!("hint {url}: {e}")),
+    let body = agent.get(HINT_URL).call().and_then(|mut r| r.body_mut().with_config().limit(HINT_LIMIT).read_to_vec());
+    match body {
+        Ok(b) => {
+            let h = parse_hint(&b);
+            log(&format!("hint {HINT_URL}: {h:?}"));
+            h
+        }
+        Err(e) => {
+            log(&format!("hint {HINT_URL}: {e}"));
+            None
         }
     }
-    None
 }
 
 /// An http(s) feed: the feed read and verified here before Velopack sees it, and every package
@@ -972,7 +965,7 @@ mod tests {
         assert!(!is_built_in(&format!("{FEED_BASE}/other/{PLATFORM}")));
         assert!(!is_built_in("http://127.0.0.1:8000/x"));
         assert!(!is_built_in("/tmp/feed"));
-        assert!(HINT_URL.starts_with("https://frameplayer.app/") && HINT_MIRROR_URL.starts_with("https://mirror.frameplayer.app/"));
+        assert!(HINT_URL.starts_with("https://frameplayer.app/"));
     }
 
     #[test]
