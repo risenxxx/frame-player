@@ -1,4 +1,6 @@
 import sk;
+import sk.color;
+import sk.tone;
 
 // The glass control bar (Overrides.svelte's `--shading`), clear liquid glass with local darkening.
 //
@@ -140,25 +142,18 @@ struct LiquidPlus : IEffect
         return lerp(b, b * b * (3.0 - 2.0 * b), wide);
     }
 
+    // Luminance of a premultiplied backdrop sample.
     float lum(float4 c)
     {
-        return dot(c.rgb / max(c.a, 1e-4), float3(0.2126, 0.7152, 0.0722));
+        return luminance709(c.rgb / max(c.a, 1e-4));
     }
 
-    float3 toLinear(float3 c)
-    {
-        return select(c <= 0.04045, c / 12.92, pow((max(c, 0.0) + 0.055) / 1.055, 2.4));
-    }
-
-    float3 toSrgb(float3 c)
-    {
-        c = max(c, 0.0);
-        return select(c <= 0.0031308, c * 12.92, 1.055 * pow(c, 1.0 / 2.4) - 0.055);
-    }
-
+    // OKLab from sRGB-encoded colour, with the direct linear-sRGB -> LMS matrix (Ottosson's). Skathi's
+    // `convert<Srgb, Oklab>` goes through XYZ with its own matrices and powers, which moved up to 2 of 255
+    // levels on ~0.15 % of the bar's pixels (measured), so the bar keeps its own pair.
     float3 toOklab(float3 srgb)
     {
-        float3 c = toLinear(srgb);
+        float3 c = Srgb.decode(srgb);
         float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
         float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
         float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
@@ -181,7 +176,7 @@ struct LiquidPlus : IEffect
         float3 c = float3(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
                           -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
                           -0.0041960863 * l - 0.7034186147 * m + 1.7076926071 * s);
-        return saturate(toSrgb(c));
+        return saturate(Srgb.encode(c));
     }
 
     // A refracted sample position `q` for the glass pixel `p`: when `p` lies outside the picture's
@@ -369,7 +364,7 @@ struct LiquidPlus : IEffect
             rgb.b += clamp(cb.b / max(cb.a, 1e-4) - c0.b / a0, -0.12, 0.12);
         }
 
-        float l = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+        float l = luminance709(rgb);
         // The boost fades in with the colour's own colourfulness: none for a near-neutral (a warm white
         // stays the white it was).
         float colourful = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
@@ -391,7 +386,7 @@ struct LiquidPlus : IEffect
             rgb *= 1.0 - darken;
             float sm = smoke * darken;
             float mm = around * (1.0 - darken);
-            float l2 = dot(rgb, float3(0.2126, 0.7152, 0.0722));
+            float l2 = luminance709(rgb);
             float3 vivid = l2 + (rgb - l2) * (1.0 + 0.8 * sm);
             vivid = mm + (vivid - mm) * (1.0 + 0.6 * sm);
             rgb = lerp(rgb, saturate(vivid) * float3(0.97, 0.985, 1.02), saturate(smoke));
