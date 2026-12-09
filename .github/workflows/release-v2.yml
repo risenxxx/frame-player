@@ -127,8 +127,6 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          # wasm32: fetch-skathi.mjs builds sk check's CSS checker.
-          targets: wasm32-unknown-unknown
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
@@ -236,17 +234,9 @@ jobs:
             } >> "$GITHUB_ENV"
           fi
 
-      # Skathi's JS packages at the pinned commit. On Windows with the system's own tar.exe first on
-      # PATH: Git Bash's GNU tar has no --uid (src-skathi/README.md, Windows step 1).
-      - name: Skathi's packages
-        run: |
-          set -euo pipefail
-          if [ "$RUNNER_OS" = Windows ]; then
-            PATH="/c/Windows/System32:$PATH" node src-skathi/scripts/fetch-skathi.mjs
-          else
-            node src-skathi/scripts/fetch-skathi.mjs
-          fi
-          (cd src-skathi/app && bun install --frozen-lockfile)
+      # The page's packages, Skathi's from npm at the version of the crate (src-skathi/app/package.json).
+      - name: The page's packages
+        run: (cd src-skathi/app && bun install --frozen-lockfile)
 
       # The page's tests read the repository root's generated tsconfig (svelte-kit sync) and the
       # staged public directory, as on a developer's machine.

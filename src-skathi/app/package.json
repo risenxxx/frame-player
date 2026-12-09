@@ -3,8 +3,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "fetch-skathi": "node ../scripts/fetch-skathi.mjs",
-    "postinstall": "node -e \"require('fs').copyFileSync('.skathi/sk-css.wasm.br','node_modules/@skathi-native/cli/check/sk-css.wasm.br')\"",
     "stage": "node ../scripts/stage.mjs",
     "payload": "node ../scripts/stage.mjs && node ../scripts/payload-version.mjs publish",
     "sk": "sk",
@@ -19,17 +17,14 @@
     "gates": "bun run check-private && bun run check && bun run check-runes && bun run check-imports && bun run check-host && bun run check-separation && bun run css-orphans && bun run test"
   },
   "dependencies": {
-    "@skathi-native/runtime": "file:.skathi/skathi-native-runtime.tgz",
+    "@skathi-native/runtime": "0.12.0",
     "svelte": "5.59.0"
   },
   "devDependencies": {
-    "@skathi-native/cli": "file:.skathi/skathi-native-cli.tgz",
+    "@skathi-native/cli": "0.12.0",
     "@sveltejs/vite-plugin-svelte": "^7.3.2",
     "svelte-check": "^4.7.8",
     "typescript": "^6",
     "vitest": "^4.1.10"
-  },
-  "overrides": {
-    "@skathi-native/runtime": "file:.skathi/skathi-native-runtime.tgz"
   }
 }

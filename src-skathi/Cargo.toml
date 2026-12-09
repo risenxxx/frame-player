@@ -11,16 +11,14 @@ name = "frameplayer"
 path = "src/main.rs"
 
 [dependencies]
-# The pin is read by scripts/fetch-skathi.mjs too, so the JS packages come from the same commit.
 # `prod`: the production runtime. `storages`: localStorage. `clipboard`: navigator.clipboard.
-# Devtools need a bundle a git dependency cannot build, so they are off unless asked for (README).
-skathi = { git = "https://github.com/argon-chat/skathi", rev = "b2e5f22b33159dd68e65e27353a7f4bffcda8625", default-features = false, features = ["prod", "storages", "clipboard"] }
-# Never named in the code: it is here for its features. Since Skathi's 6db0a254 the desktop services
-# are Cargo features of `sk-app` (on by default there), and the `skathi` crate neither forwards them
-# nor builds with `tray` off (it re-exports `sk_app::tray`). These are the services the host was
-# built with before that change, so the build is what it was. `badge` is left out on purpose: with it
-# `appWindow.setProgressBar` works, which the page already calls (README, "Skathi's own APIs").
-sk-app = { git = "https://github.com/argon-chat/skathi", rev = "b2e5f22b33159dd68e65e27353a7f4bffcda8625", default-features = false, features = ["tray", "notifications", "dialogs", "share", "webauthn", "media-session", "capture", "network", "power"] }
+# Devtools need a bundle the published crate does not build, so they are off unless asked for (README).
+# The desktop services are Cargo features of the crate, all off without its defaults: these are the
+# ones the host is built with. `network` is also what tells a metered connection. `badge` is left
+# out on purpose: with it `appWindow.setProgressBar` works, which the page already calls (README,
+# "Skathi's own APIs"). The version is the JS packages' too (app/package.json): the host refuses a
+# payload another version built.
+skathi = { version = "0.12", default-features = false, features = ["prod", "storages", "clipboard", "tray", "notifications", "dialogs", "share", "webauthn", "media-session", "capture", "network", "power"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"
@@ -86,7 +84,7 @@ core-foundation = "0.10"
 ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
 
 [target.'cfg(windows)'.dependencies]
-skathi = { git = "https://github.com/argon-chat/skathi", rev = "b2e5f22b33159dd68e65e27353a7f4bffcda8625", default-features = false, features = ["native-dx12"] }
+skathi = { version = "0.12", default-features = false, features = ["native-dx12"] }
 windows-numerics = "0.3"
 # The file types' registration (src/windows/shell.rs); the version Skathi already builds.
 windows-registry = "0.100"
@@ -156,11 +154,10 @@ lean = []
 cc = "1"
 embed-resource = "3"
 
-# Replicated from Skathi's workspace root: [patch] applies only from the root of a build.
-# skathi-taffy is the commit of Skathi's vendor/taffy submodule at the pinned Skathi commit.
 [patch.crates-io]
+# Skathi's embedding guide ("The async-task patch"): the waker fix it builds with, merged upstream
+# (smol-rs/async-task#108) and not yet released. [patch] applies only from the root of a build.
 async-task = { git = "https://github.com/smol-rs/async-task", rev = "41fd3359c75e221bd8b187a8ee361aa309c1714c" }
-skathi-taffy = { git = "https://github.com/argon-chat/taffy", rev = "458d8fa752619cceafdde9cd3d53b226af9bdcdd" }
 # librqbit crates vendored with fixes upstream has in no release, shared with version 1 at the
 # repository root (`../vendor/README.md`): the DHT survives Windows' routine UDP receive errors,
 # librqbit carries MSE and two storage accessors, dualstack-sockets binds to an interface on Windows.

@@ -10,7 +10,7 @@ symptom as it was reported, the build it was seen in, the status, and the cause 
 | 2 | Moving the window stops the video and the seekbar | Windows beta.1 | Fixed in Skathi (#110), with the pin at 8a9b3acb; measured on the PC (beta.4) |
 | 3 | While resizing, the video lags and flickers, as if frames jump back | Windows beta.1 | Fixed on `sklayer` (840b7c3); measured on the PC: 0 of 40 steps (beta.4). Reported again in beta.5: see 20 |
 | 4 | Dropping a file onto the window does nothing | macOS `v2` | Fixed in the stub. Run on macOS through devtools' drop; not yet run on Windows or with a real Finder drag |
-| 5 | `bun install --frozen-lockfile` in `app/` fails on Windows: integrity check of both Skathi tarballs | Windows beta.3 build | Two causes: xattrs on the Mac, then the gzip header's OS byte (0x0a on Windows, 0x13 on macOS). Both fixed in the packer (50289b4: byte 9 is 0xff everywhere); lock from the Mac. To confirm: a PC pack gives the same hashes |
+| 5 | `bun install --frozen-lockfile` in `app/` fails on Windows: integrity check of both Skathi tarballs | Windows beta.3 build | Two causes: xattrs on the Mac, then the gzip header's OS byte (0x0a on Windows, 0x13 on macOS). Both fixed in the packer (50289b4: byte 9 is 0xff everywhere); lock from the Mac. Retired 2026-12-09: the packages come from npm since Skathi 0.12, and the packer is gone |
 | 6 | `cargo clippy` warns 8 times on Windows | Windows beta.3 build | Fixed (6141659): none on Windows. macOS: 9 warnings, none in code changed since beta.4 |
 | 7 | The notices may not cover the Windows libmpv (0.42 + libplacebo, statically linked) or the MSVC runtime DLLs shipped beside it | Windows beta.3 | Not checked |
 | 8 | The mouse wheel moves the volume by 2–3 instead of 5 | Windows beta.3 | Fixed in Skathi (#121): a notch is 100 px; the stub's rescale removed with the pin at 2dc47fbb. Not measured on screen (no synthetic input) |
@@ -347,6 +347,10 @@ differ in one byte: the gzip header's OS field. zlib writes 0x0a on Windows and 
 with that byte set to 0x13 hashes exactly to the Mac's lock entries, at both pins. The fix is for the packer to
 write one fixed byte on every system and regenerate the lock once. Until then the lock matches the machine that
 last wrote it.
+
+**Retired** (2026-12-09). Since Skathi 0.12 the two packages come from npm at the crate's version, and
+`scripts/fetch-skathi.mjs` is gone with the git pin: nothing is packed on either system, and `bun.lock` holds
+the registry's hashes.
 
 ## 6. `cargo clippy` warnings
 
