@@ -1687,7 +1687,7 @@ Known limit: Skathi's single instance on Windows is keyed by the application's
 name for an unpackaged app, not by its data folder, so a portable copy started
 while an installed one runs hands its file to the installed one (and the other
 way round). The fix is Skathi's: a key from the data folder, as it already does
-for a packaged app with a profile override.
+for a packaged app with a profile override (skathi#360).
 
 Still open, the run on a PC:
 
