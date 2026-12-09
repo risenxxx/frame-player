@@ -479,6 +479,8 @@ async function loadFilesNow(paths: string[]) {
   // intent, and only one torrent can be opened at a time anyway.
   if (torrents.length && !videos.length) {
     opens += 1;
+    // mpv first: a player that cannot start does not start a swarm.
+    if (!(await ready)) throw new Error('mpv is not initialized');
     hooks.openTorrentFile?.(torrents[0]);
     return;
   }

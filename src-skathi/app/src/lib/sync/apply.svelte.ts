@@ -45,7 +45,7 @@ import { hasYtdlp, isNetworkSource, loadFiles, opensBegun, opensSettled, player,
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
-import { addTorrent, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
+import { addTorrent, releaseTorrent, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
 import { followRoomTrack } from '../tracks.svelte';
 import { parseTorrentUrl, sourceId } from '../source';
 import { capFor, clientCaps } from './caps';
@@ -710,7 +710,15 @@ async function openContent(ref: ContentRef | null) {
         reportOpenFailure(t('sync.no_such_file'));
         return;
       }
-      if (!(await playerStill())) return;
+      if (!(await playerStill())) {
+        // Left behind by a leave or the viewer's own open, the torrent this
+        // added is let go — unless a newer room open or what plays now uses it.
+        const now = player.filename !== null ? parseTorrentUrl(player.filePath ?? '') : null;
+        if (!run.stale && torrent.info?.info_hash === info.info_hash && now?.infoHash !== info.info_hash) {
+          void releaseTorrent();
+        }
+        return;
+      }
       roomLoadSrc = file.url;
       await loadFiles([file.url]);
       if (run.stale) return;

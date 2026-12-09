@@ -993,6 +993,7 @@ async function openTorrentById(id: string): Promise<boolean> {
     if (!run.stale) opening.busy = false;
     return false;
   }
+  if (run.stale) return false;
   const resolved = await resolveTorrentFile(id);
   if (overtaken(run)) return false;
   if (!resolved) {
