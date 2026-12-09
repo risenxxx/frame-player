@@ -64,6 +64,7 @@ import {
   castTogglePause,
 } from './cast.svelte';
 import { holdDuring, holdFor, publishCount, publishState, roomMoveCount, wire } from './sync/wire.svelte';
+import { beforeClose } from './before-close';
 import { raiseCurtain } from './curtain.svelte';
 import { formatTime } from './format';
 import { nextSpeed } from './speed';
@@ -370,8 +371,9 @@ export function advance(dir: 1 | -1) {
     void castAdvance(dir);
     return;
   }
-  // Dark first, then the command: see curtain.svelte.ts.
-  void raiseCurtain().then(() => command(dir === 1 ? 'playlist-next' : 'playlist-prev', []));
+  // Dark first, then the command: see curtain.svelte.ts. The poster of the file
+  // being left is taken meanwhile (before-close.ts).
+  void Promise.all([raiseCurtain(), beforeClose()]).then(() => command(dir === 1 ? 'playlist-next' : 'playlist-prev', []));
 }
 
 /// Open a specific queue entry — the panel's rows, and Enter on the end screen.

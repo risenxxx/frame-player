@@ -25,7 +25,7 @@ struct MpvModule {
 /// `appLaunch` (a second launch handed to this one). An event the page subscribes to and the module
 /// lacks stops the app at start: `render-busy` (render_watch.rs, both systems) is one the page
 /// subscribes to at start.
-#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, "render-busy" = Value))]
+#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, "render-busy" = Value, preview = Value))]
 impl MpvModule {
     /// The plugin's `init`: options in order, then `[name, format]` pairs to observe.
     pub fn init(&self, options: Vec<(String, Value)>, observed: Vec<(String, String)>) -> Result<(), String> {
@@ -589,9 +589,26 @@ impl MpvModule {
     /// for the file's kind (preview_verdict.rs `AUTO_OFF`), which `always` ignores. `source`: what
     /// playback opened (a torrent's loopback address where `path` is its file on disk), whose kind Auto
     /// reads from playback.
-    #[task]
-    pub fn preview_frame(&self, path: String, source: String, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
-        self.core.preview_frame(&path, &source, pos, width, always, limit_ms)
+    ///
+    /// Started here and answered with the `preview` event, `{id, ok, value | error}`: opening a core can
+    /// take seconds, and a link's waits on the network, so neither holds one of Skathi's task workers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn preview_frame(&self, id: f64, path: String, source: String, pos: f64, width: u32, always: bool, limit_ms: f64) {
+        let core = self.core.clone();
+        let spawned = std::thread::Builder::new().name("mpv-preview-ask".into()).spawn(move || {
+            let answer = match core.preview_frame(&path, &source, pos, width, always, limit_ms) {
+                Ok(pts) => serde_json::json!({ "id": id, "ok": true, "value": pts }),
+                Err(error) => serde_json::json!({ "id": id, "ok": false, "error": error }),
+            };
+            if let Some(ui) = core.ui.get() {
+                let _ = ui.emit_to("mpv", "preview", &answer);
+            }
+        });
+        if let Err(e) = spawned {
+            if let Some(ui) = self.core.ui.get() {
+                let _ = ui.emit_to("mpv", "preview", &serde_json::json!({ "id": id, "ok": false, "error": e.to_string() }));
+            }
+        }
     }
 
     /// V2-12 step 5: whether a hover over `path` shows its storyboard cell as a PQ picture on
@@ -664,12 +681,7 @@ impl MpvModule {
         thumbs::poster_saved(id)
     }
 
-    #[task]
-    pub fn poster_capture(&self, id: String, path: String, positions: Vec<f64>) -> Result<bool, String> {
-        thumbs::poster_capture(id, path, positions)
-    }
-
-    /// Where mpv is to write the frame a link's poster is made from (emptied first).
+    /// Where mpv is to write the frame a poster is made from (emptied first).
     pub fn poster_frame_path(&self) -> String {
         thumbs::poster_frame_path()
     }

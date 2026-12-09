@@ -4,8 +4,9 @@
 //! - Made by the first resting hover on a file, closed [`IDLE`] after the last one, and before
 //!   playback opens another file: its decoder session and its memory are held only while a viewer
 //!   is at the seekbar.
-//! - Local files only. A link or a torrent's loopback address is refused here, and the page asks
-//!   `thumbs.rs` as before (step 4 of the roadmap).
+//! - Local files and links (step 4 of the roadmap, preview_link.rs): a link is opened as playback opened
+//!   it, with playback's network options, and is neither measured nor judged by Auto. A torrent's
+//!   loopback address is refused: the page asks with its file on disk, where it has arrived.
 //! - Playback first: the core asks for playback's own `hwdec`, and mpv itself falls back to software
 //!   when the hardware has no session left for it. Should playback be found without its hardware
 //!   decoder after the core opened, the core is made again in software and playback is asked to take
@@ -36,9 +37,10 @@ use windows::core::Interface;
 use windows::Win32::Foundation::LUID;
 use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIDevice, IDXGIFactory4};
 
-use super::preview::{Display, Preview, Settings};
+use super::preview::{Carried, Display, Preview, Settings};
 use super::preview_layer;
 use super::{Api, Raw};
+use crate::preview_link::CARRIED;
 use crate::preview_release::Releases;
 use crate::preview_verdict::{self as verdict, Baseline, Counters, Measure, Store, Timing};
 
@@ -84,6 +86,9 @@ struct State {
     open: Option<Open>,
     /// A file the core could not open: not tried again until another file was.
     failed: Option<String>,
+    /// A link the core could not open, and how many times: a network's failure may pass, so it is tried
+    /// again at later rests, [`LINK_TRIES`] times in all before it counts as `failed`.
+    link_failed: Option<(String, u32)>,
     /// Playback lost its hardware decoder to a preview core once: software from then on.
     software: bool,
     used: Option<Instant>,
@@ -187,6 +192,34 @@ unsafe fn kind_of(api: &Api, playback: Raw, path: &str, gap: Option<f64>) -> Opt
     verdict::kind(&string(api, playback, c"video-format"), int(c"video-params/w"), int(c"video-params/h"), &pixfmt, fps, gap)
 }
 
+/// What playback opened for the link `path`: the stream a resolver gave (`stream-open-filename`, an EDL of
+/// separate video and audio among them), or the link itself. An error when playback is on another file.
+unsafe fn link_target(api: &Api, playback: Raw, path: &str) -> Result<String, String> {
+    if string(api, playback, c"path") != path {
+        return Err("playback opened another file".into());
+    }
+    let opened = string(api, playback, c"stream-open-filename");
+    Ok(if opened.is_empty() { path.to_string() } else { opened })
+}
+
+/// How many times a link's core may fail to open before the link counts as one it cannot open.
+const LINK_TRIES: u32 = 3;
+
+/// A link's options as playback has them ([`CARRIED`]), read only while playback is on that link and
+/// opened it as `target`, before and after: a file change between the hover's admission and this read
+/// would otherwise give the next file's headers and cookies to the previous link.
+unsafe fn link_carried(api: &Arc<Api>, playback: Raw, path: &str, target: &str) -> Result<Vec<Arc<Carried>>, String> {
+    let on = || link_target(api, playback, path).is_ok_and(|t| t == target);
+    if !on() {
+        return Err("playback opened another file".into());
+    }
+    let carried = CARRIED.iter().filter_map(|name| Carried::read(api, playback, name)).map(Arc::new).collect();
+    if !on() {
+        return Err("playback opened another file".into());
+    }
+    Ok(carried)
+}
+
 /// How long playback's close waits for a hover to let a retired core go ([`Host::close`]): the hover
 /// is answered at once, so this is only a bound.
 const RELEASE_WITHIN: Duration = Duration::from_secs(2);
@@ -288,13 +321,20 @@ impl Host {
         if !preview_layer::ready() {
             return Err("the preview has no layer: the window does not compose through DirectComposition".into());
         }
-        if path.contains("://") || !Path::new(path).is_file() {
-            return Err("the preview core opens local files only".into());
+        // A link (preview_link.rs): opened as playback opened it, never measured, no verdict.
+        let link = crate::preview_link::is_link(path);
+        if !link && (path.contains("://") || !Path::new(path).is_file()) {
+            return Err("the preview core opens local files and links only".into());
         }
         let shown_for = (display.hdr, display.white.round() as i64, display.peak.round() as i64);
         let picture = on_playback(&self.playback, |api, playback| PICTURE.map(|name| unsafe { string(api, playback, name) }))?;
-        let gap = self.keyframe_gap(path);
-        let kind = on_playback(&self.playback, |api, playback| unsafe { kind_of(api, playback, source, gap) })?;
+        let target = if link { Some(on_playback(&self.playback, |api, playback| unsafe { link_target(api, playback, path) })??) } else { None };
+        let kind = if link {
+            None
+        } else {
+            let gap = self.keyframe_gap(path);
+            on_playback(&self.playback, |api, playback| unsafe { kind_of(api, playback, source, gap) })?
+        };
         let (known, wanted, measuring) = {
             // Playback's lock before the state's, as everywhere: the counters below are read under both.
             let held = self.playback.lock().unwrap();
@@ -348,7 +388,7 @@ impl Host {
         // The core opens outside the lock (its first frame can take seconds): playback's close meanwhile
         // gives it up, and it is installed only if playback is still on the file it was asked for.
         if let Some((cancel, wanted)) = wanted {
-            let (made, lost) = open(&wanted, &cancel, &api, &self.playback, path, width, &picture, display, adapter, known.map(|e| e.hardware));
+            let (made, lost) = open(&wanted, &cancel, &api, &self.playback, path, target.as_deref(), width, &picture, display, adapter, known.map(|e| e.hardware));
             let mut s = self.state.lock().unwrap();
             if s.opening.as_ref().is_some_and(|c| Arc::ptr_eq(c, &cancel)) {
                 s.opening = None;
@@ -370,6 +410,7 @@ impl Host {
             match made {
                 Ok(preview) => {
                     s.failed = None;
+                    s.link_failed = None;
                     // A carried option playback changed while the core was opening reached no core
                     // (`changed` had none to give it to): it is given now, so the preview never draws
                     // with a setting playback no longer has.
@@ -382,9 +423,19 @@ impl Host {
                 }
                 Err(e) => {
                     eprintln!("[fpui preview] {e}");
-                    s.failed = Some(path.to_string());
                     // No core answered: the measurement had nothing of its own to time or to blame.
                     s.measure = None;
+                    if link {
+                        let tries = match &s.link_failed {
+                            Some((of, n)) if of == path => n + 1,
+                            _ => 1,
+                        };
+                        if tries < LINK_TRIES {
+                            s.link_failed = Some((path.to_string(), tries));
+                            return Err(transient(e));
+                        }
+                    }
+                    s.failed = Some(path.to_string());
                     return Err(e);
                 }
             }
@@ -412,7 +463,18 @@ impl Host {
                 }
             }
         }
+        // A link whose core failed (the stream broke off, the server stopped answering it) is not asked
+        // again: the next rest opens a fresh core. One that only timed out or was superseded stays open.
+        let dead = (link && shot.is_err() && preview.failed())
+            .then(|| {
+                let mut s = self.state.lock().unwrap();
+                let ours = s.open.as_ref().is_some_and(|o| Arc::ptr_eq(&o.preview, &preview));
+                if ours { s.open.take().map(|o| self.releases.hold(o)) } else { None }
+            })
+            .flatten();
         drop(preview);
+        // Let go outside the lock, counted in `releases` like the reaper's.
+        drop(dead);
         if log() {
             match &shot {
                 Ok(s) => eprintln!(
@@ -429,7 +491,9 @@ impl Host {
             }
         }
         // A hover a newer one or a close took the place of is that hover's failure, not the file's.
-        let pts = shot.map_err(|e| if e == "superseded" || e == "the preview core was closed" { transient(e) } else { e })?.pts;
+        // A link's seek that failed is the network's at that moment (a timeout), not the link's: asked
+        // again at the next rest.
+        let pts = shot.map_err(|e| if link || e == "superseded" || e == "the preview core was closed" { transient(e) } else { e })?.pts;
         // The answer's picture went to the layer from the core's control thread: it is there unless that
         // failed, which is this hover's failure.
         preview_layer::shown().map(|()| pts).map_err(transient)
@@ -577,13 +641,31 @@ fn settle(s: &mut State, api: &Api, playback: Raw, closing: bool) {
 /// `decoder`: the one a kept verdict names (hardware or not), so the core does not time the two again.
 /// Outside the keeper's lock: `cancel` gives it up. With the core or the error, whether playback lost its
 /// hardware decoder to it (the next cores are then in software, whether or not this one opened).
+/// `target`: for a link, what playback opened for it ([`link_target`]); the core then also takes playback's
+/// network options and its decoders are not timed.
 #[allow(clippy::too_many_arguments)]
 fn open(
-    s: &Wanted, cancel: &AtomicBool, api: &Arc<Api>, playback: &Mutex<Option<Playback>>, path: &str, width: u32, picture: &[String; 2], display: Display, adapter: LUID,
-    decoder: Option<bool>,
+    s: &Wanted, cancel: &AtomicBool, api: &Arc<Api>, playback: &Mutex<Option<Playback>>, path: &str, target: Option<&str>, width: u32, picture: &[String; 2],
+    display: Display, adapter: LUID, decoder: Option<bool>,
 ) -> (Result<Arc<Preview>, String>, bool) {
     let mut render = s.options.clone();
     render.extend(PICTURE.iter().zip(picture).map(|(k, v)| (k.to_string_lossy().into_owned(), v.clone())));
+    // Read while playback is still on the file (`cancel` clear), as its decoder is below.
+    let carried: Vec<Arc<Carried>> = match target {
+        None => Vec::new(),
+        Some(target) => {
+            let read = on_playback(playback, |_, raw| {
+                if cancel.load(Ordering::Acquire) {
+                    return Err("playback opened another file".to_string());
+                }
+                unsafe { link_carried(api, raw, path, target) }
+            });
+            match read.and_then(|r| r) {
+                Ok(c) => c,
+                Err(e) => return (Err(e), false),
+            }
+        }
+    };
     let make = |hwdec: &str| -> Result<Preview, String> {
         let settings = Settings {
             hwdec: hwdec.to_string(),
@@ -595,9 +677,10 @@ fn open(
             adapter: None,
             luid: Some(adapter),
             play: None,
-            tune: decoder.is_none(),
+            tune: decoder.is_none() && target.is_none(),
+            carried: carried.clone(),
         };
-        let preview = Preview::open_or(api.clone(), path, settings, cancel)?;
+        let preview = Preview::open_or(api.clone(), target.unwrap_or(path), settings, cancel)?;
         if preview.wait_loaded_or(OPEN_WITHIN, cancel).is_none() {
             if cancel.load(Ordering::Acquire) {
                 return Err("playback opened another file".into());

@@ -18,6 +18,7 @@ import {
   type MpvConfig,
 } from '$host/mpv';
 
+import { beforeClose } from '../before-close';
 import { looksLikeDub } from '../dub-match';
 import { extensionOf } from '../format';
 import { setHdrHint } from '../hdr-output.svelte';
@@ -439,6 +440,8 @@ export async function loadFiles(paths: string[]) {
     return;
   }
 
+  // The poster of the file being replaced, from its picture (before-close.ts).
+  if (player.hasFile) await beforeClose();
   await hooks.beforeLoad?.(videos[0]);
   pendingAttach = [
     ...subs.map((path) => ({ kind: 'sub' as const, path })),
