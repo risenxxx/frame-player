@@ -161,3 +161,12 @@ export function cropDetect(arg: { path: string; positions: number[] | null }): P
 export function introFind(arg: { path: string; neighbour: string }): Promise<{ start: number; end: number } | null> {
   return call('thumbs.introFind', () => mpv.introFind(String(arg.path ?? ''), String(arg.neighbour ?? '')));
 }
+
+/**
+ * An episode's closing credits in `path`, from their start to the end of the file: the last long run
+ * of black frames, moved past the last line of dialogue in its subtitles (the embedded ones, and the
+ * external files in `subtitles`); `null` when none was found. A whole file on disk only.
+ */
+export function creditsFind(arg: { path: string; subtitles: string[] }): Promise<{ start: number; end: number } | null> {
+  return call('thumbs.creditsFind', () => mpv.creditsFind(String(arg.path ?? ''), (arg.subtitles ?? []).map(String)));
+}

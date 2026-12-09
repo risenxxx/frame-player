@@ -109,6 +109,7 @@ pub fn intro_find(path: String, neighbour: String) -> Result<Option<Span>, Strin
         return Ok(None);
     }
     crate::thumbs::init();
+    let _qos = crate::thumbs::background_qos_scoped();
     let config = Configuration::preset_test2();
     let a = fingerprint(&path, &config)?;
     let b = fingerprint(&neighbour, &config)?;

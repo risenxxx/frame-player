@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, child, commands, frame_step, fullscreen, intro, live_resize, mpv, now_playing, pinch, quit, subtitle_fonts, sys, thumbs, velo, vk};
+use crate::{accent, child, commands, credits, frame_step, fullscreen, intro, live_resize, mpv, now_playing, pinch, quit, subtitle_fonts, sys, thumbs, velo, vk};
 
 /// The memory levers measured as the final combination (`FPUI_LEAN=1`, the default with the
 /// `lean` feature). Each one stays overridable by its own variable.
@@ -694,6 +694,14 @@ impl MpvModule {
     #[task]
     pub fn intro_find(&self, path: String, neighbour: String) -> Result<Value, String> {
         intro::intro_find(path, neighbour).map(|s| serde_json::to_value(s).unwrap_or(Value::Null))
+    }
+
+    /// The closing credits of `path`, by the picture (a run of black at the end) and the timing of
+    /// its subtitles, the external files among them in `subtitles`; `null` when none was found. A
+    /// whole file on disk only.
+    #[task]
+    pub fn credits_find(&self, path: String, subtitles: Vec<String>) -> Result<Value, String> {
+        credits::credits_find(path, subtitles).map(|s| serde_json::to_value(s).unwrap_or(Value::Null))
     }
 
     #[task]

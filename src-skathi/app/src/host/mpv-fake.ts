@@ -83,6 +83,7 @@ export const fake = {
   cropDetect: (_p: string, _pos: number[] | null) => Promise.resolve(null),
   containerTitles: (paths: string[]) => Promise.resolve(paths.map(() => null)),
   introFind: (_p: string, _n: string) => Promise.resolve(null),
+  creditsFind: (_p: string, _s: string[]) => Promise.resolve(null),
   frameStepProbe: fail('frame_step_probe') as (p: string, pos: number) => Promise<{ start: number; next: number | null; prev: number | null; longest: number; ram: number }>,
   on: (_event: string, _handler: (e: never) => void) => () => {},
 };
