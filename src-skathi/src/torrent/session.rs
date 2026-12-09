@@ -378,7 +378,8 @@ impl TorrentService {
     /// router mapping, which belong to the session.
     ///
     /// **Seeding does not keep it either.** What is seeded is what the page
-    /// has open: a released torrent is paused, and a paused torrent uploads
+    /// has open: a torrent out of the keep set is paused (`reconcile`; a release
+    /// pauses nothing still in it), and a paused torrent uploads
     /// nothing, so with nothing open there is nothing to seed and the session
     /// on with seeding is the same empty session as one without. The data stays
     /// on disk and `fastresume` with it: the next add builds a session that

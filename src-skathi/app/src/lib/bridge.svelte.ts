@@ -142,8 +142,17 @@ export const playerHooks: PlayerHooks = {
     // viewer's own, the way back to the room's film is run once the failure
     // has been said (`syncNoteLoadFailed`).
     const backToRoom = syncNoteLoadFailed(opening.attempting);
+    // A torrent's file that never loaded leaves no `filename` change behind it
+    // to release the torrent, which would stay open with nothing playing and
+    // keep the host's session up. Released once the failure has been said
+    // (the dialog's advice reads its status), unless mpv is on it by then.
+    const failed = parseTorrentUrl(opening.attempting)?.infoHash ?? null;
     fileOpenFailed();
-    if (!demoLoadFailed()) reportLoadFailure(backToRoom ?? undefined);
+    if (!demoLoadFailed())
+      reportLoadFailure(() => {
+        if (failed) releaseUnlessReplaced(failed);
+        backToRoom?.();
+      });
   },
   openTorrentFile: (path) => void openTorrent(path),
   playbackRestart: () => {

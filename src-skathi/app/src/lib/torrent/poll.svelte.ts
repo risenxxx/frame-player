@@ -31,7 +31,10 @@ const POLL_MS = 1000;
 const BUFFER_POLL_MS = 2000;
 
 /// What has already been asked for, so the one-second poll does not re-send it
-/// every tick for the rest of the episode.
+/// every tick for the rest of the episode. Cleared whenever mpv's file changes:
+/// leaving a torrent pauses it, prefetch included (torrent/session.rs
+/// `reconcile`), and playing a complete episode of it again does not start it,
+/// so returning has to ask for the next episode again.
 const prefetched = new Set<string>();
 
 /**
@@ -115,6 +118,7 @@ export function trackTorrentPlayback(
   $effect(() => {
     const ref = player.filePath ? parseTorrentUrl(player.filePath) : null;
     const run = polls.begin();
+    prefetched.clear();
     clearInterval(timer);
     timer = undefined;
 
