@@ -476,10 +476,10 @@ pub(crate) mod disk {
     /// The one kept for `path`: its name depends on the path alone, so this is
     /// one removal, whether the file is still there or not.
     pub fn forget(path: &str) {
-        if let Some(dir) = dir() {
-            let _ = std::fs::remove_file(dir.join(name_for(path)));
-            crate::thumbs::remove_tmps(&dir, Some(path));
-        }
+        // Not `dir()`: a store that was never made has nothing to forget.
+        let dir = crate::commands::cache_dir().join("intro");
+        let _ = std::fs::remove_file(dir.join(name_for(path)));
+        crate::thumbs::remove_tmps(&dir, Some(path));
     }
 
     /// What interrupted writes of earlier runs left here.

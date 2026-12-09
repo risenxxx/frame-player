@@ -919,28 +919,20 @@ fn revoke(gate: &mut Purges, what: &str) {
 }
 
 /// Forget one file: delete its storyboard, and its opening's fingerprint, from disk.
+/// Makes no folder: a cache never made has nothing to forget.
 pub fn forget_thumbs(path: String) {
-    let storyboard = cache_path_for(&path);
-    forget_named(path, storyboard);
-}
-
-/// `forget_thumbs` for a file about to go to the trash, from the page's
-/// thread: the storyboard's name is read now, while the file's size and mtime
-/// can still give it, and the rest is done on a thread of its own.
-pub fn forget_thumbs_soon(path: String) {
-    let storyboard = cache_path_for(&path);
-    std::thread::spawn(move || forget_named(path, storyboard));
-}
-
-fn forget_named(path: String, storyboard: Option<PathBuf>) {
+    let dir = cache_dir().join("thumbs");
+    // The storyboard is named by the file's size and mtime, so this is asked
+    // while the file is still there (`trash_file` forgets before it trashes).
+    let storyboard = std::fs::metadata(&path)
+        .ok()
+        .map(|meta| dir.join(format!("{:016x}.ktb", source_hash(&path, meta.len(), meta.modified().ok()))));
     let mut gate = cache_gate();
     revoke(&mut gate, &path);
     if let Some(file) = storyboard {
         let _ = std::fs::remove_file(file);
     }
-    if let Some(dir) = thumbs_dir() {
-        remove_tmps(&dir, Some(&path));
-    }
+    remove_tmps(&dir, Some(&path));
     crate::intro::disk::forget(&path);
 }
 

@@ -19,7 +19,7 @@ declare module 'native:mpv' {
   export function screenshotDir(): string;
   export function screenshotClipPath(): string;
   export function screenshotToClipboard(path: string): Promise<void>;
-  export function trashFile(path: string): void;
+  export function trashFile(path: string): Promise<void>;
   export function primaryButtonDown(): boolean;
   /** macOS, FPUI_PTR_TEST=1: a pointer event fed in process (0 move, 1 press, 2 release, 3 drag, 4 leave); the cursor the window takes goes to stderr. */
   export function testPointer(kind: number, x: number, y: number, tag: string): void;

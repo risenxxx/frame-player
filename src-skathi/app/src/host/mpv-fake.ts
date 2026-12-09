@@ -32,7 +32,7 @@ export const fake = {
   screenshotDir: none(''),
   screenshotClipPath: none(''),
   screenshotToClipboard: fail('screenshot_to_clipboard'),
-  trashFile(_p: string) { throw new Error('trash_file: no native module on this host'); },
+  trashFile: (_p: string) => Promise.reject(new Error('trash_file: no native module on this host')),
   primaryButtonDown: none(false),
   doubleClickTime: none(500),
   systemAccent: none<string | null>(null),
