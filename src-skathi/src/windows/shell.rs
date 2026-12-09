@@ -117,6 +117,13 @@ pub fn set(on: bool) -> Result<Ownership, String> {
 
 /// Writes the registration for `exe` and tells Explorer.
 pub fn register(exe: &str) -> Result<(), String> {
+    // The marker says "finished" ([`ownership`]), so an old one goes first: a run that stops part
+    // of the way must not be read as complete because an earlier run had finished.
+    if let Ok(key) = open_rw(MARKERS) {
+        if key.get_string(exe).is_ok() {
+            key.remove_value(exe).map_err(|e| format!("{MARKERS}: {e}"))?;
+        }
+    }
     let groups = file_types::groups();
     for v in fixed_values(exe, groups) {
         CURRENT_USER

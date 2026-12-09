@@ -1659,15 +1659,16 @@ What was decided (2026-12-10) and built:
    as it found it (version 1's portable copy registers itself on its first
    start). Each of the three paths tells the two kinds of copy apart:
    Velopack's install hook never runs for a portable copy; its after-update
-   hook re-registers one only when the file types already open it; and
+   hook re-registers one only when its registration is whole (a part left by
+   an interrupted "off" is the page's to take back at the next start); and
    `shell::refresh()` at start leaves a portable copy alone. Registering is
    what an installation does: "Open with", Default apps, and the default only
    for a type nobody chose one for; Windows lets the viewer alone make it the
    default for the rest, through the "Open Settings" button beside it. The
    switch reads what the registry says (`shell::ownership`: all, some or none
    of the ProgIds open this copy, "all" only with this executable's marker
-   written, so a registration stopped between its commands and its defaults is
-   not taken for a finished one), not what was asked, on start, when General
+   written; `register` removes the marker first and writes it last, so a
+   registration stopped part of the way is never taken for a finished one), not what was asked, on start, when General
    opens and when the window comes back to the front, and a read that began
    before a change of the registration does not overwrite that change's
    result. It is on only for all. A registration that stopped part of the way

@@ -118,11 +118,12 @@ pub fn startup() {
 
 /// The file types (shell.rs), written by the install and update hooks for the executable they run
 /// as, which is the installed one. A portable copy's update hook writes them again only when the
-/// viewer had registered it (they point here, wholly or in part): it never registers itself unasked.
+/// viewer had registered it, wholly (shell.rs `Ownership::All`): it never registers itself unasked,
+/// and a part left by an interrupted "off" is the page's to take back, not this hook's to redo.
 fn register_types() {
     if commands::portable_root().is_some() {
         match shell::exe() {
-            Ok(exe) if shell::ownership(&exe) != shell::Ownership::None => {}
+            Ok(exe) if shell::ownership(&exe) == shell::Ownership::All => {}
             Ok(_) => return log("file types: a portable copy, not registered"),
             Err(e) => return log(&format!("file types: {e}")),
         }
