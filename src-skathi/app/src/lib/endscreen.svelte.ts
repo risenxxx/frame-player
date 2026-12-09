@@ -496,6 +496,15 @@ export function initEndScreen() {
       onReachedEnd();
     }
   });
+  // A press anywhere (the picture, the bar, a menu, the skip button itself) is
+  // a hand on the player: the countdown stops and the button stays. Capture,
+  // so a handler that stops the event cannot keep it from here; the skip
+  // button's own click still takes the offer after this.
+  $effect(() => {
+    const press = () => void refuseAutoSkip();
+    window.addEventListener('pointerdown', press, true);
+    return () => window.removeEventListener('pointerdown', press, true);
+  });
   // The offer went away, or a cast session began: the countdown goes at once,
   // not at the next position report, which a paused film never sends.
   $effect(() => {

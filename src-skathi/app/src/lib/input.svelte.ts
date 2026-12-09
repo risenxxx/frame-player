@@ -657,6 +657,17 @@ function takeOffer(e: KeyboardEvent) {
 const DEMO_SOUND_ACTIONS = new Set<ActionId>(['volume_up', 'volume_down', 'mute']);
 
 export function onKeydown(e: KeyboardEvent) {
+  // **A key stops the skip that counts down by itself** — any key but Enter,
+  // which takes it. The countdown is for a viewer with no hand on the keyboard;
+  // one who presses something (opens the info, a menu, pauses) is choosing.
+  // Escape pressed for the player does nothing else then, so it does not also
+  // leave fullscreen; pressed in the settings window it is still theirs.
+  const enter = e.code === 'Enter' || e.code === 'NumpadEnter';
+  if (!enter && refuseAutoSkip() && e.code === 'Escape' && !(overlays.settingsApart && settingsHaveKey())) {
+    e.preventDefault();
+    pokeUi();
+    return;
+  }
   // **A key pressed in a text field belongs to the field.** One rule here
   // rather than a `stopPropagation` on each input, for the same reason
   // `WHEEL_SURFACES` is one list: the per-input version is invisible until the
@@ -771,14 +782,6 @@ export function onKeydown(e: KeyboardEvent) {
     // keeps mpv's mirror honest, and letting AppKit do it instead is the path
     // that leaves `isFullscreen()` disagreeing with the button (macos_chrome.rs).
     e.preventDefault();
-    // A skip counting down is the innermost thing on screen while it runs (the
-    // button is not offered over a menu or a sheet): Escape stops it first.
-    // Unless the key is the settings window's: there Escape closes its own
-    // layer and nothing of the player's.
-    if (!(overlays.settingsApart && settingsHaveKey()) && refuseAutoSkip()) {
-      pokeUi();
-      return;
-    }
     closeTopmost();
     pokeUi();
   }
