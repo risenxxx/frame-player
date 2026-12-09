@@ -63,18 +63,22 @@ and works everywhere. Three things decide through `firstSource()`:
   is a contract with the player; change it in both or not at all.
 - **`updates.frameplayer.app/latest.json`** — the v1 updater's manifest, which
   every installed copy reads. `updates/` is a worker routed to that one
-  address: it reads the object through an R2 binding and, for a bucket-first
-  country, rewrites each platform's `url` from the release to the same file in
-  the bucket — only for files a `head` finds there (cached per manifest
-  `etag`). The signatures are over the files, so they verify either way. The
-  answer is `no-store`, since no header a cache could key on carries the
-  country. If the binding fails, it passes the request on to the bucket
-  unchanged. `release.yml` is unaffected: `check-version` reads only
-  `.version` through it, the upload and the "never backwards" check go to the
-  bucket through the S3 API, past it.
+  address: it reads the object from that same host (a same-zone subrequest,
+  which reaches the bucket, not the worker) and, for a bucket-first country,
+  rewrites each platform's `url` from the release to the same file there —
+  only for files a `HEAD` finds (remembered per manifest). No R2 binding, so
+  no second bucket name can drift from the one the release uploads to. The
+  signatures are over the files, so they verify either way. The answer is
+  `no-store`, since no header a cache could key on carries the country; a
+  non-200 from the bucket passes through as it came, and if the worker throws
+  it passes the request on unchanged. `release.yml` is unaffected:
+  `check-version` reads only `.version` through it, the upload and the "never
+  backwards" check go to the bucket through the S3 API, past it.
 
-`site.yml` deploys `updates/` after the site, writing the bucket's name (the
-`R2_BUCKET_UPDATES` variable) over the committed placeholder first. `bun run
+`site.yml` deploys `updates/` after the site. Rolling it back is its own
+operation — a site-only rollback leaves it in place — and the quickest one is
+deleting its route in the dashboard, which hands the address straight back to
+the bucket. `bun run
 test` (Node's own runner) holds the choice and the rewrite.
 
 `/download/windows-arm64` is the Windows on ARM installer. It is linked only

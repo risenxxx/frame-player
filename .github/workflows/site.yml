@@ -126,21 +126,11 @@ jobs:
           command: deploy
 
       # The update manifest by country (updates/): a route on the update
-      # bucket's host and a binding to that bucket, whose name is the variable
-      # the release workflow uploads with — written over the committed
-      # placeholder here, so the name lives in one place. After the site, which
-      # does not depend on it: a token missing this worker's permissions fails
-      # the job without holding the site back. No preview — the manifest has
-      # only its one address.
-      - name: Name the update bucket
-        if: github.event_name != 'pull_request'
-        env:
-          BUCKET: ${{ vars.R2_BUCKET_UPDATES }}
-        run: |
-          [ -n "$BUCKET" ] || { echo "R2_BUCKET_UPDATES is not set" >&2; exit 1; }
-          sed -i "s/\"replaced-by-site-yml\"/\"$BUCKET\"/" updates/wrangler.jsonc
-          grep -q "\"$BUCKET\"" updates/wrangler.jsonc
-
+      # bucket's host. No bucket binding — it reads the manifest and checks the
+      # files through that host, so there is no bucket name to keep in step
+      # with the release's. After the site, which does not depend on it: a
+      # token missing this worker's permissions fails the job without holding
+      # the site back. No preview — the manifest has only its one address.
       - name: Deploy the update manifest worker
         if: github.event_name != 'pull_request'
         uses: cloudflare/wrangler-action@v4
