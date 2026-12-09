@@ -12,6 +12,7 @@
   import StepOverlay from '$lib/components/StepOverlay.svelte';
   import Tooltip from '$lib/components/Tooltip.svelte';
   import Osd from '$lib/components/Osd.svelte';
+  import RtxBadge from '$lib/components/RtxBadge.svelte';
   import Curtain from '$lib/components/Curtain.svelte';
   import Dialogs from '$lib/components/Dialogs.svelte';
   import PreciseHint from '$lib/components/PreciseHint.svelte';
@@ -451,6 +452,8 @@
   {/if}
 
   <div class="veil" class:on={chrome.fsTransition}></div>
+
+  <RtxBadge on={upscale.rtxOn} mini={mini.on} />
 
   {#if osdState}
     <Osd state={osdState.state} leaving={osdState.leaving} mini={mini.on} line={endOfFile.shown && bars.windowPx < 480 && !mini.on} />

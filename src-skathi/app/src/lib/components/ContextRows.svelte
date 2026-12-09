@@ -378,11 +378,12 @@
         <button role={role}
           class="speedopt"
           class:sel={upscale.mode === m}
+          class:rtx-on={m === 'rtx' && upscale.rtxOn}
           disabled={off} aria-disabled={roles && (off) ? 'true' : undefined}
           data-tip={t(off ? 'upscale.user_conf' : `upscale.${m}_tip`)}
           onclick={() => setUpscale(m)}
         >
-          {upscaleModeLabel(m)}
+          {m === 'rtx' && upscale.rtxOn ? t('upscale.rtx_on') : upscaleModeLabel(m)}
         </button>
       {/each}
     </div>
@@ -538,6 +539,15 @@
 {/if}
 
 <style>
+
+  /* "RTX ON": the upscaler's cell while NVIDIA's upscaler really has the picture, in the green its
+     corner plate ends on (RtxBadge.svelte). White on it like the plate, and heavier for that. */
+  .speedopt.sel.rtx-on,
+  .speedopt.sel.rtx-on:hover {
+    background: #76b900;
+    color: #fff;
+    font-weight: 700;
+  }
 
   /* A row with a glyph before its name: the same row as a submenu's head (ContextMenu.svelte,
      PopupContextMenu.svelte), which has the reasons. */

@@ -173,6 +173,12 @@ class Upscale {
     return vppScale(player.decoded, player.voRotate, this.display);
   }
 
+  /// NVIDIA's upscaler is enlarging this picture now: chosen, taken by the
+  /// source and the display, and not found switched off in the driver.
+  get rtxOn(): boolean {
+    return this.mode === 'rtx' && this.systemScale !== null && this.applied.rtx !== false;
+  }
+
   /// VideoToolbox's scaler takes this source: null until the decoder has said.
   get appleFits(): boolean | null {
     return appleFits(this.caps, player.decoded, player.sourceTransfer);

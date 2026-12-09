@@ -9,9 +9,14 @@
  */
 import { hdrOutput } from './hdr-output.svelte';
 import { player } from './player.svelte';
+import { upscale } from './upscale.svelte';
 
 export const hdrPicture = {
   get on(): boolean {
-    return (player.sourceTransfer === 'pq' || player.sourceTransfer === 'hlg') && hdrOutput.allowsHdr;
+    if ((player.sourceTransfer === 'pq' || player.sourceTransfer === 'hlg') && hdrOutput.allowsHdr) return true;
+    // An SDR file the NVIDIA driver is converting is an HDR picture too: its
+    // whites reached 650 nits under text left at SDR white (measured, a 4K
+    // film; the conversion's own switch and the driver's are both on).
+    return upscale.hdrActive && upscale.applied.rtxHdr !== false;
   },
 };

@@ -1151,6 +1151,20 @@ they replace the shaders rather than add to them: choosing one empties the shade
   default peak being 650. About +1.4 W at 1080p24 alone; with the upscaler at 1080p60, 34.6 % of the 3D engine and
   7–10 delayed frames in 9 seconds. Put in only while the picture goes out as HDR: into an SDR output it halves the
   whites (200 → 100 nits).
+  **Against a real grade** (a 4K series episode held twice, as an HDR release mastered at 1000 nits and as an SDR
+  one, the same cut frame for frame; 14 frames, the output measured in nits): the converted picture is not the
+  film's HDR. It is about 1.6 stops brighter than the grade on average, half of which the plain SDR picture already
+  is on a desktop whose SDR white is 240 nits; shadows are lifted (the darkest pixels at 0.15 nits against 0.03),
+  small highlights and white text burned into the picture go to the driver's peak (a window 653 nits against the
+  grade's 317, credits 606–653 against 97–146). Hue and saturation hardly move, nothing pumps across a cut, and no
+  banding shows. All of that is the driver's curve; its sliders in the NVIDIA app are the only control (peak 650
+  by default, and the measured maximum follows it: 653 at 650, 1005 at 1000). So the menu says what it is — a
+  brighter, more vivid SDR — and the interface's text counts a converted picture as HDR (`hdrPicture`), having
+  been left at SDR white under 650-nit whites. Cost on a 4K24 file: 1.5 → 4.7 % of the 3D engine, +4 W, nothing
+  dropped. **Open:** mpv's filter labels the output with a 1000-nit peak whatever the driver's is; on a 1000-nit
+  display that changes nothing, on a dimmer one mpv tone-maps the whole picture down for a peak that is not there
+  (a 600-nit target: the sky's median 92 → 75 nits, against 89 with the label at 650). The label should carry the
+  driver's own peak (`format=max-luma=<peak>` after the filter, the peak read from the driver's settings).
 - **Intel Video Super Resolution** (Windows, Arc and recent integrated graphics): the same filter,
   `scaling-mode=intel`, offered when an Intel adapter accepts mpv's three calls. **Not verified on Intel hardware**:
   the test machine has none, and on an NVIDIA card those calls also answer success, so acceptance proves little.
