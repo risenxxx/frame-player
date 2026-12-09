@@ -77,7 +77,9 @@ and works everywhere. Three things decide through `firstSource()`:
 
 `site.yml` deploys `updates/` after the site. Rolling it back is its own
 operation — a site-only rollback leaves it in place: set the repository variable
-`UPDATES_BY_COUNTRY` to `off` and rerun the site workflow, and the worker passes
+`UPDATES_BY_COUNTRY` to `off` and run the site workflow on `main` (Actions →
+Site → Run workflow, or `gh workflow run site.yml --ref main`; a pull request's
+run deploys nothing, so rerunning one does not roll back), and the worker passes
 the manifest through untouched (GitHub links for everyone, as before). Deleting
 its route in the dashboard works at once but does not last — the next deploy
 puts the route back. `bun run
