@@ -456,10 +456,13 @@ be URLs (velopack#1135) — so a copy built before this change keeps downloading
 GitHub attempt has a budget of a minute plus the package at 128 KiB/s (`release_timeout_ms`; Velopack
 1.2.161 offers one whole-request deadline and no stall timeout), so a transfer that hangs gives way to
 the bucket rather than holding the update. A release whose GitHub assets are missing or incomplete is
-not repaired by the workflow — the next push sees the tag and skips — and needs no repair to work: a
-missing or mismatched file is a failed first attempt, and the copy downloads from the bucket as it did
-before this change. To restore the faster path by hand, upload the bucket's packages for that version
-(the bytes the signed feed already names) with `gh release upload v<version> <files> --clobber`. Nothing is
+not repaired by the workflow — the next push sees the tag and skips. A missing or mismatched file is a
+failed first attempt and the copy downloads from the bucket as it did before this change — which is no
+update at all on a network that cuts the bucket's transfers, the very case the release path is for. So
+such a release does need repairing: upload the bucket's packages for that version
+(the bytes the signed feed already names) with `gh release upload v<version> <files> --clobber`.
+Only the built-in feed (`FEED_BASE`/`<platform>`, exactly) tries the release first; an `FPUI_UPDATE_FEED`
+override, even another folder on the same host, downloads from its own folder only. Nothing is
 uploaded until both platforms built, so a failed platform leaves the bucket and the tags as they were.
 
 Where it differs from "CI" above:

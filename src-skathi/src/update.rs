@@ -205,7 +205,9 @@ pub struct SignedHttpSource {
 impl SignedHttpSource {
     pub fn new(base: &str, keys: Vec<[u8; 32]>) -> Self {
         let base = base.trim_end_matches('/').to_string();
-        let releases_first = base.starts_with(&format!("{FEED_BASE}/"));
+        // Exactly the built-in feed: another folder under the same host (an
+        // `FPUI_UPDATE_FEED` test feed) keeps its downloads to that folder.
+        let releases_first = base == format!("{FEED_BASE}/{PLATFORM}");
         Self { downloads: HttpSource::new(&base), base, keys, releases_first }
     }
 
