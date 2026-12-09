@@ -1075,11 +1075,11 @@ export async function openRememberedTorrent(row: TorrentRow) {
   // (which refuses every other row while it is up).
   const spinner = rowOpens.begin();
   opening.box.torrentError = null;
-  // mpv is created on the first open (`startPlayer`): started now, while the
-  // swarm is asked for the torrent, rather than after it answers.
-  void startPlayer();
   const run = opens.begin();
   try {
+    // mpv first, as in `openTorrentById`: a player that cannot start (its
+    // error is on screen) does not start the torrent session.
+    if (!(await startPlayer()) || run.stale) return;
     const info = await addTorrent(magnet);
     if (overtaken(run)) return;
     rememberTorrent(info, magnet);
