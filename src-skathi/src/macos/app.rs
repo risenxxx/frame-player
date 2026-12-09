@@ -859,6 +859,8 @@ pub fn main() {
     if let Err(e) = builder.run_on_main_thread(move |exit| {
         // A television that is playing is told to stop, and the LAN server goes (cast_module.rs).
         crate::cast_module::shutdown();
+        // A downloaded update the viewer did not restart for is applied as the player goes.
+        crate::update::apply_on_quit(&|e| velo::log(e), velo::not_updatable());
         done.destroy();
         i32::from(!exit.clean)
     }) {

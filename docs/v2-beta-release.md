@@ -533,6 +533,24 @@ copy run from the disk image or translocated is told to move to Applications ins
 an update it cannot apply. Version 1 downloaded and installed in one press; here the download and the
 restart are two, so a film keeps playing.
 
+**In the background** (2026-12-09). A release the check finds is downloaded at once, with nothing in
+the title bar while it downloads (no percent over a film), and only then does the button appear, saying
+"Restart to update". Not pressed, the update is applied as the player quits: the quit paths of
+`{macos,windows}/app.rs` call `update::apply_on_quit`, which starts Velopack's updater with
+`wait_exit_then_apply_updates(silent, restart = false)`, so the next start is the new version with
+nothing to wait for (otherwise Velopack would apply it at that start, a restart the viewer sees). The
+background download is skipped, and the button offers the release as before (a press downloads, a
+second restarts), when Settings → About, "Download updates automatically" (`frameplayer.update-auto`,
+on by default) is off, when `skathi:network` says the connection is metered, roaming or over its
+limit, and for a Windows portable copy (`portable` in the state: Velopack calls every macOS copy
+portable, so it is read on Windows only). A macOS copy that cannot replace itself (run from the disk
+image, translocated) downloads nothing either way: its button says to move the player to Applications
+and returns, and nothing is applied at quit. `FPUI_UPDATE_APPLY=0` keeps a downloaded package from
+being applied at quit as well. A background download
+that fails says nothing: the button offers the release, and the next check tries again. The page checks
+again when the network comes back or stops being metered (`watchConnection`), besides 3 s after the
+start and every 6 hours.
+
 **The download** (2026-12-09) is the host's own, not Velopack's `HttpSource`: that one sets no
 timeout (`TimeoutMilliseconds: 0` is "never", velopack `download.rs`), truncates the `.partial` on
 each attempt, does not retry and reports in 5 % steps — a connection that died without a reset left

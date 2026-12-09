@@ -20,3 +20,13 @@ export const runtime = { version: '0.0.0' };
  * which.
  */
 export const os = { platform: 'linux' };
+/**
+ * `skathi:network`: a connection the OS knows nothing about (`metered` null), which nothing
+ * announces; a test dispatches `change` or `online` on it itself.
+ */
+export const network = Object.assign(new EventTarget(), {
+  online: true,
+  metered: null as boolean | null,
+  roaming: null as boolean | null,
+  overDataLimit: null as boolean | null,
+});

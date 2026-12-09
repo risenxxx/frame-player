@@ -62,7 +62,7 @@ import { settingsHaveKey } from './settings-place.svelte';
 import { hideTooltip, initTooltips } from './tooltip.svelte';
 import { loadTorrentPrefs } from './torrent.svelte';
 import { secondSub } from './tracks.svelte';
-import { checkForUpdate } from './updater.svelte';
+import { checkForUpdate, watchConnection } from './updater.svelte';
 import { initUpscale } from './upscale.svelte';
 import {
   applyAlwaysOnTop,
@@ -267,7 +267,7 @@ export async function boot() {
   // update check: shortly after start and every 6 hours
   setTimeout(() => void checkForUpdate(), 3000);
   const updTimer = setInterval(() => void checkForUpdate(), 6 * 3600 * 1000);
-  unlisteners.push(() => clearInterval(updTimer));
+  unlisteners.push(() => clearInterval(updTimer), watchConnection());
 
   const win = mainWindow;
   chrome.isMaximized = await win.isMaximized().catch(() => false);

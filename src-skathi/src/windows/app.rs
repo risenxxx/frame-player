@@ -849,6 +849,8 @@ pub fn main() {
     let exit = ui.wait();
     // A television that is playing is told to stop, and the LAN server goes (cast_module.rs).
     crate::cast_module::shutdown();
+    // A downloaded update the viewer did not restart for is applied as the player goes.
+    crate::update::apply_on_quit(&|e| velo::log(e), None);
     core.destroy();
     eprintln!("[frameplayer] exit clean={}", exit.clean);
     std::process::exit(i32::from(!exit.clean));

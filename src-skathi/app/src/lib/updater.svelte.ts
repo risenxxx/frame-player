@@ -17,6 +17,7 @@
  * still told that an update exists; pressing the button says to move the player to Applications.
  */
 
+import { costlyConnection, onConnectionBetter } from '$host/network';
 import { type UpdateState, downloading, updateApply, updateCheck, updateDownload, updateState } from '$host/updater';
 
 import { t } from './i18n.svelte';
@@ -60,7 +61,42 @@ export function shown(s: UpdateState, before: Waiting | null): Shown {
   }
 }
 
+/** What decides whether a release found is downloaded without asking. */
+export interface Quietly {
+  /** Settings → About, "Download updates automatically". */
+  auto: boolean;
+  /** macOS: this copy cannot replace itself (the disk image), so a download would wait for nothing. */
+  blocked: boolean;
+  /** Windows: a portable copy. */
+  portable: boolean;
+  /** The OS says the connection is billed by use, roaming or over its limit. */
+  costly: boolean;
+}
+
+/**
+ * A release found is downloaded in the background, so that only the restart is left to press,
+ * unless the viewer turned that off, the connection costs money, or the copy is one that is not
+ * updated in place. Then the button offers the release and a press downloads it, as before.
+ */
+export function quietDownload(q: Quietly): boolean {
+  return q.auto && !q.blocked && !q.portable && !q.costly;
+}
+
+const AUTO_KEY = 'frameplayer.update-auto';
+
+function readAuto(): boolean {
+  try {
+    return localStorage.getItem(AUTO_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
 class Updater {
+  /// Settings → About: a release found is downloaded without asking. On by default.
+  auto = $state(readAuto());
+  /// A background download is under way: the title bar shows nothing until it is ready.
+  quiet = $state(false);
   /// A release is waiting, or null. Shown as the button in the title bar.
   available = $state<Waiting | null>(null);
   /// Download progress, or null when nothing is downloading.
@@ -71,6 +107,8 @@ class Updater {
   ready = $state(false);
   /// macOS: why this copy cannot replace itself, or null.
   blocked = $state<string | null>(null);
+  /// Windows: a portable copy.
+  portable = $state(false);
 }
 
 export const updater = new Updater();
@@ -82,24 +120,78 @@ function take(s: UpdateState) {
   updater.preparing = next.preparing;
   updater.ready = next.ready;
   updater.blocked = s.blocked;
+  updater.portable = s.portable;
 }
 
-/// Ask the feed whether there is a newer release. Nothing changes while a download runs or one is
-/// waiting for the restart: the host answers with that state instead of checking again.
-export async function checkForUpdate() {
+/** The button's release, or null while a background download is still going. */
+export function offered(): Waiting | null {
+  return updater.quiet && !updater.ready ? null : updater.available;
+}
+
+export function setAutoDownload(on: boolean) {
+  updater.auto = on;
   try {
-    take(await updateCheck());
+    localStorage.setItem(AUTO_KEY, on ? '1' : '0');
+  } catch {
+    // The choice holds for this run.
+  }
+  if (on) void checkForUpdate();
+}
+
+/// Ask the feed whether there is a newer release, and download it in the background when
+/// [`quietDownload`] allows. Nothing changes while a download runs or one is waiting for the restart:
+/// the host answers with that state instead of checking again.
+export async function checkForUpdate() {
+  let s: UpdateState;
+  try {
+    s = await updateCheck();
   } catch (e) {
     console.warn('update check failed:', e);
+    return;
+  }
+  take(s);
+  if (s.phase !== 'available' || updater.percent !== null) return;
+  if (!quietDownload({ auto: updater.auto, blocked: !!s.blocked, portable: s.portable, costly: costlyConnection() })) return;
+  updater.quiet = true;
+  try {
+    const end = await follow(await updateDownload());
+    // Failed: the button offers the release, and the next check (or the network coming back) tries
+    // again. Nothing is said: the viewer asked for nothing.
+    if (end.phase !== 'ready') console.warn('background update download failed:', end.error);
+  } catch (e) {
+    updater.percent = null;
+    updater.preparing = false;
+    console.warn('background update download failed:', e);
+  } finally {
+    updater.quiet = false;
   }
 }
 
 /** How often the host's state is read while the download runs. */
 const POLL_MS = 250;
 
+/** Reads the host's state until the download ends, showing it as it goes; the state at the end. */
+async function follow(s: UpdateState): Promise<UpdateState> {
+  while (downloading(s)) {
+    take(s);
+    await new Promise((r) => setTimeout(r, POLL_MS));
+    s = await updateState();
+  }
+  take(s);
+  return s;
+}
+
+/**
+ * Checks again when the network comes back or stops being costly (a background download that
+ * failed, or one held back on a metered connection). Returns the unsubscribe.
+ */
+export function watchConnection(): () => void {
+  return onConnectionBetter(() => void checkForUpdate());
+}
+
 /** The button: download what was found, or restart into what was downloaded. */
 export async function installUpdate() {
-  if (!updater.available || updater.percent !== null) return;
+  if (!offered() || updater.percent !== null) return;
   if (updater.blocked) {
     console.info('update: this copy cannot replace itself -', updater.blocked);
     showOsd(t('osd.update_move'));
@@ -108,13 +200,7 @@ export async function installUpdate() {
   if (updater.ready) return restartIntoUpdate();
   updater.percent = 0;
   try {
-    let s = await updateDownload();
-    while (downloading(s)) {
-      take(s);
-      await new Promise((r) => setTimeout(r, POLL_MS));
-      s = await updateState();
-    }
-    take(s);
+    const s = await follow(await updateDownload());
     if (s.phase !== 'ready') {
       console.warn('update download failed:', s.error);
       showOsd(t('osd.update_failed'));

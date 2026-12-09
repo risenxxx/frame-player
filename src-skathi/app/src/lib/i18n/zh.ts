@@ -960,6 +960,8 @@ export const zh = {
   'set.about_site_tip': '打开 Frame Player 官网',
   'set.about_github_tip': '在 GitHub 上查看源代码和反馈问题',
   'lic.title': '许可证',
+  'set.update_auto': '自动下载更新',
+  'set.update_auto_hint': '新版本在后台下载，完成后标题栏会提示重启以完成更新。若直接退出，播放器关闭时会自动安装。按流量计费的网络下不会自动下载。',
   'report.title': '报告问题',
   'report.row': '问题报告',
   'report.open': '生成报告',

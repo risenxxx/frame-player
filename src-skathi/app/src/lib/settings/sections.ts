@@ -223,7 +223,10 @@ export const ROWS: readonly RowDef[] = [
   ]),
   ...card('history', 'sec.together', [['sync.relay_label', ['sync.relay_hint']]]),
 
-  ...card('about', 'sec.about', [['lic.title', ['set.licenses_foot']]]),
+  ...card('about', 'sec.about', [
+    ['set.update_auto', ['set.update_auto_hint']],
+    ['lic.title', ['set.licenses_foot']],
+  ]),
   ...card('about', 'sec.report', [
     ['report.verbose', ['report.verbose_hint']],
     ['report.row', ['report.foot']],
