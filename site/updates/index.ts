@@ -57,8 +57,16 @@ const HEADERS = {
   'cache-control': 'no-store',
 }
 
+/// `BY_COUNTRY` is set at every deploy from the repository variable
+/// `UPDATES_BY_COUNTRY` (site.yml); `off` turns this worker into a plain pass-
+/// through, which — unlike deleting its route — the next deploy does not undo.
+interface Env {
+  BY_COUNTRY?: string
+}
+
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    if (env.BY_COUNTRY === 'off') return fetch(request)
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response('method not allowed', { status: 405, headers: { allow: 'GET, HEAD' } })
     }

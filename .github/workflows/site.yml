@@ -139,7 +139,10 @@ jobs:
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: site
           packageManager: bun
-          command: deploy -c updates/wrangler.jsonc
+          # `UPDATES_BY_COUNTRY=off` (a repository variable) is the rollback
+          # that lasts: the worker passes the manifest through untouched, and
+          # every later deploy keeps it so until the variable changes.
+          command: deploy -c updates/wrangler.jsonc --var BY_COUNTRY:${{ vars.UPDATES_BY_COUNTRY || 'on' }}
 
       # Search Console rereads a sitemap on its own schedule, days apart; a
       # submission makes it fetch now. Google has no ping any more and takes no

@@ -76,9 +76,11 @@ and works everywhere. Three things decide through `firstSource()`:
   backwards" check go to the bucket through the S3 API, past it.
 
 `site.yml` deploys `updates/` after the site. Rolling it back is its own
-operation — a site-only rollback leaves it in place — and the quickest one is
-deleting its route in the dashboard, which hands the address straight back to
-the bucket. `bun run
+operation — a site-only rollback leaves it in place: set the repository variable
+`UPDATES_BY_COUNTRY` to `off` and rerun the site workflow, and the worker passes
+the manifest through untouched (GitHub links for everyone, as before). Deleting
+its route in the dashboard works at once but does not last — the next deploy
+puts the route back. `bun run
 test` (Node's own runner) holds the choice and the rewrite.
 
 `/download/windows-arm64` is the Windows on ARM installer. It is linked only
