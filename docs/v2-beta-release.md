@@ -448,22 +448,35 @@ it), `vpk pack`, the installers → `publish`, on Linux, only when both built: t
 newest three versions, sign, upload packages (`immutable`, a year), installers (`no-cache`), feeds and
 signatures last (`no-cache`), read the public feeds back and verify them, the GitHub pre-release with
 the dmg, the pkg, Setup.exe, this version's `.nupkg` packages and `SHA256SUMS.txt` (which creates the tag), and the prune.
-An installed copy downloads each package from that release first (`RELEASES_BASE`/`v<version>`/the
-feed's file name) and from the bucket only when that fails, every attempt held to the signed feed's size
+An installed copy downloads each package from that release (`RELEASES_BASE`/`v<version>`/the
+feed's file name) and from the bucket, one after the other, every attempt held to the signed feed's size
 and SHA-256: some networks cut long transfers from the bucket's host while the feed, a few kilobytes,
-gets through. The feed stays in the bucket — its address is compiled in, and file names in it may not
-be URLs (velopack#1135) — so a copy built before this change keeps downloading from the bucket. The
-GitHub attempt goes through the same downloader as the bucket's (`update_fetch`: connect and stall
-timeouts, resume) with two attempts instead of five, six failed requests in all, and a budget of a
-minute plus the package at 128 KiB/s (`release_budget_ms`), so a transfer that hangs or crawls gives
-way to the bucket rather than holding the update, and the bucket resumes the `.partial` the release
-left. The bucket's own attempt stops after twenty failed requests in all. A release whose GitHub assets are missing or incomplete is
+gets through. Which goes first is the site's hint: each check of the built-in feed asks
+`https://frameplayer.app/api/update-source` (`HINT_URL`, never by the site's mirror, which would answer
+by the mirror's own country), within 2.5 s, and gets `{"first":"github"}` or
+`{"first":"bucket"}` by the request's country. Only an exact `"bucket"` puts the bucket first — the
+bucket is faster and steadier where both get through (19–36 MB/s against GitHub's 4–29 MB/s with
+stalls); no answer, an error status, bad JSON or another value keeps GitHub first, which is also what a
+copy does until the site serves the hint. The hint is not signed and need not be: a wrong one picks the
+slower host, never other bytes. Through the mirror the worker sees the mirror, not the viewer, so a
+country decided there is the mirror's unless the mirror passes the viewer on. The feed stays in the bucket — its address is compiled in, and file names in it may not
+be URLs (velopack#1135) — so a copy built before this change keeps downloading from the bucket. Both
+hosts go through the same downloader (`update_fetch`: connect and stall timeouts, resume). The first
+of the two, whichever it is (`first_limits`), gets two attempts instead of five, six failed requests in
+all, and a budget of a minute plus the package at 128 KiB/s (`release_budget_ms`), so a transfer that
+hangs, crawls or is cut gives way to the other host rather than holding the update, and the other host
+resumes the `.partial` the first left; a file that does not match the feed is discarded and the other
+host starts over. The last host (`last_limits`) stops after twenty failed requests in all. If it
+fails, a first host that only ran out of its share (`fetch_or_ran_out`: the deadline, the attempts or
+the failures in all — bytes or none, a few 503s included — not a refusal or a mismatch) resumes once more with the last host's limits — so a
+package the bucket serves only slowly still arrives when the bucket goes first and GitHub then fails,
+as it did when the bucket was always the last host: the order can cost time, never an update. A release whose GitHub assets are missing or incomplete is
 not repaired by the workflow — the next push sees the tag and skips. A missing or mismatched file is a
 failed first attempt and the copy downloads from the bucket as it did before this change — which is no
 update at all on a network that cuts the bucket's transfers, the very case the release path is for. So
 such a release does need repairing: upload the bucket's packages for that version
 (the bytes the signed feed already names) with `gh release upload v<version> <files> --clobber`.
-Only the built-in feed address (`FEED_BASE`/`<platform>`, exactly, trailing slashes ignored) tries the release first — whether it
+Only the built-in feed address (`FEED_BASE`/`<platform>`, exactly, trailing slashes ignored, `is_built_in`) asks the hint and tries the release at all — whether it
 came from the default or from an `FPUI_UPDATE_FEED` that names that same address. Any other override,
 even another folder on the same host, downloads from its own folder only. Nothing is
 uploaded until both platforms built, so a failed platform leaves the bucket and the tags as they were.
