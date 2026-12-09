@@ -334,11 +334,15 @@ folder; that copy is not a product feature.
 
 `vpk pack` also produces a portable zip that updates itself
 [src: docs/ROADMAP-v2.md:60-63], offered as a second download as version 1
-does. It keeps its state in a folder of its own at the portable root, outside
-the `current/` an update replaces, not
-version 1's `.data/` (ROADMAP-v2, V2-29, which decides its name). Issue #81's lesson applies from the
-first commit: one function resolves every path, and verification hashes
-`%LOCALAPPDATA%` before and after a run.
+does. It keeps its state in `FramePlayer2-data` at the portable root, outside
+the `current/` an update replaces, never in version 1's `.data/` (ROADMAP-v2,
+V2-29). Issue #81's lesson applies from the first commit: one function resolves
+every path, and verification hashes `%LOCALAPPDATA%` before and after a run.
+It registers itself for file types only when the viewer turns that on.
+
+For the import from a version 1 portable copy: torrents on another drive than
+version 2's cache go through copy, verify, then delete the original, never a
+move without the verification.
 
 ## Hosting
 

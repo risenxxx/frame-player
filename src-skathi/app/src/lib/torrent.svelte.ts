@@ -89,4 +89,3 @@ export {
 } from './torrent/disk';
 export { findSupersededTorrent, looksLikeSameRelease, updateTorrent } from './torrent/replace';
 export { readFeed, resolveFeedItem } from './torrent/feeds';
-export { captureTorrentPoster } from './torrent/poster';

@@ -208,6 +208,10 @@ function onPlayerProperty(name: ObservedName) {
       const hadFile = lastFilename !== null;
       lastFilename = player.filename;
       if (player.filename === null) {
+        // mpv's first report, made as it is created by the first open: nothing
+        // went away, and the open that created it is still on its way (a
+        // torrent may be waiting for its file to be picked). Nothing to undo.
+        if (!hadFile) break;
         updateTaskbarProgress();
         // the file is gone (switched or closed) — commit the last position
         flushPosition();

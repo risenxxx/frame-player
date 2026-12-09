@@ -10,6 +10,7 @@
   /// — a magnet resolve — it reports the one thing it does know, which is how
   /// long it has been going.
   import { formatTime } from '$lib/format';
+  import { spin } from '$lib/loop';
   import Parts from './Parts.svelte';
 
   interface Props {
@@ -59,7 +60,7 @@
 
 <div class="overlay loading-overlay afloat" class:shade>
   <div class="loading-box">
-    <span class="loading-spin"></span>
+    <span class="loading-spin" {@attach spin}></span>
     <!-- The two lines are ONE flex item, not two siblings of the spinner.
          That is what makes them share a left edge structurally instead of
          by an offset someone has to keep correct. -->

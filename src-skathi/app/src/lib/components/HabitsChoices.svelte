@@ -11,9 +11,25 @@
   import HomeLayoutCards from '$lib/components/settings/HomeLayoutCards.svelte';
   import { history, toggleHistory } from '$lib/history.svelte';
   import { t } from '$lib/i18n.svelte';
+  import { loop } from '$lib/loop';
   import { playlist, setPlaylistPref } from '$lib/playlist.svelte';
   import { WHEEL_MODES, seekSteps, setWheelMode } from '$lib/seek-steps.svelte';
   import { timeReadout, toggleRemaining } from '$lib/seekbar.svelte';
+
+  /// The chosen picture's motion, 2.4 s there and back with ease-in-out each way. Web Animations
+  /// cancelled with the card, not CSS: the step is removed while it moves (`$lib/loop`).
+  const swing = (from: string, to: string) =>
+    loop(
+      [
+        { transform: from, easing: 'ease-in-out' },
+        { transform: to, offset: 0.5, easing: 'ease-in-out' },
+        { transform: from },
+      ],
+      { duration: 2400, calm: true },
+    );
+  const roll = swing('translateY(0)', 'translateY(5px)');
+  const fill = swing('scaleX(0.45)', 'scaleX(0.8)');
+  const knob = swing('translateX(0)', 'translateX(35%)');
 </script>
 
 <div class="hb">
@@ -32,13 +48,13 @@
               <svg class="hb-mouse big" viewBox="0 0 12 18" aria-hidden="true">
                 <rect x="1" y="1" width="10" height="16" rx="5" fill="none" stroke="currentColor" stroke-width="1.2" />
               </svg>
-              <span class="hb-roll"></span>
+              <span class="hb-roll" {@attach seekSteps.wheel === m ? roll : null}></span>
             </span>
             {#if m === 'volume'}
               <svg class="hb-spk" viewBox="0 0 14 14" aria-hidden="true"><path d="M1.5 5h2.5l3.5-3v10L4 9H1.5z" fill="currentColor" /></svg>
-              <span class="hb-track"><span class="hb-level"></span></span>
+              <span class="hb-track"><span class="hb-level" {@attach seekSteps.wheel === m ? fill : null}></span></span>
             {:else}
-              <span class="hb-track"><span class="hb-played"></span><span class="hb-rail"><span class="hb-knob"></span></span></span>
+              <span class="hb-track"><span class="hb-played" {@attach seekSteps.wheel === m ? fill : null}></span><span class="hb-rail" {@attach seekSteps.wheel === m ? knob : null}><span class="hb-knob"></span></span></span>
             {/if}
           </span>
           <span class="hb-name">{t(m === 'seek' ? 'set.wheel_seek' : 'set.wheel_volume')}</span>
@@ -278,58 +294,5 @@
     color: var(--fg3);
     font-size: 12px;
     line-height: 16px;
-  }
-
-  .hb-card.sel .hb-roll {
-    animation: hb-roll 2.4s ease-in-out infinite;
-  }
-
-  .hb-card.sel .hb-level,
-  .hb-card.sel .hb-played {
-    animation: hb-fill 2.4s ease-in-out infinite;
-  }
-
-  .hb-card.sel .hb-rail {
-    animation: hb-knob 2.4s ease-in-out infinite;
-  }
-
-  @keyframes hb-roll {
-    0%,
-    100% {
-      transform: translateY(0);
-    }
-    50% {
-      transform: translateY(5px);
-    }
-  }
-
-  @keyframes hb-fill {
-    0%,
-    100% {
-      transform: scaleX(0.45);
-    }
-    50% {
-      transform: scaleX(0.8);
-    }
-  }
-
-  /* The knob rides with the played part: 35% of the track further at the turn. */
-  @keyframes hb-knob {
-    0%,
-    100% {
-      transform: translateX(0);
-    }
-    50% {
-      transform: translateX(35%);
-    }
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .hb-card.sel .hb-roll,
-    .hb-card.sel .hb-level,
-    .hb-card.sel .hb-played,
-    .hb-card.sel .hb-rail {
-      animation: none;
-    }
   }
 </style>

@@ -202,7 +202,7 @@
       case 'catalog':
         return catalog.enabled;
       case 'handler':
-        return portable.active && !portable.installed;
+        return portable.active;
     }
   }
 

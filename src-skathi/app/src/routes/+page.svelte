@@ -264,8 +264,11 @@
   // seconds the first time on Windows — see upscale.svelte.ts.
   onDestroy(initUpscaleWatch());
   // Follows Windows HDR being switched under the player while the SDR-to-HDR
-  // conversion is on.
-  onDestroy(initUpscaleDisplayWatch());
+  // conversion is on. Once mpv is up: it is created on the first open, and the
+  // two timers have nothing to look at before.
+  $effect(() => {
+    if (player.ready) return initUpscaleDisplayWatch();
+  });
   // Restores the remembered audio/subtitle choice as the track list fills up —
   // a standing effect, not a one-shot, because external subtitles arrive after
   // `file-loaded`.

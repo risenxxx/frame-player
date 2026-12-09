@@ -1,5 +1,6 @@
 <script lang="ts">
   /// Settings → Audio: mpv's output rows and the player's own leveling.
+  import { onMount } from 'svelte';
   import { t } from '$lib/i18n.svelte';
   import { VOLUME_MAX, applyAmplify, applyNormalize, player } from '$lib/player.svelte';
   import type { MpvSettings } from '$lib/settings/mpv-settings.svelte';
@@ -11,6 +12,12 @@
   }
 
   let { mpv }: Props = $props();
+
+  // The output devices are mpv's list, and mpv is created on the first open:
+  // opened before anything was played, this tab creates it to have one. Read
+  // on every opening of the tab, because mpv may have started while the sheet
+  // was open on another tab, after the sheet's own read found no list.
+  onMount(() => void mpv.loadAudioDevices(true));
 
   const bitstream = $derived(Boolean(mpv.settingsValues['audio-spdif']));
 </script>

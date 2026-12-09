@@ -28,7 +28,8 @@
  *   the waits released from the event path
  * - `commands.ts` — playback, repeat, speed, delays, the A–B loop, picture geometry
  * - `ytdlp.svelte.ts` — where yt-dlp is
- * - `session.ts` — `initPlayer`, the hooks it is given, `loadFiles`
+ * - `session.ts` — `initPlayer`, the hooks it is given, `startPlayer` (mpv's
+ *   creation, on the first open), `loadFiles`
  */
 
 export {
@@ -51,7 +52,7 @@ export {
   type ObservedName,
 } from './player/mirrors';
 export { applyYtdlpPath, hasYtdlp, refreshYtdlp, ytdlp } from './player/ytdlp.svelte';
-export { initPlayer, loadFiles, pickAndLoadFiles, type PlayerHooks } from './player/session';
+export { initPlayer, beginOpen, loadFiles, pickAndLoadFiles, startPlayer, type PlayerHooks } from './player/session';
 export {
   applyLoopMode,
   ASPECT_AUTO,

@@ -65,9 +65,10 @@ export interface OptionalCalls {
    * when the host cannot (a link, no hardware left, another render route), or, unless `always`, when
    * the host's measurements turned the exact frame off for the file's kind (Auto): its median time to
    * the frame is over `limitMs`, or playback dropped frames for it. `source`: what playback opened
-   * (a torrent's loopback address where `path` is its file on disk), whose kind Auto reads.
+   * (a torrent's loopback address where `path` is its file on disk), whose kind Auto reads. Started
+   * and answered later with the `preview` event under `id` (`host/thumbs.ts` `previewFrame`).
    */
-  previewFrame(path: string, source: string, pos: number, width: number, always: boolean, limitMs: number): Promise<number>;
+  previewFrame(id: number, path: string, source: string, pos: number, width: number, always: boolean, limitMs: number): void;
   /**
    * Whether a hover over `path` shows its storyboard frame as an HDR picture on
    * `<sk-layer name="preview">` (`thumbShow`) rather than as the page's JPEG: the file is HDR and plays
@@ -134,6 +135,12 @@ export interface OptionalCalls {
   defaultAppSet(audio: boolean): Promise<unknown>;
   /** macOS: each type the player took goes back to the application it had before. */
   defaultAppRestore(): Promise<unknown>;
+  /** Windows: whether this is a portable copy, whether an installer put it here, and where its state is (commands.rs `portable_state`). */
+  portableState(): { portable: boolean; installed: boolean; location: string };
+  /** Windows: how many of the file types open this copy now (shell.rs `ownership`): all, some (a registration that went part of the way), none. */
+  shellHandlerState(): Promise<string>;
+  /** Windows, a portable copy only: register it for the file types, or take that back; the state afterwards. */
+  shellHandlerSet(on: boolean): Promise<string>;
   /** An installed copy: one check of the signed update feed (update.rs); the state after it. */
   updateCheck(): Promise<unknown>;
   /** Starts downloading the release the check found; the state at once (`downloading`). */

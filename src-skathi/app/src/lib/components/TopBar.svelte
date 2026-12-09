@@ -15,6 +15,7 @@
   import { borderHeight } from '$lib/dom';
   import { hdrPicture } from '$lib/hdr-picture.svelte';
   import { t } from '$lib/i18n.svelte';
+  import { chipPulse } from '$lib/loop';
   import { withKey } from '$lib/keys.svelte';
   import { faded } from '$lib/faded.svelte';
   import { IS_MAC } from '$lib/platform';
@@ -288,7 +289,7 @@
     class:waiting={player.stalled}
   >
     <div class="torchip-line">
-      <svg class="torchip-icon" viewBox="0 0 16 16" aria-hidden="true">
+      <svg class="torchip-icon" viewBox="0 0 16 16" aria-hidden="true" {@attach player.stalled ? chipPulse : null}>
         <path
           d="M8 2.5v8m0 0L4.8 7.3M8 10.5l3.2-3.2M3 13.5h10"
           fill="none"
@@ -326,7 +327,7 @@
 {#if streamStall && !torrentChip}
   <div class="torchip afloat waiting">
     <div class="torchip-line">
-      <svg class="torchip-icon" viewBox="0 0 16 16" aria-hidden="true">
+      <svg class="torchip-icon" viewBox="0 0 16 16" aria-hidden="true" {@attach chipPulse}>
         <path
           d="M8 2.5v8m0 0L4.8 7.3M8 10.5l3.2-3.2M3 13.5h10"
           fill="none"
@@ -387,7 +388,7 @@
     onmouseleave={() => onChipHover(false)}
   >
     <div class="roomchip-line">
-      <svg class="roomchip-icon" viewBox="0 0 16 16" aria-hidden="true">
+      <svg class="roomchip-icon" viewBox="0 0 16 16" aria-hidden="true" {@attach alert ? chipPulse : null}>
         <path
           d="M6 7.2a2 2 0 1 0 0-4 2 2 0 0 0 0 4Zm5.2.6a1.6 1.6 0 1 0 0-3.2 1.6 1.6 0 0 0 0 3.2ZM1.8 13c0-2.1 1.9-3.4 4.2-3.4S10.2 10.9 10.2 13m1.2-3.2c1.7.2 3 1.2 3 2.9"
           fill="none"
@@ -430,7 +431,7 @@
              is not "online", it is whether they are ready to be played to. -->
         {#each roster as member (member.id)}
           <span class="roomchip-who" class:me={member.id === wire.me}>
-            <i class="roomchip-dot" class:loading={!member.ready || member.away}></i>
+            <i class="roomchip-dot" class:loading={!member.ready || member.away} {@attach !member.ready || member.away ? chipPulse : null}></i>
             {member.id === wire.me ? t('sync.you') : member.name || t('sync.anon')}
           </span>
         {/each}
@@ -709,8 +710,8 @@
 
   .torchip.waiting .torchip-icon {
     color: var(--accent-hi);
-    /* The arrow stops meaning "downloading" when nothing is arriving. */
-    animation: torchip-pulse 1.4s ease-in-out infinite;
+    /* The arrow stops meaning "downloading" when nothing is arriving: it pulses
+       (`chipPulse`, a Web Animation — see `$lib/loop`). */
   }
 
   .torchip-bar {
@@ -846,7 +847,6 @@
 
   .roomchip-dot.loading {
     background: var(--accent-hi);
-    animation: torchip-pulse 1.4s ease-in-out infinite;
   }
 
   .roomchip-event {
@@ -855,7 +855,6 @@
 
   .roomchip.waiting .roomchip-icon {
     color: var(--accent-hi);
-    animation: torchip-pulse 1.4s ease-in-out infinite;
   }
 
   .topbar .title {
@@ -1027,9 +1026,5 @@
      way: the context menu is untouched. */
   .topbar.mini {
     display: none;
-  }
-  @keyframes torchip-pulse {
-    0%, 100% { opacity: 0.35; }
-    50% { opacity: 1; }
   }
 </style>

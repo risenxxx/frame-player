@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { FIRST_AFTER_S, FIRST_TRIES, MIN_POS_S, PAUSE_SETTLE_S, PosterClock, REFRESH_S } from './link-poster-plan';
+import { FIRST_AFTER_S, FIRST_TRIES, MIN_POS_S, PAUSE_SETTLE_S, PosterClock, REFRESH_S } from './frame-poster-plan';
 
 /// Plays `seconds` from `from`, one tick a second; returns the positions a
 /// frame was asked for at.
@@ -100,5 +100,14 @@ describe('PosterClock', () => {
     for (let i = 1; i < FIRST_AFTER_S; i++) c.tick(false, i);
     for (let i = 0; i < 60; i++) expect(c.tick(false, FIRST_AFTER_S, false)).toBe(false);
     expect(c.tick(false, FIRST_AFTER_S)).toBe(true);
+  });
+
+  it('takes a frame at close unless the schedule just took this place', () => {
+    const c = new PosterClock();
+    expect(c.worthAtClose(5)).toBe(true);
+    expect(c.worthAtClose(600)).toBe(true);
+    c.kept(600);
+    expect(c.worthAtClose(600.4)).toBe(false);
+    expect(c.worthAtClose(601)).toBe(true);
   });
 });

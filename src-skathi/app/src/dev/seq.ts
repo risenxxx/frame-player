@@ -867,6 +867,12 @@ export function installSeq(): void {
             );
           });
           else if (act.startsWith('link:')) void import('$lib/open.svelte').then((m) => m.submitLink(act.slice(5)));
+          // home: back to the start screen, as its button goes (`backToStart`: the poster of the file at close).
+          else if (act === 'home') void import('$lib/start-screen.svelte').then(async (m) => {
+            const t0 = performance.now();
+            await m.backToStart();
+            console.log(`[glass] home took ${(performance.now() - t0).toFixed(0)} ms`);
+          });
           else if (act.startsWith('tlog:')) void Promise.all([import('$lib/torrent.svelte'), import('$lib/player.svelte'), import('$host/mpv')]).then(([m, pl, p]) => {
             const t0 = performance.now();
             setInterval(async () => {

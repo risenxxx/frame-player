@@ -48,7 +48,7 @@ import { onboardingHeight } from './onboarding-size';
 import { moveStep, stepsFor, type OnboardingStep } from './onboarding-steps';
 import { canSetDefault, defaultApp, makeDefault } from './default-app.svelte';
 import { overlays } from './overlays.svelte';
-import { loadChapters, player, resyncState } from './player.svelte';
+import { loadChapters, player, resyncState, startPlayer } from './player.svelte';
 import { onSeekHover, seek } from './seek.svelte';
 import { backToStart, enterStartScreen } from './start-screen.svelte';
 import { maybeStartThumbs, stageThumbs, thumbs, unstageThumbs } from './thumbs.svelte';
@@ -385,6 +385,9 @@ export function demoLoadFailed(): boolean {
 export async function startOnboarding(): Promise<boolean> {
   if (onboarding.active) return true;
   if (!onboardingOffered()) return false;
+  // The backdrop is something mpv plays, so mpv is created for it if nothing
+  // was opened yet (`startPlayer`); its set-up also says where the shaders are.
+  if (!(await startPlayer())) return false;
   const sun = demo.sun;
   // An absolute path on either system (the measuring switch's `shader=`): a drive letter is one too.
   const shader = /^(?:\/|[a-z]:[\\/])/i.test(sun.shader) ? sun.shader : await shaderFile(sun.shader);

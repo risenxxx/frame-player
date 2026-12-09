@@ -19,7 +19,7 @@ declare module 'native:mpv' {
   export function screenshotDir(): string;
   export function screenshotClipPath(): string;
   export function screenshotToClipboard(path: string): Promise<void>;
-  export function trashFile(path: string): void;
+  export function trashFile(path: string): Promise<void>;
   export function primaryButtonDown(): boolean;
   /** macOS, FPUI_PTR_TEST=1: a pointer event fed in process (0 move, 1 press, 2 release, 3 drag, 4 leave); the cursor the window takes goes to stderr. */
   export function testPointer(kind: number, x: number, y: number, tag: string): void;
@@ -53,8 +53,8 @@ declare module 'native:mpv' {
   export function diagNativeTail(): Promise<{ lines: string[]; dropped: number; capture: string }>;
   /** logs.rs: the file "Open log folder" shows in its folder; null when there is none yet. */
   export function diagLogFile(): Promise<string | null>;
-  /** logs.rs: whether this copy is installed, and the FFmpeg the previews decode with. */
-  export function diagBuild(): { installed: boolean; ffmpeg: string };
+  /** logs.rs: whether this copy is installed (and portable), and the FFmpeg the previews decode with. */
+  export function diagBuild(): { installed: boolean; portable?: boolean; ffmpeg: string };
   export function zoomPan(z: number, x: number, y: number): void;
   export function mpvShaderCacheDir(): string;
   /** Now Playing (now_playing.rs): handlers once, then the listing; commands arrive on `remote`. */
@@ -92,13 +92,12 @@ declare module 'native:mpv' {
   export function thumbStart(path: string, duration: number): Promise<void>;
   export function thumbGet(path: string, pos: number, exact: boolean): Promise<Uint8Array>;
   export function setPrivatePaths(paths: string[], all: boolean): void;
-  export function forgetThumbs(path: string): void;
+  export function forgetThumbs(path: string): Promise<void>;
   export function forgetThumbsUnder(folder: string): Promise<number>;
   export function clearThumbCache(): Promise<void>;
   export function posterFrame(path: string, pos: number): Promise<Uint8Array>;
   export function posterFrameWide(path: string, pos: number): Promise<Uint8Array>;
   export function posterSaved(id: string): Uint8Array;
-  export function posterCapture(id: string, path: string, positions: number[]): Promise<boolean>;
   export function posterFramePath(): string;
   export function posterFromFrame(id: string, source: string): Promise<boolean>;
   export function posterFrameReady(): Promise<boolean>;
@@ -135,6 +134,8 @@ declare module 'native:mpv' {
   /** macOS, FPUI_OVL_BAND=auto: the fraction of the height the overlay band should take. */
   export function on(event: 'band', handler: (band: { f?: number }) => void): () => void;
   /** A render call has run past 300 ms (`since`, ms since the epoch), or it has returned (`done`). */
+  /** The answer to `previewFrame` number `id`: the frame's time, or why there is none. */
+  export function on(event: 'preview', handler: (answer: { id: number; ok: boolean; value?: number; error?: string }) => void): () => void;
   export function on(event: 'render-busy', handler: (payload: { since?: number; done?: boolean }) => void): () => void;
 }
 

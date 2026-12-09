@@ -33,7 +33,35 @@ export function previewFrame(arg: { path: string; source: string; pos: number; w
   return call('thumbs.previewFrame', () => {
     const ask = optional.previewFrame;
     if (!ask) return Promise.reject(new Error('this host has no preview core'));
-    return ask(String(arg.path ?? ''), String(arg.source ?? arg.path ?? ''), Number(arg.pos) || 0, Math.max(16, Math.round(Number(arg.width) || 0)), !!arg.always, Number(arg.limitMs) || 0);
+    // Started, and answered by the `preview` event: the host's wait (a core opening, a link's
+    // network) holds none of Skathi's task workers.
+    listenPreview();
+    const id = ++previewJobs;
+    return new Promise<number>((resolve, reject) => {
+      previewWaiting.set(id, { resolve, reject });
+      try {
+        ask(id, String(arg.path ?? ''), String(arg.source ?? arg.path ?? ''), Number(arg.pos) || 0, Math.max(16, Math.round(Number(arg.width) || 0)), !!arg.always, Number(arg.limitMs) || 0);
+      } catch (e) {
+        previewWaiting.delete(id);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    });
+  });
+}
+
+let previewJobs = 0;
+let previewListening = false;
+const previewWaiting = new Map<number, { resolve: (pts: number) => void; reject: (e: Error) => void }>();
+
+function listenPreview() {
+  if (previewListening) return;
+  previewListening = true;
+  mpv.on('preview', (answer) => {
+    const asked = previewWaiting.get(answer.id);
+    if (!asked) return;
+    previewWaiting.delete(answer.id);
+    if (answer.ok) asked.resolve(Number(answer.value));
+    else asked.reject(new Error(String(answer.error ?? 'failed')));
   });
 }
 
@@ -88,7 +116,16 @@ export function forgetThumbsUnder(arg: { folder: string }): Promise<number> {
   return call('thumbs.forgetUnder', () => mpv.forgetThumbsUnder(String(arg.folder ?? '')));
 }
 
+let clears = 0;
+
+/// How many times the caches were cleared in this run: a search that makes
+/// several host calls notes it once and stops when it moves (skip-detect).
+export function thumbCacheClears(): number {
+  return clears;
+}
+
 export function clearThumbCache(): Promise<void> {
+  clears++;
   return call('thumbs.clearCache', () => mpv.clearThumbCache());
 }
 
@@ -105,11 +142,7 @@ export function posterSaved(arg: { id: string }): Promise<ArrayBuffer> {
   return call('thumbs.posterSaved', () => arrayBuffer(mpv.posterSaved(String(arg.id ?? ''))));
 }
 
-export function posterCapture(arg: { id: string; path: string; positions: number[] }): Promise<boolean> {
-  return call('thumbs.posterCapture', () => mpv.posterCapture(String(arg.id ?? ''), String(arg.path ?? ''), arg.positions ?? []));
-}
-
-/** Where mpv is to write the frame a link's poster is made from; emptied first. */
+/** Where mpv is to write the frame a poster is made from (frame-poster.ts); emptied first. */
 export function posterFramePath(): Promise<string> {
   return call('thumbs.posterFramePath', () => mpv.posterFramePath());
 }

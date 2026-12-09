@@ -19,6 +19,8 @@ import { audioTrackNumbers, containerTitles as containerTitlesHost, folderEntrie
 import { posterFrame } from '$host/thumbs';
 import { command, getProperty, setProperty } from '$host/mpv';
 
+import { beforeClose } from './before-close';
+import { cast } from './cast/state.svelte';
 import { raiseCurtain } from './curtain.svelte';
 import { baseName, displayName, extensionOf, normalizePath, samePath } from './format';
 import { latest } from './latest';
@@ -251,7 +253,8 @@ export async function playEntry(entry: PlaylistEntry) {
   // already opening the next one — see curtain.svelte.ts.
   // A queue built from one folder shares one answer, but a selection dropped
   // from several does not — so the entry's own folder is asked for alongside.
-  await Promise.all([raiseCurtain(), pointAtExternalTracks(entry.path)]);
+  // The poster of the file being left is taken meanwhile (before-close.ts).
+  await Promise.all([raiseCurtain(), pointAtExternalTracks(entry.path), beforeClose()]);
   await command('playlist-play-index', [String(entry.index)]).catch(() => {});
   // `keep-open` paused us at the end of the previous file, and pause survives a
   // file change — without this the next episode opens on a still frame.
@@ -443,7 +446,16 @@ async function buildFolderQueue(openedPath: string) {
   }
   // Watched even when it holds this file alone: the rest may be on its way.
   watched = { opened: openedPath, audio, known: new Set(found.map(normalizePath)) };
-  watchTimer = setInterval(() => void growFolderQueue(), FOLDER_LOOK_MS);
+  // Not while paused mid-file: a listing every 10 s of a paused film is what
+  // keeps an external or network disk from sleeping (7.5 operations a second
+  // measured on a folder of 3000 files), and the first tick after play resumes
+  // catches up. It keeps looking at the end — mpv pauses there too, and the end
+  // screen of the last file waits on these looks for the next one to arrive —
+  // and during a cast, which holds mpv paused on the file it handed over while
+  // the television plays: the cast advances along this same queue.
+  watchTimer = setInterval(() => {
+    if (!player.paused || player.eofReached || cast.active) void growFolderQueue();
+  }, FOLDER_LOOK_MS);
   await queueAround(videos, at, 'folder');
 }
 

@@ -375,6 +375,10 @@ let socket: WebSocket | null = null;
 /// The room we mean to be in. Kept across a drop, which is what makes a
 /// reconnect land in the same room rather than opening a new one.
 let wantRoom: string | null = null;
+/// How many times a room has been left (joining one leaves the last first): an
+/// open made for a room checks it did not change while the open waited.
+let leaves = 0;
+export const roomLeaves = () => leaves;
 let wantJoin = false;
 let attempt = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -583,6 +587,7 @@ export function joinRoom(code: string | null) {
 }
 
 export function leaveRoom(opts: { quiet?: boolean } = {}) {
+  leaves += 1;
   // Leaving while the connection is down: there is no socket to say goodbye
   // on, and the relay would keep the seat — and a host's controls — for the
   // whole resume window. Come back on a socket of its own just to say it.

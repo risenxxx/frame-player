@@ -11,6 +11,7 @@
  */
 
 import { command } from '$host/mpv';
+import { beforeClose } from './before-close';
 import { liftCurtain } from './curtain.svelte';
 import { flushPosition, loadRecent } from './history.svelte';
 import { abandonOpening, refreshTorrents } from './open.svelte';
@@ -101,6 +102,9 @@ export async function backToStart() {
   // The position is flushed first so the card this file is about to appear on
   // carries the moment it was actually left at, not the previous write.
   flushPosition();
+  // The card's poster is the frame on screen: asked for now, while the torrent's
+  // stream is still up, and waited for (a bounded wait) before `stop` below.
+  const closed = beforeClose();
   // Nothing is being opened any more, and saying so is this path's job: the
   // indicator goes up in `beforeLoad` and comes down on `file-loaded`, so a
   // load abandoned in between — a torrent still looking for peers, which is
@@ -117,5 +121,6 @@ export async function backToStart() {
   // like. Idempotent: the handler's own call finds nothing left to release.
   if (torrent.info) void releaseTorrent();
   enterStartScreen();
+  await closed;
   await command('stop').catch((e) => console.warn('stop failed:', e));
 }

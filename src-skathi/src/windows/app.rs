@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, commands, credits, frame_step, intro, mpv, subtitle_fonts, sys, thumbs, velo};
+use crate::{accent, commands, credits, frame_step, intro, mpv, shell, subtitle_fonts, sys, thumbs, velo};
 
 struct MpvModule {
     core: Arc<mpv::Core>,
@@ -25,7 +25,7 @@ struct MpvModule {
 /// `appLaunch` (a second launch handed to this one). An event the page subscribes to and the module
 /// lacks stops the app at start: `render-busy` (render_watch.rs, both systems) is one the page
 /// subscribes to at start.
-#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, "render-busy" = Value))]
+#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, "render-busy" = Value, preview = Value))]
 impl MpvModule {
     /// The plugin's `init`: options in order, then `[name, format]` pairs to observe.
     pub fn init(&self, options: Vec<(String, Value)>, observed: Vec<(String, String)>) -> Result<(), String> {
@@ -120,9 +120,14 @@ impl MpvModule {
         commands::screenshot_to_clipboard(&path)
     }
 
+    #[task]
     pub fn trash_file(&self, path: String) -> Result<(), String> {
-        // trash.rs: the storyboard lets go of the file first, or it writes a cache for a file that is gone.
+        // In order, on a worker: the storyboard lets go of the file (trash.rs), or it writes a
+        // cache for a file that is gone; the caches are forgotten while the file is still there
+        // (the storyboard's name needs its size and mtime, and a save handed off when playback
+        // moved on is revoked); then the file goes.
         thumbs::release_file(thumbs::state(), &path);
+        thumbs::forget_thumbs(path.clone());
         commands::trash_file(&path)
     }
 
@@ -266,6 +271,30 @@ impl MpvModule {
     /// Version 2's data directory, for the paths the interface asks Tauri for.
     pub fn data_dir(&self) -> String {
         commands::data_dir().to_string_lossy().into_owned()
+    }
+
+    /// Whether this is a portable copy and where its state is: `{ portable, installed, location }`
+    /// (commands.rs `portable_state`).
+    pub fn portable_state(&self) -> Value {
+        commands::portable_state()
+    }
+
+    /// Whether the file types open this copy now: `all`, `some` (a registration that went part of
+    /// the way) or `none` (shell.rs `ownership`). A task: it reads a ProgId per extension.
+    #[task]
+    pub fn shell_handler_state(&self) -> String {
+        shell::exe().map_or(shell::Ownership::None, |exe| shell::ownership(&exe)).as_str().to_string()
+    }
+
+    /// A portable copy's switch: register it for the file types, or take that back (shell.rs `set`).
+    /// Answers what `shell_handler_state` would afterwards. Refused for any other copy: an
+    /// installation's registration is its installer's.
+    #[task]
+    pub fn shell_handler_set(&self, on: bool) -> Result<String, String> {
+        if commands::portable_root().is_none() {
+            return Err("not a portable copy".into());
+        }
+        shell::set(on).map(|o| o.as_str().to_string())
     }
 
     /// Whether mpv draws into a layer under the window (the page then asks for a transparent backdrop).
@@ -560,9 +589,26 @@ impl MpvModule {
     /// for the file's kind (preview_verdict.rs `AUTO_OFF`), which `always` ignores. `source`: what
     /// playback opened (a torrent's loopback address where `path` is its file on disk), whose kind Auto
     /// reads from playback.
-    #[task]
-    pub fn preview_frame(&self, path: String, source: String, pos: f64, width: u32, always: bool, limit_ms: f64) -> Result<f64, String> {
-        self.core.preview_frame(&path, &source, pos, width, always, limit_ms)
+    ///
+    /// Started here and answered with the `preview` event, `{id, ok, value | error}`: opening a core can
+    /// take seconds, and a link's waits on the network, so neither holds one of Skathi's task workers.
+    #[allow(clippy::too_many_arguments)]
+    pub fn preview_frame(&self, id: f64, path: String, source: String, pos: f64, width: u32, always: bool, limit_ms: f64) {
+        let core = self.core.clone();
+        let spawned = std::thread::Builder::new().name("mpv-preview-ask".into()).spawn(move || {
+            let answer = match core.preview_frame(&path, &source, pos, width, always, limit_ms) {
+                Ok(pts) => serde_json::json!({ "id": id, "ok": true, "value": pts }),
+                Err(error) => serde_json::json!({ "id": id, "ok": false, "error": error }),
+            };
+            if let Some(ui) = core.ui.get() {
+                let _ = ui.emit_to("mpv", "preview", &answer);
+            }
+        });
+        if let Err(e) = spawned {
+            if let Some(ui) = self.core.ui.get() {
+                let _ = ui.emit_to("mpv", "preview", &serde_json::json!({ "id": id, "ok": false, "error": e.to_string() }));
+            }
+        }
     }
 
     /// V2-12 step 5: whether a hover over `path` shows its storyboard cell as a PQ picture on
@@ -606,6 +652,7 @@ impl MpvModule {
         thumbs::set_private_paths(paths, all)
     }
 
+    #[task]
     pub fn forget_thumbs(&self, path: String) {
         thumbs::forget_thumbs(path)
     }
@@ -634,12 +681,7 @@ impl MpvModule {
         thumbs::poster_saved(id)
     }
 
-    #[task]
-    pub fn poster_capture(&self, id: String, path: String, positions: Vec<f64>) -> Result<bool, String> {
-        thumbs::poster_capture(id, path, positions)
-    }
-
-    /// Where mpv is to write the frame a link's poster is made from (emptied first).
+    /// Where mpv is to write the frame a poster is made from (emptied first).
     pub fn poster_frame_path(&self) -> String {
         thumbs::poster_frame_path()
     }
@@ -753,8 +795,6 @@ pub fn main() {
     crate::torrent_module::raise_fd_limit();
     crate::commands::move_old_caches();
     crate::rz::start_note("main");
-    // An installed copy whose file types were never registered, or by an older scheme (shell.rs).
-    crate::shell::refresh();
     // `frameplayer --thumb-selftest OUT_DIR FILE…`: the thumbnail commands on real files, no window.
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--thumb-selftest") {
@@ -823,6 +863,11 @@ pub fn main() {
         .setup({
             let core = core.clone();
             move |host| {
+                // An installed copy whose file types were never registered, by an older scheme, or
+                // taken by another copy (shell.rs). Here, not at the top of `main`: setup runs only in
+                // the instance that stays, so a launch handed to a running copy (single instance)
+                // never starts rewriting the associations and then exits halfway through.
+                crate::shell::refresh();
                 let _ = core.ui.set(host.handle());
                 crate::cast_module::attach(host.handle());
                 crate::catalog_module::attach(host.handle());

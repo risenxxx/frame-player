@@ -11,6 +11,7 @@
   import { observedSize } from '$lib/dom';
   import { formatTime, timeEm } from '$lib/format';
   import { t } from '$lib/i18n.svelte';
+  import { spin } from '$lib/loop';
   import { playback } from '$lib/playback.svelte';
   import { THICKNESS_PX, barIsPanel, hoverRest, previewShown, remainingSeconds, seekbarLook, timeReadout, toggleRemaining } from '$lib/seekbar.svelte';
   import { hoverEngaged } from '$lib/hover-rest';
@@ -423,7 +424,10 @@
                  nothing inside it, and its own frames fade out over it. -->
             <div class="thumb livebox" bind:this={liveEl}></div>
           {/if}
-          <div class="spinner" class:on={thumbs.loading && previewable && thumbs.live === null}></div>
+          <!-- The ring turns only while it is shown, and is removed with it: a Web
+               Animation cancelled on teardown (`$lib/loop`), since a CSS one kept
+               the window redrawing after the popup closed. -->
+          <div class="spinner" class:on={thumbs.loading && previewable && thumbs.live === null}>{#if previewOpen && thumbs.loading && previewable && thumbs.live === null}<span class="spinner-ring" {@attach spin}></span>{/if}</div>
         </div>
         {/if}
         {#if seek.hoverTime !== null}

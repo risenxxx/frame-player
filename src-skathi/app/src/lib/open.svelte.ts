@@ -42,15 +42,17 @@ import {
 import { stallReadout } from './buffering-readout';
 import { baseName } from './format';
 import { t } from './i18n.svelte';
-import { latest, type Attempt } from './latest';
+import { latest, type Attempt, type Latest } from './latest';
 import { showOsd } from './osd.svelte';
 import {
   applyYtdlpPath,
+  beginOpen,
   isNetworkSource,
   loadFiles,
   pickAndLoadFiles,
   player,
   refreshYtdlp,
+  startPlayer,
   ytdlp,
 } from './player.svelte';
 import { queueTorrent } from './playlist.svelte';
@@ -400,6 +402,9 @@ export async function offerLink(url: string) {
  * from a torrent that failed an hour ago goes with it.
  */
 export async function openLinkDialog() {
+  // A link is on its way: mpv is created while it is pasted (`pickAndLoadFiles`
+  // says why).
+  void startPlayer();
   opening.box.value = '';
   opening.box.failed = false;
   opening.box.torrentError = null;
@@ -608,8 +613,10 @@ function settleOpening() {
 }
 
 /// The torrent opens in flight. Begun by each one and by `abandonOpening`, so
-/// an open is stale once the viewer has left or has asked for something else.
-const opens = latest();
+/// an open is stale once the viewer has left or has asked for something else —
+/// the one token every open shares (`beginOpen`), so a file, a link or a room's
+/// film opened meanwhile overtakes a torrent too.
+const opens: Latest = { begin: beginOpen };
 
 /// How many times the viewer has left. Apart from `opens` because a step
 /// shared by several opens (`playTorrentFile`) must be able to ask "did they
@@ -679,7 +686,7 @@ export async function openTorrent(source: string, origin?: CatalogOrigin) {
   opening.lastLink = source;
   const run = opens.begin();
   try {
-    const info = await addTorrent(source);
+    const info = await addTorrent(source, { claim: run });
     if (overtaken(run, info)) return;
     // **What is remembered is a magnet, whatever was handed over.** A dropped
     // `.torrent` file is a path that can be moved or deleted and a `.torrent`
@@ -710,7 +717,7 @@ export async function openTorrent(source: string, origin?: CatalogOrigin) {
       return;
     }
     if (videos.length === 1) {
-      await playTorrentFile(info, videos[0]);
+      await playTorrentFile(info, videos[0], run);
       return;
     }
     // The box has done its job, exactly as it has when a torrent turns out to
@@ -753,13 +760,14 @@ export async function pickTorrentFile() {
   if (typeof sel === 'string') await openTorrent(sel);
 }
 
-export async function playTorrentFile(info: TorrentInfo, file: TorrentFile) {
+export async function playTorrentFile(info: TorrentInfo, file: TorrentFile, run?: Attempt) {
   opening.pick = null;
   opening.linkOpen = false;
   opening.box.failed = false;
   opening.box.torrentError = null;
   const left = departures;
-  await loadFiles([file.url]);
+  // Overtaken by a newer open: the season belongs to whatever plays now.
+  if (!(await loadFiles([file.url], run))) return;
   // Left while the file was being handed over: the `stop` has emptied the
   // playlist, and a season queued behind nothing would start by itself at the
   // next nudge.
@@ -839,10 +847,10 @@ export async function turnOnPortForwarding() {
   const replaced = () => player.filePath !== null && player.filePath !== src;
   if (!stopped || !open || !magnet || run.stale || replaced()) return;
   try {
-    const fresh = await addTorrent(magnet);
+    const fresh = await addTorrent(magnet, { claim: run });
     if (overtaken(run, fresh) || replaced()) return;
     const file = fresh.files.find((f) => f.index === open.index);
-    if (file) await playTorrentFile(fresh, file);
+    if (file) await playTorrentFile(fresh, file, run);
   } catch (e) {
     if (!run.stale) showOsd(t('torrent.error'), { sub: torrentFailureText(e) });
   }
@@ -983,6 +991,14 @@ export async function openRecent(item: Pick<RecentItem, 'id' | 'path'>) {
 async function openTorrentById(id: string): Promise<boolean> {
   opening.busy = true;
   const run = opens.begin();
+  // `addTorrent` waits for mpv too, but `resolveTorrentFile` turns its refusal
+  // into "the torrent is gone": waited for here so a player that cannot start
+  // says only that (its error is on screen), not that the torrent was lost.
+  if (!(await startPlayer())) {
+    if (!run.stale) opening.busy = false;
+    return false;
+  }
+  if (run.stale) return false;
   const resolved = await resolveTorrentFile(id);
   if (overtaken(run, resolved?.info)) return false;
   if (!resolved) {
@@ -990,7 +1006,13 @@ async function openTorrentById(id: string): Promise<boolean> {
     showOsd(t('start.torrent_lost'));
     return false;
   }
-  await loadFiles([resolved.url]);
+  try {
+    if (!(await loadFiles([resolved.url], run))) return false;
+  } catch {
+    // Refused by mpv: the busy flag is this open's unless a newer one took it.
+    if (!run.stale) opening.busy = false;
+    return false;
+  }
   await queueTorrent(torrentVideos(resolved.info), resolved.url);
   return true;
 }
@@ -1024,6 +1046,9 @@ export async function refreshTorrents() {
   void checkFeedUpdates(opening.rows);
 }
 
+/// Opens from a torrent row, for the row's spinner (`opening.rowOpening`).
+const rowOpens = latest();
+
 /**
  * Reopen a torrent from the start screen.
  *
@@ -1046,10 +1071,14 @@ export async function openRememberedTorrent(row: TorrentRow) {
   const magnet = row.magnet;
   const resume = torrentResume(row);
   opening.rowOpening = row.folder;
+  // The spinner's own owner, apart from the shared open: a file or a room's
+  // film opened meanwhile overtakes the open but must not strand the spinner
+  // (which refuses every other row while it is up).
+  const spinner = rowOpens.begin();
   opening.box.torrentError = null;
   const run = opens.begin();
   try {
-    const info = await addTorrent(magnet);
+    const info = await addTorrent(magnet, { claim: run });
     if (overtaken(run, info)) return;
     rememberTorrent(info, magnet);
     const videos = torrentVideos(info);
@@ -1064,7 +1093,7 @@ export async function openRememberedTorrent(row: TorrentRow) {
       (resume && videos.find((f) => f.index === resume.index)) ??
       (videos.length === 1 ? videos[0] : null);
     if (wanted) {
-      await playTorrentFile(info, wanted);
+      await playTorrentFile(info, wanted, run);
       return;
     }
     opening.pick = info;
@@ -1073,8 +1102,8 @@ export async function openRememberedTorrent(row: TorrentRow) {
     opening.box.torrentError = torrentFailureText(e);
     opening.linkOpen = true;
   } finally {
-    // A newer open owns the row's spinner now.
-    if (!run.stale) opening.rowOpening = null;
+    // Unless a newer row open owns the spinner now.
+    if (!spinner.stale) opening.rowOpening = null;
   }
 }
 

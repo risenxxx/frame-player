@@ -2,7 +2,7 @@
   /// Settings → General: the language, the window, the controls and the
   /// pointer, the files the player opens (the default app, a portable copy's
   /// handler).
-  import { portable, setHandler } from '$lib/portable.svelte';
+  import { portable, refreshHandler, setHandler } from '$lib/portable.svelte';
   import {
     canSetDefault,
     defaultApp,
@@ -43,7 +43,17 @@
 
   // Read whenever the page opens: another application, or the viewer in Finder, may have taken a
   // type since the last look.
-  onMount(() => void refreshDefaultApp());
+  onMount(() => {
+    void refreshDefaultApp();
+    // A portable copy's switch shows what the registry says now: another copy
+    // may have taken the file types while this one ran. Read again on opening
+    // and whenever the window comes back to the front; read-only, unlike
+    // `initPortable`, which also applies the saved preference.
+    void refreshHandler();
+    const onFocus = () => void refreshHandler();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  });
 
   /// What the player opens now, in the row's hint (macOS).
   function defaultHint(): string {
@@ -221,25 +231,20 @@
     />
   {/if}
   <!-- Only a portable copy has this, and only because Windows gives it no
-       choice: a protocol handler and a file type are machine-side
-       registrations, so the one thing a folder cannot carry is being found by
-       the system. The switch shows what is true rather than what was asked
-       for — another copy may have taken the association since. The
-       switch belongs to a copy that nobody installed. An installation that
-       keeps its state beside itself — the installer's checkbox makes one —
-       got its protocol and its associations from that installer, and the
-       player has no business taking them over or giving them back; it says
-       who owns them instead. -->
+       choice: a file type is a machine-side registration, so the one thing a
+       folder cannot carry is being found by the system. Off until the viewer
+       turns it on. The switch is the viewer's choice, so it can always be
+       taken back; when another copy has taken the types since, the note
+       under it says so. -->
   {#if portable.active}
-    {#if portable.installed}
-      <div class="settings-foot set-note">{t('set.handler_installer')}</div>
-    {:else}
-      <SwitchRow
-        id="set.handler"
-        hint={t('set.handler_hint')}
-        on={portable.handler}
-        onclick={() => void setHandler(!portable.handler)}
-      />
+    <SwitchRow
+      id="set.handler"
+      hint={t('set.handler_hint')}
+      on={portable.wanted}
+      onclick={() => void setHandler(!portable.wanted)}
+    />
+    {#if portable.wanted && !portable.handler}
+      <div class="settings-foot set-note">{t('set.handler_elsewhere')}</div>
     {/if}
   {/if}
 </div>
@@ -248,7 +253,6 @@
   <div class="set-group">{t('sec.portable')}</div>
   <div class="set-panel">
     <div class="settings-foot set-note">{t('set.portable_foot', { path: portable.location })}</div>
-    <div class="settings-foot set-note">{t('set.portable_keychain')}</div>
   </div>
 {/if}
 
