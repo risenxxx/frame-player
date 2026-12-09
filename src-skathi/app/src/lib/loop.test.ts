@@ -41,11 +41,34 @@ describe('loop', () => {
   it('keeps a calm animation still under reduced motion, and a spinner turning', () => {
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduce') }));
     const calm = node();
-    expect(loop([{ opacity: 0 }, { opacity: 1 }], { duration: 100, calm: true })(calm.el)).toBeUndefined();
+    loop([{ opacity: 0 }, { opacity: 1 }], { duration: 100, calm: true })(calm.el);
     expect(calm.animate).not.toHaveBeenCalled();
     const spinner = node();
     spin(spinner.el);
     expect(spinner.animate).toHaveBeenCalledTimes(1);
+  });
+
+  it('follows the reduced-motion preference while mounted, and lets go of it on teardown', () => {
+    let listener: (() => void) | null = null;
+    const query = {
+      matches: false,
+      addEventListener: (_: string, f: () => void) => (listener = f),
+      removeEventListener: vi.fn(() => (listener = null)),
+    };
+    vi.stubGlobal('matchMedia', () => query);
+    const { el, animate, cancel } = node();
+    const teardown = loop([{ opacity: 0 }, { opacity: 1 }], { duration: 100, calm: true })(el) as () => void;
+    expect(animate).toHaveBeenCalledTimes(1);
+    query.matches = true;
+    listener!();
+    expect(cancel).toHaveBeenCalledTimes(1);
+    query.matches = false;
+    listener!();
+    expect(animate).toHaveBeenCalledTimes(2);
+    teardown();
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(query.removeEventListener).toHaveBeenCalled();
+    expect(listener).toBeNull();
   });
 
   it('does nothing where there are no Web Animations', () => {

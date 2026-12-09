@@ -181,6 +181,8 @@ fn fingerprint(path: &str, config: &Configuration) -> Result<Option<Arc<Fingerpr
         return Ok(Some(hit.clone()));
     }
     let stamp = disk::Stamp::of(path, &meta);
+    // Noted before the decode: a clear of the caches during it revokes the write.
+    let epoch = crate::thumbs::cache_epoch();
     let file = if crate::thumbs::is_private(path) { None } else { disk::dir().map(|dir| disk::file_in(&dir, &stamp)) };
     let kept = file.as_deref().and_then(|file| disk::read(file, &stamp));
     let made = match kept {
@@ -188,7 +190,7 @@ fn fingerprint(path: &str, config: &Configuration) -> Result<Option<Arc<Fingerpr
         None => {
             let Some(made) = decode(path, config)? else { return Ok(None) };
             if let Some(file) = &file {
-                disk::write(file, &stamp, &made);
+                disk::write(file, &stamp, epoch, &made);
             }
             made
         }
@@ -438,11 +440,16 @@ pub(crate) mod disk {
     }
 
     /// Keeps `print` for `stamp` (temporary name, then a rename), then holds the
-    /// folder to its budget. A failure costs only the next open a decode.
-    pub(super) fn write(file: &Path, stamp: &Stamp, print: &Fingerprint) {
+    /// folder to its budget. A failure costs only the next open a decode. The
+    /// rename is committed through `thumbs::commit_cache_write`, so a file that
+    /// became private, or a cache cleared since `epoch`, while the fingerprint
+    /// was made leaves nothing behind.
+    pub(super) fn write(file: &Path, stamp: &Stamp, epoch: u64, print: &Fingerprint) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let tmp = file.with_extension(format!("{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
-        if std::fs::write(&tmp, encode(stamp, print)).is_err() || std::fs::rename(&tmp, file).is_err() {
+        if std::fs::write(&tmp, encode(stamp, print)).is_err()
+            || !crate::thumbs::commit_cache_write(&stamp.path, epoch, || std::fs::rename(&tmp, file).is_ok())
+        {
             let _ = std::fs::remove_file(&tmp);
             return;
         }
@@ -462,10 +469,37 @@ pub(crate) mod disk {
         }
     }
 
-    /// The one kept for `path`, as it is now.
+    /// Every one kept for `path`, whatever size and mtime it had — the file may
+    /// be gone already (sent to the trash) or have changed since. Found by the
+    /// path in the header, so only the head of each file is read.
     pub fn forget(path: &str) {
-        let (Ok(meta), Some(dir)) = (std::fs::metadata(path), dir()) else { return };
-        let _ = std::fs::remove_file(file_in(&dir, &Stamp::of(path, &meta)));
+        use std::io::Read;
+        let Some(dir) = dir() else { return };
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        let want = path.as_bytes();
+        for entry in entries.flatten() {
+            let file = entry.path();
+            if file.extension().and_then(|s| s.to_str()) != Some(EXT) {
+                continue;
+            }
+            let mut head = Vec::new();
+            let Ok(f) = std::fs::File::open(&file) else { continue };
+            if f.take((9 + want.len()) as u64).read_to_end(&mut head).is_err() {
+                continue;
+            }
+            if header_names(&head, want) {
+                let _ = std::fs::remove_file(&file);
+            }
+        }
+    }
+
+    /// Whether `head`, the start of a kept file, is this format's and names `path`.
+    pub(super) fn header_names(head: &[u8], path: &[u8]) -> bool {
+        let mut r = Reader(head);
+        r.take(4) == Some(&MAGIC[..])
+            && r.take(1) == Some(&[VERSION][..])
+            && r.u32().is_some_and(|n| n as usize == path.len())
+            && r.take(path.len()) == Some(path)
     }
 
     /// Every one made for a file inside `folder` — and every one that cannot say
@@ -558,7 +592,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("a.fp");
         let s = stamp("/v/Ép 01.mkv", 10_000_000_000, 1_700_000_000_123_456_789);
-        disk::write(&file, &s, &print());
+        disk::write(&file, &s, crate::thumbs::cache_epoch(), &print());
         assert_eq!(disk::read(&file, &s), Some(print()));
         // Nothing half-written is left beside it.
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
@@ -575,6 +609,9 @@ mod tests {
         let whole = disk::encode(&s, &print());
         assert_eq!(disk::decode(&whole, &s), Some(print()));
         assert_eq!(disk::parse(&whole).map(|(path, ..)| path).as_deref(), Some("/v/e01.mkv"));
+        assert!(disk::header_names(&whole[..9 + 10], b"/v/e01.mkv"));
+        assert!(!disk::header_names(&whole, b"/v/e01.mk"));
+        assert!(!disk::header_names(&whole, b"/v/e02.mkv"));
         // Cut short anywhere, one bit flipped anywhere, another version, empty.
         for cut in 0..whole.len() {
             assert_eq!(disk::decode(&whole[..cut], &s), None, "cut at {cut}");

@@ -25,21 +25,37 @@ interface LoopOptions {
   calm?: boolean;
 }
 
-function reducedMotion(): boolean {
+function reducedMotionQuery(): MediaQueryList | null {
   try {
-    return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+    return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
   } catch {
-    return false;
+    return null;
   }
 }
 
-/** An attachment that runs `keyframes` endlessly on its element and cancels them on teardown. */
+/** An attachment that runs `keyframes` endlessly on its element and cancels them on teardown. A
+ *  `calm` one follows the reduced-motion preference while the element is there, as the media query
+ *  of a CSS rule did: cancelled when it turns on, started again when it turns off. */
 export function loop(keyframes: Keyframe[], { duration, direction = 'normal', calm = false }: LoopOptions): Attachment<Element> {
   return (node) => {
-    if (calm && reducedMotion()) return;
-    if (typeof (node as HTMLElement).animate !== 'function') return;
-    const animation = (node as HTMLElement).animate(keyframes, { duration, direction, iterations: Infinity, easing: 'linear' });
-    return () => animation.cancel();
+    const el = node as HTMLElement;
+    if (typeof el.animate !== 'function') return;
+    let animation: Animation | null = null;
+    const start = () => {
+      animation ??= el.animate(keyframes, { duration, direction, iterations: Infinity, easing: 'linear' });
+    };
+    const stop = () => {
+      animation?.cancel();
+      animation = null;
+    };
+    const query = calm ? reducedMotionQuery() : null;
+    const follow = () => (query?.matches ? stop() : start());
+    follow();
+    query?.addEventListener?.('change', follow);
+    return () => {
+      query?.removeEventListener?.('change', follow);
+      stop();
+    };
   };
 }
 

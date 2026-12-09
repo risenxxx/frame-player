@@ -599,6 +599,9 @@ struct ThumbInner {
     /// bucket -> the cell's PQ picture, for an HDR file only (`color::yuv444_16_to_pq`).
     pq: HashMap<u32, Vec<u8>>,
     cache_file: Option<PathBuf>,
+    /// `cache_epoch()` when `cache_file` was chosen: a clear of the cache since
+    /// then revokes saving this storyboard (`commit_cache_write`).
+    epoch: u64,
     dirty: bool,
 }
 
@@ -612,6 +615,7 @@ impl Default for ThumbInner {
             thumbs: HashMap::new(),
             pq: HashMap::new(),
             cache_file: None,
+            epoch: 0,
             dirty: false,
         }
     }
@@ -737,6 +741,42 @@ pub(crate) fn path_under(path: &str, root: &str) -> bool {
 
 /// Delete every cached storyboard for files inside a folder.
 ///
+/// Held by every purge of the disk caches (a folder excluded, the cache
+/// cleared) and around every commit of a write to them, so that a write
+/// prepared before a purge cannot land after it (`commit_cache_write`).
+static CACHE_GATE: Mutex<()> = Mutex::new(());
+
+/// Raised by every clear of the disk caches.
+static CACHE_CLEARS: AtomicU64 = AtomicU64::new(0);
+
+/// What a writer notes when it starts making something for the disk caches.
+pub(crate) fn cache_epoch() -> u64 {
+    CACHE_CLEARS.load(Ordering::SeqCst)
+}
+
+fn cache_gate() -> MutexGuard<'static, ()> {
+    CACHE_GATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs `commit` (the rename that puts a finished file in place) only if
+/// `source` is still not private and the caches have not been cleared since
+/// `epoch`, under the gate the purges hold. The page sets the private folders
+/// before it purges one, so a write either commits before the purge (and the
+/// purge removes it) or sees the folder private and drops itself.
+pub(crate) fn commit_cache_write(source: &str, epoch: u64, commit: impl FnOnce() -> bool) -> bool {
+    let _gate = cache_gate();
+    if is_private(source) || cache_epoch() != epoch {
+        return false;
+    }
+    commit()
+}
+
+/// A temporary file of a cache write (`<name>.<pid>-<n>.tmp`): it holds what
+/// the finished file would, so every purge takes it too.
+fn is_tmp(path: &Path) -> bool {
+    path.extension().and_then(|s| s.to_str()) == Some("tmp")
+}
+
 /// Called when a folder is added to the exclusions: hiding those videos from
 /// the start screen while their frames stay on disk is the wrong half of a
 /// privacy control. This is what the source path in the cache header is for —
@@ -751,6 +791,7 @@ pub fn forget_thumbs_under(folder: String) -> usize {
     // folder excluded from the history must take them with it — one caller,
     // both stores, or the second one is the leak nobody checks.
     purge_posters(&folder);
+    let _gate = cache_gate();
     // The openings' fingerprints are a third (intro.rs `disk`).
     crate::intro::disk::forget_under(&folder);
     let Some(dir) = thumbs_dir() else {
@@ -762,9 +803,12 @@ pub fn forget_thumbs_under(folder: String) -> usize {
     let mut removed = 0;
     for entry in entries.flatten() {
         let file = entry.path();
-        if file.extension().and_then(|s| s.to_str()) != Some("ktb") {
+        let ext = file.extension().and_then(|s| s.to_str());
+        if ext != Some("ktb") && ext != Some("tmp") {
             continue;
         }
+        // A temporary file cannot be read until it is whole, so it goes as
+        // something that cannot say what it belongs to.
         let doomed = match load_cache(&file) {
             Some((source, ..)) => path_under(&source, &folder),
             None => true,
@@ -804,6 +848,8 @@ pub fn clear_thumb_cache() {
     // saved poster is a frame this player kept — as is a link's frame mpv
     // wrote and nothing filed yet.
     sweep_poster_frames();
+    let _gate = cache_gate();
+    CACHE_CLEARS.fetch_add(1, Ordering::SeqCst);
     crate::intro::disk::clear();
     if let Some(posters) = posters_dir() {
         if let Ok(entries) = std::fs::read_dir(posters) {
@@ -818,7 +864,7 @@ pub fn clear_thumb_cache() {
     };
     for e in entries.flatten() {
         let p = e.path();
-        if p.extension().and_then(|s| s.to_str()) == Some("ktb") {
+        if p.extension().and_then(|s| s.to_str()) == Some("ktb") || is_tmp(&p) {
             let _ = std::fs::remove_file(p);
         }
     }
@@ -1033,6 +1079,9 @@ fn prune_cache(dir: &std::path::Path, keep: &std::path::Path) {
     prune_dir(dir, "ktb", CACHE_BUDGET_BYTES, keep);
 }
 
+/// How old a temporary file of a cache write must be to be a leftover.
+const STALE_TMP: std::time::Duration = std::time::Duration::from_secs(600);
+
 /// `prune_cache` for any folder of files with extension `ext`: the oldest by
 /// mtime are removed until the rest fit in `budget`, never `keep`.
 pub(crate) fn prune_dir(dir: &std::path::Path, ext: &str, budget: u64, keep: &std::path::Path) {
@@ -1043,10 +1092,20 @@ pub(crate) fn prune_dir(dir: &std::path::Path, ext: &str, budget: u64, keep: &st
         .filter_map(|e| {
             let e = e.ok()?;
             let path = e.path();
+            let meta = e.metadata().ok()?;
+            // A temporary file left by a write that never finished (the
+            // process stopped between the write and the rename) goes once it
+            // is older than any write takes.
+            if is_tmp(&path) {
+                let stale = meta.modified().ok().and_then(|m| m.elapsed().ok()).is_some_and(|age| age > STALE_TMP);
+                if stale {
+                    let _ = std::fs::remove_file(&path);
+                }
+                return None;
+            }
             if path.extension().and_then(|s| s.to_str()) != Some(ext) {
                 return None;
             }
-            let meta = e.metadata().ok()?;
             Some((
                 meta.modified().unwrap_or(std::time::UNIX_EPOCH),
                 meta.len(),
@@ -1076,15 +1135,15 @@ pub(crate) fn prune_dir(dir: &std::path::Path, ext: &str, budget: u64, keep: &st
     }
 }
 
-fn save_cache(file: &PathBuf, source: &str, interval: f64, thumbs: &HashMap<u32, (f64, Vec<u8>)>, pq: &HashMap<u32, Vec<u8>>) {
+fn save_cache(file: &PathBuf, source: &str, epoch: u64, interval: f64, thumbs: &HashMap<u32, (f64, Vec<u8>)>, pq: &HashMap<u32, Vec<u8>>) {
     let mut out = Vec::new();
     out.extend_from_slice(&CACHE_MAGIC.to_le_bytes());
     // The video this belongs to. Only ever read to decide whether the entry is
     // inside a folder the viewer has excluded — the cache is still addressed by
     // the hashed name.
-    let source = source.as_bytes();
-    out.extend_from_slice(&(source.len() as u32).to_le_bytes());
-    out.extend_from_slice(source);
+    let named = source.as_bytes();
+    out.extend_from_slice(&(named.len() as u32).to_le_bytes());
+    out.extend_from_slice(named);
     out.extend_from_slice(&(thumbs.len() as u32).to_le_bytes());
     out.extend_from_slice(&interval.to_le_bytes());
     for (bucket, (pts, jpeg)) in thumbs {
@@ -1102,7 +1161,9 @@ fn save_cache(file: &PathBuf, source: &str, interval: f64, thumbs: &HashMap<u32,
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let tmp = file.with_extension(format!("{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let written = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(&out));
-    if written.is_err() || std::fs::rename(&tmp, file).is_err() {
+    // The rename is the commit, and it is refused for a file that became
+    // private, or a cache cleared, while the storyboard was being made.
+    if written.is_err() || !commit_cache_write(source, epoch, || std::fs::rename(&tmp, file).is_ok()) {
         let _ = std::fs::remove_file(&tmp);
         return;
     }
@@ -1123,9 +1184,10 @@ fn ensure_path(inner: &mut ThumbInner, path: &str) {
             if let Some(file) = inner.cache_file.take() {
                 let source = std::mem::take(&mut inner.path);
                 let interval = inner.interval;
+                let epoch = inner.epoch;
                 let thumbs = std::mem::take(&mut inner.thumbs);
                 let pq = std::mem::take(&mut inner.pq);
-                std::thread::spawn(move || save_cache(&file, &source, interval, &thumbs, &pq));
+                std::thread::spawn(move || save_cache(&file, &source, epoch, interval, &thumbs, &pq));
             }
         }
         inner.path = path.to_string();
@@ -1365,6 +1427,7 @@ pub fn thumb_start(path: String, duration: f64) {
         inner.interval = new_interval;
         inner.duration = duration;
         inner.cache_file = cache_path_for(&path);
+        inner.epoch = cache_epoch();
         if let Some(cf) = inner.cache_file.clone() {
             if let Some((_, interval, map, pq)) = load_cache(&cf) {
                 inner.interval = interval;
@@ -1416,7 +1479,7 @@ pub fn thumb_start(path: String, duration: f64) {
                 }
                 if inner.dirty && last_save.elapsed() >= save_every {
                     if let Some(cf) = inner.cache_file.clone() {
-                        save_cache(&cf, &inner.path, inner.interval, &inner.thumbs, &inner.pq);
+                        save_cache(&cf, &inner.path, inner.epoch, inner.interval, &inner.thumbs, &inner.pq);
                         inner.dirty = false;
                     }
                     last_save = std::time::Instant::now();
@@ -1446,7 +1509,7 @@ pub fn thumb_start(path: String, duration: f64) {
         let mut inner = lock(&inner_arc);
         if inner.path == path && inner.dirty {
             if let Some(cf) = inner.cache_file.clone() {
-                save_cache(&cf, &inner.path, inner.interval, &inner.thumbs, &inner.pq);
+                save_cache(&cf, &inner.path, inner.epoch, inner.interval, &inner.thumbs, &inner.pq);
                 inner.dirty = false;
             }
         }

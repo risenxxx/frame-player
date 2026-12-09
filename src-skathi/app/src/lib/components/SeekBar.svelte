@@ -427,7 +427,7 @@
           <!-- The ring turns only while it is shown, and is removed with it: a Web
                Animation cancelled on teardown (`$lib/loop`), since a CSS one kept
                the window redrawing after the popup closed. -->
-          <div class="spinner" class:on={thumbs.loading && previewable && thumbs.live === null}>{#if thumbs.loading && previewable && thumbs.live === null}<span class="spinner-ring" {@attach spin}></span>{/if}</div>
+          <div class="spinner" class:on={thumbs.loading && previewable && thumbs.live === null}>{#if previewOpen && thumbs.loading && previewable && thumbs.live === null}<span class="spinner-ring" {@attach spin}></span>{/if}</div>
         </div>
         {/if}
         {#if seek.hoverTime !== null}
