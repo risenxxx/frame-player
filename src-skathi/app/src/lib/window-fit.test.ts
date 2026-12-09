@@ -205,7 +205,11 @@ describe('pinchResizes', () => {
 
   it('is the zoom wherever the window cannot grow', () => {
     expect(pinchResizes({ ...plain, fullscreen: true })).toBe(false);
-    expect(pinchResizes({ ...plain, mini: true })).toBe(false);
+  });
+
+  it('is the mini player\'s size too, and the setting decides there as well', () => {
+    expect(pinchResizes({ ...plain, mini: true })).toBe(true);
+    expect(pinchResizes({ ...plain, mini: true, setting: 'zoom' })).toBe(false);
   });
 
   it('stands down where a resize would draw the screen twice', () => {

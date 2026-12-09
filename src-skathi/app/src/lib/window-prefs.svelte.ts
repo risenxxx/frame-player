@@ -15,7 +15,7 @@ import { syncWindowMenu, windowFloatOverFullscreen, windowFrameGlide, windowMorp
 import { LogicalSize, PhysicalPosition, PhysicalSize } from '$host/window';
 import { currentMonitor, mainWindow, type MainWindow } from '$host/window';
 import { fsOwnsSize, transitionSettled } from '$host/fullscreen';
-import { MINI_MIN_H, MINI_MIN_W, fitFrame, insideArea, miniAtShape, miniSize, toLogical, toPhysical, type Frame as MiniFrame } from './mini-geometry';
+import { MINI_MAX_SHARE, MINI_MIN_H, MINI_MIN_W, fitFrame, insideArea, miniAtShape, miniSize, toLogical, toPhysical, type Frame as MiniFrame } from './mini-geometry';
 
 import { DEFAULT_CHROME_FADE, DEFAULT_MINI_FADE, readFade, type ChromeFade } from './chrome-fade';
 import { parseRect } from './crop-geometry';
@@ -613,9 +613,21 @@ async function glideTo(win: MainWindow, fromX: number, fromY: number, x: number,
   }
 }
 
+/// A live resize (an edge, a pinch) under way, as the host reports it (boot.ts).
+let liveResize = false;
+
+/// The host's report of a live resize. A pinch holds no mouse button, so the snap's "is it still held?"
+/// answered no at the first pause of the fingers, and its glide fought the gesture's next frame: the snap
+/// waits for the end, and then looks once, as after a drag.
+export function miniLiveResize(on: boolean) {
+  liveResize = on;
+  if (on) clearTimeout(snapTimer);
+  else scheduleMiniSnap();
+}
+
 /// Called for every move event; the work happens once the window has been let go.
 export function scheduleMiniSnap() {
-  if (!mini.on || !windowPrefs.snapMini || miniSwitch) return;
+  if (!mini.on || !windowPrefs.snapMini || miniSwitch || liveResize) return;
   clearTimeout(snapTimer);
   snapTimer = setTimeout(() => void snapOnRelease(), SNAP_POLL_MS);
 }
@@ -644,7 +656,7 @@ async function snapOnRelease() {
 async function snapMiniToEdges() {
   // Not while a way in or out moves the window: a snap that fired then took the full-size window for
   // the mini player and pulled it to an edge.
-  if (!mini.on || !windowPrefs.snapMini || miniSwitch) return;
+  if (!mini.on || !windowPrefs.snapMini || miniSwitch || liveResize) return;
   try {
     const win = mainWindow;
     // Nor while minimized: Windows moves a minimized window to (-32000, -32000), a move like any other,
@@ -1107,7 +1119,10 @@ export function initWindowShape(page: ShapeHooks) {
       mini: mini.on,
       covered: page.covered?.() ?? false,
     });
-    void windowPinchMode({ resize }).catch(() => {});
+    // The mini player grows no larger by a pinch than it opens at (`miniSize`): half the screen each way;
+    // and one at an edge keeps it both ways, so a corner player stays in its corner (and the snap has
+    // nothing to pull back).
+    void windowPinchMode({ resize, maxShare: mini.on ? MINI_MAX_SHARE : 0, holdEdges: mini.on }).catch(() => {});
   });
 }
 
