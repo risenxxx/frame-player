@@ -91,7 +91,7 @@ function filter(): string | null {
 }
 
 /// A machine with an RTX card on an HDR display, with Windows HDR on.
-const VSR = '@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia:format=x2bgr10';
+const VSR = '@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia';
 const VSR_HDR = '@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia:nvidia-true-hdr';
 const HDR_ONLY = '@fpvpp:d3d11vpp=nvidia-true-hdr';
 

@@ -73,6 +73,7 @@ import {
   upscaleRatio,
   VPP_LABEL,
   vppFilter,
+  rtxTakes,
   vppScale,
   type AnimeModel,
   type ShaderMode,
@@ -168,6 +169,7 @@ class Upscale {
   get systemScale(): number | null {
     if (this.mode !== 'rtx' && this.mode !== 'intel') return null;
     if (isHdrTransfer(player.sourceTransfer)) return null;
+    if (this.mode === 'rtx' && rtxTakes(player.decoded) === false) return null;
     return vppScale(player.decoded, player.voRotate, this.display);
   }
 
@@ -510,6 +512,7 @@ export function upscaleStatus(fullscreen: boolean): string {
   if (mode === 'apple') return appleStatus();
   if (mode === 'rtx' || mode === 'intel') {
     if (isHdrTransfer(player.sourceTransfer)) return t('upscale.system_hdr_source');
+    if (mode === 'rtx' && rtxTakes(player.decoded) === false) return t('upscale.rtx_size');
     if (!upscale.systemScale) return t('upscale.idle_screen');
     if (mode === 'rtx' && upscale.applied.rtx === false) return t('upscale.rtx_not_applied');
     return t(`upscale.${mode}_note`);

@@ -211,6 +211,20 @@ export function vppScale(
   return s >= VPP_MIN_SCALE ? s : null;
 }
 
+/**
+ * The sources RTX Video Super Resolution engages on, measured (an RTX 5080,
+ * driver 610): from about 310 lines high (300 no, 320 yes) to 1440, and up to
+ * 2560 wide. Outside it the driver accepts the request and scales plainly, so
+ * the filter is not put in and the panel says so. Null before the decoder has
+ * said the size.
+ */
+export const RTX_SOURCE = { minH: 320, maxH: 1440, maxW: 2560 };
+
+export function rtxTakes(plane: { w: number; h: number }): boolean | null {
+  if (plane.w <= 0 || plane.h <= 0) return null;
+  return plane.h >= RTX_SOURCE.minH && plane.h <= RTX_SOURCE.maxH && plane.w <= RTX_SOURCE.maxW;
+}
+
 /// PQ and HLG: the picture is HDR as it comes from the file.
 export function isHdrTransfer(transfer: string | null): boolean {
   return transfer === 'pq' || transfer === 'hlg';
@@ -223,10 +237,13 @@ export function isHdrTransfer(transfer: string | null): boolean {
  * frame.
  *
  * `scale` is `vppScale`'s answer; with none the upscaler is left out. So it is
- * for an HDR source: the driver upscalers are unproven on HDR. `format=x2bgr10`
- * is not a preference: measured, the filter's default 10-bit output is all
- * zeros for an HDR10 source (a green picture), in every scaling mode. With the
- * conversion on, mpv picks the output format itself.
+ * for an HDR source, where the output format becomes a trap either way
+ * (measured): without `format=x2bgr10` an HDR10 picture the driver does not
+ * upscale comes out green, and with it an SDR picture comes out washed and
+ * violet while Windows HDR is on (the driver writes PQ into that format
+ * whatever it is asked, and mpv labels it SDR). So no format is named, and
+ * only SDR sources are upscaled. With the conversion on, mpv picks the 10-bit
+ * output itself and labels it PQ.
  */
 export function vppFilter(
   mode: UpscaleMode,
@@ -244,7 +261,6 @@ export function vppFilter(
     parts.push(`scale=${scale}`, `scaling-mode=${mode === 'rtx' ? 'nvidia' : 'intel'}`);
   }
   if (hdr) parts.push('nvidia-true-hdr');
-  else if (parts.length) parts.push('format=x2bgr10');
   return parts.length ? `@${VPP_LABEL}:d3d11vpp=${parts.join(':')}` : null;
 }
 

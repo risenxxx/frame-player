@@ -1130,18 +1130,31 @@ is small, or a button ("Catch up with the room") that the member presses. And wh
 steered toward the room's position meanwhile (librqbit's piece priority follows the playhead today), which helps
 the catch-up and costs the member's own playback.
 
-### V2-28. The system's own video upscalers and RTX Video HDR (to measure: a prototype, 2026-12-08)
+### V2-28. The system's own video upscalers and RTX Video HDR (in the page and both hosts, 2026-12-10; Intel unverified)
 
-Graphics drivers and the system now carry upscalers trained for video, beside the shaders of ROADMAP 38. Four are
-worth a prototype each, on the `<sk-layer>` route (mpv draws at the window's size, so whatever enlarges the frame
-before mpv's scaler is what the viewer sees):
+Graphics drivers and the system carry upscalers trained for video, beside the shaders of ROADMAP 38. They are choices
+in the "Upscaling" row of the Picture submenu, each listed only on a machine that has it (`systemUpscalers`), and
+they replace the shaders rather than add to them: choosing one empties the shader list.
 
-- **NVIDIA RTX Video Super Resolution** (Windows, RTX 20 and later). mpv already has it: `vf=d3d11vpp=scale=2:
-  scaling-mode=nvidia` (mpv's manual, `d3d11vpp`). The work is whether the filter runs on our own D3D11 device
-  and with our hardware decoding, and the measurements. The strength is the NVIDIA control panel's, not ours.
-- **Intel Video Super Resolution** (Windows, Arc and recent integrated graphics): the same filter, `scaling-mode=intel`.
-- **NVIDIA RTX Video HDR** (Windows, RTX, an HDR display): `d3d11vpp`'s `nvidia-true-hdr`. Not an upscaler: it
-  turns an SDR picture into HDR. It can run with or without the upscaler, so it is its own switch, not a mode.
+- **NVIDIA RTX Video Super Resolution** (Windows; measured on an RTX 5080, driver 610, a 4K display): mpv's
+  `d3d11vpp` with `scaling-mode=nvidia` runs on our own D3D11 device with zero-copy d3d11va, and software-decoded
+  frames are uploaded by mpv. With the driver's switch on, 52–65 % of a film frame's pixels and 18–26 % of an
+  animation frame's differ from plain scaling; with it off the output is identical, and every driver call still
+  answers success. It engages on sources from about 310 to 1440 lines high and up to 2560 wide (`RTX_SOURCE`), for
+  an upscale only. Cost in fullscreen 4K, the player's 3D engine and board power, plain against upscaled: 480p24
+  1.5 → 7.2 % and 39 → 48 W, 720p24 1.4 → 9.4 % and 38 → 49 W, 1080p24 1.5 → 16.2 % and 40 → 67 W, 1080p60 3.7 →
+  30.3 % and 53 → 122 W; nothing dropped. The strength is the NVIDIA app's (System → Video → RTX Video
+  Enhancements), not ours.
+- **NVIDIA RTX Video HDR** (Windows, the same card, Windows HDR on): `d3d11vpp`'s `nvidia-true-hdr`, a switch of its
+  own for every file, since it is not an upscaler and runs with any of them. An SDR 720p clip went from 200 to 360
+  nits at the 99th percentile, peak 762; mpv labels the output PQ with a 1000-nit peak of its own, the driver's
+  default peak being 650. About +1.4 W at 1080p24 alone; with the upscaler at 1080p60, 34.6 % of the 3D engine and
+  7–10 delayed frames in 9 seconds. Put in only while the picture goes out as HDR: into an SDR output it halves the
+  whites (200 → 100 nits).
+- **Intel Video Super Resolution** (Windows, Arc and recent integrated graphics): the same filter,
+  `scaling-mode=intel`, offered when an Intel adapter accepts mpv's three calls. **Not verified on Intel hardware**:
+  the test machine has none, and on an NVIDIA card those calls also answer success, so acceptance proves little.
+  Needs a run on an Arc card or a recent integrated GPU before it is called working.
 - **Apple VideoToolbox super resolution** (macOS 26, Apple silicon; prototyped 2026-12-09). The filter is ours,
   `vtsuperres` in version 2's libmpv (`src-skathi/patches/mpv-vtsuperres.diff`, measurements in that folder's
   README), on the low-latency scaler (`VTLowLatencySuperResolutionScalerConfiguration`): x2 only, 8-bit and 10-bit
@@ -1150,24 +1163,37 @@ before mpv's scaler is what the viewer sees):
   480p, 590 ms at 1080p. So the Apple choice serves SD sources (DVD, old episodes): 720p and HDR get no filter,
   and the row's note says why (`appleFits`, `upscale.apple_*`).
 
-**What each prototype answers.** Whether it runs in our process on our device at all; what it costs (GPU time per
-frame, power on a laptop, memory) at 480p, 720p and 1080p into a 4K window; whether it can be told apart from the
-shaders on a measuring bench for upscalers, not built yet (the same frames run through each candidate on the render API, scored against a reference, plus a blind A/B); how the player knows it is really
-working, since `d3d11vpp` only enables the extension and the driver may ignore it; what happens with HDR sources,
-crop, rotation, frame stepping and the preview core (V2-12).
+**What the measurements decided** (the code is `app/src/lib/upscale-plan.ts` and `upscale.svelte.ts`, the Windows
+probe `src/windows/upscalers.rs`):
 
-**How it would look.** One more choice in the "Upscaling" row of the Picture submenu, beside Off, Video, Anime and
-Strong, because it is an alternative to the shaders, not an addition: choosing it empties the shader list.
-The shaders' `//!WHEN` would not keep them out by itself: a 480p frame doubled to 960 lines and shown in a 4K
-window is still enlarged 2.25 times, past the threshold. It is shown only on a machine that has it, under the vendor's name ("RTX", "Intel",
-"Apple"; platform wording is its own key), keeps the same file and playlist scope, and the row's note says what it
-does and where its strength is set. RTX Video HDR is a switch of its own in the same submenu, next to the colour
-rows, shown only with an RTX card and an HDR display. A submenu of its own for upscaling is not needed for one more
-choice; it becomes a question only if strengths or more models arrive.
+- **The scale is fitted to the display, once per file.** `d3d11vpp`'s `scale` is a fixed number and changing it
+  rebuilds the chain (40–90 ms and a dropped frame; 190–270 ms when the driver's model loads or leaves), so it is
+  the display's size over the source's, never past 3840×2160 and not below 1.25, and mpv's scaler brings the result
+  to the window.
+- **No output format is named, and only SDR sources are upscaled.** `format=x2bgr10` makes an SDR picture washed and
+  violet while Windows HDR is on (the driver writes PQ into that format whatever it is asked); without it an HDR10
+  picture the driver does not upscale comes out green.
+- **Whether the driver really applies it is asked with pixels** (`systemUpscalersActive`): a test frame processed
+  with and without each extension on a throw-away device, 0.1–0.4 s a call, asked when a mode is chosen and when the
+  panel opens. `false` puts the way to the NVIDIA app's switch under the row; `null` (Windows HDR off, for the
+  conversion) says nothing. The driver serves one playing video at a time, so while ours plays the probe's own frame
+  is left alone, and the answer then falls back on the app's stored switch.
+- **The anime mode has models** (the light Anime4K CNN and the generative GAN, which used to be a mode of its own,
+  "Strong"): a second row under the mode, one choice for the whole player.
 
-Depends on: `<sk-layer>` on both systems (`.claude/rules/v2-host.md`); on macOS, version 2's own libmpv build: a new
-patch goes into `src-skathi/patches/` and into `mpv_patches` in `scripts/build-macos-libs-v2.sh`, not into the root
-`patches/`, which is version 1's. Not before: that bench, so the answer to "is it better" is a number, not an impression.
+**Open.**
+1. Intel, on Intel hardware.
+2. The measuring bench (the same frames through each candidate on the render API, scored against a reference, plus
+   a blind A/B): until it exists "is it better than the shaders" is an impression. It would also answer whether a
+   720p source reduced to 960×540 for Apple's scaler beats ArtCNN on the whole frame.
+3. HLG and Dolby Vision sources through `d3d11vpp`; several GPUs or displays; another application's video holding
+   the driver's processor; a display whose peak is below 1000 nits (`format=max-luma=` from the driver's own peak
+   was not tried); the interface text's level over a converted picture.
+4. macOS: one rendering fault in mpv's `window` screenshot mode right after an exact seek while paused (the modes
+   the player uses are right); loading on macOS 15 and on an Intel Mac checked by linkage only.
+5. **Heavier networks stay for later**: the larger members of the shader families (ArtCNN C4F32, Anime4K's Restore
+   and x4 GANs: 37–44 ms a frame at 1080p on an M3 Max) and Apple's full scaler (156–590 ms a frame) do not fit a
+   frame today. They become a question with a faster path or as an offline pass, not as a row in this panel.
 
 ### V2-23. Convert for the TV (done on the host and the page, 2026-12-06; a real television and Windows open)
 

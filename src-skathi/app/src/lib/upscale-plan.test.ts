@@ -20,6 +20,7 @@ import {
   storedMode,
   upscaleEngaged,
   upscaleRatio,
+  rtxTakes,
   vppFilter,
   vppScale,
   type OsdBox,
@@ -133,8 +134,8 @@ describe('the video-processor filter', () => {
   it('is one labelled instance for the upscaler and the conversion together', () => {
     expect(vppFilter('off', false, null, SDR)).toBeNull();
     expect(vppFilter('video', false, 2, SDR)).toBeNull();
-    expect(vppFilter('rtx', false, 3, SDR)).toBe('@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia:format=x2bgr10');
-    expect(vppFilter('intel', false, 1.5, SDR)).toBe('@fpvpp:d3d11vpp=scale=1.5:scaling-mode=intel:format=x2bgr10');
+    expect(vppFilter('rtx', false, 3, SDR)).toBe('@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia');
+    expect(vppFilter('intel', false, 1.5, SDR)).toBe('@fpvpp:d3d11vpp=scale=1.5:scaling-mode=intel');
     expect(vppFilter('apple', false, null, SDR)).toBe('@fpvpp:vtsuperres');
     expect(vppFilter('apple', false, null, SDR, false)).toBeNull();
     expect(vppFilter('anime', true, null, SDR)).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr');
@@ -146,6 +147,14 @@ describe('the video-processor filter', () => {
     expect(vppFilter('rtx', true, null, SDR)).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr');
     expect(vppFilter('rtx', false, 2, 'pq')).toBeNull();
     expect(vppFilter('intel', false, 2, 'hlg')).toBeNull();
+  });
+
+  it('knows the sources RTX upscaling engages on', () => {
+    expect(rtxTakes({ w: 0, h: 0 })).toBeNull();
+    expect(rtxTakes({ w: 400, h: 300 })).toBe(false);
+    expect(rtxTakes({ w: 854, h: 480 })).toBe(true);
+    expect(rtxTakes({ w: 2560, h: 1440 })).toBe(true);
+    expect(rtxTakes({ w: 3840, h: 1600 })).toBe(false);
   });
 
   it('fits the scale to the display, once, and never past 4K', () => {
