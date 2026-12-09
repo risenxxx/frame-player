@@ -78,16 +78,18 @@ export async function systemUpscalers(): Promise<{
  * Whether the NVIDIA driver is applying its video upscaler and its SDR-to-HDR conversion right now, found by
  * processing a test frame with and without each (the driver accepts the request either way, and does nothing while
  * "RTX Video Enhancements" is off in the NVIDIA app). Null for what could not be told, which is everything on a host
- * without the probe: not knowing is not "switched off", and the page says nothing then.
+ * without the probe: not knowing is not "switched off", and the page says nothing then. `rtxHdrPeak`: the peak in nits
+ * the conversion is set to in the NVIDIA app (its "Peak brightness"), null where the host could not read one.
  */
-export async function systemUpscalersActive(): Promise<{ rtx: boolean | null; rtxHdr: boolean | null }> {
+export async function systemUpscalersActive(): Promise<{ rtx: boolean | null; rtxHdr: boolean | null; rtxHdrPeak: number | null }> {
   count('system.systemUpscalersActive');
   const known = (v: unknown) => (typeof v === 'boolean' ? v : null);
+  const nits = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
   try {
     const st = await mpv.systemUpscalersActive?.();
-    return { rtx: known(st?.rtx), rtxHdr: known(st?.rtxHdr) };
+    return { rtx: known(st?.rtx), rtxHdr: known(st?.rtxHdr), rtxHdrPeak: nits(st?.rtxHdrPeak) };
   } catch {
-    return { rtx: null, rtxHdr: null };
+    return { rtx: null, rtxHdr: null, rtxHdrPeak: null };
   }
 }
 

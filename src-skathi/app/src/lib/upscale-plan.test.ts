@@ -21,7 +21,10 @@ import {
   upscaleEngaged,
   upscaleRatio,
   rtxTakes,
+  vfCommands,
+  vppChain,
   vppFilter,
+  vppPeakFilter,
   vppScale,
   type OsdBox,
 } from './upscale-plan';
@@ -147,6 +150,47 @@ describe('the video-processor filter', () => {
     expect(vppFilter('rtx', true, null, SDR)).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr');
     expect(vppFilter('rtx', false, 2, 'pq')).toBeNull();
     expect(vppFilter('intel', false, 2, 'hlg')).toBeNull();
+  });
+
+  it('labels a converted picture with the driver’s peak, and nothing else', () => {
+    const HDR = '@fpvpp:d3d11vpp=nvidia-true-hdr';
+    const BOTH = '@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia:nvidia-true-hdr';
+    expect(vppPeakFilter(HDR, 800)).toBe('@fpvppmax:format=max-luma=800');
+    expect(vppPeakFilter(BOTH, 1000)).toBe('@fpvppmax:format=max-luma=1000');
+    // Unknown, or not a brightness: the driver's default.
+    expect(vppPeakFilter(HDR, null)).toBe('@fpvppmax:format=max-luma=650');
+    expect(vppPeakFilter(HDR, 0)).toBe('@fpvppmax:format=max-luma=650');
+    expect(vppPeakFilter(HDR, Number.NaN)).toBe('@fpvppmax:format=max-luma=650');
+    expect(vppPeakFilter(HDR, 652.6)).toBe('@fpvppmax:format=max-luma=653');
+    // No conversion, no label.
+    expect(vppPeakFilter(null, 650)).toBeNull();
+    expect(vppPeakFilter('@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia', 650)).toBeNull();
+    expect(vppPeakFilter('@fpvpp:vtsuperres', 650)).toBeNull();
+    expect(vppChain(HDR, vppPeakFilter(HDR, 650))).toBe(`${HDR},@fpvppmax:format=max-luma=650`);
+    expect(vppChain(null, '@fpvppmax:format=max-luma=650')).toBeNull();
+    expect(vppChain('@fpvpp:vtsuperres', null)).toBe('@fpvpp:vtsuperres');
+  });
+
+  it('sends a chain as one command, and takes the label out first and alone', () => {
+    const VSR = '@fpvpp:d3d11vpp=scale=2:scaling-mode=nvidia';
+    const HDR = '@fpvpp:d3d11vpp=nvidia-true-hdr,@fpvppmax:format=max-luma=650';
+    expect(vfCommands(null, HDR)).toEqual([['add', HDR]]);
+    expect(vfCommands(VSR, HDR)).toEqual([['add', HDR]]);
+    expect(vfCommands(HDR, VSR)).toEqual([
+      ['remove', '@fpvppmax'],
+      ['add', VSR],
+    ]);
+    expect(vfCommands(HDR, null)).toEqual([
+      ['remove', '@fpvppmax'],
+      ['remove', '@fpvpp'],
+    ]);
+    expect(vfCommands(VSR, null)).toEqual([['remove', '@fpvpp']]);
+    // Unknown (a send that failed): the label may be there.
+    expect(vfCommands(undefined, VSR)).toEqual([
+      ['remove', '@fpvppmax'],
+      ['add', VSR],
+    ]);
+    expect(vfCommands(undefined, HDR)).toEqual([['add', HDR]]);
   });
 
   it('knows the sources RTX upscaling engages on', () => {

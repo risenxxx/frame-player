@@ -72,7 +72,10 @@ import {
   upscaleEngaged,
   upscaleRatio,
   VPP_LABEL,
+  vfCommands,
+  vppChain,
   vppFilter,
+  vppPeakFilter,
   rtxTakes,
   vppScale,
   type AnimeModel,
@@ -136,6 +139,12 @@ class Upscale {
   /// Video Enhancements" switched off in the NVIDIA app and then does nothing,
   /// which only a comparison of pixels shows.
   applied = $state<{ rtx: boolean | null; rtxHdr: boolean | null }>({ rtx: null, rtxHdr: null });
+
+  /// The peak RTX Video HDR converts to, as the NVIDIA app has it set (read
+  /// with `applied`); null until read, or where it cannot be. The converted
+  /// picture is labelled with it (`vppPeakFilter`; 650, the driver's default,
+  /// while null).
+  hdrPeak = $state<number | null>(null);
 
   /// The mode in force: `chosen`, unless it names a system upscaler this
   /// machine lacks.
@@ -215,7 +224,7 @@ let shaderDir: string | null = null;
 /// sends nothing. Undefined when unknown: before the first send, and after one
 /// that failed.
 let sent: ShaderMode | null | undefined;
-/// The same for our video-processor filter.
+/// The same for our video-processor filters, as one chain (`vppChain`).
 let sentFilter: string | null | undefined;
 
 /// Called once mpv is up: the shader directory (`resource_dir/shaders`),
@@ -232,6 +241,8 @@ export function initUpscale(dir: string) {
     upscale.caps = caps;
     void refreshUpscaleDisplay();
     if (player.hasFile) void apply();
+    // The switch left on from an earlier run: the driver's peak, for the label.
+    void refreshUpscaleApplied();
   });
 }
 
@@ -290,7 +301,8 @@ let appliedAsked = 0;
  * Ask the host whether the driver really applies what is switched on here.
  * Asked when one of the two is chosen and when the picture panel opens, since
  * the viewer may flip the switch in the NVIDIA app while the player runs;
- * nothing is asked with neither in use.
+ * nothing is asked with neither in use. The same answer carries the peak the
+ * conversion is set to there, and a new one relabels the picture.
  */
 export async function refreshUpscaleApplied() {
   const rtx = upscale.mode === 'rtx';
@@ -298,7 +310,12 @@ export async function refreshUpscaleApplied() {
   if (!rtx && !hdr) return;
   const seq = ++appliedAsked;
   const st = await systemUpscalersActive();
-  if (seq === appliedAsked) upscale.applied = st;
+  if (seq !== appliedAsked) return;
+  upscale.applied = { rtx: st.rtx, rtxHdr: st.rtxHdr };
+  if (st.rtxHdrPeak !== upscale.hdrPeak) {
+    upscale.hdrPeak = st.rtxHdrPeak;
+    if (player.hasFile) void apply();
+  }
 }
 
 /// How often the display is asked while the switch is on and a file plays:
@@ -378,10 +395,11 @@ async function applyShader() {
 }
 
 /**
- * Give mpv the video-processor filter the mode and the HDR switch call for.
+ * Give mpv the video-processor filter the mode and the HDR switch call for,
+ * and with the conversion the label of its peak (`@fpvppmax`) right after it.
  * `vf add` with a label replaces the filter that carries it, so a change of
  * mode is one rebuild of the chain; `vf remove` of a label that is not there
- * is harmless.
+ * is harmless (`vfCommands`).
  */
 async function applyFilter() {
   // VideoToolbox's scaler waits for the size like the generative model: a file
@@ -390,15 +408,17 @@ async function applyFilter() {
   const fits = upscale.mode === 'apple' ? upscale.appleFits : true;
   if (fits === null && sentFilter !== undefined) return;
   const filter = vppFilter(upscale.mode, upscale.hdrActive, upscale.systemScale, player.sourceTransfer, fits ?? true);
-  if (sentFilter === filter) return;
+  const chain = vppChain(filter, vppPeakFilter(filter, upscale.hdrPeak));
+  if (sentFilter === chain) return;
   // Nothing of ours was ever put in on a machine that has neither.
-  if (sentFilter === undefined && !filter && !upscale.caps.rtx && !upscale.caps.intel && !upscale.caps.rtxHdr && !upscale.caps.apple) {
+  if (sentFilter === undefined && !chain && !upscale.caps.rtx && !upscale.caps.intel && !upscale.caps.rtxHdr && !upscale.caps.apple) {
     sentFilter = null;
     return;
   }
-  sentFilter = filter;
+  const prev = sentFilter;
+  sentFilter = chain;
   try {
-    await command('vf', filter ? ['add', filter] : ['remove', `@${VPP_LABEL}`]);
+    for (const args of vfCommands(prev, chain)) await command('vf', args);
   } catch (e) {
     sentFilter = undefined;
     console.warn('upscaler: mpv refused the video-processor filter:', e);

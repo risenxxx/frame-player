@@ -541,10 +541,14 @@
 <style>
 
   /* "RTX ON": the upscaler's cell while NVIDIA's upscaler really has the picture, in the green its
-     corner plate ends on (RtxBadge.svelte). White on it like the plate, and heavier for that. */
+     corner plate ends on (RtxBadge.svelte). White on it like the plate, and heavier for that.
+     The green is also an inset shadow, painted over the cell's own ground: in a menu level of
+     their own (Windows) Skathi gave the cell app.css's `.speedopt:hover` ground under the
+     pointer although this rule outweighs it, so the cell went grey while it was pointed at. */
   .speedopt.sel.rtx-on,
   .speedopt.sel.rtx-on:hover {
     background: #76b900;
+    box-shadow: inset 0 0 0 40px #76b900;
     color: #fff;
     font-weight: 700;
   }
