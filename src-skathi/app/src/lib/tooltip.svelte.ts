@@ -123,13 +123,17 @@ function releaseHeld(x: number, y: number) {
 /// level: a long tip after a short one centred as if short, and cut off by
 /// the level's edge). The size read on the frame after the change was still
 /// the old one, the next frame's the new one.
+/// A box with a text in it is never 0×0, so 0×0 is a box the window has not
+/// laid out yet — a tip mounted afresh after the last one was taken down — and
+/// never counts as settled: two such reads in a row were taken for the size,
+/// and the tip went above its row at the anchor's middle, over the row and cut
+/// off by the level's edge (Windows, a busy frame; 2 hovers in 40).
 async function settledSize(box: HTMLElement): Promise<void> {
-  const frame = nextFrame;
   let last = '';
-  for (let i = 0; i < 4; i++) {
-    await frame();
+  for (let i = 0; i < 8; i++) {
+    await nextFrame();
     const now = `${box.offsetWidth}x${box.offsetHeight}`;
-    if (now === last) return;
+    if (now === last && box.offsetWidth > 0) return;
     last = now;
   }
 }
@@ -186,28 +190,34 @@ async function place(el: HTMLElement) {
     watcher?.observe(el, { attributes: true, attributeFilter: ['data-tip'] });
   }
   // In a window of the page's own the size just read may still be the last
-  // tip's, also after two equal reads (seen on Windows: a two-line tip placed
-  // as one line, above its row, and so drawn over the row and its neighbours).
-  // So the tip is watched for a while after it is placed, and placed again
-  // from the size it turns out to have.
+  // tip's, also after two equal reads. And the row under a tip moves while it
+  // is up: a choice that adds a row above it (Anime adds its models' row), a
+  // status line that grows a line — and the tip stayed where the row had been,
+  // over it or under its neighbour, until the hover moved on (Windows, a menu
+  // level). So for as long as it is up, the tip is placed again whenever its
+  // size or its anchor's box is not the one it was placed from.
   if (!host) return;
-  for (let i = 0; i < WATCH_FRAMES; i++) {
+  for (;;) {
     await nextFrame();
     if (pass !== passes || !tips.el || !tips.tooltip || !el.isConnected) return;
-    if (`${tips.el.offsetWidth}x${tips.el.offsetHeight}` !== used) used = position(el, host, text);
+    if (placedFrom(el) !== used) used = position(el, host, text);
   }
 }
 
-/// How many frames a tip in a window of the page's own is watched for a size
-/// that arrives late.
-const WATCH_FRAMES = 20;
 /// The placement in force: a later one ends an earlier one's watch.
 let passes = 0;
 
+/// What a placement depends on, as one string: the tip's size and its
+/// anchor's box.
+function placedFrom(el: HTMLElement): string {
+  const r = el.getBoundingClientRect();
+  return `${tips.el!.offsetWidth}x${tips.el!.offsetHeight} ${r.left},${r.top},${r.width},${r.height}`;
+}
+
 const nextFrame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
 
-/// Puts the tip against its anchor from the sizes that read now; returns the
-/// tip's size as it was used.
+/// Puts the tip against its anchor from the sizes that read now; returns what
+/// it was placed from (`placedFrom`).
 function position(el: HTMLElement, host: Element | null, text: string): string {
   const box = tips.el!;
   const r = el.getBoundingClientRect();
@@ -233,7 +243,7 @@ function position(el: HTMLElement, host: Element | null, text: string): string {
     text,
     pos: { x: shiftAxis(r.left + r.width / 2 - w / 2, w, host ? host.clientWidth : window.innerWidth), y: v.pos },
   };
-  return `${w}x${h}`;
+  return `${w}x${h} ${r.left},${r.top},${r.width},${r.height}`;
 }
 
 /// The pointer has left the window `root` is the root of, or that window is
@@ -282,6 +292,12 @@ export function initTooltips(): () => void {
       clearTip();
       return;
     }
+    // Another anchor than the one whose tip is up: that tip goes now, not when
+    // this one's delay is over. A window of the page's own sends no
+    // `pointerout` from one cell to the next, and a menu level's tip stayed up
+    // over the neighbour the pointer had moved to — or, the row having moved
+    // under a still pointer, under a row it was not about.
+    if (shown && shown !== el) clearTip();
     clearTimeout(tipTimer);
     waitingIn = el.closest(OWN_WINDOW_ROOTS);
     tipTimer = setTimeout(() => void place(el), 450);
