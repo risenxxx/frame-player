@@ -20,7 +20,7 @@ import { posterFrame } from '$host/thumbs';
 import { command, getProperty, setProperty } from '$host/mpv';
 
 import { raiseCurtain } from './curtain.svelte';
-import { baseName, displayName, extensionOf, samePath } from './format';
+import { baseName, displayName, extensionOf, normalizePath, samePath } from './format';
 import { latest } from './latest';
 import { queueInserts } from './queue-growth';
 import { type TrackNumber, albumOrder, naturalOrder } from './music';
@@ -342,8 +342,9 @@ async function inQueueOrder(found: string[], audio: boolean): Promise<string[]> 
 /// The folder the queue was built from, kept so that files appearing in it
 /// later join the queue: a season still downloading in another program, with
 /// the first episodes already being watched. `known` is every file of the
-/// kind the folder held when it was last read.
-let watched: { opened: string; audio: boolean; known: string[] } | null = null;
+/// kind seen in the folder since the watch began, normalised (`normalizePath`):
+/// one that left the folder and came back is not new.
+let watched: { opened: string; audio: boolean; known: Set<string> } | null = null;
 let watchTimer: ReturnType<typeof setInterval> | undefined;
 /// Each `queueFolder`, so one that finishes after a later open does nothing.
 let folderGen = 0;
@@ -393,7 +394,7 @@ export async function queueFolder(openedPath: string) {
     return;
   }
   // Watched even when it holds this file alone: the rest may be on its way.
-  watched = { opened: openedPath, audio, known: found };
+  watched = { opened: openedPath, audio, known: new Set(found.map(normalizePath)) };
   watchTimer = setInterval(() => void growFolderQueue(), FOLDER_LOOK_MS);
   await queueAround(videos, at, 'folder');
 }
@@ -410,23 +411,23 @@ export async function queueFolder(openedPath: string) {
 export async function growFolderQueue(): Promise<boolean> {
   const w = watched;
   const now = player.filePath;
-  if (!w || growing || !playlist.queueFolder || !now || !w.known.some((p) => samePath(p, now))) return false;
+  if (!w || growing || !playlist.queueFolder || !now || !w.known.has(normalizePath(now))) return false;
   growing = true;
   try {
     const found = await folderOfKind(w.opened, w.audio);
     if (watched !== w || !found.length) return false;
-    const fresh = found.filter((p) => !w.known.some((k) => samePath(k, p)));
-    w.known = found;
-    if (!fresh.length) return false;
+    const fresh = new Set(found.map(normalizePath).filter((p) => !w.known.has(p)));
+    for (const p of fresh) w.known.add(p);
+    if (!fresh.size) return false;
     const ordered = await inQueueOrder(found, w.audio);
     await loadPlaylist();
     if (watched !== w) return false;
-    const room = Math.max(0, QUEUE_LIMIT - playlist.entries.length);
     const inserts = queueInserts(
       ordered,
       playlist.entries.map((e) => e.path),
-      (p) => fresh.includes(p),
-    ).slice(0, room);
+      (p) => fresh.has(normalizePath(p)),
+      QUEUE_LIMIT - playlist.entries.length,
+    );
     let added = 0;
     for (const { path, at } of inserts) {
       try {

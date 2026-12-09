@@ -43,4 +43,11 @@ describe('queueInserts', () => {
       { path: '/s/e4', at: null },
     ]);
   });
+
+  it('plans no more than the queue has room for', () => {
+    expect(queueInserts(['/s/e1', '/s/e2', '/s/e3'], ['/s/e1'], fresh('/s/e2', '/s/e3'), 1)).toEqual([
+      { path: '/s/e2', at: null },
+    ]);
+    expect(queueInserts(['/s/e1', '/s/e2'], ['/s/e1'], fresh('/s/e2'), 0)).toEqual([]);
+  });
 });
