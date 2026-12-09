@@ -718,8 +718,7 @@ async function openContent(ref: ContentRef | null) {
       await startPlayer();
       if (gone()) return letGo();
       roomLoadSrc = file.url;
-      await loadFiles([file.url], claim);
-      if (run.stale) return;
+      if (!(await loadFiles([file.url], claim)) || run.stale) return;
       await queueTorrent(videos, file.url);
     }
     loadedAt = performance.now();

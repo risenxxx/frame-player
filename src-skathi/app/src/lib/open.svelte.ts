@@ -42,7 +42,7 @@ import {
 import { stallReadout } from './buffering-readout';
 import { baseName } from './format';
 import { t } from './i18n.svelte';
-import type { Attempt, Latest } from './latest';
+import { latest, type Attempt, type Latest } from './latest';
 import { showOsd } from './osd.svelte';
 import {
   applyYtdlpPath,
@@ -765,7 +765,8 @@ export async function playTorrentFile(info: TorrentInfo, file: TorrentFile, run?
   opening.box.failed = false;
   opening.box.torrentError = null;
   const left = departures;
-  await loadFiles([file.url], run);
+  // Overtaken by a newer open: the season belongs to whatever plays now.
+  if (!(await loadFiles([file.url], run))) return;
   // Left while the file was being handed over: the `stop` has emptied the
   // playlist, and a season queued behind nothing would start by itself at the
   // next nudge.
@@ -1005,7 +1006,7 @@ async function openTorrentById(id: string): Promise<boolean> {
     return false;
   }
   try {
-    await loadFiles([resolved.url], run);
+    if (!(await loadFiles([resolved.url], run))) return false;
   } catch {
     // Refused by mpv: the busy flag is this open's unless a newer one took it.
     if (!run.stale) opening.busy = false;
@@ -1044,6 +1045,9 @@ export async function refreshTorrents() {
   void checkFeedUpdates(opening.rows);
 }
 
+/// Opens from a torrent row, for the row's spinner (`opening.rowOpening`).
+const rowOpens = latest();
+
 /**
  * Reopen a torrent from the start screen.
  *
@@ -1066,6 +1070,10 @@ export async function openRememberedTorrent(row: TorrentRow) {
   const magnet = row.magnet;
   const resume = torrentResume(row);
   opening.rowOpening = row.folder;
+  // The spinner's own owner, apart from the shared open: a file or a room's
+  // film opened meanwhile overtakes the open but must not strand the spinner
+  // (which refuses every other row while it is up).
+  const spinner = rowOpens.begin();
   opening.box.torrentError = null;
   // mpv is created on the first open (`startPlayer`): started now, while the
   // swarm is asked for the torrent, rather than after it answers.
@@ -1096,8 +1104,8 @@ export async function openRememberedTorrent(row: TorrentRow) {
     opening.box.torrentError = torrentFailureText(e);
     opening.linkOpen = true;
   } finally {
-    // A newer open owns the row's spinner now.
-    if (!run.stale) opening.rowOpening = null;
+    // Unless a newer row open owns the spinner now.
+    if (!spinner.stale) opening.rowOpening = null;
   }
 }
 

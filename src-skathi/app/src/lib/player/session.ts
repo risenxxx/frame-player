@@ -447,9 +447,11 @@ export const beginOpen = (): Attempt => playOpens.begin();
  * — the whole set usually arrives in one drop. `claim` is the caller's open
  * (`beginOpen`) when this is a step of it; without one, a call that will play
  * something begins its own, and one that only attaches tracks begins none.
+ * False when a newer open overtook it before anything reached mpv: a caller
+ * with steps after the load (a torrent's season queue) stops there.
  */
-export async function loadFiles(paths: string[], claim?: Attempt) {
-  if (paths.length === 0) return;
+export async function loadFiles(paths: string[], claim?: Attempt): Promise<boolean> {
+  if (paths.length === 0) return true;
   let run = claim;
   // mpv is created on the first open: started now, so that it comes up while
   // the rest of this (the durations of a drop's audio, `beforeLoad`'s look at
@@ -479,9 +481,9 @@ export async function loadFiles(paths: string[], claim?: Attempt) {
     run ??= beginOpen();
     // mpv first: a player that cannot start does not start a swarm.
     if (!(await ready)) throw new Error('mpv is not initialized');
-    if (run.stale) return;
+    if (run.stale) return false;
     hooks.openTorrentFile?.(torrents[0]);
-    return;
+    return true;
   }
 
   // Audio with nothing to attach it to is a file to play, not a track to add —
@@ -512,11 +514,11 @@ export async function loadFiles(paths: string[], claim?: Attempt) {
   if (!videos.length) {
     if (!player.hasFile) {
       showOsd(t('osd.attach_no_file'));
-      return;
+      return true;
     }
     for (const path of subs) await attachTrack('sub', path);
     for (const path of audios) await attachTrack('audio', path);
-    return;
+    return true;
   }
 
   const mine = (run ??= beginOpen());
@@ -524,9 +526,9 @@ export async function loadFiles(paths: string[], claim?: Attempt) {
   // and the open fails here, before `beforeLoad` takes it over (the busy
   // state, the open's bookkeeping) for a file nothing can play.
   if (!(await ready)) throw new Error('mpv is not initialized');
-  if (mine.stale) return;
+  if (mine.stale) return false;
   await hooks.beforeLoad?.(videos[0]);
-  if (mine.stale) return;
+  if (mine.stale) return false;
   pendingAttach = [
     ...subs.map((path) => ({ kind: 'sub' as const, path })),
     ...audios.map((path) => ({ kind: 'audio' as const, path })),
@@ -537,6 +539,7 @@ export async function loadFiles(paths: string[], claim?: Attempt) {
   }
   await setProperty('pause', false);
   hooks.filesOpened?.(videos);
+  return true;
 }
 
 /** File picker for videos. Returns once the selection has been handed to mpv. */
