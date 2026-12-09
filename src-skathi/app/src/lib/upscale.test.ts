@@ -21,7 +21,7 @@ const machine = {
   caps: { rtx: false, rtxHdr: false, intel: false, apple: false, appleMax: null } as SystemUpscalers,
   display: { supported: false, enabled: false },
   hint: 'auto',
-  applied: { rtx: null as boolean | null, rtxHdr: null as boolean | null },
+  applied: { rtx: null as boolean | null, rtxHdr: null as boolean | null, rtxHdrPeak: null as number | null },
 };
 vi.mock('$host/system', async (orig) => ({
   ...(await orig<typeof import('$host/system')>()),
@@ -83,17 +83,37 @@ function shaders(): string[] {
   return list;
 }
 
-/// Our video-processor filter as the last send left it, null for none.
+/// mpv's filter list as the sends left it, the way mpv keeps a labelled one:
+/// `add` replaces the filter carrying a label in place and appends a new one,
+/// `remove` drops the labels named. Null for an empty list.
 function filter(): string | null {
-  let f: string | null = null;
-  for (const [name, op, value] of calls) if (name === 'vf') f = op === 'add' ? value : null;
-  return f;
+  return filterSteps().at(-1) ?? null;
+}
+
+/// The list after each `vf` command, so a test can see every moment of it.
+function filterSteps(): (string | null)[] {
+  let list: string[] = [];
+  const steps: (string | null)[] = [];
+  const label = (f: string) => f.slice(0, f.indexOf(':'));
+  for (const [name, op, value] of calls) {
+    if (name !== 'vf') continue;
+    const items = value.split(',');
+    if (op === 'add') {
+      for (const f of items) {
+        const i = list.findIndex((g) => label(g) === label(f));
+        list = i >= 0 ? list.map((g, j) => (j === i ? f : g)) : [...list, f];
+      }
+    } else list = list.filter((g) => !items.includes(label(g)));
+    steps.push(list.length ? list.join(',') : null);
+  }
+  return steps;
 }
 
 /// A machine with an RTX card on an HDR display, with Windows HDR on.
 const VSR = '@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia';
-const VSR_HDR = '@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia:nvidia-true-hdr';
-const HDR_ONLY = '@fpvpp:d3d11vpp=nvidia-true-hdr';
+const PEAK = '@fpvppmax:format=max-luma=650';
+const VSR_HDR = `@fpvpp:d3d11vpp=scale=3:scaling-mode=nvidia:nvidia-true-hdr,${PEAK}`;
+const HDR_ONLY = `@fpvpp:d3d11vpp=nvidia-true-hdr,${PEAK}`;
 
 /// …on a 4K display, playing 720p.
 async function rtxMachine() {
@@ -117,8 +137,9 @@ beforeEach(async () => {
   machine.caps = { rtx: false, rtxHdr: false, intel: false, apple: false, appleMax: null };
   machine.display = { supported: false, enabled: false };
   machine.hint = 'auto';
-  machine.applied = { rtx: null, rtxHdr: null };
+  machine.applied = { rtx: null, rtxHdr: null, rtxHdrPeak: null };
   upscale.applied = { rtx: null, rtxHdr: null };
+  upscale.hdrPeak = null;
   upscale.display = { hdrCapable: false, hdrOutput: false, w: 0, h: 0 };
   upscale.hdr = false;
   upscale.model = 'fast';
@@ -316,14 +337,14 @@ describe('a driver that accepts and does nothing', () => {
   it('is told from the host’s test frame, and the panel says how to switch it on', async () => {
     await rtxMachine();
     await open(A);
-    machine.applied = { rtx: false, rtxHdr: false };
+    machine.applied = { rtx: false, rtxHdr: false, rtxHdrPeak: 650 };
     setUpscale('rtx');
     setRtxHdr(true);
     await settle();
     expect(upscaleStatus(false)).toBe(t('upscale.rtx_not_applied'));
     expect(rtxHdrStatus()).toBe(t('upscale.hdr_not_applied'));
     // Switched on in the NVIDIA app meanwhile: the next look (the panel opening) clears it.
-    machine.applied = { rtx: true, rtxHdr: true };
+    machine.applied = { rtx: true, rtxHdr: true, rtxHdrPeak: 650 };
     await refreshUpscaleApplied();
     expect(upscaleStatus(false)).toBe(t('upscale.rtx_note'));
     expect(rtxHdrStatus()).toBeNull();
@@ -443,6 +464,77 @@ describe('SDR to HDR', () => {
     await open(A);
     setRtxHdr(true);
     expect(upscale.hdr).toBe(false);
+  });
+});
+
+describe('the converted picture’s peak', () => {
+  it('is labelled with the driver’s own peak, and relabelled when the setting changes', async () => {
+    machine.applied = { rtx: true, rtxHdr: true, rtxHdrPeak: 800 };
+    await rtxMachine();
+    await open(A);
+    setRtxHdr(true);
+    await settle();
+    await settle();
+    expect(upscale.hdrPeak).toBe(800);
+    expect(filter()).toBe('@fpvpp:d3d11vpp=nvidia-true-hdr,@fpvppmax:format=max-luma=800');
+    // The slider moved in the NVIDIA app: the next look (the panel opening) relabels.
+    machine.applied = { rtx: true, rtxHdr: true, rtxHdrPeak: 600 };
+    calls.length = 0;
+    await refreshUpscaleApplied();
+    await settle();
+    expect(calls).toEqual([['vf', 'add', '@fpvpp:d3d11vpp=nvidia-true-hdr,@fpvppmax:format=max-luma=600']]);
+    // The same answer again sends nothing.
+    calls.length = 0;
+    await refreshUpscaleApplied();
+    await settle();
+    expect(calls).toEqual([]);
+  });
+
+  it('leaves with the conversion, and before it, whatever stays', async () => {
+    await rtxMachine();
+    await open(A);
+    setUpscale('rtx');
+    setRtxHdr(true);
+    await settle();
+    expect(filter()).toBe(VSR_HDR);
+    calls.length = 0;
+    setRtxHdr(false);
+    await settle();
+    // Never a moment with the label and no conversion.
+    expect(calls).toEqual([
+      ['vf', 'remove', '@fpvppmax'],
+      ['vf', 'add', VSR],
+    ]);
+    setRtxHdr(true);
+    await settle();
+    expect(filter()).toBe(VSR_HDR);
+    calls.length = 0;
+    player.sourceTransfer = 'pq';
+    upscaleSourceChanged();
+    await settle();
+    expect(calls).toEqual([
+      ['vf', 'remove', '@fpvppmax'],
+      ['vf', 'remove', '@fpvpp'],
+    ]);
+    expect(filter()).toBeNull();
+  });
+
+  it('goes with the conversion into the next file, and is never there without it', async () => {
+    await rtxMachine();
+    await open(A);
+    setRtxHdr(true);
+    await settle();
+    expect(filter()).toBe(HDR_ONLY);
+    await open(B);
+    expect(filter()).toBe(HDR_ONLY);
+    setUpscale('rtx');
+    await settle();
+    expect(filter()).toBe(VSR_HDR);
+    machine.display = { supported: true, enabled: false };
+    await refreshUpscaleDisplay();
+    await settle();
+    expect(filter()).toBe(VSR);
+    for (const step of filterSteps()) if (step?.includes('@fpvppmax')) expect(step).toMatch(/nvidia-true-hdr,@fpvppmax:/);
   });
 });
 

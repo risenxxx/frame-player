@@ -37,7 +37,7 @@ export const fake = {
   doubleClickTime: none(500),
   systemAccent: none<string | null>(null),
   hdrStatus: none({ supported: false, enabled: false }),
-  systemUpscalersActive: none({ rtx: null as boolean | null, rtxHdr: null as boolean | null }),
+  systemUpscalersActive: none({ rtx: null as boolean | null, rtxHdr: null as boolean | null, rtxHdrPeak: null as number | null }),
   systemUpscalers: none({ rtx: false, rtxHdr: false, intel: false, apple: false }),
   debugLogState: () => DEBUG,
   debugLogSet: (_on: boolean) => DEBUG,

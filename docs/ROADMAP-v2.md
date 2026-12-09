@@ -1161,10 +1161,13 @@ they replace the shaders rather than add to them: choosing one empties the shade
   by default, and the measured maximum follows it: 653 at 650, 1005 at 1000). So the menu says what it is — a
   brighter, more vivid SDR — and the interface's text counts a converted picture as HDR (`hdrPicture`), having
   been left at SDR white under 650-nit whites. Cost on a 4K24 file: 1.5 → 4.7 % of the 3D engine, +4 W, nothing
-  dropped. **Open:** mpv's filter labels the output with a 1000-nit peak whatever the driver's is; on a 1000-nit
-  display that changes nothing, on a dimmer one mpv tone-maps the whole picture down for a peak that is not there
-  (a 600-nit target: the sky's median 92 → 75 nits, against 89 with the label at 650). The label should carry the
-  driver's own peak (`format=max-luma=<peak>` after the filter, the peak read from the driver's settings).
+  dropped. mpv's filter labels the output with a 1000-nit peak whatever the driver's is; on a 1000-nit display
+  that changes nothing, on a dimmer one mpv tone-maps the whole picture down for a peak that is not there (a
+  600-nit target: the sky's median 92 → 75 nits). So the conversion goes in with a second labelled filter right
+  after it, `@fpvppmax:format=max-luma=<peak>`, the peak being the NVIDIA app's setting as the host reads it from
+  the driver's settings (`systemUpscalersActive`'s `rtxHdrPeak`; 650, the driver's default, where none is
+  written). It comes and goes with `nvidia-true-hdr` and never stays without it. Measured on the same frames: on
+  the 1000-nit display the picture is unchanged, and at a 600-nit target the sky's median is 89 nits again.
 - **Intel Video Super Resolution** (Windows, Arc and recent integrated graphics): the same filter,
   `scaling-mode=intel`, offered when an Intel adapter accepts mpv's three calls. **Not verified on Intel hardware**:
   the test machine has none, and on an NVIDIA card those calls also answer success, so acceptance proves little.

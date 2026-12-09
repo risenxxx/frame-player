@@ -161,8 +161,9 @@ impl MpvModule {
     }
 
     /// Whether the driver applies RTX Video Super Resolution and RTX Video HDR now, i.e. whether the
-    /// viewer has them on in the NVIDIA App (System > Video > RTX Video Enhancements): `{ rtx, rtxHdr }`,
-    /// each `true`, `false`, or null where it cannot be told (not an NVIDIA RTX adapter, an error). A
+    /// viewer has them on in the NVIDIA App (System > Video > RTX Video Enhancements): `{ rtx, rtxHdr,
+    /// rtxHdrPeak }`, the first two `true`, `false`, or null where it cannot be told (not an NVIDIA RTX
+    /// adapter, an error), the third the App's RTX Video HDR peak in nits, or null where it has none. A
     /// synthetic frame through a throw-away video processor, with the extension and without (mpv.rs
     /// `upscalers::system_upscalers_active`); never cached. A task: never on the render thread.
     #[task]

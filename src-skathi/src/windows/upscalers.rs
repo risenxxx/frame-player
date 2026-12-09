@@ -193,12 +193,6 @@ pub struct Active {
     pub rtx_hdr: Option<bool>,
 }
 
-impl Active {
-    pub fn to_json(self) -> Value {
-        json!({ "rtx": self.rtx, "rtxHdr": self.rtx_hdr })
-    }
-}
-
 /// The test frame's size and the size it is scaled to: a doubling like playback's, as small as the
 /// driver still engages on (measured, `active_engages_on_sizes`): VSR takes an input from about 310 to
 /// 1440 lines high and up to 2560 wide, and never a downscale; RTX Video HDR an output 360 lines high
@@ -231,14 +225,31 @@ pub fn verdict(r: &Reading, vsr_known: bool, hdr_known: bool) -> Active {
     Active { rtx, rtx_hdr }
 }
 
-/// The NVIDIA App's two switches as it leaves them for the driver: DWORDs under the adapter's key in
-/// the display class (`HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-…}\NNNN`, readable without
-/// elevation): `_User_Global_VAL_SuperResolution` (0 off, 1-4 a quality, 5 Auto) and
-/// `_User_Global_VAL_TrueHDR` (0 or 1); absent until the App first sets them, which is the default, off.
-/// The adapter's key is the one whose `MatchingDeviceId` names the vendor and device and whose
-/// `DriverDesc` is the adapter's name. `None` when no key matches. Not the truth on its own (the App's
-/// private format, which the next App may change): only what tells "off" from "busy" (`combine`).
-pub fn switches(vendor: u32, device: u32, name: &str) -> Option<(bool, bool)> {
+/// The NVIDIA App's settings as it leaves them for the driver: DWORDs under the adapter's key in the
+/// display class (`HKLM\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-…}\NNNN`, readable without
+/// elevation): `_User_Global_VAL_SuperResolution` (0 off, 1-4 a quality, 5 Auto),
+/// `_User_Global_VAL_TrueHDR` (0 or 1) and `_User_Global_VAL_TrueHDR_P`, the peak in nits RTX Video HDR
+/// converts to (the App's "Peak brightness", 650 by default); absent until the App first sets them,
+/// which is the default: off, and the default peak. Not the truth on its own (the App's private format,
+/// which the next App may change): the switches only tell "off" from "busy" (`combine`), and the peak
+/// only labels the converted picture for mpv.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Switches {
+    pub vsr: bool,
+    pub hdr: bool,
+    /// `None` when the App has not written one, or what it wrote is not a peak (`hdr_peak`).
+    pub hdr_peak: Option<u32>,
+}
+
+/// The App's peak as a brightness mpv can be told, or `None`: its slider stays within a few hundred
+/// and a few thousand nits, and a value outside 100-10000 is not a peak worth labelling a picture with.
+pub fn hdr_peak(raw: Option<u32>) -> Option<u32> {
+    raw.filter(|p| (100..=10_000).contains(p))
+}
+
+/// The settings under the adapter's key: the one whose `MatchingDeviceId` names the vendor and device
+/// and whose `DriverDesc` is the adapter's name. `None` when no key matches.
+pub fn switches(vendor: u32, device: u32, name: &str) -> Option<Switches> {
     let class = windows_registry::LOCAL_MACHINE.open(r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}").ok()?;
     let id = format!("ven_{vendor:04x}&dev_{device:04x}");
     for sub in class.keys().ok()? {
@@ -248,9 +259,11 @@ pub fn switches(vendor: u32, device: u32, name: &str) -> Option<(bool, bool)> {
         let Ok(k) = class.open(&sub) else { continue };
         let matches = k.get_string("MatchingDeviceId").is_ok_and(|m| m.to_ascii_lowercase().contains(&id)) && k.get_string("DriverDesc").is_ok_and(|d| d == name);
         if matches {
-            let vsr = k.get_u32("_User_Global_VAL_SuperResolution").unwrap_or(0);
-            let hdr = k.get_u32("_User_Global_VAL_TrueHDR").unwrap_or(0);
-            return Some((vsr != 0, hdr != 0));
+            return Some(Switches {
+                vsr: k.get_u32("_User_Global_VAL_SuperResolution").unwrap_or(0) != 0,
+                hdr: k.get_u32("_User_Global_VAL_TrueHDR").unwrap_or(0) != 0,
+                hdr_peak: hdr_peak(k.get_u32("_User_Global_VAL_TrueHDR_P").ok()),
+            });
         }
     }
     None
@@ -270,19 +283,36 @@ pub fn combine(probe: Active, switches: Option<(bool, bool)>) -> Active {
 /// Serialises the calls: two at once would only measure each other.
 static ACTIVE_LOCK: Mutex<()> = Mutex::new(());
 
+/// What `system_upscalers_active` answers: what the driver does now, and the peak RTX Video HDR
+/// converts to. mpv's filter does not know that peak and labels the converted picture 1000 nits
+/// whatever it is, so the page labels it again (`@fpvppmax`, upscale-plan.ts).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Now {
+    pub active: Active,
+    pub hdr_peak: Option<u32>,
+}
+
+impl Now {
+    pub fn to_json(self) -> Value {
+        json!({ "rtx": self.active.rtx, "rtxHdr": self.active.rtx_hdr, "rtxHdrPeak": self.hdr_peak })
+    }
+}
+
 /// Whether the driver applies RTX Video Super Resolution and RTX Video HDR now, on the adapter the
-/// picture is drawn on. Never cached (the viewer may flip the switch while the player runs).
-pub fn system_upscalers_active() -> Active {
+/// picture is drawn on, and the peak it converts to. Never cached (the viewer may flip the switch, or
+/// move the slider, while the player runs).
+pub fn system_upscalers_active() -> Now {
     let _one = ACTIVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let skathi = *super::SKATHI_ADAPTER.lock().unwrap();
-    let Some((_, adapter)) = (unsafe { adapter(skathi) }) else { return Active::default() };
+    let Some((_, adapter)) = (unsafe { adapter(skathi) }) else { return Now::default() };
+    let sw = unsafe { adapter.GetDesc1() }.ok().and_then(|d| {
+        let len = d.Description.iter().position(|&c| c == 0).unwrap_or(d.Description.len());
+        switches(d.VendorId, d.DeviceId, &String::from_utf16_lossy(&d.Description[..len]))
+    });
+    let hdr_peak = sw.and_then(|s| s.hdr_peak);
     match unsafe { measure_active(&adapter, PROBE_IN, PROBE_OUT) } {
         Ok((probe, r, note)) => {
-            let sw = unsafe { adapter.GetDesc1() }.ok().and_then(|d| {
-                let len = d.Description.iter().position(|&c| c == 0).unwrap_or(d.Description.len());
-                switches(d.VendorId, d.DeviceId, &String::from_utf16_lossy(&d.Description[..len]))
-            });
-            let a = combine(probe, sw);
+            let a = combine(probe, sw.map(|s| (s.vsr, s.hdr)));
             eprintln!(
                 "[fpui] system upscalers active: {a:?} (probe {probe:?}, switches {sw:?}; vsr differ {:.1} %, white {:.0} nits, grey80 {:.0} nits; {note}) in {:.0} ms",
                 r.vsr_differ * 100.0,
@@ -290,11 +320,11 @@ pub fn system_upscalers_active() -> Active {
                 r.grey_nits,
                 r.ms
             );
-            a
+            Now { active: a, hdr_peak }
         }
         Err(e) => {
-            eprintln!("[fpui] system upscalers active: unknown ({e})");
-            Active::default()
+            eprintln!("[fpui] system upscalers active: unknown ({e}); switches {sw:?}");
+            Now { active: Active::default(), hdr_peak }
         }
     }
 }
@@ -621,7 +651,22 @@ mod tests {
         let len = d.Description.iter().position(|&c| c == 0).unwrap_or(d.Description.len());
         let sw = switches(d.VendorId, d.DeviceId, &String::from_utf16_lossy(&d.Description[..len]));
         println!("switches {sw:?}");
-        assert!(d.VendorId == NVIDIA || sw.is_none() || sw == Some((false, false)));
+        assert!(d.VendorId == NVIDIA || sw.is_none() || sw.is_some_and(|s| !s.vsr && !s.hdr));
+    }
+
+    /// The App's peak is passed on as it is within any brightness a display has, and nothing else is.
+    #[test]
+    fn hdr_peak_is_a_brightness() {
+        assert_eq!(hdr_peak(Some(650)), Some(650));
+        assert_eq!(hdr_peak(Some(1000)), Some(1000));
+        assert_eq!(hdr_peak(Some(400)), Some(400));
+        assert_eq!(hdr_peak(None), None);
+        assert_eq!(hdr_peak(Some(0)), None);
+        assert_eq!(hdr_peak(Some(50)), None);
+        assert_eq!(hdr_peak(Some(0x8000_0001)), None);
+        let now = Now { active: Active { rtx: Some(true), rtx_hdr: Some(false) }, hdr_peak: Some(650) };
+        assert_eq!(now.to_json(), json!({ "rtx": true, "rtxHdr": false, "rtxHdrPeak": 650 }));
+        assert_eq!(Now::default().to_json(), json!({ "rtx": null, "rtxHdr": null, "rtxHdrPeak": null }));
     }
 
     #[test]
@@ -646,7 +691,7 @@ mod tests {
             let d = unsafe { a.GetDesc1() }.unwrap();
             let len = d.Description.iter().position(|&c| c == 0).unwrap_or(d.Description.len());
             let sw = switches(d.VendorId, d.DeviceId, &String::from_utf16_lossy(&d.Description[..len]));
-            let v = combine(probe, sw);
+            let v = combine(probe, sw.map(|s| (s.vsr, s.hdr)));
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64() % 86400.0);
             println!("run {i} at {now:.1} s UTC: {v:?} (probe {probe:?}, switches {sw:?}) vsr differ {:.2} %, white {:.1} nits, grey80 {:.1} nits, {:.0} ms ({note})", r.vsr_differ * 100.0, r.white_nits, r.grey_nits, r.ms);
             if let Some(e) = &expect {

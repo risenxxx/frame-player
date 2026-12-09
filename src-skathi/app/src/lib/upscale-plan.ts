@@ -264,6 +264,54 @@ export function vppFilter(
   return parts.length ? `@${VPP_LABEL}:d3d11vpp=${parts.join(':')}` : null;
 }
 
+/// The label of the second filter that goes in with RTX Video HDR, right after
+/// `@fpvpp`: it relabels the converted picture's peak.
+export const VPP_PEAK_LABEL = 'fpvppmax';
+
+/// The peak RTX Video HDR converts to when the NVIDIA app's setting cannot be
+/// read: the driver's default.
+export const RTX_HDR_DEFAULT_PEAK = 650;
+
+/**
+ * The filter that labels the converted picture with the driver's own peak, or
+ * null when `filter` (`vppFilter`'s answer) does not convert: it is never in
+ * without `nvidia-true-hdr`. mpv's `d3d11vpp` tags its output with a 1000-nit
+ * peak whatever the driver was set to (the NVIDIA app's "Peak brightness", 650
+ * by default; measured, the converted picture tops out at the setting). On a
+ * 1000-nit display that changes nothing; on a dimmer one mpv tone-maps the
+ * whole picture down for highlights that are not there (a 600-nit target: the
+ * sky's median 92 → 75 nits, 89 with the label at 650). `peak` is the setting
+ * as the host read it, null when it could not.
+ */
+export function vppPeakFilter(filter: string | null, peak: number | null): string | null {
+  if (!filter || !/[=:]nvidia-true-hdr(:|$)/.test(filter)) return null;
+  const nits = peak !== null && Number.isFinite(peak) && peak >= 100 && peak <= 10000 ? Math.round(peak) : RTX_HDR_DEFAULT_PEAK;
+  return `@${VPP_PEAK_LABEL}:format=max-luma=${nits}`;
+}
+
+/// Our filters as one `vf add` value, in their order; null for none.
+export function vppChain(filter: string | null, peakFilter: string | null): string | null {
+  return filter ? (peakFilter ? `${filter},${peakFilter}` : filter) : null;
+}
+
+/**
+ * The `vf` commands that take mpv's list from our chain `prev` (what was last
+ * sent; undefined when unknown) to `next` (`vppChain`'s answer). `add` with a
+ * label replaces the filter that carries it in place and appends one that is
+ * not there, so a whole chain is one command and one rebuild. The peak label
+ * leaves first, and alone, whenever the new chain has none: a moment with
+ * `@fpvppmax` in and the conversion out would label an SDR picture with an HDR
+ * peak. Removing a label that is not there is harmless, so an unknown `prev`
+ * removes it.
+ */
+export function vfCommands(prev: string | null | undefined, next: string | null): string[][] {
+  const peakIn = (c: string | null | undefined) => c === undefined || (c !== null && c.includes(`@${VPP_PEAK_LABEL}:`));
+  const out: string[][] = [];
+  if (peakIn(prev) && !peakIn(next)) out.push(['remove', `@${VPP_PEAK_LABEL}`]);
+  out.push(next ? ['add', next] : ['remove', `@${VPP_LABEL}`]);
+  return out;
+}
+
 /**
  * Whether RTX Video HDR has anything to do: the switch is on, the driver has
  * it, the picture is going out as HDR (Windows HDR on, and the viewer's HDR
