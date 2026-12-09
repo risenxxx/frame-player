@@ -176,25 +176,34 @@ pub fn unregister(exe: &str) {
                 gone = false;
                 continue;
             }
-            let _ = CURRENT_USER.remove_tree(classes(&id));
-            // Opened, not created: an extension this build lists and an older one never wrote.
+            // The extension's default goes back first and the ProgId goes only after: deleted
+            // first, a failure in between would leave the extension naming a ProgId that is gone,
+            // [`ownership`] would say "none", and nothing would retry. An extension this build
+            // lists and an older one never wrote has nothing to give back (opened, not created).
             let path = classes(&format!(".{ext}"));
-            let Ok(key) = open_rw(&path) else { continue };
-            let current = key.get_string("").ok();
-            let backup = key.get_string(backup_name(&id)).ok();
-            match give_back(&id, current.as_deref(), backup.as_deref()) {
-                Some(previous) if previous.is_empty() => {
-                    let _ = key.remove_value("");
+            if CURRENT_USER.open(&path).is_ok() {
+                let Ok(key) = open_rw(&path) else {
+                    // Kept with the ProgId: "some", so the next start takes it back again.
+                    gone = false;
+                    continue;
+                };
+                let current = key.get_string("").ok();
+                let backup = key.get_string(backup_name(&id)).ok();
+                let restored = match give_back(&id, current.as_deref(), backup.as_deref()) {
+                    Some(previous) if previous.is_empty() => key.remove_value("").is_ok(),
+                    Some(previous) => key.set_string("", previous).is_ok(),
+                    None => true,
+                };
+                if !restored {
+                    gone = false;
+                    continue;
                 }
-                Some(previous) => {
-                    let _ = key.set_string("", previous);
+                let _ = key.remove_value(backup_name(&id));
+                if let Ok(open_with) = open_rw(&format!("{path}\\OpenWithProgids")) {
+                    let _ = open_with.remove_value(&id);
                 }
-                None => {}
             }
-            let _ = key.remove_value(backup_name(&id));
-            if let Ok(open_with) = open_rw(&format!("{path}\\OpenWithProgids")) {
-                let _ = open_with.remove_value(&id);
-            }
+            let _ = CURRENT_USER.remove_tree(classes(&id));
         }
     }
     if gone {
