@@ -154,6 +154,16 @@ pub fn release_url(version: &str, file: &str) -> Option<String> {
     (tag_safe && safe_file_name(file)).then(|| format!("{RELEASES_BASE}/v{version}/{file}"))
 }
 
+/// How long the GitHub attempt at a package of `size` bytes may take before the bucket is tried: a
+/// minute to connect and start, plus the transfer at 128 KiB/s (about 1 Mbit/s). A valid package
+/// finishes well inside it on any connection an update is practical over (50 MB: under eight
+/// minutes); one that crawls gives way to the bucket, which resumes the bytes that came.
+pub fn release_budget_ms(size: u64) -> u64 {
+    const START_MS: u64 = 60_000;
+    const BYTES_PER_SECOND: u64 = 128 * 1024;
+    START_MS.saturating_add(size.saturating_mul(1000) / BYTES_PER_SECOND)
+}
+
 /// An http(s) feed: the feed read and verified here before Velopack sees it, and every package
 /// downloaded by [`crate::update_fetch`] (timeouts, retries, resume, progress by the byte) instead of
 /// Velopack's `HttpSource`, which has none of these.
@@ -222,7 +232,14 @@ impl UpdateSource for SignedHttpSource {
                 // host), and the size and SHA-256 are checked at the end whichever host finished it.
                 // `total` bounds a host that keeps ending transfers after a little progress each: the
                 // attempt count alone starts over whenever bytes came.
-                let limits = crate::update_fetch::Limits { attempts: 2, total: 6, ..Default::default() };
+                // `deadline` bounds one that keeps sending, just slowly: the bucket may be faster, and
+                // it resumes what came.
+                let limits = crate::update_fetch::Limits {
+                    attempts: 2,
+                    total: 6,
+                    deadline: Some(Duration::from_millis(release_budget_ms(asset.Size))),
+                    ..Default::default()
+                };
                 match crate::update_fetch::fetch(&url, local_file, &expect, &limits, &|n| file_bytes(n)) {
                     Ok(()) => {
                         file_done(asset);
@@ -773,6 +790,14 @@ mod tests {
         assert_eq!(release_url("", "a.nupkg"), None);
         assert_eq!(release_url("2.0/../x", "a.nupkg"), None);
         assert_eq!(release_url("2.0.0", "../a.nupkg"), None);
+    }
+
+    #[test]
+    fn the_release_attempt_is_bounded_by_the_package_size() {
+        assert_eq!(release_budget_ms(0), 60_000);
+        // 50 MiB: a minute plus 400 s at 128 KiB/s.
+        assert_eq!(release_budget_ms(50 << 20), 460_000);
+        assert!(release_budget_ms(u64::MAX) > 0);
     }
 
     /// A real feed (beta.81's), signed by `scripts/feed-sign.mjs` with the key of `update-keys.txt`:

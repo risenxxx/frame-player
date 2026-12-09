@@ -37,11 +37,14 @@ pub struct Limits {
     /// Failed requests in all, progress or not, before the download fails: a host that keeps ending
     /// transfers after a few bytes each would otherwise be retried for as long as it trickles.
     pub total: u32,
+    /// The longest the whole download may take, every attempt together; none: no bound. What came
+    /// stays in the `.partial` with its marker, for another host or a later attempt to resume.
+    pub deadline: Option<Duration>,
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Self { connect: Duration::from_secs(15), idle: Duration::from_secs(30), attempts: 5, backoff: Duration::from_secs(1), total: u32::MAX }
+        Self { connect: Duration::from_secs(15), idle: Duration::from_secs(30), attempts: 5, backoff: Duration::from_secs(1), total: u32::MAX, deadline: None }
     }
 }
 
@@ -129,7 +132,14 @@ enum Failure {
 /// Downloads `url` into `partial`, resuming what an earlier attempt of this downloader left there.
 /// `progress` gets the bytes of this file held so far, after every chunk.
 pub fn fetch(url: &str, partial: &Path, expect: &Expect, limits: &Limits, progress: &dyn Fn(u64)) -> Result<(), String> {
-    crate::net_runtime::block_on(fetch_async(url, partial, expect, limits, progress))
+    crate::net_runtime::block_on(async {
+        match limits.deadline {
+            None => fetch_async(url, partial, expect, limits, progress).await,
+            Some(d) => tokio::time::timeout(d, fetch_async(url, partial, expect, limits, progress))
+                .await
+                .unwrap_or_else(|_| Err(format!("{url}: not done in {} s", d.as_secs()))),
+        }
+    })
 }
 
 async fn fetch_async(url: &str, partial: &Path, expect: &Expect, limits: &Limits, progress: &dyn Fn(u64)) -> Result<(), String> {
@@ -413,7 +423,7 @@ mod tests {
     }
 
     fn fast() -> Limits {
-        Limits { connect: Duration::from_secs(2), idle: Duration::from_millis(300), attempts: 4, backoff: Duration::from_millis(10), total: u32::MAX }
+        Limits { connect: Duration::from_secs(2), idle: Duration::from_millis(300), attempts: 4, backoff: Duration::from_millis(10), total: u32::MAX, deadline: None }
     }
 
     fn tmp(name: &str) -> PathBuf {
@@ -455,6 +465,26 @@ mod tests {
         assert!(t.elapsed() < Duration::from_secs(4), "the idle limit, not the server, ended the stall: {:?}", t.elapsed());
         assert_eq!(std::fs::read(&p).unwrap(), d);
         assert_eq!(s.ranges.lock().unwrap()[1].as_deref(), Some("bytes=50000-"));
+    }
+
+    #[test]
+    fn a_deadline_ends_the_download_and_leaves_what_came_to_resume() {
+        let d = data(200_000);
+        // Bytes, then a stall inside the idle limit's reach would be retried; the deadline is shorter.
+        let s = server(d.clone(), vec![Serve::Stall(60_000)]);
+        let p = tmp("deadline");
+        let e = expect(&d);
+        let limits = Limits { idle: Duration::from_secs(10), deadline: Some(Duration::from_millis(500)), ..fast() };
+        let t = std::time::Instant::now();
+        let r = fetch(&s.url, &p, &e, &limits, &|_| {});
+        assert!(r.is_err(), "{r:?}");
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+        assert_eq!(resumable(&p, &e), 60_000, "the bytes that came stay resumable");
+        // Another host resumes them.
+        let s2 = server(d.clone(), vec![Serve::Whole]);
+        fetch(&s2.url, &p, &e, &fast(), &|_| {}).unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), d);
+        assert_eq!(*s2.ranges.lock().unwrap(), vec![Some("bytes=60000-".into())]);
     }
 
     #[test]

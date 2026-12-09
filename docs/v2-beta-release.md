@@ -454,8 +454,10 @@ and SHA-256: some networks cut long transfers from the bucket's host while the f
 gets through. The feed stays in the bucket — its address is compiled in, and file names in it may not
 be URLs (velopack#1135) — so a copy built before this change keeps downloading from the bucket. The
 GitHub attempt goes through the same downloader as the bucket's (`update_fetch`: connect and stall
-timeouts, resume) with two attempts instead of five, so a transfer that hangs gives way to the bucket
-rather than holding the update, and the bucket resumes the `.partial` the release left. A release whose GitHub assets are missing or incomplete is
+timeouts, resume) with two attempts instead of five, six failed requests in all, and a budget of a
+minute plus the package at 128 KiB/s (`release_budget_ms`), so a transfer that hangs or crawls gives
+way to the bucket rather than holding the update, and the bucket resumes the `.partial` the release
+left. The bucket's own attempt stops after twenty failed requests in all. A release whose GitHub assets are missing or incomplete is
 not repaired by the workflow — the next push sees the tag and skips. A missing or mismatched file is a
 failed first attempt and the copy downloads from the bucket as it did before this change — which is no
 update at all on a network that cuts the bucket's transfers, the very case the release path is for. So
