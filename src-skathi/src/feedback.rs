@@ -41,14 +41,14 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Where reports go. `FP_FEEDBACK_URL` points a development build at a local `wrangler dev`; a
 /// release build ignores it, so the dialog's promise of where the words go holds whatever the
-/// environment a copy was started with.
-fn url() -> String {
+/// environment a copy was started with. `None` is the built-in intake, which has two names; an
+/// address given here is one destination whatever it says — the built-in one written out included,
+/// so pointing a build at one name is a way to test that name alone.
+fn override_url() -> Option<String> {
     if cfg!(debug_assertions) {
-        if let Some(u) = std::env::var("FP_FEEDBACK_URL").ok().filter(|u| !u.is_empty()) {
-            return u;
-        }
+        return std::env::var("FP_FEEDBACK_URL").ok().filter(|u| !u.is_empty());
     }
-    URL.to_string()
+    None
 }
 
 fn gzip(body: &[u8]) -> Result<Vec<u8>, String> {
@@ -108,9 +108,8 @@ fn worth_the_other(word: &str) -> bool {
 }
 
 pub async fn send(body: String) -> Result<Sent, String> {
-    let url = url();
-    if url != URL {
-        // A development intake has no other name.
+    if let Some(url) = override_url() {
+        // An intake named in the environment is that one address.
         return send_to(&url, body, TIMEOUT, CONNECT_TIMEOUT).await;
     }
     let started = Instant::now();

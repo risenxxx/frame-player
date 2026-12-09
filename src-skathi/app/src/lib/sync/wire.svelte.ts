@@ -115,8 +115,11 @@ const PING_SUSPECT_MS = 2000;
 const MISSED_TO_RECONNECT = 3;
 
 /**
- * How long a socket to the built-in relay may take to open before the attempt
- * is given up and the next one goes to its other name (`mirror.ts`): 3 s, one
+ * How long a socket to the built-in relay may take to open and be answered —
+ * `welcome` or a refusal to its `hello` — before the attempt is given up and
+ * the next one goes to its other name (`mirror.ts`): a network that lets the
+ * socket open and then passes nothing is cut as surely as one that never lets
+ * it open. 3 s, one
  * more for every second failed attempt, up to 15 s, so a merely slow network
  * still gets through. A relay the viewer chose has no other name, and its
  * sockets wait as long as the system lets them.
@@ -637,19 +640,21 @@ function open(url: string) {
   openedTo = target;
   clearTimeout(openTimer);
   if (ways.length > 1) {
-    // A connection that never opens is closed here, and `onclose` moves on to
-    // the other name, rather than waiting out the system's own timeout.
+    // A connection that never opens, or opens and never answers the `hello`,
+    // is closed here, and `onclose` moves on to the other name, rather than
+    // waiting out the system's own timeout. The relay's answer clears it
+    // (`welcome` and `error` in `handle`).
+    const ms = openTimeoutMs(attempt);
     openTimer = setTimeout(() => {
-      if (socket === sock && sock.readyState === WebSocket.CONNECTING) {
-        console.info(`[sync] no connection in ${openTimeoutMs(attempt)} ms, trying the other address`);
+      if (socket === sock) {
+        console.info(`[sync] no answer in ${ms} ms, trying the other address`);
         sock.close();
       }
-    }, openTimeoutMs(attempt));
+    }, ms);
   }
 
   sock.onopen = () => {
     if (socket !== sock) return;
-    clearTimeout(openTimer);
     const room = wantRoom ?? '';
     // A return to the room this player was in: the token brings the same member
     // back, and a relay that restarted is asked to make the room again under
@@ -799,10 +804,18 @@ const RELEASE_MS = 5000;
  * concerned — and any failure only means the relay lets the seat go when its
  * window runs out, as it would have anyway. As version 1.
  *
- * `urls` is every name the relay has (`routes`), the one tried first first: a
- * drop flips that order before the other name has ever answered, so a name
- * that does not answer — no socket, or a close before the relay said anything
- * — hands the release to the next one. A relay that did answer has had its say.
+ * `bye` goes right behind `hello`, not after the `welcome`: the relay reads
+ * the `hello` in its handshake and the next message in the member's read loop,
+ * so the goodbye does not depend on the welcome reaching this player. Waiting
+ * for it did: a resume whose welcome the relay wrote and the network lost
+ * ended in a close without a goodbye, which the relay counts as a fresh
+ * absence — the seat, and a host's controls, held for a whole new window.
+ *
+ * `urls` is every name the relay has (`routes`), the one tried first first.
+ * The next name is tried only when this one never opened: no `hello` left, so
+ * the relay cannot have resumed anything by it. A socket that opened has sent
+ * both messages, and a second resume by another name could only renew the
+ * hold that the first one's goodbye, if it was lost, had already renewed.
  */
 function releaseSeat(urls: readonly string[], room: string, token: string) {
   const [url, ...rest] = urls;
@@ -815,36 +828,36 @@ function releaseSeat(urls: readonly string[], room: string, token: string) {
     next();
     return;
   }
-  let answered = false;
+  let opened = false;
   const give = setTimeout(() => sock.close(), RELEASE_MS);
   sock.onopen = () => {
-    sock.send(
-      JSON.stringify({
-        t: 'hello',
-        ver: PROTOCOL_VERSION,
-        room,
-        name: displayName(),
-        ...(clientApp ? { app: clientApp } : {}),
-        ...(clientCaps ? { caps: [...clientCaps(), 'resume'] } : {}),
-        resume: token,
-      } satisfies ClientMsg),
-    );
-  };
-  sock.onmessage = (ev) => {
-    answered = true;
+    opened = true;
     try {
-      if ((JSON.parse(String(ev.data)) as ServerMsg).t === 'welcome') {
-        sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
-      }
+      sock.send(
+        JSON.stringify({
+          t: 'hello',
+          ver: PROTOCOL_VERSION,
+          room,
+          name: displayName(),
+          ...(clientApp ? { app: clientApp } : {}),
+          ...(clientCaps ? { caps: [...clientCaps(), 'resume'] } : {}),
+          resume: token,
+        } satisfies ClientMsg),
+      );
+      sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
     } catch {
       // closed below regardless
     }
+  };
+  // The relay's first answer — the welcome or a refusal — means both messages
+  // have been read; the socket has nothing more to do.
+  sock.onmessage = () => {
     clearTimeout(give);
     sock.close();
   };
   sock.onclose = () => {
     clearTimeout(give);
-    if (!answered) next();
+    if (!opened) next();
   };
 }
 
@@ -861,6 +874,7 @@ function send(msg: ClientMsg) {
 function handle(msg: ServerMsg) {
   switch (msg.t) {
     case 'welcome': {
+      clearTimeout(openTimer);
       attempt = 0;
       noteWorked(openedTo);
       wire.via = openedTo.replace(/^ws/i, 'http').replace(/\/ws$/, '');
@@ -980,6 +994,8 @@ function handle(msg: ServerMsg) {
       break;
     }
     case 'error': {
+      // The relay answered: the handshake's deadline is over either way.
+      clearTimeout(openTimer);
       let code: SyncError = isErrorCode(msg.code) ? msg.code : 'bad_message';
       // Going back to a room that is no longer there, on a relay that could not
       // make it again: it restarted and forgot every room. Said as it is,
