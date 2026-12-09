@@ -81,12 +81,17 @@ let lastTaskbarUpdate = 0;
 const RELEASE_GRACE_MS = 300;
 let releaseTimer: ReturnType<typeof setTimeout> | undefined;
 
-/// Release the torrent `hash` unless, by the end of the grace, mpv is playing
-/// one of its files again (or another torrent has taken its place).
+/// Release the torrent `hash` unless, by the end of the grace, something has
+/// claimed it again: mpv playing one of its files, another torrent in its
+/// place, a resolve under way (a newer open, of it or of another, which sets
+/// `torrent.info` itself), or its file picker up (a newer open of the same
+/// torrent, whose `torrent.info` this would otherwise clear under the picker).
+/// The same claims `overtaken` in open.svelte.ts respects.
 function releaseUnlessReplaced(hash: string) {
   clearTimeout(releaseTimer);
   releaseTimer = setTimeout(() => {
     if (torrent.info?.info_hash !== hash) return;
+    if (torrent.resolving || opening.pick?.info_hash === hash) return;
     const now = player.filename !== null ? player.filePath : null;
     if (now && parseTorrentUrl(now)?.infoHash === hash) return;
     void releaseTorrent();

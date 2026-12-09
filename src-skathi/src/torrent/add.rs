@@ -358,7 +358,7 @@ impl TorrentService {
     /// nine-episode 7.5 GB season it is seconds and swallowed the whole of
     /// playback, which surfaced as a bare 404 — indistinguishable from "no such
     /// file" until the failure started reporting its reason.
-    pub(super) async fn select(&self, info_hash: &str, index: usize) -> Result<Arc<ManagedTorrent>, String> {
+    pub(super) async fn select(self: &Arc<Self>, info_hash: &str, index: usize) -> Result<Arc<ManagedTorrent>, String> {
         // The lock is dropped before each wait: initialization is seconds on a
         // large torrent, and holding it would serialize every other request —
         // including the parallel connections ffmpeg opens — behind it.
@@ -406,6 +406,16 @@ impl TorrentService {
                 .unpause(&handle)
                 .await
                 .map_err(|e| format!("unpause: {e:#}"))?;
+            // A request for a torrent the page has let go of (a prefetch or a
+            // read that arrived after it left the set) must not leave it
+            // running: the reconcile that paused it may already have run. One
+            // more, under the gate, pauses it again; for a torrent in the set
+            // it changes nothing.
+            let gone = !self.open.lock().unwrap_or_else(|p| p.into_inner()).keep.contains(info_hash);
+            if gone {
+                let me = self.clone();
+                crate::net_runtime::spawn(async move { me.reconcile().await });
+            }
         }
         // Starting can pass back through `Initializing`, and `stream()` would
         // refuse it there. Cheap when it does not: this returns at once unless
@@ -486,7 +496,7 @@ impl TorrentService {
     /// Goes through `select`, so it inherits the whole contract: the wait for
     /// initialization, and the early return that makes it free when the file is
     /// already on disk.
-    pub async fn prefetch(&self, info_hash: &str, index: usize) -> Result<(), String> {
+    pub async fn prefetch(self: &Arc<Self>, info_hash: &str, index: usize) -> Result<(), String> {
         self.select(info_hash, index).await.map(|_| ())
     }
 

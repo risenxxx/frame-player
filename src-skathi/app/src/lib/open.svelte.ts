@@ -683,7 +683,10 @@ export function resolveTitleIfMissing() {
 
 export async function openTorrent(source: string, origin?: CatalogOrigin) {
   opening.box.torrentError = null;
-  opening.pick = null;
+  // A picker still up is dismissed by this open: its torrent is let go of
+  // now, or it stays `torrent.info` — open, with nothing playing — for as long
+  // as the new resolve takes, and for good if that one fails.
+  dismissPick();
   opening.lastLink = source;
   const run = opens.begin();
   try {

@@ -53,6 +53,7 @@ import {
   torrentVideos,
   type TorrentInfo,
 } from '../torrent.svelte';
+import { opening } from '../open.svelte';
 import { followRoomTrack } from '../tracks.svelte';
 import { parseTorrentUrl, sourceId } from '../source';
 import { capFor, clientCaps } from './caps';
@@ -691,7 +692,14 @@ async function openContent(ref: ContentRef | null) {
       if (run.stale) return;
     } else {
       const info = await addTorrent(ref.magnet);
-      if (run.stale) return;
+      if (run.stale) {
+        // The room moved on while this resolved — to a file, or to a link —
+        // and nothing will play what it brought back; it may have become
+        // `torrent.info` all the same (the newest *resolve*). Let go of unless
+        // something newer claims it: a resolve under way, or the picker.
+        if (!torrent.resolving && opening.pick?.info_hash !== info.info_hash) letGoOf(info);
+        return;
+      }
       added = info;
       const videos = torrentVideos(info);
       // By index first, because that is the identity. By name as a fallback: a

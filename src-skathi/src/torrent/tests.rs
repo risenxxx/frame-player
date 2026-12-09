@@ -1013,6 +1013,16 @@ fn an_idle_session_stops_and_comes_back() {
         // Queued behind both under the gate, so it returns after them.
         service.reconcile().await;
         assert!(handle.is_paused(), "a change made during a reconcile was lost");
+        // A request for a torrent already let go of (a late prefetch or read):
+        // `select` starts it to serve the read, and the reconcile it schedules
+        // pauses it again — waited for, not made here, or this would pass
+        // without it.
+        service.select(&other.info_hash, 0).await.unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        while !handle.is_paused() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(handle.is_paused(), "a request left a let-go-of torrent running");
         drop(handle);
         assert_eq!(service.listen_port().await, bt_port);
 
