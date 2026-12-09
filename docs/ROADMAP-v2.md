@@ -1159,6 +1159,13 @@ Graphics drivers and the system carry upscalers trained for video, beside the sh
 in the "Upscaling" row of the Picture submenu, each listed only on a machine that has it (`systemUpscalers`), and
 they replace the shaders rather than add to them: choosing one empties the shader list.
 
+- **The grain filter after a driver upscaler** ("Reduce grain", under the RTX and Intel modes; the player's switch,
+  for every file): `nlmeans.glsl` as the one shader in the list while such an upscaler really enlarges the picture.
+  Measured on an RTX 5080 with a grainy 400-line episode at 4K: RTX alone tripled the noise of a flat wall (0.33 to
+  0.97), the shader after it left 0.64 with fine detail intact, +7 W, no late frame. Rejected by the same run: its
+  temporal variant (0.57, twice the board's power), any CPU filter before the upscaler (0.90-0.95, waxy faces; CPU
+  nlmeans is not real time), mpv's deband (no effect on grain). Not measured: Apple's scaler, other kinds of grain.
+
 - **NVIDIA RTX Video Super Resolution** (Windows; measured on an RTX 5080, driver 610, a 4K display): mpv's
   `d3d11vpp` with `scaling-mode=nvidia` runs on our own D3D11 device with zero-copy d3d11va, and software-decoded
   frames are uploaded by mpv. With the driver's switch on, 52–65 % of a film frame's pixels and 18–26 % of an

@@ -65,6 +65,7 @@
     refreshUpscaleDisplay,
     rtxHdrStatus,
     setAnimeModel,
+    setDenoise,
     setRtxHdr,
     setUpscale,
     setUpscaleScope,
@@ -402,6 +403,18 @@
           </button>
         {/each}
       </div>
+    {/if}
+    <!-- A driver upscaler sharpens grain with everything else; this follows
+         it. The player's choice, like the model, and only under those modes. -->
+    {#if upscale.denoiseOffered}
+      <button role={role}
+        class="menu-item"
+        class:active={upscale.denoise}
+        data-tip={t('upscale.denoise_tip')}
+        onclick={() => setDenoise(!upscale.denoise)}
+      >
+        {t('upscale.denoise')}
+      </button>
     {/if}
     <!-- Whether the shader runs is its own per-frame decision from the size
          on screen, so a mode that is on can still be doing nothing — and says

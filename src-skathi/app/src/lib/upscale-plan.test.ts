@@ -17,6 +17,8 @@ import {
   resolveUpscale,
   shaderFor,
   shaderToSend,
+  denoiseWanted,
+  shaderFiles,
   storedMode,
   upscaleEngaged,
   upscaleRatio,
@@ -274,5 +276,27 @@ describe('VideoToolbox’s scaler', () => {
     expect(appleFits(APPLE, { w: 854, h: 480 }, 'hlg')).toBe(false);
     expect(appleFits(APPLE, { w: 0, h: 0 }, null)).toBeNull();
     expect(appleFits(NO_SYSTEM_UPSCALERS, { w: 854, h: 480 }, 'bt.1886')).toBe(false);
+  });
+});
+
+describe('the grain filter after a driver upscaler', () => {
+  it('goes in only where a driver upscaler really enlarges the picture', () => {
+    expect(denoiseWanted(true, 'rtx', 2, null)).toBe(true);
+    expect(denoiseWanted(true, 'rtx', 2, true)).toBe(true);
+    expect(denoiseWanted(true, 'intel', 2, null)).toBe(true);
+    // Switched off in the driver: nothing sharpened the picture.
+    expect(denoiseWanted(true, 'rtx', 2, false)).toBe(false);
+    // The upscaler stays out of this source or this display.
+    expect(denoiseWanted(true, 'rtx', null, true)).toBe(false);
+    expect(denoiseWanted(true, 'video', 2, null)).toBe(false);
+    expect(denoiseWanted(true, 'apple', 2, null)).toBe(false);
+    expect(denoiseWanted(true, 'off', 2, null)).toBe(false);
+    expect(denoiseWanted(false, 'rtx', 2, true)).toBe(false);
+  });
+
+  it('is the list by itself, and a network is the list without it', () => {
+    expect(shaderFiles(null, false)).toEqual([]);
+    expect(shaderFiles(null, true)).toEqual(['nlmeans.glsl']);
+    expect(shaderFiles('video', false)).toEqual(['ArtCNN_C4F16_DS.glsl']);
   });
 });

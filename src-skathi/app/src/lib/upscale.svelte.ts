@@ -23,9 +23,10 @@
  * gets. Moving back to "this file" pins the mode on screen to this file and
  * leaves the playlist's record for the other episodes.
  *
- * **Two things are the player's and not a source's**: which model `anime` runs
- * (a taste, chosen once) and the SDR-to-HDR switch (a property of the display
- * and of the viewer). Both are kept in one place for every file.
+ * **Three things are the player's and not a source's**: which model `anime`
+ * runs (a taste, chosen once), the SDR-to-HDR switch (a property of the display
+ * and of the viewer) and the grain filter after a driver upscaler (a taste
+ * again). Each is kept in one place for every file.
  *
  * **What the machine has is asked, never assumed.** The host says what the
  * driver accepts (`systemUpscalers`), the panel lists a system upscaler and the
@@ -57,6 +58,7 @@ import { showOsd } from './osd.svelte';
 import { player, userConfOptionNames } from './player.svelte';
 import {
   appleFits,
+  denoiseWanted,
   fileRecord,
   hdrConversionWanted,
   isHdrTransfer,
@@ -66,9 +68,9 @@ import {
   NO_SYSTEM_UPSCALERS,
   offeredModes,
   resolveUpscale,
+  shaderFiles,
   shaderFor,
   shaderToSend,
-  UPSCALE_SHADERS,
   upscaleEngaged,
   upscaleRatio,
   VPP_LABEL,
@@ -89,6 +91,7 @@ export type { AnimeModel, UpscaleMode, UpscaleScope };
 /// The anime model and the SDR-to-HDR switch: the player's, not a source's.
 const MODEL_KEY = 'frameplayer.upscale.animeModel';
 const HDR_KEY = 'frameplayer.upscale.rtxHdr';
+const DENOISE_KEY = 'frameplayer.upscale.denoise';
 
 function stored(key: string): string | null {
   try {
@@ -127,6 +130,8 @@ class Upscale {
   apple = $state<{ state: string; reason: string }>({ state: '', reason: '' });
   /// The SDR-to-HDR switch, as the viewer left it.
   hdr = $state(stored(HDR_KEY) === '1');
+  /// The grain filter after a driver upscaler, as the viewer left it.
+  denoise = $state(stored(DENOISE_KEY) === '1');
   /// The display the window is on: whether it can show HDR at all, and whether
   /// the picture goes out as HDR now (Windows HDR on, and the viewer's HDR
   /// output not set to SDR). Read when a file loads, when the panel opens, and
@@ -188,6 +193,17 @@ class Upscale {
     return this.mode === 'rtx' && this.systemScale !== null && this.applied.rtx !== false;
   }
 
+  /// The grain filter has a place in the panel: a driver upscaler is chosen
+  /// and the shader list is ours to add to.
+  get denoiseOffered(): boolean {
+    return (this.mode === 'rtx' || this.mode === 'intel') && !this.userShaders;
+  }
+
+  /// The grain filter is in mpv's list for this picture.
+  get denoiseActive(): boolean {
+    return !this.userShaders && denoiseWanted(this.denoise, this.mode, this.systemScale, this.applied.rtx);
+  }
+
   /// VideoToolbox's scaler takes this source: null until the decoder has said.
   get appleFits(): boolean | null {
     return appleFits(this.caps, player.decoded, player.sourceTransfer);
@@ -198,11 +214,12 @@ class Upscale {
     return hdrConversionWanted(this.hdr, this.caps, this.display.hdrOutput, player.sourceTransfer);
   }
 
-  /// The shader in mpv's list, as of the last change to it that mpv took —
+  /// The shader in mpv's list (`denoise`: the grain filter, which follows a
+  /// driver upscaler), as of the last change to it that mpv took —
   /// which is not always `shader`: the list outlives `loadfile`, and the next
   /// file's own is sent only once it has loaded, after its first frame may
   /// already have compiled the previous file's shader.
-  given = $state<ShaderMode | null>(null);
+  given = $state<ShaderMode | 'denoise' | null>(null);
 
   /// One of mpv's render calls has been running for a while: since when, in
   /// `Date.now()` terms, or 0. Straight from the host (`onRenderBusy`).
@@ -220,10 +237,10 @@ export const upscale = new Upscale();
 
 /// Where the shaders are, once `initUpscale` has been told.
 let shaderDir: string | null = null;
-/// The shader mpv has been given (null: none), so a file change that keeps it
-/// sends nothing. Undefined when unknown: before the first send, and after one
-/// that failed.
-let sent: ShaderMode | null | undefined;
+/// The shader files mpv has been given, joined (empty: none), so a file change
+/// that keeps them sends nothing. Undefined when unknown: before the first
+/// send, and after one that failed.
+let sent: string | undefined;
 /// The same for our video-processor filters, as one chain (`vppChain`).
 let sentFilter: string | null | undefined;
 
@@ -315,6 +332,8 @@ export async function refreshUpscaleApplied() {
   // reads it (the RTX plate among them) for nothing.
   if (st.rtx !== upscale.applied.rtx || st.rtxHdr !== upscale.applied.rtxHdr) {
     upscale.applied = { rtx: st.rtx, rtxHdr: st.rtxHdr };
+    // The grain filter follows an upscaler that really runs.
+    if (player.hasFile) void apply();
   }
   if (st.rtxHdrPeak !== upscale.hdrPeak) {
     upscale.hdrPeak = st.rtxHdrPeak;
@@ -383,15 +402,17 @@ async function applyShader() {
   const shader = shaderToSend(upscale.mode, upscale.model, player.decoded);
   // A demo's shader list is its own (demo.svelte.ts): the backdrop is drawn by it.
   if (demo.on) return;
-  if (upscale.userShaders || !shaderDir || sent === shader) return;
-  sent = shader;
+  const denoise = upscale.denoiseActive;
+  const files = shaderFiles(shader, denoise);
+  const key = files.join('|');
+  if (upscale.userShaders || !shaderDir || sent === key) return;
+  sent = key;
   try {
     await command('change-list', ['glsl-shaders', 'clr', '']);
-    if (shader) {
-      const path = await join(shaderDir, UPSCALE_SHADERS[shader].file);
-      await command('change-list', ['glsl-shaders', 'append', path]);
+    for (const file of files) {
+      await command('change-list', ['glsl-shaders', 'append', await join(shaderDir, file)]);
     }
-    upscale.given = shader;
+    upscale.given = shader ?? (denoise ? 'denoise' : null);
   } catch (e) {
     sent = undefined;
     console.warn('upscaler: mpv refused the shader list:', e);
@@ -521,6 +542,14 @@ export function setRtxHdr(on: boolean) {
   store(HDR_KEY, on ? '1' : '0');
   void refreshUpscaleDisplay();
   void refreshUpscaleApplied();
+  if (player.hasFile) void apply();
+}
+
+/// The grain filter after a driver upscaler, for every file.
+export function setDenoise(on: boolean) {
+  if (on === upscale.denoise) return;
+  upscale.denoise = on;
+  store(DENOISE_KEY, on ? '1' : '0');
   if (player.hasFile) void apply();
 }
 
