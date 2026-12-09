@@ -41,7 +41,7 @@ import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
 import { overlays } from '../overlays.svelte';
-import { hasYtdlp, isNetworkSource, loadFiles, player, positionNow, startPlayer } from '../player.svelte';
+import { hasYtdlp, isNetworkSource, loadFiles, opensBegun, player, positionNow, startPlayer } from '../player.svelte';
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
@@ -61,6 +61,7 @@ const TRACK_KINDS: readonly TrackKind[] = ['audio', 'sub'];
 import {
   initWire,
   netStats,
+  roomLeaves,
   publishContent,
   publishSettling,
   publishState,
@@ -637,10 +638,15 @@ function restateAlone() {
  */
 async function openContent(ref: ContentRef | null) {
   const run = opens.begin();
-  // Leaving the room does not begin another open, so waiting for mpv's first
-  // start also checks that the room this open was for is still the one joined.
-  const room = wire.room;
-  const left = () => run.stale || wire.room !== room;
+  // mpv is created on the first open, and the load cannot be taken back: while
+  // this waits for it, a newer room open, leaving the room (even to rejoin
+  // it) or the viewer opening something of their own must each win.
+  const playerStill = async () => {
+    const left = roomLeaves();
+    const opened = opensBegun();
+    await startPlayer();
+    return !run.stale && roomLeaves() === left && opensBegun() === opened;
+  };
   roomOpens += 1;
   openedFor = ref;
   // Opening the room's film is going back to the room, whoever asked for it.
@@ -682,10 +688,7 @@ async function openContent(ref: ContentRef | null) {
     }
     sync.opening = true;
     if (ref.kind === 'url') {
-      // mpv is created on the first open, and the room may move on while it
-      // starts: checked again before the load, which cannot be taken back.
-      await startPlayer();
-      if (left()) return;
+      if (!(await playerStill())) return;
       await loadFiles([ref.url]);
       if (run.stale) return;
     } else {
@@ -705,8 +708,7 @@ async function openContent(ref: ContentRef | null) {
         reportOpenFailure(t('sync.no_such_file'));
         return;
       }
-      await startPlayer();
-      if (left()) return;
+      if (!(await playerStill())) return;
       roomLoadSrc = file.url;
       await loadFiles([file.url]);
       if (run.stale) return;

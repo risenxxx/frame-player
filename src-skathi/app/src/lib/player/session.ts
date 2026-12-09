@@ -427,6 +427,11 @@ function applyPendingAttachments() {
   })();
 }
 
+/// How many opens `loadFiles` has begun: an open waiting for mpv's first start
+/// (a room's) yields to one the viewer began meanwhile.
+let opens = 0;
+export const opensBegun = () => opens;
+
 /**
  * Several files become an mpv playlist: the first plays, the rest queue.
  * Subtitle and audio files are separated out and attached to the video instead
@@ -434,6 +439,7 @@ function applyPendingAttachments() {
  */
 export async function loadFiles(paths: string[]) {
   if (paths.length === 0) return;
+  opens += 1;
   // mpv is created on the first open: started now, so that it comes up while
   // the rest of this (the durations of a drop's audio, `beforeLoad`'s look at
   // the folder) runs, and waited for just before the file is handed over. A
@@ -495,10 +501,11 @@ export async function loadFiles(paths: string[]) {
     return;
   }
 
+  // A player that could not be created leaves `player.initError` on screen,
+  // and the open fails here, before `beforeLoad` takes it over (the busy
+  // state, the open's bookkeeping) for a file nothing can play.
+  if (!(await ready)) throw new Error('mpv is not initialized');
   await hooks.beforeLoad?.(videos[0]);
-  // A player that could not be created leaves `player.initError` on screen;
-  // the loadfile below is then refused, as an open into it always was.
-  await ready;
   pendingAttach = [
     ...subs.map((path) => ({ kind: 'sub' as const, path })),
     ...audios.map((path) => ({ kind: 'audio' as const, path })),
