@@ -1047,7 +1047,7 @@ describe('a remembered "convert without asking"', () => {
     player.filePath = '/f/show-e01.avi';
     expect(await castCurrentFile(chromecast)).toBe(false);
     expect(cast.offer?.signature).toEqual({ why: 'codec', codec: 'mpeg4', container: '', target: 'hls', size: 'sd' });
-    void acceptConversion(true);
+    void acceptConversion('kind');
     await settle();
     expect(host.convertStart).toHaveLength(1);
     // Nothing about the file is kept.
@@ -1065,7 +1065,7 @@ describe('a remembered "convert without asking"', () => {
 
   it('a yes without the switch, and a no, are not remembered', async () => {
     expect(await castCurrentFile(chromecast)).toBe(false);
-    void acceptConversion(false);
+    void acceptConversion(null);
     await settle();
     expect(loadAllowances()).toEqual([]);
     await endCast({ osd: '', resumeLocal: false });
@@ -1073,9 +1073,23 @@ describe('a remembered "convert without asking"', () => {
     expect(cast.offer).not.toBeNull();
   });
 
+  it('a yes for every file on the television converts a larger picture and another codec without asking', async () => {
+    expect(await castCurrentFile(chromecast)).toBe(false);
+    void acceptConversion('device');
+    await settle();
+    await endCast({ osd: '', resumeLocal: false });
+    props['video-params/w'] = '1920';
+    props['video-params/h'] = '1080';
+    void castCurrentFile(chromecast);
+    await settle();
+    expect(cast.offer).toBeNull();
+    expect(host.convertStart).toHaveLength(2);
+    expect(osd()?.text).toBe(t('cast.converting_remembered'));
+  });
+
   it('asks again for a larger picture', async () => {
     expect(await castCurrentFile(chromecast)).toBe(false);
-    void acceptConversion(true);
+    void acceptConversion('kind');
     await settle();
     await endCast({ osd: '', resumeLocal: false });
     props['video-params/w'] = '1920';
@@ -1094,7 +1108,7 @@ describe('a remembered "convert without asking"', () => {
     const signature: ConvertSignature = why === 'codec' ? { ...SIGNATURE, target } : { why: 'refused', codec: 'mpeg4', container: 'avi', target, size: 'sd' };
     if (opts.remembered) {
       cast.offer = { device: tv, reason: 'no', target, path: '/f/show-e01.avi', signature };
-      void acceptConversion(true);
+      void acceptConversion('kind');
       await settle();
       host.convertStart[0].answer.resolve(info(convertTargetOf(tv)));
       await settle();
@@ -1103,7 +1117,7 @@ describe('a remembered "convert without asking"', () => {
       expect(castCurrentFile(tv)).toBeInstanceOf(Promise);
     } else {
       cast.offer = { device: tv, reason: 'no', target, path: '/f/show-e01.avi', signature };
-      expect(acceptConversion(false)).toBeInstanceOf(Promise);
+      expect(acceptConversion(null)).toBeInstanceOf(Promise);
     }
     await settle();
     expect(cast.offer).toBeNull();
@@ -1181,7 +1195,7 @@ describe('a remembered "convert without asking"', () => {
 
   it('a file whose size mpv does not give is asked about, under any remembered yes, and not remembered', async () => {
     expect(await castCurrentFile(chromecast)).toBe(false);
-    void acceptConversion(true);
+    void acceptConversion('kind');
     await settle();
     await endCast({ osd: '', resumeLocal: false });
     delete props['video-params/w'];
@@ -1190,7 +1204,7 @@ describe('a remembered "convert without asking"', () => {
     expect(cast.offer?.signature.size).toBeNull();
     expect(host.convertStart).toHaveLength(1);
     forgetConversions();
-    void acceptConversion(true);
+    void acceptConversion('kind');
     await settle();
     expect(host.convertStart).toHaveLength(2);
     expect(loadAllowances()).toEqual([]);
@@ -1199,7 +1213,7 @@ describe('a remembered "convert without asking"', () => {
   it('a seek before a remembered DLNA conversion has started keeps what began it', async () => {
     const tv: TvDevice = { ...renderer, key: 'rs' };
     cast.offer = { device: tv, reason: 'no', target: 'ts', path: '/f/film.avi', signature: { why: 'refused', codec: 'mpeg4', container: 'avi', target: 'ts', size: 'sd' } };
-    void acceptConversion(false, true);
+    void acceptConversion(null, true);
     await settle();
     expect(host.convertStart).toHaveLength(1);
     // The encoder has not answered, and the seek is already exposed: the origin is set by now.

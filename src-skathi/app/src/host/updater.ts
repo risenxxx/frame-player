@@ -48,7 +48,8 @@ export function updateCheck(): Promise<UpdateState> {
  * ends `ready` or `failed`: {@link updateState} says which.
  */
 export function updateDownload(): Promise<UpdateState> {
-  return call('updater.download', () => readState(optional.updateDownload?.()));
+  // An older host answered with a promise of the state; this one answers with the state itself.
+  return call('updater.download', async () => readState(await optional.updateDownload?.()));
 }
 
 /** The download is still going: the host is fetching or preparing it. */

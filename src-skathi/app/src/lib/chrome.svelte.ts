@@ -21,6 +21,7 @@ import {
   setVeilColor,
   veilWindow,
   windowButtons,
+  windowCursorRest,
   windowEnterFullscreen,
   windowFullscreenMask,
   windowPictureFollows,
@@ -406,6 +407,11 @@ export function syncWindowButtons(hidden: boolean, immediate = false) {
 /// resolves only once the main thread has run `set_buttons_visible` — and this
 /// constant covers the one thing left afterwards, AppKit resetting the cursor
 /// rectangles in its own layout pass.
+///
+/// That account is version 1's, where `cursor: none` was WebKit's and hid the arrow. In version 2 on a Mac
+/// it hides nothing (Skathi draws `none` as the arrow), so the hide itself is the host's "hidden until the
+/// mouse moves" (`windowCursorRest`), which no cursor-rectangle reset undoes; the wait is kept so the two
+/// systems' class and the host's call land at the same moment.
 const CURSOR_SETTLE_MS = 120;
 /// …and a ceiling on the causal wait. The reply comes back over IPC and through
 /// the main thread's event loop, and a cursor that never hides again because
@@ -460,7 +466,10 @@ function cursorEffect() {
       .then(() => {
         if (run !== cursorRun) return;
         cursorTimer = setTimeout(() => {
-          if (run === cursorRun) chrome.cursorHidden = true;
+          if (run !== cursorRun) return;
+          chrome.cursorHidden = true;
+          // `cursor: none` alone leaves the arrow on a Mac (`windowCursorRest`).
+          windowCursorRest();
         }, CURSOR_SETTLE_MS);
       });
   });
