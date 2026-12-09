@@ -5,12 +5,13 @@
  * a call, and nothing in it is the page's.
  */
 
-import { revealItemInDir, setAppMenuLanguage } from '$host/app';
+import { setAppMenuLanguage } from '$host/app';
 import { toggleFullscreen } from './chrome.svelte';
 import { openFileDialog, openLinkDialog } from './open.svelte';
 import { openSettings, toggleInfo } from './overlays.svelte';
 import { onboarding } from './onboarding.svelte';
-import { isNetworkSource, jumpChapter, player } from './player.svelte';
+import { canReveal, revealSource } from './reveal';
+import { jumpChapter, player } from './player.svelte';
 import {
   fitWindowToVideo,
   setWindowFit,
@@ -31,9 +32,7 @@ export function runMenuAction(id: string) {
     case 'chapter_prev': jumpChapter(-1); break;
     case 'chapter_next': jumpChapter(1); break;
     case 'reveal':
-      if (player.filePath && !isNetworkSource(player.filePath)) {
-        void revealItemInDir(player.filePath);
-      }
+      if (canReveal(player.filePath)) void revealSource(player.filePath!).catch(() => {});
       break;
     case 'fullscreen': void toggleFullscreen(); break;
     case 'win_remember': toggleWindowPref('remember'); break;

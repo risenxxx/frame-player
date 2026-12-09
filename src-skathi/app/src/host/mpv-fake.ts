@@ -22,7 +22,7 @@ export const fake = {
   takePendingFiles: none<string[]>([]),
   takeFullscreenRequest: none(false),
   openDialog: (_m: boolean, _d: boolean) => Promise.resolve<string[]>([]),
-  folderEntries: (_p: string): string[] => [],
+  folderEntries: async (_p: string): Promise<string[]> => [],
   releaseHash: fail('release_hash') as (p: string) => Promise<{ hash: string; size: number }>,
   pathsExist: (paths: string[]) => Promise.resolve(paths.map(() => false)),
   externalTrackDirs: (_p: string) => Promise.resolve({ subs: [] as string[], audio: [] as string[] }),

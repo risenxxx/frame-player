@@ -466,6 +466,12 @@ export const ru = {
   'bar.update_preparing': 'Подготовка обновления…',
   'bar.update_notes': 'Что нового в {version}',
   'bar.update_more': 'и ещё {n}',
+  'whatsnew.osd': 'Обновлено до {version}',
+  'whatsnew.tag': 'Обновлено',
+  'whatsnew.badge': 'Что нового в {version}',
+  'whatsnew.title': 'Что нового в {version}',
+  'whatsnew.none': 'К этой версии не приложен список изменений. Полный список — на странице выпуска.',
+  'whatsnew.full': 'Все изменения',
 
   'step.badge': 'Покадрово',
 
@@ -1065,6 +1071,9 @@ export const ru = {
   'set.about_site_tip': 'Открыть сайт Frame Player',
   'set.about_github_tip': 'Исходный код и обсуждения на GitHub',
   'lic.title': 'Лицензии',
+  'set.update_auto': 'Загружать обновления автоматически',
+  'set.update_auto_hint':
+    'Новая версия загружается в фоне, затем в заголовке окна появляется кнопка перезапуска. Если просто выйти, обновление установится при закрытии плеера. Через лимитное подключение не загружается.',
   'report.title': 'Сообщить о проблеме',
   'report.row': 'Отчёт для issue',
   'report.open': 'Собрать отчёт',

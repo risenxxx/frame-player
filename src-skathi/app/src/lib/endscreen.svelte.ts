@@ -30,7 +30,7 @@ import { osd, showOsd } from './osd.svelte';
 import { introOf } from './intro.svelte';
 import { jumpToChapter, openEntry, playback, seekToTime } from './playback.svelte';
 import { chapterAt, player, skipKind, type Chapter, type SkipKind } from './player.svelte';
-import { ADVANCE_MS, ensurePoster, neighbour, playlist, type PlaylistEntry } from './playlist.svelte';
+import { ADVANCE_MS, ensurePoster, growFolderQueue, neighbour, onFolderGrew, playlist, type PlaylistEntry } from './playlist.svelte';
 import { step } from './step-engine.svelte';
 import { wire } from './sync/wire.svelte';
 
@@ -253,6 +253,18 @@ export function onReachedEnd() {
   endHandled = true;
   const next = neighbour(1);
   const prev = neighbour(-1);
+  // The last file of a folder still being filled (another program downloading
+  // the season) may have a next one by now that the folder's periodic look has
+  // not seen: look once more, and if it came, this end is handled again.
+  if (!next) {
+    const at = player.filePath;
+    void growFolderQueue().then((added) => {
+      if (added && endHandled && !endOfFile.advancing && !endOfFile.dismissed && player.eofReached && at && player.filePath && samePath(player.filePath, at)) {
+        endHandled = false;
+        onReachedEnd();
+      }
+    });
+  }
   // Sequential, because a poster is a keyframe decode and two at once is the
   // greed already cured in the storyboard.
   void (async () => {
@@ -371,6 +383,15 @@ export function noteLocalPosition() {
  * throws `effect_orphan` on import, and nothing in the toolchain notices.
  */
 export function initEndScreen() {
+  // The folder grew by a later look than the one the end asked for (that one
+  // found the playlist unread, or ran before the file arrived): an end still
+  // on screen without a next file is handled again, now that it has one.
+  onFolderGrew(() => {
+    if (endHandled && !endOfFile.advancing && !endOfFile.dismissed && player.eofReached && neighbour(1)) {
+      endHandled = false;
+      onReachedEnd();
+    }
+  });
   $effect(() => {
     // The early return is load-bearing rather than tidy: without it the effect
     // would read `playback.position` on the local path too, subscribe to
