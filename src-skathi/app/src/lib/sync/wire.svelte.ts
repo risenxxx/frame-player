@@ -953,7 +953,9 @@ function handle(msg: ServerMsg) {
       const heldRules = { hostOnly: wire.hostOnly, shareAudio: wire.shareAudio, shareSubs: wire.shareSubs };
       const heldAt = serverNow();
       const resumed = returning && msg.me === lastMe;
-      heldForRestore = null;
+      // A resume into the same room keeps what is still to be put back: the
+      // relay kept the room as it was, still unrestored. Anything else drops it.
+      if (!resumed) heldForRestore = null;
       wire.phase = 'joined';
       wire.room = msg.room;
       // A room this player created is the room a reconnect goes back to: the
@@ -1032,7 +1034,9 @@ function handle(msg: ServerMsg) {
     }
     case 'timeline':
       // Somebody else put the room back (or moved on): nothing left to restore.
-      if (msg.by !== wire.me) heldForRestore = null;
+      // Not the relay's own change (`by` empty — a freeze for a member still
+      // loading), which replaces nobody's film.
+      if (msg.by !== '' && msg.by !== wire.me) heldForRestore = null;
       applyTimeline({
         content: msg.content,
         tracks: msg.tracks,
