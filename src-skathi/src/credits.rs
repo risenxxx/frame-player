@@ -97,7 +97,7 @@ struct Cue {
 /// are external subtitle files of the same video, read for their timing only.
 pub fn credits_find(path: String, subtitles: Vec<String>) -> Result<Option<Span>, String> {
     crate::thumbs::init();
-    crate::thumbs::background_qos();
+    let _qos = crate::thumbs::background_qos_scoped();
     let deadline = Instant::now() + DEADLINE;
     let mut ictx = ffmpeg::format::input(&path).map_err(|e| format!("open: {e}"))?;
     let duration = ictx.duration() as f64 / 1_000_000.0;
@@ -195,36 +195,57 @@ fn dark_fraction(data: &[u8], stride: usize) -> f64 {
     dark as f64 / (w * h) as f64
 }
 
-/// Has the walk backward gone past the start of the run, or past where one
-/// could still begin?
-fn run_is_over(samples: &[Sample], duration: f64) -> bool {
-    let Some(last) = samples.last() else { return false };
-    match samples.iter().filter(|s| s.dark >= DARK_FRACTION).map(|s| s.t).reduce(f64::min) {
-        Some(earliest_dark) => last.dark < DARK_FRACTION && earliest_dark - last.t > GAP_SECONDS,
-        None => duration - last.t > END_TAIL_SECONDS,
-    }
+/// Where the walk backward stands: settled, with the run or without one, or
+/// still open, with the run as far as it has been seen.
+#[derive(Debug, PartialEq)]
+enum Scan {
+    Over(Option<(f64, f64)>),
+    Open(Option<(f64, f64)>),
 }
 
 /// The run of black at the end, from samples newest first: its start and its
 /// last black sample. Non-black at the very end (a logo) and short gaps inside
-/// it are allowed.
-fn run_from_samples(samples: &[Sample], duration: f64) -> Option<(f64, f64)> {
+/// it are allowed. So is a short stretch of black inside the end's allowance —
+/// a fade to black after a logo that itself follows the credits — which is set
+/// aside rather than taken for a run too short to be credits.
+fn scan(samples: &[Sample], duration: f64) -> Scan {
     let mut start: Option<f64> = None;
     let mut last_dark: Option<f64> = None;
+    let long_enough = |begin: f64, last: f64| (last - begin >= MIN_CREDITS_SECONDS).then_some((begin, last));
     for s in samples {
         if s.dark >= DARK_FRACTION {
             last_dark.get_or_insert(s.t);
             start = Some(s.t);
-        } else {
-            match start {
-                None if duration - s.t > END_TAIL_SECONDS => return None,
-                Some(begin) if begin - s.t > GAP_SECONDS => break,
-                _ => {}
+            continue;
+        }
+        match (start, last_dark) {
+            (None, _) if duration - s.t > END_TAIL_SECONDS => return Scan::Over(None),
+            (Some(begin), Some(last)) if begin - s.t > GAP_SECONDS => {
+                if let Some(run) = long_enough(begin, last) {
+                    return Scan::Over(Some(run));
+                }
+                if duration - s.t > END_TAIL_SECONDS {
+                    return Scan::Over(None);
+                }
+                start = None;
+                last_dark = None;
             }
+            _ => {}
         }
     }
-    let (start, last_dark) = (start?, last_dark?);
-    (last_dark - start >= MIN_CREDITS_SECONDS).then_some((start, last_dark))
+    Scan::Open(start.zip(last_dark).and_then(|(begin, last)| long_enough(begin, last)))
+}
+
+/// Has the walk backward gone past the start of the run, or past where one
+/// could still begin?
+fn run_is_over(samples: &[Sample], duration: f64) -> bool {
+    matches!(scan(samples, duration), Scan::Over(_))
+}
+
+fn run_from_samples(samples: &[Sample], duration: f64) -> Option<(f64, f64)> {
+    match scan(samples, duration) {
+        Scan::Over(run) | Scan::Open(run) => run,
+    }
 }
 
 /// The credits' start once dialogue is taken into account: past the last line
@@ -236,7 +257,10 @@ fn after_dialogue(start: f64, last_dark: f64, cues: &[Cue], samples: &[Sample]) 
     if let Some(last) = inside.last().copied() {
         let at = inside.partition_point(|c| c.start < last.start - SAME_LINE_SECONDS);
         let before = inside[..at].iter().map(|c| c.end).reduce(f64::max);
-        if before.is_none_or(|end| last.start - end >= LONE_LINE_GAP_SECONDS) {
+        // The translator's credit stands apart from the dialogue *and* well into
+        // the run; a single line at the run's very start is somebody talking.
+        let apart = before.is_none_or(|end| last.start - end >= LONE_LINE_GAP_SECONDS);
+        if apart && last.start - start >= LONE_LINE_GAP_SECONDS {
             inside.truncate(at);
         }
     }
@@ -331,11 +355,21 @@ fn external_cues(path: &str) -> Vec<Cue> {
     parse_cues(&String::from_utf8_lossy(&bytes))
 }
 
+/// One pass over the lines: a cue's text is the lines after its timing, up to
+/// a blank line or the next timing.
 fn parse_cues(text: &str) -> Vec<Cue> {
-    let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let mut cues = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
+    let mut open: Option<(Cue, String)> = None;
+    let close = |open: &mut Option<(Cue, String)>, cues: &mut Vec<Cue>| {
+        if let Some((cue, body)) = open.take() {
+            if !is_description(&body) {
+                cues.push(cue);
+            }
+        }
+    };
+    for line in text.lines().map(str::trim) {
         if let Some(rest) = line.strip_prefix("Dialogue:") {
+            close(&mut open, &mut cues);
             // ASS/SSA: `Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text`.
             let fields: Vec<&str> = rest.splitn(10, ',').collect();
             let (Some(start), Some(end)) = (fields.get(1).and_then(|f| clock(f)), fields.get(2).and_then(|f| clock(f))) else { continue };
@@ -344,14 +378,22 @@ fn parse_cues(text: &str) -> Vec<Cue> {
             }
             continue;
         }
-        let Some((a, b)) = line.split_once("-->") else { continue };
-        // WebVTT puts cue settings after the end time.
-        let (Some(start), Some(end)) = (clock(a), b.split_whitespace().next().and_then(clock)) else { continue };
-        let body: Vec<&str> = lines[i + 1..].iter().take_while(|l| !l.is_empty()).copied().collect();
-        if !is_description(&body.join(" ")) {
-            cues.push(Cue { start, end });
+        if let Some((a, b)) = line.split_once("-->") {
+            close(&mut open, &mut cues);
+            // WebVTT puts cue settings after the end time.
+            if let (Some(start), Some(end)) = (clock(a), b.split_whitespace().next().and_then(clock)) {
+                open = Some((Cue { start, end }, String::new()));
+            }
+            continue;
+        }
+        if line.is_empty() {
+            close(&mut open, &mut cues);
+        } else if let Some((_, body)) = open.as_mut() {
+            body.push(' ');
+            body.push_str(line);
         }
     }
+    close(&mut open, &mut cues);
     cues
 }
 
@@ -416,6 +458,35 @@ mod tests {
         assert_eq!(run_from_samples(&s, 3109.0), None);
         assert!(!run_is_over(&s[..2], 3109.0));
         assert!(run_is_over(&s[..3], 3109.0));
+    }
+
+    /// Credits, then a bright logo, then a few seconds of black: the black at
+    /// the very end is set aside and the walk goes on to the credits.
+    #[test]
+    fn a_black_ending_after_a_logo_is_set_aside() {
+        let s = samples(&[
+            (1797.0, 0.99),
+            (1795.0, 0.99),
+            (1791.0, 0.3),
+            (1785.0, 0.3),
+            (1779.0, 0.3),
+            (1773.0, 0.3),
+            (1770.0, 0.98),
+            (1740.0, 0.98),
+            (1710.0, 0.98),
+            (1680.0, 0.98),
+            (1670.0, 0.4),
+        ]);
+        assert!(!run_is_over(&s[..4], 1800.0));
+        assert_eq!(run_from_samples(&s, 1800.0), Some((1680.0, 1770.0)));
+        assert!(run_is_over(&s, 1800.0));
+    }
+
+    /// One line spoken at the run's very start is dialogue, not a credit.
+    #[test]
+    fn a_single_early_line_moves_the_start() {
+        let cues = [Cue { start: 3048.0, end: 3052.0 }];
+        assert_eq!(after_dialogue(3047.75, 3102.81, &cues, &episode()), Some(3055.09));
     }
 
     #[test]

@@ -1216,6 +1216,45 @@ pub(crate) fn background_qos() {
     }
 }
 
+/// `background_qos` for the length of one job on a thread that is not ours.
+///
+/// Skathi's task workers are kept and reused, so a class lowered for a search
+/// would stay lowered for whatever interactive task (a preview frame) runs on
+/// that worker next. The guard puts back the class the thread had.
+pub(crate) struct QosGuard {
+    #[cfg(target_os = "macos")]
+    previous: Option<(libc::qos_class_t, libc::c_int)>,
+}
+
+pub(crate) fn background_qos_scoped() -> QosGuard {
+    #[cfg(target_os = "macos")]
+    {
+        let mut class = libc::qos_class_t::QOS_CLASS_UNSPECIFIED;
+        let mut priority: libc::c_int = 0;
+        // SAFETY: reads the calling thread's own class into two locals.
+        let read = unsafe { libc::pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut priority) };
+        background_qos();
+        QosGuard { previous: (read == 0).then_some((class, priority)) }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        background_qos();
+        QosGuard {}
+    }
+}
+
+impl Drop for QosGuard {
+    fn drop(&mut self) {
+        #[cfg(target_os = "macos")]
+        if let Some((class, priority)) = self.previous {
+            // SAFETY: sets the calling thread's own class back; plain values.
+            unsafe {
+                libc::pthread_set_qos_class_self_np(class, priority);
+            }
+        }
+    }
+}
+
 /// Starts background storyboard generation for a file.
 pub fn thumb_start(path: String, duration: f64) {
     init();

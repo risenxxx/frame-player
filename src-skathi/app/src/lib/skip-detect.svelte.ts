@@ -29,6 +29,7 @@ import { latest } from './latest';
 import { player } from './player.svelte';
 import { neighbour, playlist } from './playlist.svelte';
 import { isLocalFile, parseTorrentUrl } from './source';
+import { torrent } from './torrent/state.svelte';
 
 /// The opening is looked for this long after a file opens: chapters arrive
 /// after `file-loaded` for some containers, and a file that has them needs none
@@ -50,6 +51,15 @@ export interface FoundSpan {
 class Found {
   intro = $state<FoundSpan | null>(null);
   credits = $state<FoundSpan | null>(null);
+  /// The file playing is all on disk: always for a local file, and for a
+  /// torrent once its live figures say every byte has arrived. A boolean of its
+  /// own so the searches below start again when a torrent completes during
+  /// playback, rather than on every poll of its figures.
+  whole = $derived.by(() => {
+    if (!parseTorrentUrl(player.filePath ?? '')) return true;
+    const status = torrent.status;
+    return !!status && status.file_size > 0 && status.file_done >= status.file_size;
+  });
 }
 
 export const found = new Found();
@@ -129,7 +139,7 @@ function neighbours(path: string): string[] {
 export function initSkipDetect() {
   $effect(() => {
     const path = player.filePath;
-    if (!path || !player.hasFile || player.hasChapters || player.duration <= 0) return;
+    if (!path || !player.hasFile || player.hasChapters || player.duration <= 0 || !found.whole) return;
     // Re-read when the queue grows, which it does after a torrent's first
     // episode opens.
     void playlist.entries.length;
@@ -147,7 +157,7 @@ export function initSkipDetect() {
   });
   $effect(() => {
     const path = player.filePath;
-    if (!path || !player.hasFile || player.hasChapters || player.duration <= 0) return;
+    if (!path || !player.hasFile || player.hasChapters || player.duration <= 0 || !found.whole) return;
     if (untrack(() => creditsOf(path))) return;
     const timer = setTimeout(() => {
       // The external subtitle files mpv found for it, of every language: the
