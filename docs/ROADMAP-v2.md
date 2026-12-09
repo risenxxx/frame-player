@@ -1164,7 +1164,10 @@ they replace the shaders rather than add to them: choosing one empties the shade
   Measured on an RTX 5080 with a grainy 400-line episode at 4K: RTX alone tripled the noise of a flat wall (0.33 to
   0.97), the shader after it left 0.64 with fine detail intact, +7 W, no late frame. Rejected by the same run: its
   temporal variant (0.57, twice the board's power), any CPU filter before the upscaler (0.90-0.95, waxy faces; CPU
-  nlmeans is not real time), mpv's deband (no effect on grain). Not measured: Apple's scaler, other kinds of grain.
+  nlmeans is not real time), mpv's deband (no effect on grain). With RTX Video HDR the filter hands over RGB, which
+  the stock file never hooks (it loaded and did nothing), so a copy hooked on `RGB` goes in instead: 0.486 to 0.310
+  on the converted picture, patches within 1 % in nits, +14 W. First compile on a machine: a 0.5 s freeze. Not
+  measured: Intel, Apple's scaler, other kinds of grain.
 
 - **NVIDIA RTX Video Super Resolution** (Windows; measured on an RTX 5080, driver 610, a 4K display): mpv's
   `d3d11vpp` with `scaling-mode=nvidia` runs on our own D3D11 device with zero-copy d3d11va, and software-decoded

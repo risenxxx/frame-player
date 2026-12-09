@@ -402,7 +402,9 @@ async function applyShader() {
   const shader = shaderToSend(upscale.mode, upscale.model, player.decoded);
   // A demo's shader list is its own (demo.svelte.ts): the backdrop is drawn by it.
   if (demo.on) return;
-  const denoise = upscale.denoiseActive;
+  // With the conversion the filter's output is RGB, wanted is what decides it:
+  // the format is the filter's whether or not the driver then converts.
+  const denoise = upscale.denoiseActive ? (upscale.hdrActive ? 'rgb' : 'yuv') : null;
   const files = shaderFiles(shader, denoise);
   const key = files.join('|');
   if (upscale.userShaders || !shaderDir || sent === key) return;

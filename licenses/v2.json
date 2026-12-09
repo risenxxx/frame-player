@@ -385,7 +385,7 @@
       "url": "https://github.com/AN3223/dotfiles",
       "source": "https://github.com/AN3223/dotfiles",
       "libs": [],
-      "note": "The grain filter that follows a driver upscaler (src-skathi/app/src/lib/upscale.svelte.ts): .config/mpv/shaders/nlmeans.glsl, shipped verbatim as src-skathi/shaders/nlmeans.glsl from commit bd8864ff. A shader mpv compiles at run time rather than a library, hence no `libs`; it is a separate file in the player's shaders folder, which anybody may replace with a modified one, and its own copy of the LGPL notice is at the top of the file."
+      "note": "The grain filter that follows a driver upscaler (src-skathi/app/src/lib/upscale.svelte.ts): .config/mpv/shaders/nlmeans.glsl, shipped verbatim as src-skathi/shaders/nlmeans.glsl from commit bd8864ff. Beside it src-skathi/shaders/nlmeans-rgb.glsl, the same file with one change, stated at its top: each `//!HOOK LUMA` + `//!HOOK CHROMA` pair is one `//!HOOK RGB`, for the picture RTX Video HDR hands over as RGB. A shader mpv compiles at run time rather than a library, hence no `libs`; it is a separate file in the player's shaders folder, which anybody may replace with a modified one, and its own copy of the LGPL notice is at the top of the file."
     }
   ],
   "elections": {

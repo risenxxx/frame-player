@@ -173,6 +173,16 @@ export function shaderToSend(mode: UpscaleMode, model: AnimeModel, plane: { w: n
 export const DENOISE_SHADER = 'nlmeans.glsl';
 
 /**
+ * The same filter for a picture that arrives as RGB. With RTX Video HDR the
+ * driver's filter hands over RGB, which has no luma and chroma planes for
+ * `nlmeans.glsl` to hook: it loaded and never ran (captures byte-identical
+ * with and without it). This copy differs only in its hooks. Measured on the
+ * converted picture of the same episode: grain 0.486 to 0.310, patches within
+ * 1 % in nits, +14 W (twice the SDR cost: three channels at full size).
+ */
+export const DENOISE_SHADER_RGB = 'nlmeans-rgb.glsl';
+
+/**
  * Whether the grain filter goes in: the switch is on and a driver upscaler is
  * really enlarging this picture. Never without one: at the same strength a
  * low-resolution picture that nothing sharpened turns to plastic.
@@ -184,11 +194,12 @@ export function denoiseWanted(on: boolean, mode: UpscaleMode, systemScale: numbe
 }
 
 /// The files of mpv's shader list, in order: the upscaler's network, or the
-/// grain filter (never both: a driver upscaler is a filter, not a shader).
-export function shaderFiles(shader: ShaderMode | null, denoise: boolean): string[] {
+/// grain filter (never both: a driver upscaler is a filter, not a shader),
+/// `rgb` for the picture the SDR-to-HDR conversion hands over.
+export function shaderFiles(shader: ShaderMode | null, denoise: 'yuv' | 'rgb' | null): string[] {
   const files: string[] = [];
   if (shader) files.push(UPSCALE_SHADERS[shader].file);
-  if (denoise) files.push(DENOISE_SHADER);
+  if (denoise) files.push(denoise === 'rgb' ? DENOISE_SHADER_RGB : DENOISE_SHADER);
   return files;
 }
 
