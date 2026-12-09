@@ -46,6 +46,8 @@
     /// tooltip; absent for a release packed without them.
     updateAvail: Waiting | null;
     updatePct: number | null;
+    /// The download is in and being prepared: no percent, a label of its own.
+    updatePreparing: boolean;
     /// Downloaded: the button restarts the player into it.
     updateReady: boolean;
     torrentChip: TorrentStatus | null;
@@ -83,6 +85,7 @@
     chromeEl = $bindable(),
     updateAvail,
     updatePct,
+    updatePreparing,
     updateReady,
     torrentChip,
     torrentLabel,
@@ -228,7 +231,9 @@
       onclick={onInstallUpdate}
       disabled={updatePct !== null}
     >
-      {updatePct !== null
+      {updatePreparing
+        ? t('bar.update_preparing')
+        : updatePct !== null
         ? t('bar.downloading', { percent: updatePct })
         : updateReady
           ? t('bar.update_restart')

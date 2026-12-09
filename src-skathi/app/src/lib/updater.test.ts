@@ -29,12 +29,15 @@ describe('the title bar button', () => {
     expect(shown(at('available'), null)).toEqual({
       available: { version: '2.0.0-beta.82', body: '- **New.** x' },
       percent: null,
+      preparing: false,
       ready: false,
     });
   });
 
-  it('counts the download, then offers the restart', () => {
-    expect(shown(at('downloading', { percent: 12 }), null)).toMatchObject({ percent: 12, ready: false });
+  it('counts the download, says it is preparing, then offers the restart', () => {
+    expect(shown(at('downloading', { percent: 12 }), null)).toMatchObject({ percent: 12, preparing: false, ready: false });
+    expect(shown(at('preparing'), null)).toMatchObject({ percent: 100, preparing: true, ready: false });
+    expect(readState({ phase: 'preparing' }).phase).toBe('preparing');
     expect(shown(at('ready'), null)).toMatchObject({ percent: null, ready: true });
   });
 
@@ -43,6 +46,7 @@ describe('the title bar button', () => {
     expect(shown(readState({ phase: 'failed', error: 'network' }), before)).toEqual({
       available: before,
       percent: null,
+      preparing: false,
       ready: false,
     });
   });

@@ -463,6 +463,7 @@ export const ru = {
   'bar.update': 'Обновление {version}',
   'bar.downloading': 'Загрузка {percent}%',
   'bar.update_restart': 'Перезапустить и обновить',
+  'bar.update_preparing': 'Подготовка обновления…',
   'bar.update_notes': 'Что нового в {version}',
   'bar.update_more': 'и ещё {n}',
 

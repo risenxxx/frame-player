@@ -18,9 +18,9 @@
 //! bucket's host while letting short ones through — the check found the update and the download
 //! never finished. So a copy reading the built-in feed asks [`RELEASES_BASE`]`/v<version>/<file>`
 //! for each package (the release workflow attaches them to the version's pre-release) and falls
-//! back to the bucket when that fails. The host is not a question of trust: every attempt is held
-//! to the signed feed's size and SHA-256 ([`matches_feed`]) before the next one is tried, and
-//! Velopack checks the file again after.
+//! back to the bucket when that fails, resuming what the first host left. The host is not a question
+//! of trust: [`crate::update_fetch`] holds the file to the signed feed's size and SHA-256 whichever
+//! host finished it, and Velopack checks it again after.
 //!
 //! **Overrides**, for tests: `FPUI_UPDATE_FEED` names another feed (an http(s) URL, verified the
 //! same way, or a local folder, which is not: whoever sets the variable owns the process anyway), and
@@ -33,8 +33,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use velopack::bundle::Manifest;
-use velopack::sources::{FileSource, HttpSource, UpdateSource};
-use velopack::{Error, HttpOptions, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed};
+use velopack::sources::{FileSource, UpdateSource};
+use velopack::{Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, VelopackAssetFeed};
 
 /// Where installed copies look, without the platform's folder. The bucket's public address
 /// (docs/v2-beta-release.md, "Hosting").
@@ -154,49 +154,22 @@ pub fn release_url(version: &str, file: &str) -> Option<String> {
     (tag_safe && safe_file_name(file)).then(|| format!("{RELEASES_BASE}/v{version}/{file}"))
 }
 
-/// How long the GitHub attempt at a package of `size` bytes may take before the bucket is tried:
-/// a minute to connect and start, plus the transfer at 128 KiB/s (about 1 Mbit/s). A package is
-/// tens of megabytes, so a valid one finishes well inside it on any connection an update is
-/// practical over (50 MB: under eight minutes), while a transfer that stalls — the failure this
-/// path exists for, on the other host — gives way to the bucket instead of hanging the update.
-/// The budget is the whole request's: Velopack 1.2.161 passes only `TimeoutMilliseconds` to its
-/// agent, which ureq applies as one deadline, and has no stall (idle-read) timeout to set.
-pub fn release_timeout_ms(size: u64) -> u64 {
+/// How long the GitHub attempt at a package of `size` bytes may take before the bucket is tried: a
+/// minute to connect and start, plus the transfer at 128 KiB/s (about 1 Mbit/s). A valid package
+/// finishes well inside it on any connection an update is practical over (50 MB: under eight
+/// minutes); one that crawls gives way to the bucket, which resumes the bytes that came.
+pub fn release_budget_ms(size: u64) -> u64 {
     const START_MS: u64 = 60_000;
     const BYTES_PER_SECOND: u64 = 128 * 1024;
     START_MS.saturating_add(size.saturating_mul(1000) / BYTES_PER_SECOND)
 }
 
-/// Whether the file at `path` is the one the feed describes: its size, and its SHA-256 when the
-/// feed carries one (Velopack's own check falls back to SHA-1, which it then does itself).
-pub fn matches_feed(path: &Path, asset: &VelopackAsset) -> bool {
-    use std::io::Read;
-    let Ok(meta) = std::fs::metadata(path) else { return false };
-    if meta.len() != asset.Size {
-        return false;
-    }
-    if asset.SHA256.is_empty() {
-        return true;
-    }
-    let Ok(mut file) = std::fs::File::open(path) else { return false };
-    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
-    let mut buf = vec![0u8; 1 << 20];
-    loop {
-        match file.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => ctx.update(&buf[..n]),
-            Err(_) => return false,
-        }
-    }
-    let hex: String = ctx.finish().as_ref().iter().map(|b| format!("{b:02x}")).collect();
-    hex.eq_ignore_ascii_case(&asset.SHA256)
-}
-
-/// Velopack's `HttpSource`, with the feed read and verified here first.
+/// An http(s) feed: the feed read and verified here before Velopack sees it, and every package
+/// downloaded by [`crate::update_fetch`] (timeouts, retries, resume, progress by the byte) instead of
+/// Velopack's `HttpSource`, which has none of these.
 pub struct SignedHttpSource {
     base: String,
     keys: Vec<[u8; 32]>,
-    downloads: HttpSource,
     /// Try each package's GitHub release before the feed's folder: only for the built-in feed,
     /// since a test feed's packages are on no release.
     releases_first: bool,
@@ -208,7 +181,7 @@ impl SignedHttpSource {
         // Exactly the built-in feed: another folder under the same host (an
         // `FPUI_UPDATE_FEED` test feed) keeps its downloads to that folder.
         let releases_first = base == format!("{FEED_BASE}/{PLATFORM}");
-        Self { downloads: HttpSource::new(&base), base, keys, releases_first }
+        Self { base, keys, releases_first }
     }
 
     fn fetch(&self, name: &str) -> Result<Vec<u8>, Error> {
@@ -231,25 +204,107 @@ impl UpdateSource for SignedHttpSource {
         let sig = self.fetch(&format!("{name}.sig"))?;
         let sig = String::from_utf8(sig).map_err(|_| Error::Other("the signature is not text".into()))?;
         verify_feed(channel, &feed, &sig, &self.keys).map_err(Error::Other)?;
-        parse_feed(&feed, &app.id).map_err(Error::Other)
+        let parsed = parse_feed(&feed, &app.id).map_err(Error::Other)?;
+        *last_feed().lock().unwrap() = Some(parsed.Assets.clone());
+        Ok(parsed)
     }
 
-    fn download_release_entry(&self, asset: &VelopackAsset, local_file: &Path, progress: Option<Sender<i16>>) -> Result<(), Error> {
+    /// Velopack's progress sender is not used: the bytes go into the state directly
+    /// ([`file_started`], [`file_bytes`], [`file_done`]), for deltas as well, which Velopack reports
+    /// with nothing until 70 %.
+    fn download_release_entry(&self, asset: &VelopackAsset, local_file: &Path, _progress: Option<Sender<i16>>) -> Result<(), Error> {
         if !safe_file_name(&asset.FileName) {
             return Err(Error::Other(format!("refused to download {:?}", asset.FileName)));
         }
+        if asset.Type.eq_ignore_ascii_case("Delta") {
+            // The patcher writes the full package into its `.partial`: whatever this downloader left
+            // there for a resume is about to stop being a prefix of it.
+            if let (Some(dir), Some(full)) = (local_file.parent(), planned_full()) {
+                crate::update_fetch::discard(&dir.join(full).with_extension("partial"));
+            }
+        }
+        file_started(asset);
+        let expect = crate::update_fetch::Expect { size: asset.Size, sha256: asset.SHA256.clone() };
         if self.releases_first {
             if let Some(url) = release_url(&asset.Version, &asset.FileName) {
-                let base = &url[..url.len() - asset.FileName.len() - 1];
-                let options = HttpOptions { TimeoutMilliseconds: release_timeout_ms(asset.Size), ..Default::default() };
-                match HttpSource::new_with_options(base, options).download_release_entry(asset, local_file, progress.clone()) {
-                    Ok(()) if matches_feed(local_file, asset) => return Ok(()),
-                    Ok(()) => eprintln!("[update] {url}: not the file the feed describes; trying the feed's folder"),
-                    Err(e) => eprintln!("[update] {url}: {e}; trying the feed's folder"),
+                // Fewer attempts than the bucket gets: this is the first of two hosts. What it leaves
+                // in the `.partial` is resumed from the bucket (the marker names the file, not the
+                // host), and the size and SHA-256 are checked at the end whichever host finished it.
+                // `total` bounds a host that keeps ending transfers after a little progress each: the
+                // attempt count alone starts over whenever bytes came.
+                // `deadline` bounds one that keeps sending, just slowly: the bucket may be faster, and
+                // it resumes what came.
+                let limits = crate::update_fetch::Limits {
+                    attempts: 2,
+                    total: 6,
+                    deadline: Some(Duration::from_millis(release_budget_ms(asset.Size))),
+                    ..Default::default()
+                };
+                match crate::update_fetch::fetch(&url, local_file, &expect, &limits, &|n| file_bytes(n)) {
+                    Ok(()) => {
+                        file_done(asset);
+                        return Ok(());
+                    }
+                    Err(e) => eprintln!("[update] {e}; trying the feed's folder"),
                 }
             }
         }
-        self.downloads.download_release_entry(asset, local_file, progress)
+        let url = format!("{}/{}", self.base, asset.FileName);
+        // The last host still gets a bound in all: a folder that answers each range with a little
+        // and then fails would otherwise hold the only download claim for as long as it trickles.
+        // What came stays in the `.partial` for the next attempt.
+        let limits = crate::update_fetch::Limits { total: 20, ..Default::default() };
+        crate::update_fetch::fetch(&url, local_file, &expect, &limits, &|n| file_bytes(n)).map_err(Error::Other)?;
+        file_done(asset);
+        Ok(())
+    }
+}
+
+/// The assets of the last feed [`SignedHttpSource`] verified: what [`check`] judges a delta chain by.
+fn last_feed() -> &'static Mutex<Option<Vec<VelopackAsset>>> {
+    static F: OnceLock<Mutex<Option<Vec<VelopackAsset>>>> = OnceLock::new();
+    F.get_or_init(Default::default)
+}
+
+/// Whether Velopack's delta plan can work: its deltas, in order, are every release of the feed after
+/// the installed version up to the target, and the installed version is a release of the feed and the
+/// local base package. Velopack checks none of this (manager.rs, `create_delta_update_strategy`): it
+/// takes every delta newer than the local package, so a copy two versions behind a feed that keeps
+/// one delta downloads that delta, fails the patch and then downloads the full package anyway.
+/// A delta's base is not in the feed; it is the release before it, which is how `vpk pack` makes it.
+pub fn delta_chain_ok(feed: &[VelopackAsset], installed: &str, info: &UpdateInfo) -> bool {
+    let Some(base) = &info.BaseRelease else { return false };
+    let (Ok(installed), Ok(base_v), Ok(target)) = (
+        semver::Version::parse(installed),
+        semver::Version::parse(&base.Version),
+        semver::Version::parse(&info.TargetFullRelease.Version),
+    ) else {
+        return false;
+    };
+    if base_v != installed || info.DeltasToTarget.is_empty() {
+        return false;
+    }
+    let mut releases: Vec<semver::Version> = feed
+        .iter()
+        .filter(|a| a.Type.eq_ignore_ascii_case("Full"))
+        .filter_map(|a| semver::Version::parse(&a.Version).ok())
+        .collect();
+    releases.sort();
+    releases.dedup();
+    if !releases.contains(&installed) {
+        return false;
+    }
+    let wanted: Vec<&semver::Version> = releases.iter().filter(|v| **v > installed && **v <= target).collect();
+    let deltas: Vec<semver::Version> = info.DeltasToTarget.iter().filter_map(|d| semver::Version::parse(&d.Version).ok()).collect();
+    deltas.len() == info.DeltasToTarget.len() && deltas.iter().eq(wanted)
+}
+
+/// `info` with its deltas when [`delta_chain_ok`], else the full package alone.
+pub fn usable_plan(info: UpdateInfo, feed: &[VelopackAsset], installed: &str) -> UpdateInfo {
+    if info.DeltasToTarget.is_empty() || delta_chain_ok(feed, installed, &info) {
+        info
+    } else {
+        UpdateInfo { BaseRelease: None, DeltasToTarget: Vec::new(), ..info }
     }
 }
 
@@ -280,8 +335,11 @@ pub enum Phase {
     Checking,
     /// A newer release is in the feed.
     Available,
-    /// Being downloaded; whole percent.
+    /// Being downloaded; whole percent, never less than it was in this download.
     Downloading(u8),
+    /// Every byte is here; Velopack is patching the deltas into the package or checking it. No
+    /// percent: the patch reports none, and takes a while on a slow disk.
+    Preparing,
     /// Downloaded and verified; applied when the player restarts for it.
     Ready,
     /// The last step failed; the text is for the console.
@@ -292,6 +350,113 @@ pub enum Phase {
 struct State {
     phase: Phase,
     info: Option<UpdateInfo>,
+    plan: Plan,
+    /// The version whose deltas failed in this run of the player: its downloads take the full package.
+    full_only: Option<String>,
+}
+
+/// The bytes of the download under way, across its files: the deltas, then the full package if
+/// Velopack falls back to it.
+#[derive(Default)]
+struct Plan {
+    /// The files expected, by name, with their sizes; a file Velopack asks for beyond them (the full
+    /// package after a failed patch) is added when it starts.
+    files: Vec<(String, u64)>,
+    /// Bytes of the files finished.
+    finished: u64,
+    /// The files finished, by name.
+    done: Vec<String>,
+    /// The full package's name, whose `.partial` the patcher writes.
+    full: Option<String>,
+    /// The highest percent shown: the percent never goes back, not even when a fallback adds a file.
+    shown: u8,
+}
+
+impl Plan {
+    fn new(info: &UpdateInfo) -> Self {
+        let files = if info.DeltasToTarget.is_empty() {
+            vec![(info.TargetFullRelease.FileName.clone(), info.TargetFullRelease.Size)]
+        } else {
+            info.DeltasToTarget.iter().map(|d| (d.FileName.clone(), d.Size)).collect()
+        };
+        Self { files, finished: 0, done: Vec::new(), full: Some(info.TargetFullRelease.FileName.clone()), shown: 0 }
+    }
+
+    fn total(&self) -> u64 {
+        self.files.iter().map(|f| f.1).sum()
+    }
+
+    /// The percent for `current` bytes of the file under way: at most 99, never below the last.
+    /// A file starts. One outside the plan is the full package after a delta failed (to download or
+    /// to patch): the deltas not finished leave the plan, so the total is what is still to come
+    /// besides what came; the percent shown does not drop (`shown`).
+    fn start(&mut self, name: &str, size: u64) {
+        if self.files.iter().any(|f| f.0 == name) {
+            return;
+        }
+        let done = &self.done;
+        self.files.retain(|f| done.contains(&f.0));
+        self.files.push((name.to_string(), size));
+    }
+
+    fn finish(&mut self, name: &str, size: u64) {
+        if !self.done.iter().any(|d| d == name) {
+            self.done.push(name.to_string());
+            self.finished += size;
+        }
+    }
+
+    fn percent(&mut self, current: u64) -> u8 {
+        let total = self.total();
+        let p = ((self.finished + current) * 100).checked_div(total).unwrap_or(0).min(99) as u8;
+        self.shown = self.shown.max(p);
+        self.shown
+    }
+}
+
+fn planned_full() -> Option<String> {
+    state().lock().unwrap().plan.full.clone()
+}
+
+/// A file starts: a file outside the plan joins it, and the phase is downloading again (after a
+/// failed patch, the fallback to the full package).
+fn file_started(asset: &VelopackAsset) {
+    let mut s = state().lock().unwrap();
+    if asset.Type.eq_ignore_ascii_case("Full") && !s.plan.files.iter().any(|f| f.0 == asset.FileName) {
+        // The deltas failed: a retry of this release goes to the full package directly, so it
+        // resumes the `.partial` this attempt leaves instead of running the deltas again (and their
+        // patcher clearing that `.partial`). Kept for this run of the player only: after a restart
+        // the deltas are tried again and a full-package `.partial` from before is dropped, which
+        // costs the bytes of that one interrupted fallback and nothing else.
+        s.full_only = Some(asset.Version.clone());
+    }
+    s.plan.start(&asset.FileName, asset.Size);
+    let p = s.plan.percent(0);
+    s.phase = Phase::Downloading(p);
+}
+
+/// Bytes of the file under way. Once the plan's last byte is in, the phase is preparing: the file's
+/// SHA-256 is read next (a few hundred milliseconds on a slow disk), then the patch. A check that
+/// fails starts the file over, and the phase goes back to downloading at the percent it had.
+fn file_bytes(n: u64) {
+    let mut s = state().lock().unwrap();
+    if matches!(s.phase, Phase::Downloading(_) | Phase::Preparing) {
+        let total = s.plan.total();
+        s.phase = if total > 0 && s.plan.finished + n >= total {
+            Phase::Preparing
+        } else {
+            Phase::Downloading(s.plan.percent(n))
+        };
+    }
+}
+
+/// A file is whole. After the last one Velopack patches and checks: [`Phase::Preparing`].
+fn file_done(asset: &VelopackAsset) {
+    let mut s = state().lock().unwrap();
+    s.plan.finish(&asset.FileName, asset.Size);
+    if s.plan.finished >= s.plan.total() {
+        s.phase = Phase::Preparing;
+    }
 }
 
 fn state() -> &'static Mutex<State> {
@@ -315,6 +480,7 @@ pub fn snapshot() -> Value {
         Phase::Checking => ("checking", None, None),
         Phase::Available => ("available", None, None),
         Phase::Downloading(p) => ("downloading", Some(*p), None),
+        Phase::Preparing => ("preparing", None, None),
         Phase::Ready => ("ready", Some(100), None),
         Phase::Failed(e) => ("failed", None, Some(e.clone())),
     };
@@ -324,25 +490,44 @@ pub fn snapshot() -> Value {
 /// One check of the feed. A copy that has an update downloaded already reports it ready rather than
 /// downloading it twice. Returns [`snapshot`].
 pub fn check(log: &dyn Fn(&str)) -> Value {
-    {
-        let s = state().lock().unwrap();
-        if matches!(s.phase, Phase::Downloading(_) | Phase::Ready | Phase::Checking) {
-            return drop_then_snapshot(s);
-        }
-    }
     let Some(feed) = this_feed() else {
         return snapshot();
     };
-    set_phase(Phase::Checking);
+    {
+        // The test and the claim in one lock: a download claimed between them would be overwritten.
+        let mut s = state().lock().unwrap();
+        if matches!(s.phase, Phase::Downloading(_) | Phase::Preparing | Phase::Ready | Phase::Checking) {
+            return drop_then_snapshot(s);
+        }
+        s.phase = Phase::Checking;
+    }
     let result = (|| -> Result<Option<UpdateInfo>, String> {
         let um = manager(&feed)?;
-        log(&format!("check {feed}: current {}", um.get_current_version_as_string()));
+        let current = um.get_current_version_as_string();
+        log(&format!("check {feed}: current {current}"));
+        *last_feed().lock().unwrap() = None;
         match um.check_for_updates().map_err(|e| e.to_string())? {
-            UpdateCheck::UpdateAvailable(info) => Ok(Some(*info)),
+            UpdateCheck::UpdateAvailable(info) => {
+                // The feed the check just read (a local folder's is read again: it is a file).
+                let assets = match last_feed().lock().unwrap().take() {
+                    Some(a) => a,
+                    None => um.get_release_feed().map(|f| f.Assets).unwrap_or_default(),
+                };
+                let deltas = info.DeltasToTarget.len();
+                let plan = usable_plan(*info, &assets, &current);
+                if deltas > 0 && plan.DeltasToTarget.is_empty() {
+                    log(&format!("check: {deltas} deltas do not lead from {current}; the full package instead"));
+                }
+                Ok(Some(plan))
+            }
             UpdateCheck::NoUpdateAvailable | UpdateCheck::RemoteIsEmpty => Ok(None),
         }
     })();
     let mut s = state().lock().unwrap();
+    if s.phase != Phase::Checking {
+        // Something else took the state meanwhile; this check's answer is not news to it.
+        return drop_then_snapshot(s);
+    }
     match result {
         Ok(Some(info)) => {
             log(&format!(
@@ -373,20 +558,57 @@ fn drop_then_snapshot(s: std::sync::MutexGuard<'_, State>) -> Value {
     snapshot()
 }
 
-/// Downloads the release [`check`] found (a delta when the feed has one from this version), with
-/// the percent in the state as it goes. Returns [`snapshot`] at the end.
-pub fn download(log: &dyn Fn(&str)) -> Value {
-    let info = {
-        let mut s = state().lock().unwrap();
-        match (&s.phase, &s.info) {
-            (Phase::Available | Phase::Failed(_), Some(info)) => {
-                let info = info.clone();
-                s.phase = Phase::Downloading(0);
-                info
-            }
-            _ => return drop_then_snapshot(s),
-        }
+/// Starts [`download`] on a thread of its own and returns the state at once (`downloading`): the
+/// page polls [`snapshot`] until it is `ready` or `failed`. A download takes minutes, and a Skathi
+/// worker held that long is one the storyboard does not have.
+pub fn start_download(log: Arc<dyn Fn(&str) + Send + Sync>) -> Value {
+    let Some(info) = claim_download() else {
+        return snapshot();
     };
+    let spawned = std::thread::Builder::new().name("fp-update".into()).spawn(move || {
+        // A panic in the download would leave the state downloading for good, and no new download
+        // could claim it: it ends as a failure instead.
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_download(&*log, info)));
+        if run.is_err() {
+            log("download panicked");
+            set_phase(Phase::Failed("the download stopped unexpectedly".into()));
+        }
+    });
+    if let Err(e) = spawned {
+        set_phase(Phase::Failed(format!("no thread for the download: {e}")));
+    }
+    snapshot()
+}
+
+/// Moves `available` (or a failed download) to `downloading`, and hands over the release claimed;
+/// None when there is nothing to start. The download works on this release whatever a later check
+/// finds.
+fn claim_download() -> Option<UpdateInfo> {
+    let mut s = state().lock().unwrap();
+    match (&s.phase, &s.info) {
+        (Phase::Available | Phase::Failed(_), Some(info)) => {
+            let mut info = info.clone();
+            if s.full_only.as_deref() == Some(info.TargetFullRelease.Version.as_str()) {
+                info = UpdateInfo { BaseRelease: None, DeltasToTarget: Vec::new(), ..info };
+            }
+            s.plan = Plan::new(&info);
+            s.phase = Phase::Downloading(0);
+            Some(info)
+        }
+        _ => None,
+    }
+}
+
+/// Downloads the release [`check`] found (its deltas when they lead from this version, else the full
+/// package), with the percent in the state as it goes. Returns [`snapshot`] at the end.
+pub fn download(log: &dyn Fn(&str)) -> Value {
+    match claim_download() {
+        Some(info) => run_download(log, info),
+        None => snapshot(),
+    }
+}
+
+fn run_download(log: &dyn Fn(&str), info: UpdateInfo) -> Value {
     let Some(feed) = this_feed() else {
         set_phase(Phase::Failed("no feed".into()));
         return snapshot();
@@ -394,14 +616,26 @@ pub fn download(log: &dyn Fn(&str)) -> Value {
     let t = std::time::Instant::now();
     let result = (|| -> Result<(), String> {
         let um = manager(&feed)?;
+        if feed.contains("://") {
+            // Progress comes from the source itself (SignedHttpSource); Velopack's own is in steps of
+            // 5 %, says nothing while deltas download, and then jumps to 70.
+            return um.download_updates(&info, None).map_err(|e| e.to_string());
+        }
+        // A folder feed (a test copy): FileSource reports only through Velopack's sender. Its
+        // percent goes into the state as it comes, never backwards; the sender is dropped when the
+        // download returns, which ends the thread.
         let (tx, rx) = std::sync::mpsc::channel::<i16>();
-        let progress = std::thread::spawn(move || {
+        let relay = std::thread::spawn(move || {
             for p in rx {
-                set_phase(Phase::Downloading(p.clamp(0, 99) as u8));
+                let mut s = state().lock().unwrap();
+                if let Phase::Downloading(shown) = s.phase {
+                    let p = u8::try_from(p.clamp(0, 99)).unwrap_or(0);
+                    s.phase = Phase::Downloading(shown.max(p));
+                }
             }
         });
         let r = um.download_updates(&info, Some(tx)).map_err(|e| e.to_string());
-        let _ = progress.join();
+        let _ = relay.join();
         r
     })();
     match result {
@@ -560,26 +794,10 @@ mod tests {
 
     #[test]
     fn the_release_attempt_is_bounded_by_the_package_size() {
-        assert_eq!(release_timeout_ms(0), 60_000);
+        assert_eq!(release_budget_ms(0), 60_000);
         // 50 MiB: a minute plus 400 s at 128 KiB/s.
-        assert_eq!(release_timeout_ms(50 << 20), 460_000);
-        assert!(release_timeout_ms(u64::MAX) > 0);
-    }
-
-    #[test]
-    fn a_download_is_held_to_the_feed() {
-        let path = std::env::temp_dir().join(format!("fp-update-test-{}.nupkg", std::process::id()));
-        std::fs::write(&path, b"abc").unwrap();
-        let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-        let asset = |size, sha256: &str| VelopackAsset { Size: size, SHA256: sha256.into(), ..Default::default() };
-        assert!(matches_feed(&path, &asset(3, sha)));
-        assert!(matches_feed(&path, &asset(3, &sha.to_uppercase())));
-        assert!(matches_feed(&path, &asset(3, "")));
-        // A cut-off transfer, and a file that is not the one the feed describes.
-        assert!(!matches_feed(&path, &asset(4, sha)));
-        assert!(!matches_feed(&path, &asset(3, &"0".repeat(64))));
-        std::fs::remove_file(&path).unwrap();
-        assert!(!matches_feed(&path, &asset(3, sha)));
+        assert_eq!(release_budget_ms(50 << 20), 460_000);
+        assert!(release_budget_ms(u64::MAX) > 0);
     }
 
     /// A real feed (beta.81's), signed by `scripts/feed-sign.mjs` with the key of `update-keys.txt`:
@@ -592,6 +810,90 @@ mod tests {
         assert_eq!(verify_feed("osx-arm64-stable", feed, sig, &keys), Ok(()));
         assert!(verify_feed("win-x64-stable", feed, sig, &keys).is_err());
         assert_eq!(parse_feed(feed, "FramePlayer2").unwrap().Assets[0].Version, "2.0.0-beta.81");
+    }
+
+    fn asset(version: &str, kind: &str, size: u64) -> VelopackAsset {
+        VelopackAsset {
+            PackageId: "FramePlayer2".into(),
+            Version: version.into(),
+            Type: kind.into(),
+            FileName: format!("FramePlayer2-{version}-osx-arm64-stable-{}.nupkg", kind.to_ascii_lowercase()),
+            Size: size,
+            ..Default::default()
+        }
+    }
+
+    fn plan(base: &str, target: &str, deltas: &[&str]) -> UpdateInfo {
+        UpdateInfo {
+            TargetFullRelease: asset(target, "Full", 70),
+            BaseRelease: Some(asset(base, "Full", 70)),
+            DeltasToTarget: deltas.iter().map(|v| asset(v, "Delta", 5)).collect(),
+            IsDowngrade: false,
+        }
+    }
+
+    /// A feed as the release keeps it: the full packages of 84, 85 and 86, and the deltas of 85 and 86.
+    fn feed(deltas: &[&str]) -> Vec<VelopackAsset> {
+        let mut f: Vec<_> = ["2.0.0-beta.84", "2.0.0-beta.85", "2.0.0-beta.86"].iter().map(|v| asset(v, "Full", 70)).collect();
+        f.extend(deltas.iter().map(|v| asset(v, "Delta", 5)));
+        f
+    }
+
+    #[test]
+    fn a_delta_chain_is_kept_only_when_it_leads_from_the_installed_version() {
+        let (b84, b85, b86) = ("2.0.0-beta.84", "2.0.0-beta.85", "2.0.0-beta.86");
+        // One version behind: the one delta.
+        assert!(delta_chain_ok(&feed(&[b85, b86]), b85, &plan(b85, b86, &[b86])));
+        // Two behind, both deltas in the feed: the chain.
+        assert!(delta_chain_ok(&feed(&[b85, b86]), b84, &plan(b84, b86, &[b85, b86])));
+        // Two behind, the feed kept only the last delta: Velopack's plan is 86's delta over 84's
+        // package, which the patch cannot apply.
+        assert!(!delta_chain_ok(&feed(&[b86]), b84, &plan(b84, b86, &[b86])));
+        // The local package is not the installed version (a package left by an earlier update).
+        assert!(!delta_chain_ok(&feed(&[b85, b86]), b85, &plan(b84, b86, &[b85, b86])));
+        // The installed version is no longer in the feed: what a delta is built over is unknown.
+        let pruned: Vec<_> = feed(&[b85, b86]).into_iter().filter(|a| a.Version != b84).collect();
+        assert!(!delta_chain_ok(&pruned, b84, &plan(b84, b86, &[b85, b86])));
+        // No base at all (a macOS copy installed from the pkg or the disk image).
+        assert!(!delta_chain_ok(&feed(&[b86]), b85, &UpdateInfo { BaseRelease: None, ..plan(b85, b86, &[b86]) }));
+
+        let full = usable_plan(plan(b84, b86, &[b86]), &feed(&[b86]), b84);
+        assert!(full.BaseRelease.is_none() && full.DeltasToTarget.is_empty());
+        assert_eq!(full.TargetFullRelease.Version, b86);
+        assert_eq!(usable_plan(plan(b85, b86, &[b86]), &feed(&[b86]), b85).DeltasToTarget.len(), 1);
+    }
+
+    #[test]
+    fn the_percent_counts_every_file_and_never_goes_back() {
+        let mut p = Plan::new(&plan("2.0.0-beta.84", "2.0.0-beta.86", &["2.0.0-beta.85", "2.0.0-beta.86"]));
+        assert_eq!(p.total(), 10);
+        assert_eq!(p.percent(0), 0);
+        assert_eq!(p.percent(5), 50);
+        p.finished = 5;
+        assert_eq!(p.percent(4), 90);
+        p.finished = 10;
+        assert_eq!(p.percent(0), 99, "never 100 before it is ready");
+        // The patch failed and the full package (70) joins: the share drops, the percent does not.
+        p.files.push(("full".into(), 70));
+        assert_eq!(p.percent(0), 99);
+        assert_eq!(p.percent(60), 99);
+        // Two deltas, the first fails: the full package replaces both, and its end is the plan's end.
+        let mut fb = Plan::new(&plan("2.0.0-beta.84", "2.0.0-beta.86", &["2.0.0-beta.85", "2.0.0-beta.86"]));
+        fb.start("full", 70);
+        assert_eq!(fb.total(), 70);
+        fb.finish("full", 70);
+        assert!(fb.finished >= fb.total(), "the last byte in is the plan's end: preparing");
+        // One delta finished, the patch failed: that delta stays counted.
+        let mut fb = Plan::new(&plan("2.0.0-beta.84", "2.0.0-beta.86", &["2.0.0-beta.85", "2.0.0-beta.86"]));
+        let first = fb.files[0].0.clone();
+        fb.finish(&first, 5);
+        assert_eq!(fb.percent(0), 50);
+        fb.start("full", 70);
+        assert_eq!(fb.total(), 75);
+        assert_eq!(fb.percent(0), 50, "the percent does not drop");
+        let mut full = Plan::new(&UpdateInfo { BaseRelease: None, DeltasToTarget: vec![], ..plan("2.0.0-beta.85", "2.0.0-beta.86", &[]) });
+        assert_eq!(full.total(), 70);
+        assert_eq!(full.percent(35), 50);
     }
 
     #[test]

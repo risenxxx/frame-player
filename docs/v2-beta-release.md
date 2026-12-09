@@ -453,9 +453,11 @@ feed's file name) and from the bucket only when that fails, every attempt held t
 and SHA-256: some networks cut long transfers from the bucket's host while the feed, a few kilobytes,
 gets through. The feed stays in the bucket — its address is compiled in, and file names in it may not
 be URLs (velopack#1135) — so a copy built before this change keeps downloading from the bucket. The
-GitHub attempt has a budget of a minute plus the package at 128 KiB/s (`release_timeout_ms`; Velopack
-1.2.161 offers one whole-request deadline and no stall timeout), so a transfer that hangs gives way to
-the bucket rather than holding the update. A release whose GitHub assets are missing or incomplete is
+GitHub attempt goes through the same downloader as the bucket's (`update_fetch`: connect and stall
+timeouts, resume) with two attempts instead of five, six failed requests in all, and a budget of a
+minute plus the package at 128 KiB/s (`release_budget_ms`), so a transfer that hangs or crawls gives
+way to the bucket rather than holding the update, and the bucket resumes the `.partial` the release
+left. The bucket's own attempt stops after twenty failed requests in all. A release whose GitHub assets are missing or incomplete is
 not repaired by the workflow — the next push sees the tag and skips. A missing or mismatched file is a
 failed first attempt and the copy downloads from the bucket as it did before this change — which is no
 update at all on a network that cuts the bucket's transfers, the very case the release path is for. So
@@ -530,6 +532,42 @@ update", which writes the resume snapshot, starts Velopack's updater and closes 
 copy run from the disk image or translocated is told to move to Applications instead of being offered
 an update it cannot apply. Version 1 downloaded and installed in one press; here the download and the
 restart are two, so a film keeps playing.
+
+**The download** (2026-12-09) is the host's own, not Velopack's `HttpSource`: that one sets no
+timeout (`TimeoutMilliseconds: 0` is "never", velopack `download.rs`), truncates the `.partial` on
+each attempt, does not retry and reports in 5 % steps — a connection that died without a reset left
+the button at "Downloading" for good, and `check` returns early in that state. `SignedHttpSource`
+downloads every package with `update_fetch.rs` on the network runtime: 15 s to connect, 30 s without a
+byte ends an attempt, five failed attempts in a row (1, 2, 4, 8 s apart; an attempt that brought bytes
+resets the count) end the download, `Range` resumes the `.partial` (a `200` or a range from elsewhere
+starts over), and the size and SHA-256 are checked before Velopack checks them again. A `.partial` is
+resumed only when `<partial>.resume` beside it names that file's SHA-256 and size, because Velopack's
+delta patcher writes the full package's `.partial` too; a resumed file that fails the hash is
+downloaded once more from zero. Velopack collects `*.partial` for deletion only after a download
+succeeds, so a failed one stays for the next attempt, in this run or the next. The download runs on a
+thread of its own (`start_download`; the page polls `updateState`) rather than a Skathi worker. The
+percent is by the byte across every file of the plan, never back (a fallback to the full package adds
+its size without lowering the number) and at most 99 until ready; once the last byte is in, the phase
+is `preparing` ("Preparing update…"): Velopack applies the deltas with `Update patch` and checks the
+package, with no progress of its own (on the 63–75 MB package that was the long wait at "70 %").
+
+**Deltas.** Velopack's plan takes every delta newer than the local base package
+(`create_delta_update_strategy`) without asking what each was built over. A delta is built over the
+release before it, so the host keeps the plan only when its deltas are exactly the feed's releases after
+the installed version up to the target, the installed version is one of the feed's releases and the
+local base package is that version (`delta_chain_ok`); otherwise it downloads the full package alone
+(`usable_plan`). Without this a copy two versions behind a feed holding one delta downloaded it, failed
+the patch and then downloaded the full package from 5 %. A macOS copy installed from the pkg or the disk
+image has no base package, so it always takes the full one. Velopack checks every delta it downloads,
+but not the full package `Update patch` writes from them, and a hash cannot: the patcher rebuilds the
+zip, so a correct patch's SHA-256 differs from the feed's full package (measured on a local two-version
+feed, 2026-12-09). A check of the patched package against `TargetFullRelease.SHA256` would fail every
+delta update.
+
+**For the owner, not done here:** Cloudflare does not cache `.nupkg` by default (`cf-cache-status:
+DYNAMIC` on the packages, which are `immutable` already). A Cache Rule on the updates host making
+`*.nupkg` eligible for cache would serve them from the edge; the feeds and their `.sig` must stay
+uncached, as they are (`no-cache`).
 
 **Retention.** Each feed lists the newest three versions; the prune deletes the packages neither the
 new feed nor the one it replaced lists (a copy that read the old feed a moment earlier can still

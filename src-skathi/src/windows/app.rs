@@ -302,8 +302,9 @@ impl MpvModule {
         }
     }
 
-    // ---- The update (update.rs). The page checks, downloads (tasks: the network) and asks for the
-    // restart; `update_state` is what it polls while a download runs.
+    // ---- The update (update.rs). The page checks (a task: the network), starts the download (a
+    // thread of the update's own) and asks for the restart; `update_state` is what it polls while a
+    // download runs.
 
     /// One check of the feed: `{ phase, version, notes, percent, error, blocked }` (`blocked` is
     /// macOS' and always null here).
@@ -314,10 +315,12 @@ impl MpvModule {
         v
     }
 
-    /// Downloads what the check found; the answer is the state at the end.
-    #[task]
+    /// Starts downloading what the check found, on a thread of its own, and answers at once with the
+    /// state (`downloading`); the page polls `update_state` until `ready` or `failed`.
     pub fn update_download(&self) -> Value {
-        crate::update::download(&|e| velo::log(e))
+        let mut v = crate::update::start_download(std::sync::Arc::new(|e: &str| velo::log(e)));
+        v["blocked"] = Value::Null;
+        v
     }
 
     pub fn update_state(&self) -> Value {
