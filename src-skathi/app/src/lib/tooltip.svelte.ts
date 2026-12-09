@@ -107,6 +107,24 @@ function releaseHeld(x: number, y: number) {
   if (over !== el) clearTip();
 }
 
+/// Waits until the tip's box in a window of the page's own reads the same two
+/// frames running (at most a few frames). Such a window lays its page out at
+/// its own frame, and a box just given a new text read, until then, the size
+/// of the tip shown before it in that window (measured on Windows, a menu
+/// level: a long tip after a short one centred as if short, and cut off by
+/// the level's edge). The size read on the frame after the change was still
+/// the old one, the next frame's the new one.
+async function settledSize(box: HTMLElement): Promise<void> {
+  const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+  let last = '';
+  for (let i = 0; i < 4; i++) {
+    await frame();
+    const now = `${box.offsetWidth}x${box.offsetHeight}`;
+    if (now === last) return;
+    last = now;
+  }
+}
+
 /// Shows `el`'s tip, placed against it. Run when the hover delay is over, and
 /// again whenever the anchor's text changes while its tip is up: a new text is
 /// a new width, so it is measured and centred afresh, before paint as the
@@ -136,10 +154,13 @@ async function place(el: HTMLElement) {
   tips.host = host;
   tips.maxWidth = host ? Math.max(120, host.clientWidth - 2 * TIP_EDGE) : null;
   tips.tooltip = { text, pos: null };
+  const mine = tips.tooltip;
   await tick();
+  if (host && tips.el) await settledSize(tips.el);
   // `tooltip` already null means something else cleared it — a click, or
-  // the pointer leaving — and this pass has simply been overtaken.
-  if (!tips.el || !tips.tooltip) return;
+  // the pointer leaving — and this pass has simply been overtaken; another
+  // tooltip than this pass's, that a later pass has taken over.
+  if (!tips.el || !tips.tooltip || tips.tooltip !== mine) return;
   // Checked again on this side of the await, because `tick()` is exactly
   // when a pending unmount flushes: the anchor can be connected when the
   // timer fires and gone one line later.
@@ -173,6 +194,14 @@ async function place(el: HTMLElement) {
     shown = el;
     watcher?.observe(el, { attributes: true, attributeFilter: ['data-tip'] });
   }
+}
+
+/// The pointer has left the window `root` is the root of, or that window is
+/// closing: a tip drawn there comes down. Such a window hears no `pointerout`
+/// when the pointer goes from an anchor straight past its edge, and the tip of
+/// a menu level's cell stayed up over a menu the pointer had left.
+export function leaveTipHost(root: Element) {
+  if (tips.host === root && !held) clearTip();
 }
 
 /// Registers the window's listeners and returns their removal.
