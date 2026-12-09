@@ -1282,6 +1282,30 @@ chosen audio and subtitle tracks survive.
 - Scope: only what mpv already plays unencrypted. DRM-protected streams are out, and the player must not offer to
   save what it cannot save.
 
+### V2-32. Skipping the opening without chapters (first step done, 2026-12-09; the on-screen check open)
+
+Version 1's ROADMAP 46, the opening half of it. A file without chapters gets the same "Skip intro" button a named
+chapter gets: four seconds after it opens, the host fingerprints the first ten minutes of its sound and of a neighbour
+from the queue (the next episode, or the previous one for the last) with Chromaprint's algorithm, and the longest
+stretch the two share is the opening (`src-skathi/src/intro.rs`, `app/src/lib/intro.svelte.ts`). The fingerprint is
+`rusty-chromaprint`, a pure-Rust port (MIT), so nothing joins the bundled FFmpeg; the sound is decoded with the
+FFmpeg already linked. Only whole files are compared: a local file, or a torrent's file once every byte has arrived,
+because a file still downloading reads zeros in its holes (one episode measured with 73 MB of them, starting inside
+the opening). Nothing leaves the machine.
+
+**Measured** on two episodes of one season, a 750 MB AVI and a 10 GB 2160p MKV, a release build on Apple silicon:
+0.6–1.0 s of one core to fingerprint ten minutes of one file (warm file cache), under a millisecond to match, 18 KB per
+fingerprint, about 85 MB of memory at the peak. The opening came back as 4:59.5–6:33.5 where the picture says
+4:57–6:42: the start within 3 s, the end ~9 s short, where a dub's voice-over over the title card stops matching. The
+match held across two releases of the season (the AVI against the 2160p MKV, different encodes and dubs). Matched
+pieces at the same alignment less than 30 s apart are one opening; under 20 s or over 240 s is none.
+
+**Not yet.** The end snapped to the next black frame (`blackdetect`), which would take back the missing seconds. A
+lone file whose folder holds its season but is not in the queue. Fingerprints are kept in memory only (eight files),
+not on disk. The closing credits: in the season measured, every episode's credits run under different music, so the
+sound shares nothing at the end (pieces of 2–10 s); they need the picture instead — black frames and text over them,
+the same signal as version 1's "Finding the credits of a film" — or TheIntroDB (version 1's ROADMAP 47).
+
 ## Presets
 
 ### V2-7. Presets: "close to VLC", "close to mpv", … (planned)

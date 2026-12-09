@@ -152,3 +152,12 @@ export function prunePosters(arg: { keep: string[] }): Promise<number> {
 export function cropDetect(arg: { path: string; positions: number[] | null }): Promise<PictureRect | null> {
   return call('thumbs.cropDetect', () => mpv.cropDetect(String(arg.path ?? ''), arg.positions ?? null));
 }
+
+/**
+ * A series' opening in `path`, found by the sound it shares with `neighbour` — another episode of
+ * the same season — in seconds of `path`; `null` when nothing long enough is shared. Both must be
+ * whole files on disk: a torrent's file still downloading reads zeros where it has holes.
+ */
+export function introFind(arg: { path: string; neighbour: string }): Promise<{ start: number; end: number } | null> {
+  return call('thumbs.introFind', () => mpv.introFind(String(arg.path ?? ''), String(arg.neighbour ?? '')));
+}

@@ -300,6 +300,19 @@ export function seekFraction(percent: number) {
   share({ position: target });
 }
 
+/// A jump to a time in the file: the skip button over an opening found by its
+/// sound (`intro.svelte.ts`), which has a time and no chapter to go to.
+export function seekToTime(target: number) {
+  if (refusedByRoom()) return;
+  if (!cast.remote) {
+    if (playback.duration <= 0) return;
+    seekPercent((target / playback.duration) * 100);
+  } else {
+    castSeek(target);
+  }
+  share({ position: target });
+}
+
 /// Go to a chapter by its entry in the list.
 ///
 /// Locally this is mpv's `chapter` property rather than a seek to the

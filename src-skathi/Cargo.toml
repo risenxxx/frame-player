@@ -27,6 +27,9 @@ raw-window-handle = "0.6"
 # The seekbar storyboard (src/thumbs.rs): the crate and version v1 builds it with, linked against
 # the library set's FFmpeg through FFMPEG_DIR (.cargo/config.toml, scripts/).
 ffmpeg-the-third = "5.0.0"
+# A series' opening found by its shared sound (src/intro.rs): Chromaprint's algorithm in pure Rust,
+# so nothing joins the bundled FFmpeg.
+rusty-chromaprint = "0.3.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 # The beta's installer and updater (src/{macos,windows}/velo.rs), pinned to the vpk that packs it.
 # `public-utils` makes `bundle::Manifest` nameable, which a custom `UpdateSource` needs (src/update.rs).

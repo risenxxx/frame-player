@@ -1940,6 +1940,12 @@
     "repository": "https://github.com/rust-num/num-complex"
   },
   {
+    "name": "num-complex",
+    "version": "0.4.6",
+    "license": "MIT OR Apache-2.0",
+    "repository": "https://github.com/rust-num/num-complex"
+  },
+  {
     "name": "num-conv",
     "version": "0.2.2",
     "license": "MIT OR Apache-2.0",
@@ -2418,6 +2424,12 @@
     "repository": "https://github.com/emilio/precomputed-hash"
   },
   {
+    "name": "primal-check",
+    "version": "0.3.4",
+    "license": "MIT OR Apache-2.0",
+    "repository": "https://github.com/huonw/primal"
+  },
+  {
     "name": "proc-macro2",
     "version": "1.0.107",
     "license": "MIT OR Apache-2.0",
@@ -2605,6 +2617,12 @@
     "repository": "https://github.com/googlefonts/fontations"
   },
   {
+    "name": "realfft",
+    "version": "3.5.1",
+    "license": "MIT",
+    "repository": "https://github.com/HEnquist/realfft"
+  },
+  {
     "name": "redjs",
     "version": "0.12.0",
     "license": "MIT OR Apache-2.0",
@@ -2689,6 +2707,12 @@
     "repository": "https://github.com/RazrFalcon/roxmltree"
   },
   {
+    "name": "rubato",
+    "version": "0.16.2",
+    "license": "MIT",
+    "repository": "https://github.com/HEnquist/rubato"
+  },
+  {
     "name": "rustc_version",
     "version": "0.4.1",
     "license": "MIT OR Apache-2.0",
@@ -2705,6 +2729,12 @@
     "version": "2.1.3",
     "license": "Apache-2.0 OR MIT",
     "repository": "https://github.com/rust-lang/rustc-hash"
+  },
+  {
+    "name": "rustfft",
+    "version": "6.4.1",
+    "license": "MIT OR Apache-2.0",
+    "repository": "https://github.com/ejmahler/RustFFT"
   },
   {
     "name": "rustix",
@@ -2742,6 +2772,12 @@
     "version": "1.0.23",
     "license": "MIT OR Apache-2.0",
     "repository": "https://github.com/dtolnay/rustversion"
+  },
+  {
+    "name": "rusty-chromaprint",
+    "version": "0.3.0",
+    "license": "MIT",
+    "repository": "https://github.com/darksv/rusty-chromaprint"
   },
   {
     "name": "rustybuzz",
@@ -3281,6 +3317,12 @@
     "repository": "https://github.com/parcel-bundler/lightningcss"
   },
   {
+    "name": "strength_reduce",
+    "version": "0.2.4",
+    "license": "MIT OR Apache-2.0",
+    "repository": "http://github.com/ejmahler/strength_reduce"
+  },
+  {
     "name": "strict-num",
     "version": "0.1.1",
     "license": "MIT",
@@ -3573,6 +3615,12 @@
     "version": "0.1.36",
     "license": "MIT",
     "repository": "https://github.com/tokio-rs/tracing"
+  },
+  {
+    "name": "transpose",
+    "version": "0.2.3",
+    "license": "MIT OR Apache-2.0",
+    "repository": "https://github.com/ejmahler/transpose"
   },
   {
     "name": "try-lock",
