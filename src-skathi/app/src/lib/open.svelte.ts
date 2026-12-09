@@ -985,10 +985,14 @@ export async function openRecent(item: Pick<RecentItem, 'id' | 'path'>) {
 /// swarm is gone — and the viewer has already been told so.
 async function openTorrentById(id: string): Promise<boolean> {
   opening.busy = true;
-  // mpv is created on the first open (`startPlayer`): started now, while the
-  // swarm is asked for the torrent, rather than after it answers.
-  void startPlayer();
   const run = opens.begin();
+  // mpv is created on the first open (`startPlayer`), and first here: the
+  // torrent session and its peers are not started for a player that cannot
+  // play (its page side takes some 40 ms; the picture follows the load).
+  if (!(await startPlayer())) {
+    if (!run.stale) opening.busy = false;
+    return false;
+  }
   const resolved = await resolveTorrentFile(id);
   if (overtaken(run)) return false;
   if (!resolved) {
@@ -996,7 +1000,13 @@ async function openTorrentById(id: string): Promise<boolean> {
     showOsd(t('start.torrent_lost'));
     return false;
   }
-  await loadFiles([resolved.url]);
+  try {
+    await loadFiles([resolved.url]);
+  } catch {
+    // Refused by mpv: the busy flag is this open's unless a newer one took it.
+    if (!run.stale) opening.busy = false;
+    return false;
+  }
   await queueTorrent(torrentVideos(resolved.info), resolved.url);
   return true;
 }
