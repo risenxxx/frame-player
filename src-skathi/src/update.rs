@@ -29,7 +29,8 @@
 //! exact `{"first":"bucket"}` puts the bucket first: anything else — no answer, a timeout, an error,
 //! another value — keeps the GitHub release first. Whichever goes first is bounded the same way
 //! ([`first_limits`]), so a cut or crawling transfer, or a file that does not match the feed, gives
-//! way to the other host.
+//! way to the other host; if that one fails as well, a first host that was cut while its bytes were
+//! still coming resumes with the last host's limits, so the order can cost time but never an update.
 //!
 //! **Overrides**, for tests: `FPUI_UPDATE_FEED` names another feed (an http(s) URL, verified the
 //! same way, or a local folder, which is not: whoever sets the variable owns the process anyway), and
@@ -237,7 +238,8 @@ pub fn first_limits(size: u64) -> crate::update_fetch::Limits {
     }
 }
 
-/// The limits of the last host: still a bound in all, since a host that answers each range with a
+/// The limits of the last host — and of the first one again, when it was cut while still moving and
+/// the other host failed too: still a bound in all, since a host that answers each range with a
 /// little and then fails would otherwise hold the only download claim for as long as it trickles.
 /// What came stays in the `.partial` for the next attempt.
 pub fn last_limits() -> crate::update_fetch::Limits {
@@ -331,12 +333,27 @@ impl UpdateSource for SignedHttpSource {
         let expect = crate::update_fetch::Expect { size: asset.Size, sha256: asset.SHA256.clone() };
         let release = if self.with_releases { release_url(&asset.Version, &asset.FileName) } else { None };
         let hosts = download_order(release, format!("{}/{}", self.base, asset.FileName), *hint().lock().unwrap());
+        let fetch = |url: &str, limits| crate::update_fetch::fetch(url, local_file, &expect, &limits, &|n| file_bytes(n));
         let last = hosts.len() - 1;
+        // Whether the first host was cut while its bytes were still coming: it ran out of its share
+        // (the deadline or the attempts), not into a file that does not match — that discards the
+        // `.partial`.
+        let mut first_was_moving = false;
         for (i, url) in hosts.iter().enumerate() {
             let limits = if i < last { first_limits(asset.Size) } else { last_limits() };
-            match crate::update_fetch::fetch(url, local_file, &expect, &limits, &|n| file_bytes(n)) {
+            match fetch(url, limits) {
                 Ok(()) => break,
-                Err(e) if i < last => eprintln!("[update] {e}; trying {}", hosts[i + 1]),
+                Err(e) if i < last => {
+                    first_was_moving = std::fs::metadata(local_file).is_ok_and(|m| m.len() > 0);
+                    eprintln!("[update] {e}; trying {}", hosts[i + 1]);
+                }
+                // The other host failed too: the first one, which was getting the file through only
+                // too slowly for its share, gets the last host's limits and resumes what both left,
+                // so a host order can only cost time, never an update the other order delivers.
+                Err(e) if first_was_moving => {
+                    eprintln!("[update] {e}; resuming {}", hosts[0]);
+                    fetch(&hosts[0], last_limits()).map_err(Error::Other)?;
+                }
                 Err(e) => return Err(Error::Other(e)),
             }
         }

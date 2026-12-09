@@ -466,7 +466,11 @@ of the two, whichever it is (`first_limits`), gets two attempts instead of five,
 all, and a budget of a minute plus the package at 128 KiB/s (`release_budget_ms`), so a transfer that
 hangs, crawls or is cut gives way to the other host rather than holding the update, and the other host
 resumes the `.partial` the first left; a file that does not match the feed is discarded and the other
-host starts over. The last host (`last_limits`) stops after twenty failed requests in all. A release whose GitHub assets are missing or incomplete is
+host starts over. The last host (`last_limits`) stops after twenty failed requests in all. If it
+fails, a first host that was cut while its bytes were still coming (the `.partial` holds some: it ran
+out of time or attempts, not into a mismatch) resumes once more with the last host's limits — so a
+package the bucket serves only slowly still arrives when the bucket goes first and GitHub then fails,
+as it did when the bucket was always the last host: the order can cost time, never an update. A release whose GitHub assets are missing or incomplete is
 not repaired by the workflow — the next push sees the tag and skips. A missing or mismatched file is a
 failed first attempt and the copy downloads from the bucket as it did before this change — which is no
 update at all on a network that cuts the bucket's transfers, the very case the release path is for. So
