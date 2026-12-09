@@ -22,6 +22,15 @@
 //! of trust: [`crate::update_fetch`] holds the file to the signed feed's size and SHA-256 whichever
 //! host finished it, and Velopack checks it again after.
 //!
+//! **Which host goes first is the site's hint.** GitHub is slower and less steady than the bucket
+//! where both get through (measured 4–29 MB/s with stalls, against 19–36 MB/s), so each check of the
+//! built-in feed asks [`HINT_URL`] (then [`HINT_MIRROR_URL`] if the first name is not reached) once,
+//! within a few seconds, which host to try first; the site answers by the request's country. Only an
+//! exact `{"first":"bucket"}` puts the bucket first: anything else — no answer, a timeout, an error,
+//! another value — keeps the GitHub release first. Whichever goes first is bounded the same way
+//! ([`first_limits`]), so a cut or crawling transfer, or a file that does not match the feed, gives
+//! way to the other host.
+//!
 //! **Overrides**, for tests: `FPUI_UPDATE_FEED` names another feed (an http(s) URL, verified the
 //! same way, or a local folder, which is not: whoever sets the variable owns the process anyway), and
 //! `FPUI_UPDATE_KEY` another public key (hex) for a throwaway feed signed with a throwaway key.
@@ -42,6 +51,20 @@ pub const FEED_BASE: &str = "https://updates-v2.frameplayer.app";
 
 /// Where each version's packages are attached as release assets, by tag (`v<version>`).
 pub const RELEASES_BASE: &str = "https://github.com/risenxxx/frame-player/releases/download";
+
+/// The site's answer to "which host first": `{"first":"github"}` or `{"first":"bucket"}`, decided
+/// by the request's country, `no-store`.
+pub const HINT_URL: &str = "https://frameplayer.app/api/update-source";
+
+/// The same answer by the site's other name (the same worker by another way, as `MIRROR_URL` in
+/// `feedback.rs`), asked only when the first name is not reached at all.
+pub const HINT_MIRROR_URL: &str = "https://mirror.frameplayer.app/api/update-source";
+
+/// What one address of the hint may take, connection included: the check waits for it.
+const HINT_TIMEOUT: Duration = Duration::from_millis(2500);
+
+/// An answer larger than this is not the hint.
+const HINT_LIMIT: u64 = 1024;
 
 /// The platform's folder in the bucket, and the first half of its channel name.
 pub const PLATFORM: &str = if cfg!(target_os = "macos") { "osx-arm64" } else { "win-x64" };
@@ -154,14 +177,105 @@ pub fn release_url(version: &str, file: &str) -> Option<String> {
     (tag_safe && safe_file_name(file)).then(|| format!("{RELEASES_BASE}/v{version}/{file}"))
 }
 
-/// How long the GitHub attempt at a package of `size` bytes may take before the bucket is tried: a
-/// minute to connect and start, plus the transfer at 128 KiB/s (about 1 Mbit/s). A valid package
-/// finishes well inside it on any connection an update is practical over (50 MB: under eight
-/// minutes); one that crawls gives way to the bucket, which resumes the bytes that came.
+/// How long the first host's attempt at a package of `size` bytes may take before the other is
+/// tried: a minute to connect and start, plus the transfer at 128 KiB/s (about 1 Mbit/s). A valid
+/// package finishes well inside it on any connection an update is practical over (50 MB: under eight
+/// minutes); one that crawls gives way to the other host, which resumes the bytes that came.
 pub fn release_budget_ms(size: u64) -> u64 {
     const START_MS: u64 = 60_000;
     const BYTES_PER_SECOND: u64 = 128 * 1024;
     START_MS.saturating_add(size.saturating_mul(1000) / BYTES_PER_SECOND)
+}
+
+/// Exactly the built-in feed (trailing slashes ignored): the only feed whose packages are also on a
+/// GitHub release, and the only one a hint is asked for. Another folder under the same host (an
+/// `FPUI_UPDATE_FEED` test feed) is not.
+pub fn is_built_in(feed: &str) -> bool {
+    feed.trim_end_matches('/') == format!("{FEED_BASE}/{PLATFORM}")
+}
+
+/// Where a package is downloaded from first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    GitHub,
+    Bucket,
+}
+
+/// The site's hint, read from its body: `Some` only for a JSON object whose `first` is exactly
+/// `"github"` or `"bucket"`; anything else is no hint.
+pub fn parse_hint(body: &[u8]) -> Option<Source> {
+    let v: Value = serde_json::from_slice(body).ok()?;
+    match v.get("first")?.as_str()? {
+        "github" => Some(Source::GitHub),
+        "bucket" => Some(Source::Bucket),
+        _ => None,
+    }
+}
+
+/// The hosts a package is tried at, in order: the GitHub release (when the package has one) and the
+/// feed's folder. The bucket goes first only on an exact bucket hint; no hint, or no release URL,
+/// keeps today's order. The hint is unsigned on purpose: whichever host serves the file, it is held
+/// to the signed feed's size and SHA-256, so a wrong or forged hint can only cost speed.
+pub fn download_order(release: Option<String>, bucket: String, hint: Option<Source>) -> Vec<String> {
+    match (release, hint) {
+        (Some(r), Some(Source::Bucket)) => vec![bucket, r],
+        (Some(r), _) => vec![r, bucket],
+        (None, _) => vec![bucket],
+    }
+}
+
+/// The limits of the first of two hosts, whichever it is: fewer attempts than the last host gets,
+/// `total` for a host that keeps ending transfers after a little progress each (the attempt count
+/// alone starts over whenever bytes came), and `deadline` for one that keeps sending, just slowly.
+/// What it leaves in the `.partial` is resumed by the other host (the marker names the file, not the
+/// host); a file that does not match the feed is discarded, and the other host starts over.
+pub fn first_limits(size: u64) -> crate::update_fetch::Limits {
+    crate::update_fetch::Limits {
+        attempts: 2,
+        total: 6,
+        deadline: Some(Duration::from_millis(release_budget_ms(size))),
+        ..Default::default()
+    }
+}
+
+/// The limits of the last host: still a bound in all, since a host that answers each range with a
+/// little and then fails would otherwise hold the only download claim for as long as it trickles.
+/// What came stays in the `.partial` for the next attempt.
+pub fn last_limits() -> crate::update_fetch::Limits {
+    crate::update_fetch::Limits { total: 20, ..Default::default() }
+}
+
+/// The hint as this check found it (none until a check of the built-in feed asked).
+fn hint() -> &'static Mutex<Option<Source>> {
+    static H: OnceLock<Mutex<Option<Source>>> = OnceLock::new();
+    H.get_or_init(Default::default)
+}
+
+/// Asks the site which host goes first: [`HINT_URL`], then [`HINT_MIRROR_URL`] only when the first
+/// name gave no HTTP answer at all (an error status is an answer: the hint is not there). None on
+/// anything but a hint.
+fn ask_hint(log: &dyn Fn(&str)) -> Option<Source> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(HINT_TIMEOUT))
+        .user_agent(concat!("FramePlayer2/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .into();
+    for url in [HINT_URL, HINT_MIRROR_URL] {
+        let body = agent.get(url).call().and_then(|mut r| r.body_mut().with_config().limit(HINT_LIMIT).read_to_vec());
+        match body {
+            Ok(b) => {
+                let h = parse_hint(&b);
+                log(&format!("hint {url}: {h:?}"));
+                return h;
+            }
+            Err(e @ ureq::Error::StatusCode(_)) => {
+                log(&format!("hint {url}: {e}"));
+                return None;
+            }
+            Err(e) => log(&format!("hint {url}: {e}")),
+        }
+    }
+    None
 }
 
 /// An http(s) feed: the feed read and verified here before Velopack sees it, and every package
@@ -170,18 +284,15 @@ pub fn release_budget_ms(size: u64) -> u64 {
 pub struct SignedHttpSource {
     base: String,
     keys: Vec<[u8; 32]>,
-    /// Try each package's GitHub release before the feed's folder: only for the built-in feed,
-    /// since a test feed's packages are on no release.
-    releases_first: bool,
+    /// Try each package's GitHub release as well as the feed's folder: only for the built-in feed,
+    /// since a test feed's packages are on no release. Which of the two goes first is the hint's.
+    with_releases: bool,
 }
 
 impl SignedHttpSource {
     pub fn new(base: &str, keys: Vec<[u8; 32]>) -> Self {
-        let base = base.trim_end_matches('/').to_string();
-        // Exactly the built-in feed: another folder under the same host (an
-        // `FPUI_UPDATE_FEED` test feed) keeps its downloads to that folder.
-        let releases_first = base == format!("{FEED_BASE}/{PLATFORM}");
-        Self { base, keys, releases_first }
+        let with_releases = is_built_in(base);
+        Self { base: base.trim_end_matches('/').to_string(), keys, with_releases }
     }
 
     fn fetch(&self, name: &str) -> Result<Vec<u8>, Error> {
@@ -225,36 +336,17 @@ impl UpdateSource for SignedHttpSource {
         }
         file_started(asset);
         let expect = crate::update_fetch::Expect { size: asset.Size, sha256: asset.SHA256.clone() };
-        if self.releases_first {
-            if let Some(url) = release_url(&asset.Version, &asset.FileName) {
-                // Fewer attempts than the bucket gets: this is the first of two hosts. What it leaves
-                // in the `.partial` is resumed from the bucket (the marker names the file, not the
-                // host), and the size and SHA-256 are checked at the end whichever host finished it.
-                // `total` bounds a host that keeps ending transfers after a little progress each: the
-                // attempt count alone starts over whenever bytes came.
-                // `deadline` bounds one that keeps sending, just slowly: the bucket may be faster, and
-                // it resumes what came.
-                let limits = crate::update_fetch::Limits {
-                    attempts: 2,
-                    total: 6,
-                    deadline: Some(Duration::from_millis(release_budget_ms(asset.Size))),
-                    ..Default::default()
-                };
-                match crate::update_fetch::fetch(&url, local_file, &expect, &limits, &|n| file_bytes(n)) {
-                    Ok(()) => {
-                        file_done(asset);
-                        return Ok(());
-                    }
-                    Err(e) => eprintln!("[update] {e}; trying the feed's folder"),
-                }
+        let release = if self.with_releases { release_url(&asset.Version, &asset.FileName) } else { None };
+        let hosts = download_order(release, format!("{}/{}", self.base, asset.FileName), *hint().lock().unwrap());
+        let last = hosts.len() - 1;
+        for (i, url) in hosts.iter().enumerate() {
+            let limits = if i < last { first_limits(asset.Size) } else { last_limits() };
+            match crate::update_fetch::fetch(url, local_file, &expect, &limits, &|n| file_bytes(n)) {
+                Ok(()) => break,
+                Err(e) if i < last => eprintln!("[update] {e}; trying {}", hosts[i + 1]),
+                Err(e) => return Err(Error::Other(e)),
             }
         }
-        let url = format!("{}/{}", self.base, asset.FileName);
-        // The last host still gets a bound in all: a folder that answers each range with a little
-        // and then fails would otherwise hold the only download claim for as long as it trickles.
-        // What came stays in the `.partial` for the next attempt.
-        let limits = crate::update_fetch::Limits { total: 20, ..Default::default() };
-        crate::update_fetch::fetch(&url, local_file, &expect, &limits, &|n| file_bytes(n)).map_err(Error::Other)?;
         file_done(asset);
         Ok(())
     }
@@ -506,6 +598,9 @@ pub fn check(log: &dyn Fn(&str)) -> Value {
         }
         s.phase = Phase::Checking;
     }
+    // Once per check, for the downloads this check's answer leads to; never for another feed.
+    let h = if is_built_in(&feed) { ask_hint(log) } else { None };
+    *hint().lock().unwrap() = h;
     let result = (|| -> Result<Option<UpdateInfo>, String> {
         let um = manager(&feed)?;
         let current = um.get_current_version_as_string();
@@ -867,6 +962,58 @@ mod tests {
         // 50 MiB: a minute plus 400 s at 128 KiB/s.
         assert_eq!(release_budget_ms(50 << 20), 460_000);
         assert!(release_budget_ms(u64::MAX) > 0);
+    }
+
+    #[test]
+    fn only_the_built_in_feed_asks_for_a_hint() {
+        assert!(is_built_in(&format!("{FEED_BASE}/{PLATFORM}")));
+        assert!(is_built_in(&format!("{FEED_BASE}/{PLATFORM}//")));
+        assert!(!is_built_in(&format!("{FEED_BASE}/{PLATFORM}-test")));
+        assert!(!is_built_in(&format!("{FEED_BASE}/other/{PLATFORM}")));
+        assert!(!is_built_in("http://127.0.0.1:8000/x"));
+        assert!(!is_built_in("/tmp/feed"));
+        assert!(HINT_URL.starts_with("https://frameplayer.app/") && HINT_MIRROR_URL.starts_with("https://mirror.frameplayer.app/"));
+    }
+
+    #[test]
+    fn the_hint_is_read_exactly() {
+        assert_eq!(parse_hint(br#"{"first":"bucket"}"#), Some(Source::Bucket));
+        assert_eq!(parse_hint(b" {\"first\": \"github\"}\n"), Some(Source::GitHub));
+        // Another field beside it is not a reason to drop the answer.
+        assert_eq!(parse_hint(br#"{"first":"bucket","country":"XX"}"#), Some(Source::Bucket));
+        for bad in [
+            &br#"{"first":"Bucket"}"#[..],
+            br#"{"first":"bucket "}"#,
+            br#"{"first":"r2"}"#,
+            br#"{"first":1}"#,
+            br#"{"first":null}"#,
+            br#"{"second":"bucket"}"#,
+            br#"["bucket"]"#,
+            br#""bucket""#,
+            br#"{"first":"bucket""#,
+            b"bucket",
+            b"",
+            b"<html>not found</html>",
+        ] {
+            assert_eq!(parse_hint(bad), None, "{}", String::from_utf8_lossy(bad));
+        }
+    }
+
+    #[test]
+    fn the_bucket_goes_first_only_on_a_bucket_hint() {
+        let r = || Some("https://github.example/v1/a.nupkg".to_string());
+        let b = || "https://bucket.example/osx-arm64/a.nupkg".to_string();
+        assert_eq!(download_order(r(), b(), Some(Source::Bucket)), vec![b(), r().unwrap()]);
+        assert_eq!(download_order(r(), b(), Some(Source::GitHub)), vec![r().unwrap(), b()]);
+        assert_eq!(download_order(r(), b(), None), vec![r().unwrap(), b()]);
+        // No release URL (a test feed, or a version that cannot be a tag): the folder alone.
+        assert_eq!(download_order(None, b(), Some(Source::Bucket)), vec![b()]);
+        assert_eq!(download_order(None, b(), None), vec![b()]);
+        // The first host is bounded whichever it is, the last one only in failures.
+        let f = first_limits(50 << 20);
+        assert_eq!((f.attempts, f.total, f.deadline), (2, 6, Some(Duration::from_millis(460_000))));
+        let l = last_limits();
+        assert_eq!((l.total, l.deadline), (20, None));
     }
 
     /// A real feed (beta.81's), signed by `scripts/feed-sign.mjs` with the key of `update-keys.txt`:
