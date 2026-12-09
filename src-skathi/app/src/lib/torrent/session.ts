@@ -124,15 +124,19 @@ let keptKey: string | null = null;
  * after the same torrent was opened again. The host applies these in the
  * order they are made (a plain call), and only a change is sent.
  *
- * `playing` is the torrent of mpv's current file, the one being read: the only
- * one the host starts again after pausing it. One held only by the picker or by
- * `torrent.info` stays paused, or its old selection would download while the
- * viewer is still choosing.
+ * `playing` is mpv's current file, the one being read: its torrent is the only
+ * one the host starts again after pausing it, and only while that file still
+ * needs data. One held only by the picker or by `torrent.info`, or played from
+ * a file already on disk, stays paused, or its old selection would download
+ * while the viewer is choosing or watching another episode.
  */
-export function keepTorrents(wanted: ReadonlySet<string>, playing: string | null = null) {
+export function keepTorrents(
+  wanted: ReadonlySet<string>,
+  playing: { infoHash: string; index: number } | null = null,
+) {
   const hashes = [...wanted].map((h) => h.toLowerCase()).sort();
-  const play = playing?.toLowerCase() ?? null;
-  const key = `${hashes.join(',')}|${play ?? ''}`;
+  const play = playing ? { infoHash: playing.infoHash.toLowerCase(), index: playing.index } : null;
+  const key = `${hashes.join(',')}|${play ? `${play.infoHash}/${play.index}` : ''}`;
   if (key === keptKey) return;
   keptKey = key;
   void torrentKeep({ infoHashes: hashes, playing: play }).catch(() => {});

@@ -125,10 +125,10 @@ pub async fn torrent_release(
 }
 
 /// The torrents the page has open, by info hash: what keeps the session up
-/// (`TorrentService::keep`); `playing` is the torrent of mpv's current file,
-/// empty for none.
-pub fn torrent_keep(info_hashes: Vec<String>, playing: String) {
-    let playing = (!playing.is_empty()).then(|| playing.to_ascii_lowercase());
+/// (`TorrentService::keep`); `playing` is mpv's current file (info hash and
+/// file index), `None` for none.
+pub fn torrent_keep(info_hashes: Vec<String>, playing: Option<(String, usize)>) {
+    let playing = playing.map(|(h, i)| (h.to_ascii_lowercase(), i));
     service().keep(info_hashes.into_iter().map(|h| h.to_ascii_lowercase()).collect(), playing);
 }
 

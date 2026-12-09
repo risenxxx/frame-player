@@ -531,3 +531,13 @@ probes it once the 20 s behind the position has arrived, but the demuxer reads
 ahead of every packet and seeks where the index says, so nothing keeps it out
 of a hole, which reads back as zeros. Such a torrent steps natively until it is
 complete. Version 1 would trade backward decoding mid-download for that.
+
+## 17. Torrents: a selection recorded on the entry it was made for
+
+`select` in `src-tauri/src/torrent/add.rs` takes the entry's handle, waits for
+it, then records the file in the entry it looks up again by hash. A session
+rebuilt during the wait (a preference change) leaves a new entry under that
+hash, which is then marked as having the file selected on a handle that never
+had it, so a later request skips selecting it there. Version 2 checks that the
+entry still holds the handle it waited on (`Arc::ptr_eq`) and answers 503
+otherwise.

@@ -255,9 +255,10 @@ pub(super) struct Open {
     /// Every torrent the page holds: kept in the session, never paused by
     /// `reconcile`.
     pub(super) keep: HashSet<String>,
-    /// The torrent of mpv's current file, the one being read: the only one
-    /// `reconcile` starts again after pausing it.
-    pub(super) playing: Option<String>,
+    /// The file mpv plays (info hash, file index), the one being read: its
+    /// torrent is the only one `reconcile` starts again after pausing it, and
+    /// only while that file still needs data.
+    pub(super) playing: Option<(String, usize)>,
 }
 
 #[cfg(test)]

@@ -952,7 +952,7 @@ fn an_idle_session_stops_and_comes_back() {
         // and an open torrent is not paused by it — seen on the partial one,
         // opened and started the way a stream request starts it.
         let other = service.add(&dirs, partial_magnet, &SessionPrefs::default()).await.unwrap();
-        service.keep(open(&[&again.info_hash, &other.info_hash]), Some(other.info_hash.clone()));
+        service.keep(open(&[&again.info_hash, &other.info_hash]), Some((other.info_hash.clone(), 0)));
         let handle = service.select(&other.info_hash, 0).await.unwrap();
         assert!(!handle.is_paused(), "selecting a missing file did not start the torrent");
         service.release(&info.info_hash).await;
@@ -963,7 +963,7 @@ fn an_idle_session_stops_and_comes_back() {
         // here (it is idempotent, so the spawned ones change nothing after it):
         // the session ends as the newest set says.
         let other_open = open(&[&again.info_hash, &other.info_hash]);
-        let play = Some(other.info_hash.clone());
+        let play = Some((other.info_hash.clone(), 0));
         let other_gone = open(&[&again.info_hash]);
         // Let go of: paused.
         service.keep(other_gone.clone(), None);

@@ -109,7 +109,7 @@ export function trackTorrentPlayback(
     if (playing) wanted.add(playing.infoHash);
     const pick = picked();
     if (pick) wanted.add(pick);
-    keepTorrents(wanted, playing?.infoHash ?? null);
+    keepTorrents(wanted, playing);
   });
 
   $effect(() => {
