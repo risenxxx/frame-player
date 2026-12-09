@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, child, commands, fullscreen, live_resize, mpv, now_playing, pinch, quit, subtitle_fonts, sys, thumbs, velo, vk};
+use crate::{accent, child, commands, frame_step, fullscreen, live_resize, mpv, now_playing, pinch, quit, subtitle_fonts, sys, thumbs, velo, vk};
 
 /// The memory levers measured as the final combination (`FPUI_LEAN=1`, the default with the
 /// `lean` feature). Each one stays overridable by its own variable.
@@ -266,10 +266,11 @@ impl MpvModule {
         crate::child::set_may_follow(on);
     }
 
-    /// No frame of mpv's shown while a television plays: a plain layer over the picture, under the page
-    /// (child.rs `set_covered`), which a fullscreen transition does not hide. Main thread (the page's).
-    pub fn picture_covered(&self, on: bool) {
-        crate::child::set_covered(on);
+    /// No frame of mpv's shown while a television plays: the casting screen's ground over the picture, under
+    /// the page (child.rs `set_covered`), which a fullscreen transition does not hide; `glow` the accent
+    /// (`#rrggbb`) and `strength` its alpha at the middle. Main thread (the page's).
+    pub fn picture_covered(&self, on: bool, glow: String, strength: f64) {
+        crate::child::set_covered(on, &glow, strength);
     }
 
     /// The mini player's way in or out, the frame animated with the picture held (morph.rs): CSS px, `y`
@@ -310,6 +311,12 @@ impl MpvModule {
     /// `own_window`). False for a word it does not know.
     pub fn own_window(&self, what: String) -> bool {
         crate::fullscreen::own_window(&what)
+    }
+
+    /// The page's idle rule hid the cursor: hidden until the mouse moves, where the pointer rests over
+    /// the player (fullscreen.rs `cursor_rest`). Whether it was hidden.
+    pub fn cursor_rest(&self) -> bool {
+        crate::fullscreen::cursor_rest()
     }
 
     /// The keyboard across the mini player's way in and out: `begin`, `end` (fullscreen.rs `player_keys`).
@@ -646,6 +653,13 @@ impl MpvModule {
     #[task]
     pub fn crop_detect(&self, path: String, positions: Option<Vec<f64>>) -> Result<Value, String> {
         thumbs::crop_detect(path, positions).map(|r| serde_json::to_value(r).unwrap_or(Value::Null))
+    }
+
+    /// The keyframe groups around `pos` and this machine's memory, for the frame stepper's
+    /// decision to decode backward (`frame_step.rs`).
+    #[task]
+    pub fn frame_step_probe(&self, path: String, pos: f64) -> Result<Value, String> {
+        frame_step::frame_step_probe(path, pos).map(|g| serde_json::to_value(g).unwrap_or(Value::Null))
     }
 
     #[task]

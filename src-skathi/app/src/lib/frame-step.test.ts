@@ -8,7 +8,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Everything sent to mpv, in order: `set name=value` or `cmd name args`. */
 const sent: string[] = [];
-const props: Record<string, string | number | null> = {};
+const props: Record<string, string | number | boolean | null> = {};
 let clock = 0;
 /// How long the next `frame-back-step` takes, on the fake clock.
 let backStepMs = 300;
@@ -20,6 +20,9 @@ const FRAME = 1 / 60;
 let hold: Promise<void> | null = null;
 /// When the next command is released, whether the position moved.
 let heldMoves = true;
+/// Called with every property write, as it is sent: something the viewer does
+/// at that moment.
+let onSet: ((name: string, value: string) => void) | null = null;
 /// While set, `playback-restart` waits for it: a seek still running.
 let seekGate: Promise<void> | null = null;
 /// How many of the next `frame-step`s a seek of mpv's own swallows: the frame
@@ -51,6 +54,7 @@ vi.mock('$host/mpv', async (orig) => ({
   getProperty: vi.fn(async (name: string) => props[name] ?? null),
   setProperty: vi.fn(async (name: string, value: string) => {
     sent.push(`set ${name}=${value}`);
+    onSet?.(name, value);
     const plain = name.replace('file-local-options/', '');
     props[plain] = value;
     if (plain === 'hwdec') props['hwdec-current'] = value === 'no' ? 'no' : 'videotoolbox';
@@ -58,6 +62,8 @@ vi.mock('$host/mpv', async (orig) => ({
 }));
 
 const probes: Array<{ path: string; pos: number }> = [];
+/// When set, the probe answers only once this settles.
+let probeGate: Promise<void> | null = null;
 /// What `torrent_local_path` answers for the torrent below.
 let torrentFile: { path: string; complete: boolean } | null = null;
 vi.mock('$host/torrents', async (orig) => ({
@@ -68,7 +74,13 @@ vi.mock('$host/step-engine', async (orig) => ({
   ...(await orig<typeof import('$host/step-engine')>()),
   frameStepProbe: vi.fn(async (args: { path: string; pos: number }) => {
     probes.push(args);
-    return { start: 30, next: 40, prev: 20, longest: 10, ram: 36 * 1024 ** 3 };
+    if (probeGate) await probeGate;
+    // Ten-second groups, except past 60 s, where one runs for a hundred, and
+    // past 200 s, where the last group runs to the end of the file.
+    if (args.pos > 200) return { start: 200, next: null, prev: 190, longest: 10, ram: 36 * 1024 ** 3 };
+    if (args.pos > 60) return { start: 60, next: 160, prev: 50, longest: 100, ram: 36 * 1024 ** 3 };
+    const start = Math.floor(args.pos / 10) * 10;
+    return { start, next: start + 10, prev: start - 10, longest: 10, ram: 36 * 1024 ** 3 };
   }),
 }));
 
@@ -126,10 +138,13 @@ beforeEach(() => {
   hold = null;
   heldMoves = true;
   seekGate = null;
+  probeGate = null;
+  onSet = null;
   swallowSteps = 0;
   torrentState.buffered = [];
   frameStep.enabled = true;
   player.paused = true;
+  delete props.pause;
   player.loopA = player.loopB = null;
   open('/films/long-gop.webm');
 });
@@ -187,11 +202,261 @@ describe('a step back', () => {
     expect(sent.filter((s) => s === 'cmd frame-back-step')).toHaveLength(2);
   });
 
-  it('stays native when the viewer switched it off', async () => {
+  it('stays native when the viewer switched it off, and reads nothing for it', async () => {
     frameStep.enabled = false;
     await frameStepBy(-1);
     await frameStepBy(-1);
     expect(frameStep.reverse).toBe(false);
+    expect(probes).toEqual([]);
+  });
+
+  it('steps natively rather than wait long for the probe, and uses it at the next press', async () => {
+    let answer!: () => void;
+    probeGate = new Promise((r) => (answer = r));
+    await frameStepBy(-1);
+    sent.length = 0;
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent).toContain('cmd frame-back-step');
+    answer();
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+  });
+
+  it('lets a seek made mid-step go once mpv is forward, with the track still saved', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    let release!: () => void;
+    hold = new Promise((r) => (release = r));
+    const step = frameStepBy(-1);
+    await new Promise((r) => setTimeout(r, 10));
+    const turn = frameStepBeforeSeek();
+    expect(turn).not.toBeNull();
+    await turn;
+    // Asked again, as `issueSeek` does: the seek goes now, it is not sent round.
+    expect(frameStepBeforeSeek()).toBeNull();
+    hold = null;
+    release();
+    await step;
+  });
+
+  it('does not correct a new file with the landing of the old one', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    let release!: () => void;
+    hold = new Promise((r) => (release = r));
+    nextLanding = 10; // a bad landing, which would be corrected with a seek
+    const step = frameStepBy(-1);
+    await new Promise((r) => setTimeout(r, 10));
+    open('/films/next-episode.webm');
+    // Far from the old step's target, so an unguarded step would correct it.
+    props['time-pos'] = 120;
+    hold = null;
+    release();
+    await step;
+    expect(sent.filter((c) => c.startsWith('cmd seek'))).toEqual([]);
+  });
+
+  it('measures the groups again after a seek, rather than trust the first position', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    await frameStepBeforeSeek();
+    props['time-pos'] = 74.5; // a seek into the long group
+    sent.length = 0;
+    await frameStepBy(-1);
+    expect(probes.map((p) => p.pos)).toEqual([34.5, 74.5]);
+    // A hundred-second group does not fit the buffer: native, not backward.
+    expect(frameStep.reverse).toBe(false);
+    expect(sent).toContain('cmd frame-back-step');
+  });
+
+  it('counts the last group to the end of the file', async () => {
+    props['time-pos'] = 250;
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    // 200 s to 3600 s of decoded 1080p60 does not fit: native.
+    expect(frameStep.reverse).toBe(false);
+  });
+
+  it('measures the groups it walks back into, and stays backward while they fit', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    props['time-pos'] = 29.5; // walked back out of the group measured at 34.5
+    sent.length = 0;
+    await frameStepBy(-1);
+    expect(probes.map((p) => p.pos)).toEqual([34.5, 29.5]);
+    expect(frameStep.reverse).toBe(true);
+    expect(sent).toEqual(['cmd frame-step 1 mute']);
+  });
+
+  it('does not turn after somebody else resumed while it waited for the probe', async () => {
+    let answer!: () => void;
+    probeGate = new Promise((r) => (answer = r));
+    await frameStepBy(-1);
+    sent.length = 0;
+    const second = frameStepBy(-1);
+    await new Promise((r) => setTimeout(r, 10));
+    player.paused = false; // the room resumed
+    props.pause = false;
+    frameStepNotePause();
+    answer();
+    await second;
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.some((c) => c.includes('play-direction=backward'))).toBe(false);
+  });
+
+  it('never switches the track off when a resume cancels the turn while it is being set up', async () => {
+    await frameStepBy(-1);
+    sent.length = 0;
+    onSet = (name) => {
+      if (name === 'file-local-options/video-reversal-buffer') {
+        onSet = null;
+        // Play, pressed before the track is switched off: nothing to give back yet.
+        void fs.frameStepBeforePlay();
+        player.paused = false;
+      }
+    };
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.some((c) => c.includes('play-direction=backward'))).toBe(false);
+    // The track is never switched off at all.
+    expect(sent.filter((c) => c.startsWith('set file-local-options/aid'))).toEqual([]);
+  });
+
+  it('gives the track back when the switch goes off as the track is switched off', async () => {
+    await frameStepBy(-1);
+    sent.length = 0;
+    onSet = (name, value) => {
+      if (name === 'file-local-options/aid' && value === 'no') {
+        onSet = null;
+        fs.setFastBackStep(false);
+      }
+    };
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.some((c) => c.includes('play-direction=backward'))).toBe(false);
+    expect(sent.filter((c) => c.startsWith('set file-local-options/aid'))).toEqual([
+      'set file-local-options/aid=no',
+      'set file-local-options/aid=1',
+    ]);
+  });
+
+  it('does not turn after somebody else resumed while the track was being switched off', async () => {
+    await frameStepBy(-1);
+    sent.length = 0;
+    onSet = (name, value) => {
+      if (name === 'file-local-options/aid' && value === 'no') {
+        onSet = null;
+        player.paused = false; // the room resumed, writing pause directly
+        props.pause = false;
+        frameStepNotePause();
+      }
+    };
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.some((c) => c.includes('play-direction=backward'))).toBe(false);
+    expect(sent).toContain('set file-local-options/aid=1');
+  });
+
+  it('steps natively, sound and all, when mpv refuses to turn backward', async () => {
+    await frameStepBy(-1);
+    sent.length = 0;
+    onSet = (name, value) => {
+      if (name === 'file-local-options/play-direction' && value === 'backward') throw new Error('refused');
+    };
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent).toContain('set file-local-options/aid=1');
+    expect(sent).toContain('cmd frame-back-step');
+    expect(sent.some((c) => c.startsWith('cmd frame-step'))).toBe(false);
+  });
+
+  it('never turns backward on a reversal buffer mpv refused', async () => {
+    await frameStepBy(-1);
+    sent.length = 0;
+    onSet = (name) => {
+      if (name === 'file-local-options/video-reversal-buffer') throw new Error('refused');
+    };
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.some((c) => c.includes('play-direction'))).toBe(false);
+    expect(sent.some((c) => c.startsWith('set file-local-options/aid'))).toBe(false);
+    expect(sent).toContain('cmd frame-back-step');
+  });
+
+  it('does not step a new file that opened while the step turned forward', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    frameStep.enabled = false; // the next step turns forward and would go native
+    let landed!: () => void;
+    seekGate = new Promise((r) => (landed = r));
+    const step = frameStepBy(-1);
+    await new Promise((r) => setTimeout(r, 10));
+    open('/films/next-episode.webm');
+    seekGate = null;
+    landed();
+    await step;
+    expect(sent).not.toContain('cmd frame-back-step');
+  });
+
+  it('keeps the session backward, and the track off, when mpv refuses the turn forward', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    onSet = (name, value) => {
+      if (name === 'file-local-options/play-direction' && value === 'forward') throw new Error('refused');
+    };
+    // The play and the seek fail rather than run backward, once each, no loop.
+    await expect(fs.frameStepBeforePlay()).rejects.toThrow();
+    await expect(frameStepBeforeSeek()).rejects.toThrow();
+    expect(frameStep.reverse).toBe(true);
+    expect(sent).not.toContain('set file-local-options/aid=1');
+    // Nor does a step forward, which would run back: nothing is sent past the turn.
+    sent.length = 0;
+    await frameStepBy(1);
+    expect(sent).toEqual(['set file-local-options/play-direction=forward']);
+    // Accepted the next time: forward, then the track.
+    onSet = null;
+    sent.length = 0;
+    await fs.frameStepBeforePlay();
+    expect(frameStep.reverse).toBe(false);
+    expect(sent.indexOf('set file-local-options/play-direction=forward')).toBeLessThan(
+      sent.indexOf('set file-local-options/aid=1'),
+    );
+  });
+
+  it('keeps the track to give back when mpv refuses it, and gives it at the next clean-up', async () => {
+    await frameStepBy(-1);
+    await frameStepBy(-1);
+    expect(frameStep.reverse).toBe(true);
+    onSet = (name, value) => {
+      if (name === 'file-local-options/aid' && value === '1') throw new Error('refused');
+    };
+    await fs.frameStepBeforePlay();
+    expect(frameStep.reverse).toBe(false);
+    onSet = null;
+    sent.length = 0;
+    // Still owed: the next seek gives it back.
+    await frameStepBeforeSeek();
+    expect(sent).toContain('set file-local-options/aid=1');
+  });
+
+  it('does nothing to a new file with the probe of the old one', async () => {
+    let answer!: () => void;
+    probeGate = new Promise((r) => (answer = r));
+    await frameStepBy(-1);
+    const second = frameStepBy(-1);
+    await new Promise((r) => setTimeout(r, 50));
+    open('/films/next-episode.webm');
+    answer();
+    await second;
+    expect(frameStep.reverse).toBe(false);
+    expect(sent).toEqual([]);
   });
 
   it('never probes or reverses a stream', async () => {
@@ -230,33 +495,22 @@ describe('a step back', () => {
     expect(sent[0]).toBe('set file-local-options/hwdec=no');
   });
 
-  it('decodes a downloading torrent backward once the stretch behind has arrived', async () => {
+  it('never probes a torrent still downloading, and decodes it backward once it has arrived', async () => {
     torrentFile = { path: '/cache/torrents/x/episode.mkv', complete: false };
     open(TORRENT);
-    // Only the last few seconds before the position: too little to read.
-    torrentState.buffered = [[0.0085, 0.5]];
+    // Even with everything behind the position there: a hole reads as zeros,
+    // and the demuxer cannot be kept out of one.
+    torrentState.buffered = [[0, 0.5]];
+    await frameStepBy(-1);
     await frameStepBy(-1);
     expect(probes).toEqual([]);
-    // The pieces behind arrive; the probe is asked again, not given up on.
-    torrentState.buffered = [[0, 0.5]];
+    expect(frameStep.reverse).toBe(false);
+    // The last piece arrives: asked again, not given up on.
+    torrentFile = { path: '/cache/torrents/x/episode.mkv', complete: true };
     await frameStepBy(-1);
     await frameStepBy(-1);
     expect(probes).toHaveLength(1);
     expect(frameStep.reverse).toBe(true);
-  });
-
-  it('turns forward and steps natively when the next group back has not arrived', async () => {
-    torrentFile = { path: '/cache/torrents/x/episode.mkv', complete: false };
-    open(TORRENT);
-    torrentState.buffered = [[0, 0.5]];
-    await frameStepBy(-1);
-    await frameStepBy(-1);
-    expect(frameStep.reverse).toBe(true);
-    torrentState.buffered = [[0.009, 0.5]];
-    sent.length = 0;
-    await frameStepBy(-1);
-    expect(frameStep.reverse).toBe(false);
-    expect(sent).toEqual(['set file-local-options/play-direction=forward', 'cmd frame-back-step']);
   });
 
   it('says it is waiting when a step on a downloading torrent takes over a second', async () => {

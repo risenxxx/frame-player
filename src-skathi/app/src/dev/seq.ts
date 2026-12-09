@@ -565,7 +565,8 @@ export function installSeq(): void {
           });
           // chromelog:<ms>: for that long, a line whenever the interface's state changes, looked at once a
           // frame: fullscreen as the page has it, the bars hushed / idle / raised, the transition's mask, and
-          // the opacity the control bar and the title bar are drawn at (the native clock, as the host's lines).
+          // the opacity the control bar and the title bar are drawn at, and whether the page hides the cursor
+          // (`cursorHidden`; the system's own answer is the host's) (the native clock, as the host's lines).
           // ftlog:<ms>: for so long, every page frame that came more than 12 ms after the one before it, with its
           // offset from the step: what a change of the interface costs in frames.
           else if (act.startsWith('ftlog:')) {
@@ -586,7 +587,7 @@ export function installSeq(): void {
             const op = (sel: string) => { const el = document.querySelector(sel); return el ? Number(getComputedStyle(el).opacity).toFixed(2) : '-'; };
             const look = () => {
               const root = document.documentElement;
-              const now = `fs ${c.chrome.fullscreen ? 1 : 0} hushed ${c.chrome.hushed ? 1 : 0} idle ${c.chrome.idle ? 1 : 0} raised ${c.chrome.uiVisible ? 1 : 0} mask ${root.hasAttribute('data-fs-anim') ? 1 : 0} osc ${op('.osc')} topbar ${op('.topbar')} inner ${innerWidth}x${innerHeight}`;
+              const now = `fs ${c.chrome.fullscreen ? 1 : 0} hushed ${c.chrome.hushed ? 1 : 0} idle ${c.chrome.idle ? 1 : 0} raised ${c.chrome.uiVisible ? 1 : 0} mask ${root.hasAttribute('data-fs-anim') ? 1 : 0} osc ${op('.osc')} topbar ${op('.topbar')} inner ${innerWidth}x${innerHeight} cursor ${c.chrome.cursorHidden ? 'hidden' : 'shown'}`;
               if (now !== last) console.log(`[glass] chrome t=${mpv.glassMs().toFixed(0)} ${now}`);
               last = now;
               if (performance.now() < until) requestAnimationFrame(look);
