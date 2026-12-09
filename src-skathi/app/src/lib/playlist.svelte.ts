@@ -344,12 +344,20 @@ async function inQueueOrder(found: string[], audio: boolean): Promise<string[]> 
 /// the first episodes already being watched. `known` is every file of the
 /// kind seen in the folder since the watch began, normalised (`normalizePath`):
 /// one that left the folder and came back is not new.
-let watched: { opened: string; audio: boolean; known: Set<string> } | null = null;
+interface FolderWatch {
+  opened: string;
+  audio: boolean;
+  known: Set<string>;
+}
+let watched: FolderWatch | null = null;
 let watchTimer: ReturnType<typeof setInterval> | undefined;
 /// Each `queueFolder`, so one that finishes after a later open does nothing.
 let folderGen = 0;
-/// The look in progress, so a second asker (the end of a file) waits for its answer.
-let growing: Promise<boolean> | null = null;
+/// The look in progress and the watch it is for, so a second asker (the end
+/// of a file) waits for its answer — only while that watch is still the one.
+let growing: { w: FolderWatch; answer: Promise<boolean> } | null = null;
+/// The first build of the queue, while it runs: a short file can end before it.
+let building: Promise<void> | null = null;
 
 /// How often the queued folder is read again. A directory listing, filtered
 /// in memory; the tags of an album are read only when something new is there.
@@ -364,7 +372,15 @@ export function forgetFolder() {
 }
 
 /** Queue the rest of the folder behind a file that is already loading. */
-export async function queueFolder(openedPath: string) {
+export function queueFolder(openedPath: string): Promise<void> {
+  const b = buildFolderQueue(openedPath).finally(() => {
+    if (building === b) building = null;
+  });
+  building = b;
+  return b;
+}
+
+async function buildFolderQueue(openedPath: string) {
   forgetFolder();
   const gen = folderGen;
   if (!playlist.queueFolder) return;
@@ -410,17 +426,22 @@ export async function queueFolder(openedPath: string) {
  * left it out.
  */
 export function growFolderQueue(): Promise<boolean> {
-  if (growing) return growing;
+  // The queue is still being built from the folder: its answer is whether
+  // that build gave this file a next one.
+  if (building) return building.then(() => neighbour(1) !== null);
   const w = watched;
+  if (growing && growing.w === w) return growing.answer;
   const now = player.filePath;
   if (!w || !playlist.queueFolder || !now || !w.known.has(normalizePath(now))) return Promise.resolve(false);
-  growing = growFolder(w).finally(() => {
-    growing = null;
+  const look = { w, answer: growFolder(w) };
+  growing = look;
+  void look.answer.finally(() => {
+    if (growing === look) growing = null;
   });
-  return growing;
+  return look.answer;
 }
 
-async function growFolder(w: NonNullable<typeof watched>): Promise<boolean> {
+async function growFolder(w: FolderWatch): Promise<boolean> {
   const found = await folderOfKind(w.opened, w.audio);
   if (watched !== w || !found.length) return false;
   const fresh = new Set(found.map(normalizePath).filter((p) => !w.known.has(p)));
