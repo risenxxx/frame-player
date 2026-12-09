@@ -743,6 +743,21 @@ jobs:
             curl -fsSL -r 0-0 --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "$url" \
               || { echo "not downloadable yet: $url" >&2; exit 1; }
           done
+          # Never backwards: a rerun of an older release's failed `publish`
+          # ("Re-run failed jobs") after a newer one went out would otherwise
+          # put every installed copy back on the older manifest. Read through
+          # the public address, like `check-version`; unreadable is a failure.
+          base="${{ vars.R2_PUBLIC_URL_UPDATES }}"
+          base="${base%/}"
+          [ -n "$base" ] || { echo "R2_PUBLIC_URL_UPDATES is not set" >&2; exit 1; }
+          mine=$(jq -r '.version' dist/latest.json)
+          live=$(curl -fsSL --retry 3 --retry-all-errors -H 'Cache-Control: no-cache' "$base/latest.json?check=$(date +%s)" | jq -r '.version // empty') \
+            || { echo "could not read the live latest.json" >&2; exit 1; }
+          if [ -n "$live" ] && [ "$live" != "$mine" ] \
+            && [ "$(printf '%s\n%s\n' "$live" "$mine" | sort -V | tail -n1)" = "$live" ]; then
+            echo "latest.json already names $live, newer than $mine: not replacing it" >&2
+            exit 1
+          fi
           aws s3 cp dist/latest.json "s3://$bucket/latest.json" \
             --content-type application/json --cache-control no-cache --endpoint-url "$endpoint"
 
