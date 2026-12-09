@@ -46,7 +46,7 @@ import { displayName } from '../format';
 import { isNetworkSource, player } from '../player.svelte';
 import { suspendThumbs } from '../thumbs.svelte';
 import { IS_MAC } from '../platform';
-import { neighbour, playEntry, playlist, type PlaylistEntry } from '../playlist.svelte';
+import { growFolderQueue, neighbour, playEntry, playlist, type PlaylistEntry } from '../playlist.svelte';
 import { airplayFallback, airplayNeedsCopy, airplaySelection, prepareAirPlayCopy, prepareAirPlayHls } from './airplay';
 import { deviceKind, dlnaRefusal, dlnaRefused, loadSuperseded, extensionOf, mimeAdvertised, refusedKey, transportFor } from './devices';
 import { endCast, endSettled, stopPoll } from './handback';
@@ -827,6 +827,10 @@ export async function castAdvance(
   opts: { auto?: boolean } = {},
 ): Promise<boolean> {
   if (opts.auto && !playlist.autoAdvance) return false;
+  // The folder's periodic look skips while the local player is paused, and it
+  // is paused for the whole cast: look once now, or an episode that arrived
+  // during the cast is not in the queue to advance to.
+  if (offset > 0 && !neighbour(offset)) await growFolderQueue();
   const entry = neighbour(offset);
   // `neighbour` wraps under repeat-all, which on a one-entry queue answers with
   // the file that just finished; re-casting it is a legitimate repeat, so only
