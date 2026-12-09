@@ -143,6 +143,19 @@ static void fp_quit_way(int way) {
     }
 }
 
+// The quit of an update's restart (velo.rs `close_for_update`): Cmd+Q's `terminate:`, so the picture and the
+// sound stop at once and Skathi's quit runs as for any quit. Called from the page's call, which on macOS is
+// on the main thread: the run loop takes the block after that call returns. A main-queue block would not do
+// (see `fpui_quit_test`), and waiting for the main thread from it stood the app still for the whole wait.
+// CFRunLoop rather than NSRunLoop's `performInModes:`, which is not for other threads: the test scripts'
+// headless update calls this from one. A block added to the run loop does not wake it, so the wake-up
+// follows, or an idle player would have sat until the 10 s fallback exit.
+void fpui_quit_now(void) {
+    CFRunLoopRef main = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(main, kCFRunLoopDefaultMode, ^{ [NSApp terminate:nil]; });
+    CFRunLoopWakeUp(main);
+}
+
 // Not a part of quitting; here because this file knows the engine's windows.
 // A menu in windows of its own (Skathi's context-menu popups, child windows of the player's): the system
 // material behind each, shown or hidden. Skathi gives a popup its backdrop when it makes the window and has no

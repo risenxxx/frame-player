@@ -14,6 +14,7 @@ use crate::sys::on_main;
 extern "C" {
     fn fpui_quit_install(halt: extern "C" fn()) -> c_int;
     fn fpui_quit_test(way: c_int);
+    fn fpui_quit_now();
 }
 
 static HALT: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
@@ -38,6 +39,12 @@ pub fn install(stop: Box<dyn Fn() + Send + Sync>) {
         }
         eprintln!("[fpui quit] no application delegate to install on");
     });
+}
+
+/// Quits as Cmd+Q does, from any thread and without waiting: the quit starts once the main thread is
+/// back in its run loop (quit.m `fpui_quit_now`).
+pub fn quit_now() {
+    unsafe { fpui_quit_now() }
 }
 
 /// `FPUI_QUIT_TEST=<way>@<seconds>`: quits that way after so long, in process (quit.m

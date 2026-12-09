@@ -21,12 +21,10 @@
 use std::io::Write;
 use std::time::Duration;
 
-use objc2::msg_send;
-use objc2::runtime::AnyObject;
 use velopack::sources::FileSource;
 use velopack::{UpdateManager, VelopackApp};
 
-use crate::{commands, logs, sys, update};
+use crate::{commands, logs, update};
 
 /// One line in `velopack.log`: seconds since the epoch, the process, the event.
 pub fn log(event: &str) {
@@ -102,26 +100,20 @@ pub fn startup() {
     update::headless(std::sync::Arc::new(|e: &str| log(e)), not_updatable, close_for_update);
 }
 
-/// The end of an apply: the windows closed the ordinary way, as the interface's own close button
-/// does, so Skathi's exit runs and mpv is destroyed; the process ends and the updater, which waits for
+/// The end of an apply: the player quits as Cmd+Q quits it, so the picture and the sound stop at
+/// once, Skathi's exit runs and mpv is destroyed; the process ends and the updater, which waits for
 /// it, swaps the bundle.
+///
+/// Never waits for the main thread: the page's call that gets here runs on it. Closing the windows
+/// through `sys::on_main` waited 5 s for a thread that was itself waiting — the spinning cursor and a
+/// frozen window — and then ended the process at the timeout (both updates' logs: 5.0 s exactly).
 pub fn close_for_update() {
-    log("closing the windows for the update");
-    let closed = sys::on_main(Duration::from_secs(5), || unsafe {
-        let app: *mut AnyObject = msg_send![objc2::class!(NSApplication), sharedApplication];
-        let windows: *mut AnyObject = msg_send![app, windows];
-        let n: usize = msg_send![windows, count];
-        for i in 0..n {
-            let w: *mut AnyObject = msg_send![windows, objectAtIndex: i];
-            let _: () = msg_send![w, close];
-        }
-        n
-    });
-    // Not checked: whether closing the last window always ends the app. The updater waits for this
-    // process, so it ends anyway after a grace period.
-    std::thread::spawn(move || {
-        std::thread::sleep(if closed.is_some() { Duration::from_secs(10) } else { Duration::ZERO });
-        log("still running after the close; exiting");
+    log("quitting for the update");
+    crate::quit::quit_now();
+    // The updater waits for this process; if a quit ever stalls, it ends anyway.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(10));
+        log("still running after the quit; exiting");
         std::process::exit(0)
     });
 }
