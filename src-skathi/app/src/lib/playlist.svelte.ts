@@ -348,7 +348,8 @@ let watched: { opened: string; audio: boolean; known: Set<string> } | null = nul
 let watchTimer: ReturnType<typeof setInterval> | undefined;
 /// Each `queueFolder`, so one that finishes after a later open does nothing.
 let folderGen = 0;
-let growing = false;
+/// The look in progress, so a second asker (the end of a file) waits for its answer.
+let growing: Promise<boolean> | null = null;
 
 /// How often the queued folder is read again. A directory listing, filtered
 /// in memory; the tags of an album are read only when something new is there.
@@ -408,47 +409,50 @@ export async function queueFolder(openedPath: string) {
  * and is not queued stays out — the viewer removed it, or the queue's limit
  * left it out.
  */
-export async function growFolderQueue(): Promise<boolean> {
+export function growFolderQueue(): Promise<boolean> {
+  if (growing) return growing;
   const w = watched;
   const now = player.filePath;
-  if (!w || growing || !playlist.queueFolder || !now || !w.known.has(normalizePath(now))) return false;
-  growing = true;
-  try {
-    const found = await folderOfKind(w.opened, w.audio);
-    if (watched !== w || !found.length) return false;
-    const fresh = new Set(found.map(normalizePath).filter((p) => !w.known.has(p)));
-    for (const p of fresh) w.known.add(p);
-    if (!fresh.size) return false;
-    const ordered = await inQueueOrder(found, w.audio);
-    await loadPlaylist();
-    if (watched !== w) return false;
-    const inserts = queueInserts(
-      ordered,
-      playlist.entries.map((e) => e.path),
-      (p) => fresh.has(normalizePath(p)),
-      QUEUE_LIMIT - playlist.entries.length,
-    );
-    let added = 0;
-    for (const { path, at } of inserts) {
-      // Something else opened meanwhile (`beforeLoad`): mpv's playlist is no
-      // longer the one these places were worked out for.
-      if (watched !== w) break;
-      try {
-        await command('loadfile', at === null ? [path, 'append'] : [path, 'insert-at', String(at)]);
-        added++;
-      } catch {
-        // The ones after it counted on this one being in.
-        break;
-      }
+  if (!w || !playlist.queueFolder || !now || !w.known.has(normalizePath(now))) return Promise.resolve(false);
+  growing = growFolder(w).finally(() => {
+    growing = null;
+  });
+  return growing;
+}
+
+async function growFolder(w: NonNullable<typeof watched>): Promise<boolean> {
+  const found = await folderOfKind(w.opened, w.audio);
+  if (watched !== w || !found.length) return false;
+  const fresh = new Set(found.map(normalizePath).filter((p) => !w.known.has(p)));
+  for (const p of fresh) w.known.add(p);
+  if (!fresh.size) return false;
+  const ordered = await inQueueOrder(found, w.audio);
+  await loadPlaylist();
+  if (watched !== w) return false;
+  const inserts = queueInserts(
+    ordered,
+    playlist.entries.map((e) => e.path),
+    (p) => fresh.has(normalizePath(p)),
+    QUEUE_LIMIT - playlist.entries.length,
+  );
+  let added = 0;
+  for (const { path, at } of inserts) {
+    // Something else opened meanwhile (`beforeLoad`): mpv's playlist is no
+    // longer the one these places were worked out for.
+    if (watched !== w) break;
+    try {
+      await command('loadfile', at === null ? [path, 'append'] : [path, 'insert-at', String(at)]);
+      added++;
+    } catch {
+      // The ones after it counted on this one being in.
+      break;
     }
-    if (added) {
-      console.info(`[playlist] the folder grew: queued ${added} more`);
-      await loadPlaylist();
-    }
-    return added > 0;
-  } finally {
-    growing = false;
   }
+  if (added) {
+    console.info(`[playlist] the folder grew: queued ${added} more`);
+    await loadPlaylist();
+  }
+  return added > 0;
 }
 
 /**

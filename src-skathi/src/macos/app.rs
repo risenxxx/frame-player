@@ -128,6 +128,7 @@ impl MpvModule {
 
     // ---- The player's small commands (commands.rs), under their Tauri names in camelCase.
 
+    #[task]
     pub fn folder_entries(&self, path: String) -> Result<Vec<String>, String> {
         commands::folder_entries(&path)
     }
