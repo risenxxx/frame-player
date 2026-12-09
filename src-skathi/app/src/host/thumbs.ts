@@ -33,7 +33,35 @@ export function previewFrame(arg: { path: string; source: string; pos: number; w
   return call('thumbs.previewFrame', () => {
     const ask = optional.previewFrame;
     if (!ask) return Promise.reject(new Error('this host has no preview core'));
-    return ask(String(arg.path ?? ''), String(arg.source ?? arg.path ?? ''), Number(arg.pos) || 0, Math.max(16, Math.round(Number(arg.width) || 0)), !!arg.always, Number(arg.limitMs) || 0);
+    // Started, and answered by the `preview` event: the host's wait (a core opening, a link's
+    // network) holds none of Skathi's task workers.
+    listenPreview();
+    const id = ++previewJobs;
+    return new Promise<number>((resolve, reject) => {
+      previewWaiting.set(id, { resolve, reject });
+      try {
+        ask(id, String(arg.path ?? ''), String(arg.source ?? arg.path ?? ''), Number(arg.pos) || 0, Math.max(16, Math.round(Number(arg.width) || 0)), !!arg.always, Number(arg.limitMs) || 0);
+      } catch (e) {
+        previewWaiting.delete(id);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
+    });
+  });
+}
+
+let previewJobs = 0;
+let previewListening = false;
+const previewWaiting = new Map<number, { resolve: (pts: number) => void; reject: (e: Error) => void }>();
+
+function listenPreview() {
+  if (previewListening) return;
+  previewListening = true;
+  mpv.on('preview', (answer) => {
+    const asked = previewWaiting.get(answer.id);
+    if (!asked) return;
+    previewWaiting.delete(answer.id);
+    if (answer.ok) asked.resolve(Number(answer.value));
+    else asked.reject(new Error(String(answer.error ?? 'failed')));
   });
 }
 

@@ -2014,7 +2014,11 @@ fn save_frame_poster(id: &str, source: &str, frame: &[u8]) -> Result<bool, Strin
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
         .encode(rgb, out_w, out_h, image::ExtendedColorType::Rgb8)
         .map_err(|e| format!("jpeg: {e}"))?;
-    std::fs::write(&file, poster_bytes(source, &jpeg)).map_err(|e| e.to_string())?;
+    if let Err(e) = std::fs::write(&file, poster_bytes(source, &jpeg)) {
+        // A write cut short leaves a partial file that the next read would take for a poster.
+        let _ = std::fs::remove_file(&file);
+        return Err(e.to_string());
+    }
     // Asked again after the write: a folder excluded while the frame was being scaled has had its
     // posters purged already (the page sets the roots, then purges), and the purge may have run
     // before this file existed. Either the purge saw the file, or this sees the exclusion.

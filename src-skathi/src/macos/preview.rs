@@ -452,6 +452,11 @@ impl Preview {
         }
     }
 
+    /// The core's file failed to open or broke off: it answers no further frame.
+    pub fn failed(&self) -> bool {
+        self.shared.failed.load(Ordering::Acquire)
+    }
+
     /// Stops the core before its owner lets it go: its threads stop decoding and drawing, and a hover
     /// waiting in [`frame`](Self::frame) is answered at once. The keeper's close, so a hover that still
     /// holds the core does not keep its decoder busy while playback opens another file; the handle and

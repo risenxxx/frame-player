@@ -456,7 +456,18 @@ impl Host {
                 }
             }
         }
+        // A link whose core failed (the stream broke off, the server stopped answering it) is not asked
+        // again: the next rest opens a fresh core. One that only timed out or was superseded stays open.
+        let dead = (link && shot.is_err() && preview.failed())
+            .then(|| {
+                let mut s = self.state.lock().unwrap();
+                let ours = s.open.as_ref().is_some_and(|o| Arc::ptr_eq(&o.preview, &preview));
+                if ours { s.open.take().map(|o| self.releases.hold(o)) } else { None }
+            })
+            .flatten();
         drop(preview);
+        // Let go outside the lock, counted in `releases` like the reaper's.
+        drop(dead);
         if log() {
             match &shot {
                 Ok(s) => eprintln!(

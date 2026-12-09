@@ -134,6 +134,8 @@ declare module 'native:mpv' {
   /** macOS, FPUI_OVL_BAND=auto: the fraction of the height the overlay band should take. */
   export function on(event: 'band', handler: (band: { f?: number }) => void): () => void;
   /** A render call has run past 300 ms (`since`, ms since the epoch), or it has returned (`done`). */
+  /** The answer to `previewFrame` number `id`: the frame's time, or why there is none. */
+  export function on(event: 'preview', handler: (answer: { id: number; ok: boolean; value?: number; error?: string }) => void): () => void;
   export function on(event: 'render-busy', handler: (payload: { since?: number; done?: boolean }) => void): () => void;
 }
 

@@ -82,7 +82,8 @@ let torrentFile: { of: string; path: string | null } | null = null;
 /// The capture in flight, which the close waits for rather than starting a second:
 /// until its frame is grabbed (`grabbed`) when it is the closing frame, until it
 /// is filed (`done`) when it is not.
-let busy: { done: Promise<void>; grabbed: Promise<void> } | null = null;
+type Busy = { done: Promise<void>; grabbed: Promise<void> };
+let busy: Busy | null = null;
 /// The file and the place the capture in flight is taking, once it has decided.
 let capturing: { path: string; pos: number } | null = null;
 
@@ -191,6 +192,13 @@ export async function posterBeforeClose(): Promise<void> {
   if (!clock.worthAtClose(pos) || !positionKept(path, pos, player.duration)) return;
   const seeking = await getProperty('seeking', 'flag').catch(() => false);
   if (seeking || player.filePath !== path || performance.now() >= until) return;
+  // Another close waiter started a capture while this one read `seeking`: join it. (The cast undoes
+  // the narrowing from before the await, which the other waiter's `start` can have made stale.)
+  const other = busy as Busy | null;
+  if (other) {
+    await within(other.grabbed, until);
+    return;
+  }
   await within(start((grabbed) => capture(path, pos, clock, grabbed)), until);
 }
 
