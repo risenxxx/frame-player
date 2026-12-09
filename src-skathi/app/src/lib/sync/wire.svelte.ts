@@ -638,6 +638,8 @@ function open(url: string) {
   }
   socket = sock;
   openedTo = target;
+  /// Whether this socket's `hello` carried a resume token (set in `onopen`).
+  let resuming = false;
   clearTimeout(openTimer);
   if (ways.length > 1) {
     // A connection that never opens, or opens and never answers the `hello`,
@@ -648,6 +650,20 @@ function open(url: string) {
     openTimer = setTimeout(() => {
       if (socket === sock) {
         console.info(`[sync] no answer in ${ms} ms, trying the other address`);
+        // A first join's `hello` may have been admitted with its `welcome`
+        // still on the way: say goodbye on the same socket, which the relay
+        // reads in that member's own loop, so a late admission frees its seat
+        // instead of holding it beside the retry as a second member. Never on
+        // a resume — that `bye` would take the member (and a host's role) out
+        // of the room the retry is about to resume into. A dead socket loses
+        // it, and then there was no admission to free.
+        if (!resuming && sock.readyState === WebSocket.OPEN) {
+          try {
+            sock.send(JSON.stringify({ t: 'bye' } satisfies ClientMsg));
+          } catch {
+            // closing regardless
+          }
+        }
         sock.close();
       }
     }, ms);
@@ -662,6 +678,7 @@ function open(url: string) {
     // such room", not a new one.
     const back = room !== '' && room === beenIn;
     sentRecreate = back && relayCaps.includes('recreate');
+    resuming = back && resume?.room === room;
     send({
       t: 'hello',
       ver: PROTOCOL_VERSION,
