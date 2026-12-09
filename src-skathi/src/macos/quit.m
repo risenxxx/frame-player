@@ -147,11 +147,13 @@ static void fp_quit_way(int way) {
 // sound stop at once and Skathi's quit runs as for any quit. Called from the page's call, which on macOS is
 // on the main thread: the run loop takes the block after that call returns. A main-queue block would not do
 // (see `fpui_quit_test`), and waiting for the main thread from it stood the app still for the whole wait.
-// The wake-up is for a caller on another thread (the test scripts' headless update): a block added to the
-// run loop does not wake it, and an idle player would have sat until the 10 s fallback exit.
+// CFRunLoop rather than NSRunLoop's `performInModes:`, which is not for other threads: the test scripts'
+// headless update calls this from one. A block added to the run loop does not wake it, so the wake-up
+// follows, or an idle player would have sat until the 10 s fallback exit.
 void fpui_quit_now(void) {
-    [[NSRunLoop mainRunLoop] performInModes:@[ NSDefaultRunLoopMode ] block:^{ [NSApp terminate:nil]; }];
-    CFRunLoopWakeUp(CFRunLoopGetMain());
+    CFRunLoopRef main = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(main, kCFRunLoopDefaultMode, ^{ [NSApp terminate:nil]; });
+    CFRunLoopWakeUp(main);
 }
 
 // Not a part of quitting; here because this file knows the engine's windows.
