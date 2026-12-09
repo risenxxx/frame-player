@@ -93,7 +93,7 @@
   import {
     initTracks,
   } from '$lib/tracks.svelte';
-  import { initIntroDetect } from '$lib/intro.svelte';
+  import { initSkipDetect } from '$lib/skip-detect.svelte';
   import {
     onCastScreenClick,
     onContextMenu,
@@ -243,7 +243,7 @@
   // Releases the skip guard from the *television's* position: while casting,
   // mpv is paused and `noteLocalPosition` never fires.
   initEndScreen();
-  initIntroDetect();
+  initSkipDetect();
   initAudioScreen();
   // Keeps the window shell told what is over the video.
   initOverlays();

@@ -1,0 +1,149 @@
+/**
+ * An episode's opening and closing credits found without chapters (ROADMAP 46,
+ * V2-32).
+ *
+ * The skip button reads chapter names, and most series carry no chapters at
+ * all. Two searches stand in for them, both in the host:
+ *
+ * - **The opening, by sound.** What every episode of a season shares is its
+ *   theme music, so the first minutes of this episode are compared with a
+ *   neighbour from the queue (`introFind`, src/intro.rs) and the stretch they
+ *   share is the opening.
+ * - **The credits, by the picture.** Their music changes from episode to
+ *   episode, but they look the same: text on black. The last long run of black
+ *   frames is the credits, moved past the last line of dialogue in the
+ *   subtitles (`creditsFind`, src/credits.rs).
+ *
+ * The answers feed the same button as a chapter would (`endscreen.svelte.ts`).
+ * Only whole files on disk are read: a local file, or a torrent's file once
+ * every byte of it has arrived. A file still downloading reads zeros where it
+ * has holes, and the demuxer hunting through those was measured spinning a core
+ * for minutes. Nothing leaves the machine.
+ */
+
+import { untrack } from 'svelte';
+
+import { creditsFind, introFind } from '$host/thumbs';
+import { torrentOfflineFile } from '$host/torrents';
+import { latest } from './latest';
+import { player } from './player.svelte';
+import { neighbour, playlist } from './playlist.svelte';
+import { isLocalFile, parseTorrentUrl } from './source';
+
+/// The opening is looked for this long after a file opens: chapters arrive
+/// after `file-loaded` for some containers, and a file that has them needs none
+/// of this. It also keeps a second of decoding off the moment the picture is
+/// starting.
+const INTRO_DELAY_MS = 4000;
+
+/// The credits later: they are needed only at the end, and by then the
+/// external subtitles they are checked against have been found.
+const CREDITS_DELAY_MS = 30_000;
+
+export interface FoundSpan {
+  /// The source it was found for, as mpv holds it.
+  path: string;
+  start: number;
+  end: number;
+}
+
+class Found {
+  intro = $state<FoundSpan | null>(null);
+  credits = $state<FoundSpan | null>(null);
+}
+
+export const found = new Found();
+
+/// The opening found for this source, if it is the one found.
+export function introOf(path: string | null): FoundSpan | null {
+  return of(found.intro, path);
+}
+
+/// The closing credits found for this source, if they are the ones found.
+export function creditsOf(path: string | null): FoundSpan | null {
+  return of(found.credits, path);
+}
+
+function of(span: FoundSpan | null, path: string | null): FoundSpan | null {
+  return span && path && span.path === path ? span : null;
+}
+
+/// The file a source's bytes are in, when every one of them is there.
+async function wholeOnDisk(path: string): Promise<string | null> {
+  if (isLocalFile(path)) return path;
+  const ref = parseTorrentUrl(path);
+  if (!ref) return null;
+  const file = await torrentOfflineFile<{ path: string; complete: boolean } | null>(ref).catch(() => null);
+  return file?.complete ? file.path : null;
+}
+
+const introSearches = latest();
+const creditsSearches = latest();
+
+async function searchIntro(path: string, candidates: string[]) {
+  const run = introSearches.begin();
+  const here = await wholeOnDisk(path);
+  if (!here || run.stale) return;
+  for (const candidate of candidates) {
+    const there = await wholeOnDisk(candidate);
+    if (run.stale) return;
+    if (!there) continue;
+    const span = await introFind({ path: here, neighbour: there }).catch(() => null);
+    if (run.stale) return;
+    if (span) {
+      found.intro = { path, start: span.start, end: span.end };
+      return;
+    }
+  }
+}
+
+async function searchCredits(path: string, subtitles: string[]) {
+  const run = creditsSearches.begin();
+  const here = await wholeOnDisk(path);
+  if (!here || run.stale) return;
+  const span = await creditsFind({ path: here, subtitles }).catch(() => null);
+  if (run.stale || !span) return;
+  found.credits = { path, start: span.start, end: span.end };
+}
+
+/// The neighbours an opening is compared with: the next episode first, the
+/// previous one when this is the last.
+function neighbours(path: string): string[] {
+  return [neighbour(1), neighbour(-1)]
+    .map((entry) => entry?.path)
+    .filter((p): p is string => !!p && p !== path);
+}
+
+/**
+ * Look for the opening and the credits of each file that opens without
+ * chapters.
+ *
+ * Started from the page rather than at module scope: a `$effect` written at a
+ * module's top level throws on import (see `initChrome`).
+ */
+export function initSkipDetect() {
+  $effect(() => {
+    const path = player.filePath;
+    if (!path || !player.hasFile || player.hasChapters || player.duration <= 0) return;
+    // Re-read when the queue grows, which it does after a torrent's first
+    // episode opens.
+    void playlist.entries.length;
+    void player.playlistPos;
+    const candidates = untrack(() => neighbours(path));
+    if (candidates.length === 0 || untrack(() => introOf(path))) return;
+    const timer = setTimeout(() => void searchIntro(path, candidates), INTRO_DELAY_MS);
+    return () => clearTimeout(timer);
+  });
+  $effect(() => {
+    const path = player.filePath;
+    if (!path || !player.hasFile || player.hasChapters || player.duration <= 0) return;
+    if (untrack(() => creditsOf(path))) return;
+    const timer = setTimeout(() => {
+      // The external subtitle files mpv found for it, of every language: the
+      // timing of any of them says when somebody is still talking.
+      const subtitles = player.subTracks.filter((t) => t.external && t.path).map((t) => t.path as string);
+      void searchCredits(path, subtitles);
+    }, CREDITS_DELAY_MS);
+    return () => clearTimeout(timer);
+  });
+}

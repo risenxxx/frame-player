@@ -301,7 +301,7 @@ export function seekFraction(percent: number) {
 }
 
 /// A jump to a time in the file: the skip button over an opening found by its
-/// sound (`intro.svelte.ts`), which has a time and no chapter to go to.
+/// sound (`skip-detect.svelte.ts`), which has a time and no chapter to go to.
 export function seekToTime(target: number) {
   if (refusedByRoom()) return;
   if (!cast.remote) {

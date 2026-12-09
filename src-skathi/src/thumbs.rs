@@ -1208,7 +1208,7 @@ fn interval_for(duration: f64) -> f64 {
 /// minutes — thumbnails were not ready by the time they were reached for.
 /// UTILITY means "long work with a user-visible result": performance cores stay
 /// available, but the player preempts the storyboard rather than the reverse.
-fn background_qos() {
+pub(crate) fn background_qos() {
     #[cfg(target_os = "macos")]
     // SAFETY: sets the calling thread's own class; plain values, no memory.
     unsafe {

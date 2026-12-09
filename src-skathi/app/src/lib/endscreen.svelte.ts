@@ -27,7 +27,7 @@ import { samePath } from './format';
 import { frameStep } from './frame-step.svelte';
 import { t } from './i18n.svelte';
 import { osd, showOsd } from './osd.svelte';
-import { introOf } from './intro.svelte';
+import { creditsOf, introOf } from './skip-detect.svelte';
 import { jumpToChapter, openEntry, playback, seekToTime } from './playback.svelte';
 import { chapterAt, player, skipKind, type Chapter, type SkipKind } from './player.svelte';
 import { ADVANCE_MS, ensurePoster, neighbour, playlist, type PlaylistEntry } from './playlist.svelte';
@@ -54,15 +54,20 @@ const SKIP_MAX_WINDOW = 20;
 /// it arrived. In seconds, matched by the CSS transition.
 const SKIP_FADE = 0.6;
 
-/// `skipUsed` for an opening found by its sound, which is not a chapter and has
-/// no index of its own. -1 is "none used".
+/// `skipUsed` for an opening or credits found without chapters, which have no
+/// index of their own. -1 is "none used".
 const FOUND_INTRO = -2;
+const FOUND_CREDITS = -3;
 
 /// Is the position still inside what the skip button was last used on?
 function insideSkipped(pos: number): boolean {
   if (endOfFile.skipUsed === FOUND_INTRO) {
     const found = introOf(player.filePath);
     return !!found && pos >= found.start && pos < found.end;
+  }
+  if (endOfFile.skipUsed === FOUND_CREDITS) {
+    const found = creditsOf(player.filePath);
+    return !!found && pos >= found.start;
   }
   return chapterAt(pos)?.index === endOfFile.skipUsed;
 }
@@ -80,7 +85,7 @@ interface SkipHint {
   fade: number;
 }
 
-/// The offer over an opening found by its sound (`intro.svelte.ts`), for a file
+/// The offer over an opening found by its sound (`skip-detect.svelte.ts`), for a file
 /// without chapters: the same window and the same fade as a chapter's.
 function foundIntroHint(now: number, used: number): SkipHint | null {
   const found = introOf(player.filePath);
@@ -94,6 +99,28 @@ function foundIntroHint(now: number, used: number): SkipHint | null {
     chapter: null,
     to: found.end,
     entry: null,
+    left: left / span,
+    fade: Math.min(1, left / SKIP_FADE),
+  };
+}
+
+/// The offer over closing credits found by the picture (`skip-detect.svelte.ts`):
+/// the next entry, as a last chapter of credits offers. Without a different
+/// file next there is nothing to propose — the end screen comes on its own.
+function foundCreditsHint(now: number, used: number): SkipHint | null {
+  const found = creditsOf(player.filePath);
+  if (!found || used === FOUND_CREDITS) return null;
+  const after = neighbour(1);
+  if (!after || after.path === player.filePath || after.index === player.playlistPos) return null;
+  const span = Math.min(found.end - found.start, SKIP_MAX_WINDOW);
+  const left = found.start + span - now;
+  if (left <= 0 || left > span) return null;
+  return {
+    kind: 'credits',
+    from: FOUND_CREDITS,
+    chapter: null,
+    to: null,
+    entry: after,
     left: left / span,
     fade: Math.min(1, left / SKIP_FADE),
   };
@@ -140,7 +167,7 @@ class EndOfFile {
     // button never appears — until something moves mpv, and then it appears at
     // the wrong moment. `playback.position` is whoever is actually playing.
     const now = playback.position;
-    if (!player.hasChapters) return foundIntroHint(now, this.skipUsed);
+    if (!player.hasChapters) return foundIntroHint(now, this.skipUsed) ?? foundCreditsHint(now, this.skipUsed);
     // From the position rather than the `chapter` mirror: the mirror lags a
     // seek, and the elapsed time below has to be measured against the same
     // chapter the button would skip.

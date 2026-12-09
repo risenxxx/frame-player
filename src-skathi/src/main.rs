@@ -41,6 +41,7 @@ mod update_fetch;
 mod upnp;
 
 mod color;
+mod credits;
 mod crop;
 mod hdr_choice;
 mod intro;

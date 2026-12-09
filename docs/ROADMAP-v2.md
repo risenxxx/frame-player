@@ -1282,12 +1282,12 @@ chosen audio and subtitle tracks survive.
 - Scope: only what mpv already plays unencrypted. DRM-protected streams are out, and the player must not offer to
   save what it cannot save.
 
-### V2-32. Skipping the opening without chapters (first step done, 2026-12-09; the on-screen check open)
+### V2-32. Skipping the opening and the credits without chapters (done, 2026-12-09; the on-screen check open)
 
 Version 1's ROADMAP 46, the opening half of it. A file without chapters gets the same "Skip intro" button a named
 chapter gets: four seconds after it opens, the host fingerprints the first ten minutes of its sound and of a neighbour
 from the queue (the next episode, or the previous one for the last) with Chromaprint's algorithm, and the longest
-stretch the two share is the opening (`src-skathi/src/intro.rs`, `app/src/lib/intro.svelte.ts`). The fingerprint is
+stretch the two share is the opening (`src-skathi/src/intro.rs`, `app/src/lib/skip-detect.svelte.ts`). The fingerprint is
 `rusty-chromaprint`, a pure-Rust port (MIT), so nothing joins the bundled FFmpeg; the sound is decoded with the
 FFmpeg already linked. Only whole files are compared: a local file, or a torrent's file once every byte has arrived,
 because a file still downloading reads zeros in its holes (one episode measured with 73 MB of them, starting inside
@@ -1302,9 +1302,29 @@ pieces at the same alignment less than 30 s apart are one opening; under 20 s or
 
 **Not yet.** The end snapped to the next black frame (`blackdetect`), which would take back the missing seconds. A
 lone file whose folder holds its season but is not in the queue. Fingerprints are kept in memory only (eight files),
-not on disk. The closing credits: in the season measured, every episode's credits run under different music, so the
-sound shares nothing at the end (pieces of 2–10 s); they need the picture instead — black frames and text over them,
-the same signal as version 1's "Finding the credits of a film" — or TheIntroDB (version 1's ROADMAP 47).
+not on disk.
+
+**The closing credits, by the picture** (`src-skathi/src/credits.rs`). In the season measured every episode's credits
+run under different music, so the sound shares nothing at the end (pieces of 2–10 s). What they share is how they
+look: text on black. Thirty seconds after a file opens, keyframes are sampled backward from its end, one every 3 s,
+downscaled to 320×180 grey, and a frame at least 93 % darker than level 40 is black; the credits are the last run of
+such frames of at least 25 s, with up to 45 s of anything else allowed after them (a studio logo) and gaps under 8 s
+inside (a card between two stretches). The subtitles then say whether somebody is still talking: the start moves past
+the last line inside the run — embedded text tracks and the external files mpv loaded, every language — except a lone
+final line (the translator's credit, which in the release measured sat at the same moment in three languages' tracks)
+and lines that describe a sound (`[music playing]`, `♪`). The button is "Skip credits" leading to the next entry, as
+on a last chapter of credits; without a different file next there is none.
+
+**Measured**: four files, two series. Every one found where the frames say the credits start: 50:47 in two Silo
+episodes (AVI with external subtitles; a 2160p HEVC MKV with six embedded tracks, one of them an SDH line
+`["Come Talk To Me" playing]` at the very start of the credits), 61:22 in an episode of another series whose credits
+are followed by two studio logos. Cost: 0.02–0.04 s for the AVI, 0.41–0.45 s for the 2160p files, one thread at the
+thumbnail service's lower QoS. Walking the whole last ten minutes instead had cost the 2160p file 9.9 s of one core
+(205 keyframes at ~48 ms each), which is why it walks backward and stops at the episode. A 92 GB remux with holes
+kept the demuxer hunting through zeros for over ten minutes, which is why only whole files are read and the search
+has a 15 s deadline and a cap of 300 keyframes. Not handled: credits over a picture, a scene after the credits longer
+than 45 s, a dark scene running into the credits with no subtitles to separate them. A film's credits would be found
+the same way when they are on black, but nothing offers a button for them (no next entry).
 
 ## Presets
 
