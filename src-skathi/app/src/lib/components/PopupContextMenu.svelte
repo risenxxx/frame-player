@@ -22,6 +22,8 @@
   import { popupLevel, popupMaterialShown, popupSubmenuTrigger, popupWatch } from '$host/popup-menu';
   import { firstMenuOfSession, menuLog, menuLogOn, noteMenuCause, recentCauses, rowOfTarget } from '$lib/menu-log';
   import { popupMenu } from '$lib/popup-menu.svelte';
+  import Tooltip from '$lib/components/Tooltip.svelte';
+  import { tips } from '$lib/tooltip.svelte';
   import { appearance } from '$lib/appearance.svelte';
   import { chrome } from '$lib/chrome.svelte';
   import { blockContextMenu, holdSlider } from '$lib/dom';
@@ -251,6 +253,10 @@
     setHot(null);
   }
 
+  /// The levels' roots, for the tip each draws for its own rows.
+  let topEl = $state<HTMLElement>();
+  const subEl = $state<Partial<Record<CtxSub, HTMLElement>>>({});
+
   function attachTop(el: HTMLElement) {
     top.attach(el);
     const unlisten = listenRows(el, 'top');
@@ -300,6 +306,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
     class="popmenu"
+    bind:this={topEl}
     use:menuEnds
     class:peek={!!peeking}
     class:win={IS_WINDOWS}
@@ -315,6 +322,7 @@
     oncontextmenu={blockContextMenu}
   >
     <ContextRows part="top" roles close={closeByRow} {actions} {head} {peeking} onpeek={startPeek} closeSubmenu={() => {}} />
+    {@render tip(topEl)}
   </div>
 {/if}
 
@@ -323,6 +331,7 @@
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <div
       class="popmenu sub"
+      bind:this={subEl[key]}
       use:menuEnds
       class:peek={!!peeking}
       class:win={IS_WINDOWS}
@@ -341,9 +350,18 @@
       oncontextmenu={blockContextMenu}
     >
       <ContextRows part={key} roles close={closeByRow} {actions} {peeking} onpeek={startPeek} closeSubmenu={() => levels[key].close()} />
+      {@render tip(subEl[key])}
     </div>
   {/if}
 {/each}
+
+<!-- A row's tip is drawn in the level the row is in: each level is a window of
+     its own, and a rectangle measured in it means nothing in the player's. -->
+{#snippet tip(level: HTMLElement | undefined)}
+  {#if tips.tooltip && level && tips.host === level}
+    <Tooltip tooltip={tips.tooltip} bind:el={tips.el} maxWidth={tips.maxWidth} />
+  {/if}
+{/snippet}
 
 {#snippet head(key: CtxSub, glyph: GlyphName, label: string, disabled: boolean)}
   <!-- The engine opens the submenu: on a hover that rests on the row, on the

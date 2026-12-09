@@ -9,6 +9,7 @@
  */
 
 import { tick } from 'svelte';
+import { OWN_WINDOW_ROOTS } from './dom';
 import { flipAxis, shiftAxis } from './floating';
 
 class Tips {
@@ -16,14 +17,23 @@ class Tips {
   // Custom tooltips: one delegated mechanism for every [data-tip]
   tooltip = $state<{ text: string; pos: { x: number; y: number } | null } | null>(null);
   /// The window the anchor is drawn in when that is not the player's: the root
-  /// of a window of the page's own (the settings', `SettingsHost`). The tip is
+  /// of a window of the page's own (the settings', `SettingsHost`; a level of
+  /// the right-click menu, `PopupContextMenu`). The tip is
   /// drawn there, by that window's own `Tooltip`, and placed inside its box:
   /// an element's rectangle is counted from the window that paints it, and
   /// `innerWidth` is the player's whoever asks.
   host = $state<Element | null>(null);
+  /// The widest the tip may be in `host`, or null in the player's window,
+  /// where the style's own limit holds. A window of the page's own can be
+  /// narrower than a tip (a menu level is 256px), and what does not fit in it
+  /// is not drawn at all.
+  maxWidth = $state<number | null>(null);
 }
 
 export const tips = new Tips();
+
+/// The room kept between a tip and the edges of a window of the page's own.
+const TIP_EDGE = 6;
 
 let tipTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -119,8 +129,12 @@ async function place(el: HTMLElement) {
   // clamp that followed then read that wrapped width and called it a
   // fit. It is placed with a transform for the same reason — a transform
   // moves the box after layout instead of deciding it.
-  const host = el.closest('.sk-window-root');
+  // Every root of a window of the page's own, not the settings' alone: a tip
+  // of a menu level placed in the player's window by the level's own
+  // coordinates came up in the player's top left corner.
+  const host = el.closest(OWN_WINDOW_ROOTS);
   tips.host = host;
+  tips.maxWidth = host ? Math.max(120, host.clientWidth - 2 * TIP_EDGE) : null;
   tips.tooltip = { text, pos: null };
   await tick();
   // `tooltip` already null means something else cleared it — a click, or
