@@ -20,11 +20,16 @@ export const AUTO_SKIP_SECONDS = 5;
 /// not for a seek.
 export const AUTO_ARM_SECONDS = 2;
 
-/// A running countdown: the offer it belongs to (`SkipHint.from`) and the
-/// position it started from.
+/// A jump forward between two position reports larger than this is a seek, not
+/// playback: reports come several times a second while the film plays.
+export const AUTO_JUMP_SECONDS = 1.5;
+
+/// A running countdown: the offer it belongs to (`SkipHint.from`), the
+/// position it started from, and the last position it was told.
 export interface AutoSkip {
   from: number;
   start: number;
+  last: number;
 }
 
 /// The offer as the countdown needs it: which one, and where it begins.
@@ -41,12 +46,15 @@ export function autoStep(current: AutoSkip | null, offer: AutoOffer | null, pos:
   if (!current || current.from !== offer.from) {
     const into = pos - offer.start;
     const played = into >= 0 && into <= AUTO_ARM_SECONDS;
-    return { auto: played ? { from: offer.from, start: pos } : null, fire: false };
+    return { auto: played ? { from: offer.from, start: pos, last: pos } : null, fire: false };
   }
+  // A seek forward inside the offer is the viewer choosing a place in it: the
+  // countdown stops, as it would not have started for a seek into it.
+  if (pos > current.last + AUTO_JUMP_SECONDS) return { auto: null, fire: false };
   // A step back inside the offer starts the countdown again from there.
-  if (pos < current.start) return { auto: { from: current.from, start: pos }, fire: false };
+  if (pos < current.start) return { auto: { from: current.from, start: pos, last: pos }, fire: false };
   if (pos >= current.start + AUTO_SKIP_SECONDS) return { auto: null, fire: true };
-  return { auto: current, fire: false };
+  return { auto: { ...current, last: pos }, fire: false };
 }
 
 /// What is left of a running countdown at `pos`: a share for the button's

@@ -38,6 +38,7 @@ import { actionFor, chordOf, isDigitJump, type ActionId } from './keys.svelte';
 import { toggleLeveling } from './leveling.svelte';
 import { openFileDialog, openLinkDialog } from './open.svelte';
 import { closeContextMenu, closeTopmost, dismissTopmostOnClick, openSettings, overlays, toggleInfo } from './overlays.svelte';
+import { settingsHaveKey } from './settings-place.svelte';
 import { menuLog } from './menu-log';
 import {
   advance,
@@ -772,7 +773,13 @@ export function onKeydown(e: KeyboardEvent) {
     e.preventDefault();
     // A skip counting down is the innermost thing on screen while it runs (the
     // button is not offered over a menu or a sheet): Escape stops it first.
-    if (!refuseAutoSkip()) closeTopmost();
+    // Unless the key is the settings window's: there Escape closes its own
+    // layer and nothing of the player's.
+    if (!(overlays.settingsApart && settingsHaveKey()) && refuseAutoSkip()) {
+      pokeUi();
+      return;
+    }
+    closeTopmost();
     pokeUi();
   }
   // Any other key is not ours, and it does not raise the controls either. It
