@@ -166,6 +166,21 @@ pub fn unregister(exe: &str) -> Result<(), String> {
     // A marker that is there and cannot be removed stops it before anything else is touched: the
     // registration stays whole and the next start tries again.
     drop_marker(exe)?;
+    take_back(exe);
+    Ok(())
+}
+
+/// Velopack's uninstall hook: everything that can go goes, whatever the marker says. The
+/// executable is about to be deleted, so there is no next start to retry from and nothing left for
+/// a marker to guard. Answers the marker's error, if any, for the log.
+pub fn unregister_for_uninstall(exe: &str) -> Result<(), String> {
+    let marker = drop_marker(exe);
+    take_back(exe);
+    marker
+}
+
+/// The registration's values taken back, the marker aside ([`unregister`]).
+fn take_back(exe: &str) {
     let command = crate::file_types::registry::command(exe);
     let mut gone = true;
     for group in file_types::groups() {
@@ -225,7 +240,6 @@ pub fn unregister(exe: &str) -> Result<(), String> {
         }
     }
     notify_shell();
-    Ok(())
 }
 
 /// Removes `exe`'s marker before a registration or a take-back changes anything. Only a key or

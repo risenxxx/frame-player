@@ -99,7 +99,7 @@ pub fn startup() {
             log(&format!("hook before-uninstall {v}"));
             match shell::exe() {
                 Ok(exe) => {
-                    if let Err(e) = shell::unregister(&exe) {
+                    if let Err(e) = shell::unregister_for_uninstall(&exe) {
                         log(&format!("file types: {e}"));
                     }
                 }

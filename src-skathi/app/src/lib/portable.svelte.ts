@@ -73,7 +73,10 @@ export async function initPortable() {
   await serial(async () => {
     const wanted = portable.wanted;
     const now = await readHandler();
-    if (wanted ? now !== 'all' : now !== 'none') await change(wanted);
+    if (wanted ? now !== 'all' : now !== 'none') {
+      await change(wanted);
+      await readHandler();
+    }
   });
 }
 
