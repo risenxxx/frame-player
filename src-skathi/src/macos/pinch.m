@@ -109,6 +109,11 @@ static void fp_pinch_arm(NSWindow *window) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
       g.armed = NO;
       if (!g.pending || !g.ours) return;
+      // The picture went to another window meanwhile (the mini player in or out): this frame is not its.
+      if (window != fp_picture_window()) {
+          g.pending = NO;
+          return;
+      }
       if (fp_uptime() - g.lastSet < fp_spacing(window) - 0.0005) return fp_pinch_arm(window);
       fp_pinch_set(window, "timer");
     });

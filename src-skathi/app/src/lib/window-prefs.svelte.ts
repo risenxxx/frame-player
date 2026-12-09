@@ -621,8 +621,11 @@ let liveResize = false;
 /// waits for the end, and then looks once, as after a drag.
 export function miniLiveResize(on: boolean) {
   liveResize = on;
-  if (on) clearTimeout(snapTimer);
-  else scheduleMiniSnap();
+  if (on) {
+    // A snap waiting to look, and a glide already under way: the gesture has the window now.
+    clearTimeout(snapTimer);
+    glideSeq++;
+  } else scheduleMiniSnap();
 }
 
 /// Called for every move event; the work happens once the window has been let go.
@@ -696,8 +699,8 @@ async function snapMiniToEdges() {
     y = Math.min(Math.max(y, area.position.y), Math.max(area.position.y, maxY));
 
     // Each step of the glide schedules another pass; the last one finds nothing
-    // to do and stops there.
-    if (x !== pos.x || y !== pos.y) await glideTo(win, pos.x, pos.y, x, y);
+    // to do and stops there. Not if a live resize began while the window was read.
+    if ((x !== pos.x || y !== pos.y) && !liveResize) await glideTo(win, pos.x, pos.y, x, y);
   } catch (e) {
     console.warn('mini snap failed:', e);
   }
