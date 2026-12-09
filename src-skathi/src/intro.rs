@@ -217,7 +217,10 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
     // timestamp, so that a stream without any still stops at the limit.
     let mut heard = 0.0;
     'packets: for item in ictx.packets() {
-        let Ok((s, packet)) = item else { break };
+        // The end of the file ends the iterator; an error here is a read that
+        // failed or was cut short by the deadline, and a fingerprint of half
+        // the opening must not be cached as the whole of it.
+        let Ok((s, packet)) = item else { return Ok(None) };
         if std::time::Instant::now() >= deadline {
             return Ok(None);
         }
