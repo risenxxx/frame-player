@@ -112,6 +112,13 @@ impl MpvModule {
         v
     }
 
+    /// This copy's version and its package's notes, for "what's new" after an update:
+    /// `{ version, notes, restarted }`. A file read: a task.
+    #[task]
+    pub fn update_installed_notes(&self) -> Value {
+        crate::update::installed_notes()
+    }
+
     pub fn update_state(&self) -> Value {
         let mut v = crate::update::snapshot();
         v["blocked"] = velo::not_updatable().into();
@@ -131,6 +138,7 @@ impl MpvModule {
 
     // ---- The player's small commands (commands.rs), under their Tauri names in camelCase.
 
+    #[task]
     pub fn folder_entries(&self, path: String) -> Result<Vec<String>, String> {
         commands::folder_entries(&path)
     }
@@ -874,6 +882,8 @@ pub fn main() {
     if let Err(e) = builder.run_on_main_thread(move |exit| {
         // A television that is playing is told to stop, and the LAN server goes (cast_module.rs).
         crate::cast_module::shutdown();
+        // A downloaded update the viewer did not restart for is applied as the player goes.
+        crate::update::apply_on_quit(&|e| velo::log(e), velo::not_updatable());
         done.destroy();
         i32::from(!exit.clean)
     }) {

@@ -134,6 +134,8 @@ export interface OptionalCalls {
   updateCheck(): Promise<unknown>;
   /** Starts downloading the release the check found; the state at once (`downloading`). */
   updateDownload(): unknown;
+  /** This copy's version and its package's notes: `{ version, notes, restarted }` (update.rs). */
+  updateInstalledNotes(): Promise<unknown>;
   /** The update's state now (polled during a download). */
   updateState(): unknown;
   /** The downloaded release applied: the window closes and the new version starts. */

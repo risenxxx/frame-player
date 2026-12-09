@@ -461,6 +461,12 @@ export const en = {
   'bar.update_preparing': 'Preparing update…',
   'bar.update_notes': 'What’s new in {version}',
   'bar.update_more': 'and {n} more',
+  'whatsnew.osd': 'Updated to {version}',
+  'whatsnew.tag': 'Updated',
+  'whatsnew.badge': 'What’s new in {version}',
+  'whatsnew.title': 'What’s new in {version}',
+  'whatsnew.none': 'This version came without a list of changes. The whole list is on its release page.',
+  'whatsnew.full': 'Full changelog',
 
   'step.badge': 'Frame step',
 
@@ -1040,6 +1046,9 @@ export const en = {
   'set.about_site_tip': 'Open the Frame Player website',
   'set.about_github_tip': 'Source code and issues on GitHub',
   'lic.title': 'Licenses',
+  'set.update_auto': 'Download updates automatically',
+  'set.update_auto_hint':
+    'A new version downloads in the background, then the title bar offers to restart into it. If you quit instead, it is installed as the player closes. Not on a metered connection.',
   'report.title': 'Report a problem',
   'report.row': 'Issue report',
   'report.open': 'Collect the report',

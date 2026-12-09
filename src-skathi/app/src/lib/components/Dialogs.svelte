@@ -22,6 +22,8 @@
   import TorrentPickDialog from '$lib/components/TorrentPickDialog.svelte';
   import TorrentUpdateDialog from '$lib/components/TorrentUpdateDialog.svelte';
   import VpnRouteDialog from '$lib/components/VpnRouteDialog.svelte';
+  import WhatsNewDialog from '$lib/components/WhatsNewDialog.svelte';
+  import { closeWhatsNew, whatsNew } from '$lib/whats-new.svelte';
   import { acceptConversion, cast, convertKind, declineConversion } from '$lib/cast.svelte';
   import { copyDiagnosis, diag } from '$lib/cast-diagnosis.svelte';
   import { catalog, closeCatalog } from '$lib/catalog.svelte';
@@ -87,6 +89,10 @@
   {:else}
     <ContextMenu at={overlays.ctxAt} fullscreen={chrome.fullscreen} close={() => closeContextMenu('row chosen')} actions={ctxActions} />
   {/if}
+{/if}
+
+{#if whatsNew.open && whatsNew.version}
+  <WhatsNewDialog version={whatsNew.version} notes={whatsNew.notes} onclose={closeWhatsNew} />
 {/if}
 
 {#if diag.open}

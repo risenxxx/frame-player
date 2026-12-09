@@ -351,6 +351,11 @@ struct State {
     phase: Phase,
     info: Option<UpdateInfo>,
     plan: Plan,
+    /// Velopack's updater has been started for the download (the restart, or the quit).
+    applied: bool,
+    /// Windows: a portable copy (Velopack's `Portable.zip`), which the page does not update in the
+    /// background. Velopack calls every macOS copy portable, so there it is always false.
+    portable: bool,
     /// The version whose deltas failed in this run of the player: its downloads take the full package.
     full_only: Option<String>,
 }
@@ -468,7 +473,7 @@ fn set_phase(phase: Phase) {
     state().lock().unwrap().phase = phase;
 }
 
-/// The state as the page reads it: `{ phase, version, notes, percent, error }`.
+/// The state as the page reads it: `{ phase, version, notes, percent, error, portable }`.
 pub fn snapshot() -> Value {
     let s = state().lock().unwrap();
     let (version, notes) = match &s.info {
@@ -484,7 +489,7 @@ pub fn snapshot() -> Value {
         Phase::Ready => ("ready", Some(100), None),
         Phase::Failed(e) => ("failed", None, Some(e.clone())),
     };
-    json!({ "phase": phase, "version": version, "notes": notes, "percent": percent, "error": error })
+    json!({ "phase": phase, "version": version, "notes": notes, "percent": percent, "error": error, "portable": s.portable })
 }
 
 /// One check of the feed. A copy that has an update downloaded already reports it ready rather than
@@ -505,6 +510,7 @@ pub fn check(log: &dyn Fn(&str)) -> Value {
         let um = manager(&feed)?;
         let current = um.get_current_version_as_string();
         log(&format!("check {feed}: current {current}"));
+        state().lock().unwrap().portable = cfg!(windows) && um.get_is_portable();
         *last_feed().lock().unwrap() = None;
         match um.check_for_updates().map_err(|e| e.to_string())? {
             UpdateCheck::UpdateAvailable(info) => {
@@ -665,8 +671,71 @@ pub fn apply(log: &dyn Fn(&str)) -> Result<(), String> {
     let feed = this_feed().ok_or("no feed")?;
     let um = manager(&feed)?;
     um.wait_exit_then_apply_updates(&info.TargetFullRelease, true, true, Vec::<String>::new()).map_err(|e| e.to_string())?;
+    state().lock().unwrap().applied = true;
     log(&format!("updater started for {} (silent, restart)", info.TargetFullRelease.Version));
     Ok(())
+}
+
+/// The quit of a player with an update downloaded and not applied: Velopack's updater waits for this
+/// process to end and swaps the new version in without starting it, so the next start is the new
+/// version with nothing to wait for. Called from the quit paths (`{macos,windows}/app.rs`), after the
+/// windows are gone. `blocked` is why this copy cannot replace itself (macOS: the disk image), when it
+/// cannot; then nothing is applied. Without this, Velopack would apply the package at the next start
+/// instead, a restart the viewer sees.
+pub fn apply_on_quit(log: &dyn Fn(&str), blocked: Option<String>) {
+    let info = {
+        let s = state().lock().unwrap();
+        match (&s.phase, &s.info, s.applied) {
+            (Phase::Ready, Some(info), false) => info.clone(),
+            _ => return,
+        }
+    };
+    if let Some(why) = blocked {
+        log(&format!("update {} not applied at quit: {why}", info.TargetFullRelease.Version));
+        return;
+    }
+    // The test scripts' download-only run (`headless`): the package stays for them to look at.
+    if std::env::var("FPUI_UPDATE_APPLY").is_ok_and(|v| v == "0") {
+        log(&format!("update {} not applied at quit (FPUI_UPDATE_APPLY=0)", info.TargetFullRelease.Version));
+        return;
+    }
+    let result = this_feed()
+        .ok_or_else(|| "no feed".to_string())
+        .and_then(|feed| manager(&feed))
+        .and_then(|um| um.wait_exit_then_apply_updates(&info.TargetFullRelease, true, false, Vec::<String>::new()).map_err(|e| e.to_string()));
+    match result {
+        Ok(()) => {
+            state().lock().unwrap().applied = true;
+            log(&format!("updater started for {} at quit (silent, no restart)", info.TargetFullRelease.Version));
+        }
+        Err(e) => log(&format!("apply at quit failed: {e}")),
+    }
+}
+
+/// The version Velopack says this process was restarted into after an update (its `on_restarted`
+/// hook, `{macos,windows}/velo.rs`), for the page's "what's new" on a start that has no version of
+/// its own remembered yet.
+fn restarted_into() -> &'static OnceLock<String> {
+    static R: OnceLock<String> = OnceLock::new();
+    &R
+}
+
+/// Called from Velopack's `on_restarted` hook.
+pub fn note_restarted(version: &str) {
+    let _ = restarted_into().set(version.to_string());
+}
+
+/// What this copy is and what its package says changed: `{ version, notes, restarted }`. The notes are
+/// the installed package's own (`releaseNotes` of its Velopack manifest, which `vpk pack --releaseNotes`
+/// wrote), so they are there without a network; null for a development build or a package packed
+/// without them. `restarted` is true when Velopack restarted the player into this version.
+pub fn installed_notes() -> Value {
+    let manifest = velopack::locator::auto_locate_app_manifest(velopack::locator::LocationContext::FromCurrentExe)
+        .ok()
+        .map(|l| l.get_manifest());
+    let version = manifest.as_ref().map(|m| m.version.to_string());
+    let notes = manifest.map(|m| m.release_notes).filter(|n| !n.trim().is_empty());
+    json!({ "version": version, "notes": notes, "restarted": restarted_into().get().is_some() })
 }
 
 /// The headless path of the earlier test builds, kept for the test scripts: with `FPUI_UPDATE_DELAY`

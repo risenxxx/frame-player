@@ -119,7 +119,7 @@
     startScreen,
   } from '$lib/start-screen.svelte';
   import { initWindowTitle, title } from '$lib/title.svelte';
-  import { installUpdate, updater } from '$lib/updater.svelte';
+  import { installUpdate, offered, updater } from '$lib/updater.svelte';
   import { t } from '$lib/i18n.svelte';
   import { osdPlate } from '$lib/osd.svelte';
   import { initNowPlaying } from '$lib/now-playing.svelte';
@@ -421,7 +421,7 @@
     titleSlide={title.titleSlide}
     bind:brandEl={chrome.brandEl}
     bind:chromeEl={chrome.chromeEl}
-    updateAvail={updater.available}
+    updateAvail={offered()}
     updatePct={updater.percent}
     updatePreparing={updater.preparing}
     updateReady={updater.ready}

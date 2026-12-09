@@ -31,9 +31,10 @@
   import { t } from '$lib/i18n.svelte';
   import { showOsd } from '$lib/osd.svelte';
   import { onboardingOffered, startOnboarding } from '$lib/onboarding.svelte';
+  import { whatsNewBadge } from '$lib/whats-new.svelte';
   import { IS_MAC } from '$lib/platform';
   import { answers, groupRecents, groupTitle, homeOrder, ofTorrent, pinnedFirst, searchGroups, searchWords, type RecentGroup } from '$lib/recents';
-  import { isLocalFile } from '$lib/source';
+  import { canReveal, revealSource } from '$lib/reveal';
   import {
     torrentIsPlaying,
     watchedFiles,
@@ -235,11 +236,11 @@
     if (group.missing) list.push({ glyph: 'folder', name: t('start.locate_file'), act: () => void locate(group) });
     if (group.series && !group.missing) list.push({ glyph: 'list', name: t('start.episodes'), act: () => (home.series = group.key) });
     list.push({ glyph: 'pin', name: t(group.pinned ? 'start.unpin' : 'start.pin'), act: () => setPinned(group.items, !group.pinned) });
-    if (!group.missing && isLocalFile(group.head.path)) {
+    if (!group.missing && canReveal(group.head.path)) {
       list.push({
         glyph: 'folder',
         name: t(IS_MAC ? 'ctx.reveal_mac' : 'ctx.reveal_win'),
-        act: () => void revealItemInDir(group.head.path).catch(() => {}),
+        act: () => void revealSource(group.head.path).catch(() => {}),
       });
     }
     list.push({ glyph: 'cross', name: t('start.forget'), parted: true, act: () => forgetRecents(group.items, groupTitle(group)) });
@@ -295,7 +296,7 @@
 />
 
 {#snippet nameBlock(left: boolean)}
-  <NameBlock {left} size={size.size} low={size.low} {first} {onOpenFile} {onOpenLink} {onOpenCatalog} {onOpenRoom} {onOpenSettings} onOnboarding={beta && onboardingOffered() ? () => void startOnboarding() : null} />
+  <NameBlock {left} size={size.size} low={size.low} {first} news={whatsNewBadge()} {onOpenFile} {onOpenLink} {onOpenCatalog} {onOpenRoom} {onOpenSettings} onOnboarding={beta && onboardingOffered() ? () => void startOnboarding() : null} />
 {/snippet}
 
 {#snippet offNote()}

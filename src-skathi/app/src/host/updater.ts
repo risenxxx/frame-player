@@ -20,9 +20,11 @@ export interface UpdateState {
   error: string | null;
   /** macOS: why this copy cannot replace itself (run from the disk image), else null. */
   blocked: string | null;
+  /** Windows: a portable copy, which is not updated in the background. */
+  portable: boolean;
 }
 
-export const IDLE: UpdateState = { phase: 'idle', version: null, notes: null, percent: null, error: null, blocked: null };
+export const IDLE: UpdateState = { phase: 'idle', version: null, notes: null, percent: null, error: null, blocked: null, portable: false };
 
 /** The host's answer, held to the shape above whatever an older or newer host sends. */
 export function readState(v: unknown): UpdateState {
@@ -32,7 +34,26 @@ export function readState(v: unknown): UpdateState {
   const phase = phases.includes(o.phase as UpdatePhase) ? (o.phase as UpdatePhase) : 'idle';
   const str = (x: unknown) => (typeof x === 'string' && x !== '' ? x : null);
   const pct = typeof o.percent === 'number' && Number.isFinite(o.percent) ? Math.max(0, Math.min(100, Math.round(o.percent))) : null;
-  return { phase, version: str(o.version), notes: str(o.notes), percent: pct, error: str(o.error), blocked: str(o.blocked) };
+  return { phase, version: str(o.version), notes: str(o.notes), percent: pct, error: str(o.error), blocked: str(o.blocked), portable: o.portable === true };
+}
+
+/** What this copy is, and what its own package says changed. */
+export interface InstalledNotes {
+  /** Null for a development build, which has no package. */
+  version: string | null;
+  /** The package's release notes, Markdown; null when it was packed without them. */
+  notes: string | null;
+  /** Velopack restarted the player into this version (the restart of an update). */
+  restarted: boolean;
+}
+
+/** This copy's own release notes, read from its package (no network). */
+export function installedNotes(): Promise<InstalledNotes> {
+  return call('updater.installedNotes', async () => {
+    const v = (await optional.updateInstalledNotes?.()) as Record<string, unknown> | null | undefined;
+    const str = (x: unknown) => (typeof x === 'string' && x.trim() !== '' ? x : null);
+    return { version: str(v?.version), notes: str(v?.notes), restarted: v?.restarted === true };
+  });
 }
 
 /** One check of the feed. */
