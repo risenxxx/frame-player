@@ -959,6 +959,15 @@ fn an_idle_session_stops_and_comes_back() {
         service.release(&other.info_hash).await;
         assert!(!handle.is_paused(), "a late release paused an open torrent");
         assert!(!service.idle_check(epoch(&service)).await, "a late release stopped an open torrent");
+        // A pause in flight while the torrent re-enters the set ends unpaused:
+        // the release decided (not open), the page reopened it, then the pause
+        // landed — which is the moment `undo_if_reopened` asks again.
+        let session = service.inner.lock().await.session.clone().unwrap();
+        session.pause(&handle).await.unwrap();
+        assert!(handle.is_paused());
+        service.undo_if_reopened(&session, &handle, &other.info_hash).await;
+        assert!(!handle.is_paused(), "a pause that crossed a reopen was left in place");
+        drop(session);
         // Leaving the set pauses it at once.
         service.keep(open(&[&again.info_hash]));
         let deadline = std::time::Instant::now() + Duration::from_secs(10);

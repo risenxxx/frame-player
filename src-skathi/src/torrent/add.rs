@@ -521,11 +521,29 @@ impl TorrentService {
             }
         };
         if let Some((session, handle)) = target {
-            if !handle.is_paused() {
-                let _ = session.pause(&handle).await;
+            if !handle.is_paused() && session.pause(&handle).await.is_ok() {
+                self.undo_if_reopened(&session, &handle, info_hash).await;
             }
         }
         self.stop_when_idle();
+    }
+
+    /// The set is asked again once the pause is done: the page may have
+    /// opened the torrent again between the check above and the pause, and a
+    /// stream of the reopen that is already reading would wait on a paused
+    /// torrent with no new request to unpause it. Undone, then. Asking after
+    /// rather than holding a lock across the pause keeps `keep` a plain call
+    /// that never waits on librqbit.
+    pub(super) async fn undo_if_reopened(
+        &self,
+        session: &Arc<librqbit::Session>,
+        handle: &Arc<ManagedTorrent>,
+        info_hash: &str,
+    ) {
+        let reopened = self.open.lock().unwrap_or_else(|p| p.into_inner()).contains(info_hash);
+        if reopened && handle.is_paused() {
+            let _ = session.unpause(handle).await;
+        }
     }
 }
 
