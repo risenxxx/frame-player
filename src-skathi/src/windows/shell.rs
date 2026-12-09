@@ -121,9 +121,7 @@ pub fn register(exe: &str) -> Result<(), String> {
     // of the way must not be read as complete because an earlier run had finished.
     // Read-only first: no marker (or no key) is nothing to remove; one that is there has to go,
     // and failing to open the key for writing is then an error like failing to remove it.
-    if CURRENT_USER.open(MARKERS).and_then(|k| k.get_string(exe)).is_ok() {
-        open_rw(MARKERS).and_then(|k| k.remove_value(exe)).map_err(|e| format!("{MARKERS}: {e}"))?;
-    }
+    drop_marker(exe)?;
     let groups = file_types::groups();
     for v in fixed_values(exe, groups) {
         CURRENT_USER
@@ -167,9 +165,7 @@ pub fn unregister(exe: &str) -> Result<(), String> {
     // as "some", never as a whole registration the after-update hook would write again (velo.rs).
     // A marker that is there and cannot be removed stops it before anything else is touched: the
     // registration stays whole and the next start tries again.
-    if CURRENT_USER.open(MARKERS).and_then(|k| k.get_string(exe)).is_ok() {
-        open_rw(MARKERS).and_then(|k| k.remove_value(exe)).map_err(|e| format!("{MARKERS}: {e}"))?;
-    }
+    drop_marker(exe)?;
     let command = crate::file_types::registry::command(exe);
     let mut gone = true;
     for group in file_types::groups() {
@@ -230,6 +226,25 @@ pub fn unregister(exe: &str) -> Result<(), String> {
     }
     notify_shell();
     Ok(())
+}
+
+/// Removes `exe`'s marker before a registration or a take-back changes anything. Only a key or
+/// value confirmed missing counts as no marker; any other failure, to read or to remove, is an
+/// error, and the caller stops with the registration as it was.
+fn drop_marker(exe: &str) -> Result<(), String> {
+    fn fail(e: impl std::fmt::Display) -> String {
+        format!("{MARKERS}: {e}")
+    }
+    let key = match open_rw(MARKERS) {
+        Ok(key) => key,
+        Err(e) if e.code().0 == NOT_FOUND => return Ok(()),
+        Err(e) => return Err(fail(e)),
+    };
+    match key.get_string(exe) {
+        Ok(_) => key.remove_value(exe).map_err(fail),
+        Err(e) if e.code().0 == NOT_FOUND => Ok(()),
+        Err(e) => Err(fail(e)),
+    }
 }
 
 /// `ERROR_FILE_NOT_FOUND` as an HRESULT: a key that is not there, as opposed to one there and not
