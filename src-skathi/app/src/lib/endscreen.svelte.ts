@@ -167,7 +167,12 @@ class EndOfFile {
     // button never appears — until something moves mpv, and then it appears at
     // the wrong moment. `playback.position` is whoever is actually playing.
     const now = playback.position;
-    if (!player.hasChapters) return foundIntroHint(now, this.skipUsed) ?? foundCreditsHint(now, this.skipUsed);
+    // What was found here belongs to the file mpv has open. While casting, mpv
+    // opens the next entry before the television switches to it, so the two
+    // can disagree for a moment: no offer from it then.
+    if (!player.hasChapters) {
+      return playback.remote ? null : (foundIntroHint(now, this.skipUsed) ?? foundCreditsHint(now, this.skipUsed));
+    }
     // From the position rather than the `chapter` mirror: the mirror lags a
     // seek, and the elapsed time below has to be measured against the same
     // chapter the button would skip.
