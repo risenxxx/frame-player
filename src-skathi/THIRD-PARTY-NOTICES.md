@@ -312,7 +312,8 @@ lists every change and why it was made.
 | digest | 0.10.7 | MIT OR Apache-2.0 |
 | digest | 0.11.3 | MIT OR Apache-2.0 |
 | directories | 6.0.0 | MIT OR Apache-2.0 |
-| dirs (macOS only) | 6.0.0 | MIT OR Apache-2.0 |
+| dirs (macOS only) | 5.0.1 | MIT OR Apache-2.0 |
+| dirs-sys (macOS only) | 0.4.1 | MIT OR Apache-2.0 |
 | dirs-sys | 0.5.0 | MIT OR Apache-2.0 |
 | dispatch2 (macOS only) | 0.3.1 | Zlib OR Apache-2.0 OR MIT |
 | displaydoc | 0.2.7 | MIT OR Apache-2.0 |
@@ -495,7 +496,6 @@ lists every change and why it was made.
 | network-interface | 2.0.5 | MIT OR Apache-2.0 |
 | new_debug_unreachable | 1.0.6 | MIT |
 | nix | 0.30.1 | MIT |
-| nix (macOS only) | 0.32.0 | MIT |
 | no_std_io2 | 0.9.4 | Apache-2.0 OR MIT |
 | nom | 7.1.3 | MIT |
 | nom | 8.0.0 | MIT |
@@ -612,8 +612,8 @@ lists every change and why it was made.
 | rayon-core | 1.13.0 | MIT OR Apache-2.0 |
 | rc4 | 0.2.0 | MIT OR Apache-2.0 |
 | read-fonts | 0.41.0 | MIT OR Apache-2.0 |
-| redjs | 0.11.0 | MIT OR Apache-2.0 |
-| redjs-macros | 0.11.0 | MIT OR Apache-2.0 |
+| redjs | 0.12.0 | MIT OR Apache-2.0 |
+| redjs-macros | 0.12.0 | MIT OR Apache-2.0 |
 | ref-cast | 1.0.27 | MIT OR Apache-2.0 |
 | ref-cast-impl | 1.0.27 | MIT OR Apache-2.0 |
 | regex | 1.13.2 | MIT OR Apache-2.0 |
@@ -671,40 +671,40 @@ lists every change and why it was made.
 | simplecss | 0.2.2 | Apache-2.0 OR MIT |
 | siphasher | 1.0.4 | MIT OR Apache-2.0 |
 | size_format | 1.0.2 | MIT OR Apache-2.0 |
-| sk-app | 0.11.0 | MIT OR Apache-2.0 |
-| sk-clipboard | 0.11.0 | MIT OR Apache-2.0 |
-| sk-css | 0.11.0 | MIT OR Apache-2.0 |
-| sk-desktop | 0.11.0 | MIT OR Apache-2.0 |
-| sk-editor | 0.11.0 | MIT OR Apache-2.0 |
-| sk-effects | 0.11.0 | MIT OR Apache-2.0 |
-| sk-elements | 0.11.0 | MIT OR Apache-2.0 |
-| sk-ffi | 0.11.0 | MIT OR Apache-2.0 |
-| sk-locale | 0.11.0 | MIT OR Apache-2.0 |
-| sk-payload | 0.11.0 | MIT OR Apache-2.0 |
-| sk-permissions | 0.11.0 | MIT OR Apache-2.0 |
-| sk-resample | 0.11.0 | MIT OR Apache-2.0 |
-| sk-runtime | 0.11.0 | MIT OR Apache-2.0 |
-| sk-storage | 0.11.0 | MIT OR Apache-2.0 |
-| sk-tree | 0.11.0 | MIT OR Apache-2.0 |
-| sk-windows (Windows only) | 0.11.0 | MIT OR Apache-2.0 |
-| skathi | 0.11.0 | MIT OR Apache-2.0 |
-| skathi-gpui | 0.11.0 | Apache-2.0 |
-| skathi-gpui-apple (macOS only) | 0.11.0 | Apache-2.0 |
-| skathi-gpui-collections | 0.11.0 | Apache-2.0 |
-| skathi-gpui-derive-refineable | 0.11.0 | Apache-2.0 |
-| skathi-gpui-http-client | 0.11.0 | Apache-2.0 |
-| skathi-gpui-macos (macOS only) | 0.11.0 | Apache-2.0 |
-| skathi-gpui-macros | 0.11.0 | Apache-2.0 |
-| skathi-gpui-platform | 0.11.0 | Apache-2.0 |
-| skathi-gpui-refineable | 0.11.0 | Apache-2.0 |
-| skathi-gpui-scheduler | 0.11.0 | Apache-2.0 |
-| skathi-gpui-shared-string | 0.11.0 | Apache-2.0 |
-| skathi-gpui-sum-tree | 0.11.0 | Apache-2.0 |
-| skathi-gpui-util | 0.11.0 | Apache-2.0 |
-| skathi-gpui-windows (Windows only) | 0.11.0 | Apache-2.0 |
-| skathi-gpui-ztracing | 0.11.0 | Apache-2.0 |
-| skathi-gpui-ztracing-macro | 0.11.0 | Apache-2.0 |
-| skathi-macros | 0.11.0 | MIT OR Apache-2.0 |
+| sk-app | 0.12.0 | MIT OR Apache-2.0 |
+| sk-clipboard | 0.12.0 | MIT OR Apache-2.0 |
+| sk-css | 0.12.0 | MIT OR Apache-2.0 |
+| sk-desktop | 0.12.0 | MIT OR Apache-2.0 |
+| sk-editor | 0.12.0 | MIT OR Apache-2.0 |
+| sk-effects | 0.12.0 | MIT OR Apache-2.0 |
+| sk-elements | 0.12.0 | MIT OR Apache-2.0 |
+| sk-ffi | 0.12.0 | MIT OR Apache-2.0 |
+| sk-locale | 0.12.0 | MIT OR Apache-2.0 |
+| sk-payload | 0.12.0 | MIT OR Apache-2.0 |
+| sk-permissions | 0.12.0 | MIT OR Apache-2.0 |
+| sk-resample | 0.12.0 | MIT OR Apache-2.0 |
+| sk-runtime | 0.12.0 | MIT OR Apache-2.0 |
+| sk-storage | 0.12.0 | MIT OR Apache-2.0 |
+| sk-tree | 0.12.0 | MIT OR Apache-2.0 |
+| sk-windows (Windows only) | 0.12.0 | MIT OR Apache-2.0 |
+| skathi | 0.12.0 | MIT OR Apache-2.0 |
+| skathi-gpui | 0.12.0 | Apache-2.0 |
+| skathi-gpui-apple (macOS only) | 0.12.0 | Apache-2.0 |
+| skathi-gpui-collections | 0.12.0 | Apache-2.0 |
+| skathi-gpui-derive-refineable | 0.12.0 | Apache-2.0 |
+| skathi-gpui-http-client | 0.12.0 | Apache-2.0 |
+| skathi-gpui-macos (macOS only) | 0.12.0 | Apache-2.0 |
+| skathi-gpui-macros | 0.12.0 | Apache-2.0 |
+| skathi-gpui-platform | 0.12.0 | Apache-2.0 |
+| skathi-gpui-refineable | 0.12.0 | Apache-2.0 |
+| skathi-gpui-scheduler | 0.12.0 | Apache-2.0 |
+| skathi-gpui-shared-string | 0.12.0 | Apache-2.0 |
+| skathi-gpui-sum-tree | 0.12.0 | Apache-2.0 |
+| skathi-gpui-util | 0.12.0 | Apache-2.0 |
+| skathi-gpui-windows (Windows only) | 0.12.0 | Apache-2.0 |
+| skathi-gpui-ztracing | 0.12.0 | Apache-2.0 |
+| skathi-gpui-ztracing-macro | 0.12.0 | Apache-2.0 |
+| skathi-macros | 0.12.0 | MIT OR Apache-2.0 |
 | skathi-taffy | 0.16.1 | MIT |
 | skrifa | 0.44.0 | MIT OR Apache-2.0 |
 | slab | 0.4.12 | MIT |
@@ -887,7 +887,7 @@ Bundled into the interface (`app.skpk`).
 
 | Package | Version | License |
 |---|---|---|
-| @skathi-native/runtime | 0.11.0 | MIT OR Apache-2.0 |
+| @skathi-native/runtime | 0.12.0 | MIT OR Apache-2.0 |
 | svelte | 5.59.0 | MIT |
 
 ---

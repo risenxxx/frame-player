@@ -14,7 +14,17 @@
  * (`sizeClass`: SD, 720p, 1080p — a class, not a resolution, so a yes for 1281×721 covers 1920×1080);
  * a larger class (more work for this computer, a bigger temporary copy) asks again, as does anything
  * else that differs. A picture whose size mpv did not give is no class at all: it matches nothing
- * remembered and is never remembered. Settings → TV lists the remembered answers and forgets them.
+ * remembered under a kind and is never remembered under one.
+ *
+ * The yes has a **scope**, picked in the dialog: this kind of file on this television (`kind`, all of
+ * the above), or every file on this television (`device`: whatever it cannot show by itself is
+ * converted, of any codec, container, shape or size — the conversion's own limits still hold, and an
+ * unknown size is covered). It is matched by the television's key alone — never by name and model,
+ * which a second set of the same model and name shares: a yes that wide must not pass to another
+ * television, and a key that moved costs one question. There is no "this kind on any television": a
+ * new set is asked about once.
+ * A `device` yes takes the place of the `kind` ones under that television's key. Settings → TV lists the remembered
+ * answers and forgets them.
  */
 
 /// The television as this file needs it: a `TvDevice` (`state.svelte.ts`, which imports this file's
@@ -76,12 +86,24 @@ export function convertSignature(
   };
 }
 
-/// One remembered "yes": the television and the signature, nothing about the file.
-export interface ConvertAllowance extends ConvertSignature {
-  size: SizeClass;
+/// How far a remembered yes reaches on its television: one kind of file, or every file.
+export type ConvertScope = 'kind' | 'device';
+
+/// The television a remembered yes is about: its key, and its name and model to find it by.
+interface AllowedDevice {
   device: string;
   name: string;
   model: string;
+}
+
+/// One remembered "yes": the television, and for a `kind` the signature — nothing about the file.
+/// An entry stored before scopes existed has none and is a `kind`.
+export type ConvertAllowance =
+  | (AllowedDevice & ConvertSignature & { scope?: 'kind'; size: SizeClass })
+  | (AllowedDevice & { scope: 'device' });
+
+function isKind(entry: ConvertAllowance): entry is Extract<ConvertAllowance, ConvertSignature> {
+  return entry.scope !== 'device';
 }
 
 export function loadAllowances(): ConvertAllowance[] {
@@ -96,10 +118,10 @@ export function loadAllowances(): ConvertAllowance[] {
 function isAllowance(value: unknown): value is ConvertAllowance {
   if (!value || typeof value !== 'object') return false;
   const v = value as Record<string, unknown>;
+  if (!(typeof v.device === 'string' && typeof v.name === 'string' && typeof v.model === 'string')) return false;
+  if (v.scope === 'device') return true;
   return (
-    typeof v.device === 'string' &&
-    typeof v.name === 'string' &&
-    typeof v.model === 'string' &&
+    (v.scope === undefined || v.scope === 'kind') &&
     (v.why === 'codec' || v.why === 'refused') &&
     typeof v.codec === 'string' &&
     typeof v.container === 'string' &&
@@ -120,7 +142,7 @@ function save(all: readonly ConvertAllowance[]): void {
 /// and model a person would recognise it by, as the transport profile finds it. Only both, and only
 /// when both are known: a set found by the unicast sweep may give no model, and two televisions
 /// called "Living room" are then one name and nothing else — a yes for one is not the other's.
-function sameDevice(entry: ConvertAllowance, device: Tv): boolean {
+function sameDevice(entry: AllowedDevice, device: Tv): boolean {
   if (entry.device === device.key) return true;
   return entry.name !== '' && entry.model !== '' && entry.name === device.name && entry.model === device.model;
 }
@@ -129,27 +151,40 @@ function sameKind(entry: ConvertSignature, sig: ConvertSignature): boolean {
   return entry.why === sig.why && entry.codec === sig.codec && entry.container === sig.container && entry.target === sig.target;
 }
 
-/// Whether the viewer already said "convert, don't ask again" for this television and this kind of
-/// file, at this size class or a larger one. An unknown size is allowed by nothing.
+/// Whether the viewer already said "convert, don't ask again": for every file on this television, or
+/// for this kind of file on it at this size class or a larger one. An unknown size is allowed only by
+/// the first.
 export function conversionAllowed(device: Tv, sig: ConvertSignature): boolean {
-  if (sig.size === null) return false;
-  const size = SIZE_ORDER.indexOf(sig.size);
-  return loadAllowances().some(
-    (entry) => sameDevice(entry, device) && sameKind(entry, sig) && SIZE_ORDER.indexOf(entry.size) >= size,
-  );
+  const size = sig.size === null ? -1 : SIZE_ORDER.indexOf(sig.size);
+  return loadAllowances().some((entry) => {
+    if (!isKind(entry)) return entry.device === device.key;
+    if (!sameDevice(entry, device)) return false;
+    return size >= 0 && sameKind(entry, sig) && SIZE_ORDER.indexOf(entry.size) >= size;
+  });
 }
 
-/// Remember a "yes". An entry for the same television and kind is replaced by the larger of the
-/// two sizes, so the list holds one line per kind. A signature with no known size is not remembered.
-export function allowConversion(device: Tv, sig: ConvertSignature): void {
+/// Remember a "yes" under `scope`. A `kind` entry for the same television and kind is replaced by the
+/// larger of the two sizes, so the list holds one line per kind; a signature with no known size is not
+/// remembered as a kind. A `device` entry replaces the entries under that television's key — not
+/// those matched by name and model, which may be another television's.
+export function allowConversion(device: Tv, sig: ConvertSignature, scope: ConvertScope = 'kind'): void {
+  const all = loadAllowances();
+  const who: AllowedDevice = { device: device.key, name: device.name, model: device.model };
+  if (scope === 'device') {
+    save([...all.filter((entry) => entry.device !== device.key), { ...who, scope: 'device' }]);
+    return;
+  }
   const known = sig.size;
   if (known === null) return;
-  const all = loadAllowances();
-  const previous = all.find((entry) => sameDevice(entry, device) && sameKind(entry, sig));
+  // Already covered by a yes for the whole television: nothing narrower is added beside it.
+  if (all.some((entry) => !isKind(entry) && entry.device === device.key)) return;
+  const previous = all.find(
+    (entry): entry is Extract<ConvertAllowance, ConvertSignature> => isKind(entry) && sameDevice(entry, device) && sameKind(entry, sig),
+  );
   const size =
     previous && SIZE_ORDER.indexOf(previous.size) > SIZE_ORDER.indexOf(known) ? previous.size : known;
   const rest = all.filter((entry) => entry !== previous);
-  rest.push({ device: device.key, name: device.name, model: device.model, ...sig, size });
+  rest.push({ ...who, ...sig, scope: 'kind', size });
   save(rest);
 }
 

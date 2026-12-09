@@ -264,7 +264,7 @@ export const mainWindow = {
     }),
   /**
    * Feature `taskbarProgress`. Skathi's window has the method since the pin 1b22a3a3 (argon-chat/skathi#188), behind the
-   * Cargo feature `badge` of its `sk-app` crate, which this host is built without: the call throws `NotSupportedError`
+   * Cargo feature `badge` of the `skathi` crate, which this host is built without: the call throws `NotSupportedError`
    * where it threw a `TypeError` before, and the page's caller ignores either (bridge.svelte.ts).
    * TODO(skathi-api): to adopt it, the host needs `badge` (README, "Skathi's own APIs") and `progress` here is 0..100
    * where Skathi's is 0..1.
@@ -351,6 +351,19 @@ export function windowShapeLock(shape: { width: number; height: number }): Promi
 export function windowPlayerKeys(what: 'begin' | 'end'): boolean {
   count('window.playerKeys');
   return hostCall(() => optional.playerKeys?.(what) ?? false, false);
+}
+
+/**
+ * The page's idle rule has hidden the cursor (`chrome.cursorHidden`). On macOS `cursor: none` does not: Skathi
+ * draws `none` as the arrow there, and only a key press hid the cursor, through the engine's own "hidden until
+ * the mouse moves". So the host does the same here, and only where the pointer rests over the player's key
+ * window with nothing of ours or another application's above it (fullscreen.m `fpui_cursor_rest`). The next
+ * mouse move brings the cursor back, as the setting wants. False where it did not hide it, or the host lacks
+ * the call (Windows, where `cursor: none` is enough).
+ */
+export function windowCursorRest(): boolean {
+  count('window.cursorRest');
+  return hostCall(() => optional.cursorRest?.() ?? false, false);
 }
 
 /** With `alwaysOnTop`, which the mini player sets beside it, the window floats over other apps' fullscreen Spaces. */

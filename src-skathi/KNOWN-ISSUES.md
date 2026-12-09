@@ -10,7 +10,7 @@ symptom as it was reported, the build it was seen in, the status, and the cause 
 | 2 | Moving the window stops the video and the seekbar | Windows beta.1 | Fixed in Skathi (#110), with the pin at 8a9b3acb; measured on the PC (beta.4) |
 | 3 | While resizing, the video lags and flickers, as if frames jump back | Windows beta.1 | Fixed on `sklayer` (840b7c3); measured on the PC: 0 of 40 steps (beta.4). Reported again in beta.5: see 20 |
 | 4 | Dropping a file onto the window does nothing | macOS `v2` | Fixed in the stub. Run on macOS through devtools' drop; not yet run on Windows or with a real Finder drag |
-| 5 | `bun install --frozen-lockfile` in `app/` fails on Windows: integrity check of both Skathi tarballs | Windows beta.3 build | Two causes: xattrs on the Mac, then the gzip header's OS byte (0x0a on Windows, 0x13 on macOS). Both fixed in the packer (50289b4: byte 9 is 0xff everywhere); lock from the Mac. To confirm: a PC pack gives the same hashes |
+| 5 | `bun install --frozen-lockfile` in `app/` fails on Windows: integrity check of both Skathi tarballs | Windows beta.3 build | Two causes: xattrs on the Mac, then the gzip header's OS byte (0x0a on Windows, 0x13 on macOS). Both fixed in the packer (50289b4: byte 9 is 0xff everywhere); lock from the Mac. Retired 2026-12-09: the packages come from npm since Skathi 0.12, and the packer is gone |
 | 6 | `cargo clippy` warns 8 times on Windows | Windows beta.3 build | Fixed (6141659): none on Windows. macOS: 9 warnings, none in code changed since beta.4 |
 | 7 | The notices may not cover the Windows libmpv (0.42 + libplacebo, statically linked) or the MSVC runtime DLLs shipped beside it | Windows beta.3 | Not checked |
 | 8 | The mouse wheel moves the volume by 2–3 instead of 5 | Windows beta.3 | Fixed in Skathi (#121): a notch is 100 px; the stub's rescale removed with the pin at 2dc47fbb. Not measured on screen (no synthetic input) |
@@ -347,6 +347,10 @@ differ in one byte: the gzip header's OS field. zlib writes 0x0a on Windows and 
 with that byte set to 0x13 hashes exactly to the Mac's lock entries, at both pins. The fix is for the packer to
 write one fixed byte on every system and regenerate the lock once. Until then the lock matches the machine that
 last wrote it.
+
+**Retired** (2026-12-09). Since Skathi 0.12 the two packages come from npm at the crate's version, and
+`scripts/fetch-skathi.mjs` is gone with the git pin: nothing is packed on either system, and `bun.lock` holds
+the registry's hashes.
 
 ## 6. `cargo clippy` warnings
 
@@ -4315,3 +4319,44 @@ back, so it held until a press elsewhere. Windows draws the page with the same e
 is left alone. Measured after, on the Mac: after a press, a 15 s drag paused and playing, every hide took 216-230 ms
 on screen, as before any press; during the drag the bar stayed up (`chrome.idle` false for all 15.5 s). The engine's
 part (a state rung that overrides a running transition) is Skathi's and not changed here.
+
+## 105. The cursor stayed over the picture after the bars hid on their own, until a key or a mouse move (macOS)
+
+**Seen** (issue #166, beta.86, macOS 27.2.1). The bars faded after the delay, the page had `chrome.idle` and the
+`nocursor` class, and the arrow stayed until the mouse moved or a key was pressed; Space hid it at once. The same on a
+local build at the older pin `6f14643`.
+
+**Cause (from source, at the pin `b2e5f22` and at Skathi master `9f8a642`).** `cursor: none` never hid anything in
+version 2 on a Mac. `sk-css` maps the keyword to gpui's `CursorStyle::Hidden` (`mapper.rs`, `K::None => C::Hidden`),
+and gpui_macos draws that as the arrow (`native_cursor` in `vendor/gpui/crates/gpui_macos/src/window.rs`:
+`| CursorStyle::Hidden => arrowCursor`); `apply_cursor_style` only invalidates the view's cursor rectangles, so the
+window's one rectangle is registered with the arrow again. The only path that hides the cursor is gpui's
+`hide_cursor_until_mouse_moves` (`[NSCursor setHiddenUntilMouseMoves:YES]`, `gpui_macos/src/platform.rs`), taken on a
+key press, which is why Space worked. Not a regression: the same mapping is in every gpui the player was pinned to
+(`ef05abfe` under the first pin `5cada8fa`, `830dd237` under `1b22a3a`, `d717e4a1` under `6f14643`, `1807a844` under
+`b2e5f22`), and no commit of the repository ever hid the cursor natively. The comment over `CURSOR_SETTLE_MS` came
+with the page from version 1, where `cursor: none` was WebKit's and worked.
+
+**Fix (the host).** When the page's rule hides the cursor (`chrome.cursorHidden`, after `CURSOR_SETTLE_MS`), it calls
+`windowCursorRest`, and on a Mac the host does what a key press does, `setHiddenUntilMouseMoves:YES`
+(`fpui_cursor_rest`, fullscreen.m), only when the application is active, the window the player is in now (the main
+window or the mini player's panel) is key and on screen, and the pointer is over it with no other window above it
+there. The next mouse move brings the arrow back. `FPUI_FS_LOG` prints a `[fpui cursor] rest` line per call with the
+reason it was left shown; the `chromelog` step of `FPUI_GLASS_SEQ` now says what the page decided (`cursor
+hidden|shown`). Windows is unchanged: `cursor: none` hides it there (gpui_windows draws `Hidden` as no cursor).
+
+**Measured** (macOS 26.5.2, a clean `FPUI_DATA_DIR`, `FPUI_MUTE=1`, the window in front; no synthetic input: the
+system refused posted events, so the window was placed around the resting real pointer (`zoom`) or away from it,
+the page driven in process (`ptr:`/`hptr:`/`key:` steps), and `CGCursorIsVisible` read every 100 ms for 10 s from
+the launch):
+
+| Run | beta.86 (release) | This build |
+|---|---|---|
+| Rest after the file opens, then a page-level move and rest | shown throughout | hidden 0.2 s into the watch (page t≈950 ms), again after the move; to the end |
+| Two presses on the picture through the host's event path | shown throughout | hidden 0.4 s in; to the end |
+| Space twice (the page's handler, not gpui's key path) | shown throughout | hidden 0.4 s in; to the end |
+| The window small and away from the resting pointer (2 runs) | shown throughout | shown throughout; the host: "the pointer is outside the window" |
+
+In every run the page had `idle 1` and, in this build, `cursor hidden`. **Not checked**: a real mouse move bringing the
+arrow back (AppKit's own contract for this call), a pointer over the settings' or a menu's window, native
+fullscreen, the mini player, macOS 27.

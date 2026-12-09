@@ -931,6 +931,32 @@ int fpui_own_window(int what) {
     return 1;
 }
 
+// ---- The cursor at rest (`fpui_cursor_rest`).
+// The page hides the cursor when the bars go idle with `cursor: none`, and on a Mac that hides nothing: Skathi
+// maps `none` to gpui's `CursorStyle::Hidden`, which gpui_macos draws as the arrow (`native_cursor`). Only a key
+// press hid it, through gpui's own `[NSCursor setHiddenUntilMouseMoves:YES]`. So the page calls this when its
+// rule says the cursor goes, and this does what the key press does: hidden until the mouse moves, which is the
+// way back the setting wants. Only where the viewer is looking at our picture: the application active, the
+// window the player is in now (the main window or the mini player's panel) key and on screen, and the pointer
+// over it with no other window above it there (a menu's or the settings' window, another application's).
+// Returns 1 when it hid the cursor. Main thread.
+// FPUI_FS_LOG: a line per call, with the reason it was left shown.
+static int fp_cursor_rest_said(const char *why, int hid) {
+    if (getenv("FPUI_FS_LOG")) fprintf(stderr, "[fpui cursor] rest t=%.1f %s\n", fp_now_ms(), why);
+    return hid;
+}
+int fpui_cursor_rest(void) {
+    NSWindow *w = fp_player_now();
+    if (!w || !w.visible || w.miniaturized) return fp_cursor_rest_said("shown: no player window on screen", 0);
+    if (!NSApp.isActive || !w.isKeyWindow) return fp_cursor_rest_said("shown: not the key window of the active app", 0);
+    NSPoint p = NSEvent.mouseLocation;
+    if (!NSPointInRect(p, w.frame)) return fp_cursor_rest_said("shown: the pointer is outside the window", 0);
+    if ([NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:0] != w.windowNumber)
+        return fp_cursor_rest_said("shown: another window is over the pointer", 0);
+    [NSCursor setHiddenUntilMouseMoves:YES];
+    return fp_cursor_rest_said("hidden until the mouse moves", 1);
+}
+
 // ---- The keyboard across the mini player's way in and out (`fpui_player_keys`).
 // The mini player is Skathi's panel, which is nonactivating: a click on it while another application is active
 // gives it the keyboard and leaves that application the active one. Skathi's swap back to the player's own

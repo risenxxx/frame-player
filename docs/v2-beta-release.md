@@ -447,7 +447,23 @@ build with `FP_VERSION` (no clippy and no tests: `rust-v2.yml` runs both on each
 it), `vpk pack`, the installers → `publish`, on Linux, only when both built: trim each feed to its
 newest three versions, sign, upload packages (`immutable`, a year), installers (`no-cache`), feeds and
 signatures last (`no-cache`), read the public feeds back and verify them, the GitHub pre-release with
-the dmg, the pkg, Setup.exe and `SHA256SUMS.txt` (which creates the tag), and the prune. Nothing is
+the dmg, the pkg, Setup.exe, this version's `.nupkg` packages and `SHA256SUMS.txt` (which creates the tag), and the prune.
+An installed copy downloads each package from that release first (`RELEASES_BASE`/`v<version>`/the
+feed's file name) and from the bucket only when that fails, every attempt held to the signed feed's size
+and SHA-256: some networks cut long transfers from the bucket's host while the feed, a few kilobytes,
+gets through. The feed stays in the bucket — its address is compiled in, and file names in it may not
+be URLs (velopack#1135) — so a copy built before this change keeps downloading from the bucket. The
+GitHub attempt has a budget of a minute plus the package at 128 KiB/s (`release_timeout_ms`; Velopack
+1.2.161 offers one whole-request deadline and no stall timeout), so a transfer that hangs gives way to
+the bucket rather than holding the update. A release whose GitHub assets are missing or incomplete is
+not repaired by the workflow — the next push sees the tag and skips. A missing or mismatched file is a
+failed first attempt and the copy downloads from the bucket as it did before this change — which is no
+update at all on a network that cuts the bucket's transfers, the very case the release path is for. So
+such a release does need repairing: upload the bucket's packages for that version
+(the bytes the signed feed already names) with `gh release upload v<version> <files> --clobber`.
+Only the built-in feed address (`FEED_BASE`/`<platform>`, exactly, trailing slashes ignored) tries the release first — whether it
+came from the default or from an `FPUI_UPDATE_FEED` that names that same address. Any other override,
+even another folder on the same host, downloads from its own folder only. Nothing is
 uploaded until both platforms built, so a failed platform leaves the bucket and the tags as they were.
 
 Where it differs from "CI" above:
