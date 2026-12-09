@@ -2,7 +2,7 @@
   /// Settings → General: the language, the window, the controls and the
   /// pointer, the files the player opens (the default app, a portable copy's
   /// handler).
-  import { portable, setHandler } from '$lib/portable.svelte';
+  import { portable, refreshHandler, setHandler } from '$lib/portable.svelte';
   import {
     canSetDefault,
     defaultApp,
@@ -43,7 +43,17 @@
 
   // Read whenever the page opens: another application, or the viewer in Finder, may have taken a
   // type since the last look.
-  onMount(() => void refreshDefaultApp());
+  onMount(() => {
+    void refreshDefaultApp();
+    // A portable copy's switch shows what the registry says now: another copy
+    // may have taken the file types while this one ran. Read again on opening
+    // and whenever the window comes back to the front; read-only, unlike
+    // `initPortable`, which also applies the saved preference.
+    void refreshHandler();
+    const onFocus = () => void refreshHandler();
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  });
 
   /// What the player opens now, in the row's hint (macOS).
   function defaultHint(): string {

@@ -15,7 +15,7 @@
 //!   uninstall hook ([`unregister`]), and at the start of an installed copy whose registration is
 //!   missing, older than [`SCHEME`] or pointing at another copy ([`refresh`]); a development build
 //!   registers nothing. A portable copy registers only when the viewer turns its switch on in the
-//!   settings ([`set`]); it is off until then, so a copy run from a stick leaves the machine as it
+//!   settings ([`set`], [`ownership`]); it is off until then, so a copy run from a stick leaves the machine as it
 //!   found it (ROADMAP-v2, V2-29).
 
 use windows_registry::{Key, CURRENT_USER};
@@ -46,7 +46,7 @@ pub fn refresh() {
     std::thread::spawn(|| {
         let Ok(exe) = exe() else { return };
         let marker = CURRENT_USER.open(MARKERS).and_then(|k| k.get_string(&exe));
-        if marker.as_deref() == Ok(SCHEME) && points_here(&exe) {
+        if marker.as_deref() == Ok(SCHEME) && ownership(&exe) == Ownership::All {
             return;
         }
         match register(&exe) {
@@ -56,29 +56,58 @@ pub fn refresh() {
     });
 }
 
-/// Whether the file types open `exe` now: any of its ProgIds' command is this executable's. Read
-/// from the registry, not from a preference: with an installed copy beside a portable one, the last
-/// to register holds them.
-pub fn points_here(exe: &str) -> bool {
+/// How many of the player's ProgIds open a given executable.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ownership {
+    /// Every one: a registration that went through.
+    All,
+    /// Some: a registration that failed part of the way, or another copy that registered since
+    /// over part of it. Not done, and not nothing to take back either.
+    Some,
+    None,
+}
+
+impl Ownership {
+    /// The page's `shellHandlerState`: `all`, `some` or `none`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Ownership::All => "all",
+            Ownership::Some => "some",
+            Ownership::None => "none",
+        }
+    }
+}
+
+/// Whether the file types open `exe` now, read from the registry, not from a preference: with an
+/// installed copy beside a portable one, the last to register holds them.
+pub fn ownership(exe: &str) -> Ownership {
     let command = file_types::registry::command(exe);
-    file_types::groups().iter().flat_map(|g| &g.extensions).any(|ext| {
-        CURRENT_USER
+    let (mut ours, mut total) = (0usize, 0usize);
+    for ext in file_types::groups().iter().flat_map(|g| &g.extensions) {
+        total += 1;
+        let here = CURRENT_USER
             .open(classes(&format!("{}\\shell\\open\\command", prog_id(ext))))
             .and_then(|k| k.get_string(""))
-            .is_ok_and(|c| c.eq_ignore_ascii_case(&command))
-    })
+            .is_ok_and(|c| c.eq_ignore_ascii_case(&command));
+        ours += usize::from(here);
+    }
+    match ours {
+        0 => Ownership::None,
+        n if n == total => Ownership::All,
+        _ => Ownership::Some,
+    }
 }
 
 /// A portable copy's switch (the page's `shellHandlerSet`): register this executable, or take its
 /// registration back. Either way the answer is what the registry says afterwards.
-pub fn set(on: bool) -> Result<bool, String> {
+pub fn set(on: bool) -> Result<Ownership, String> {
     let exe = exe()?;
     if on {
         register(&exe)?;
     } else {
         unregister(&exe);
     }
-    Ok(points_here(&exe))
+    Ok(ownership(&exe))
 }
 
 /// Writes the registration for `exe` and tells Explorer.

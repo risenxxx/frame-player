@@ -274,22 +274,22 @@ impl MpvModule {
         commands::portable_state()
     }
 
-    /// Whether the file types open this copy now (shell.rs `points_here`). A task: it reads a
-    /// ProgId per extension until one answers.
+    /// Whether the file types open this copy now: `all`, `some` (a registration that went part of
+    /// the way) or `none` (shell.rs `ownership`). A task: it reads a ProgId per extension.
     #[task]
-    pub fn shell_handler_state(&self) -> bool {
-        shell::exe().is_ok_and(|exe| shell::points_here(&exe))
+    pub fn shell_handler_state(&self) -> String {
+        shell::exe().map_or(shell::Ownership::None, |exe| shell::ownership(&exe)).as_str().to_string()
     }
 
     /// A portable copy's switch: register it for the file types, or take that back (shell.rs `set`).
-    /// Answers whether they open this copy afterwards. Refused for any other copy: an installation's
-    /// registration is its installer's.
+    /// Answers what `shell_handler_state` would afterwards. Refused for any other copy: an
+    /// installation's registration is its installer's.
     #[task]
-    pub fn shell_handler_set(&self, on: bool) -> Result<bool, String> {
+    pub fn shell_handler_set(&self, on: bool) -> Result<String, String> {
         if commands::portable_root().is_none() {
             return Err("not a portable copy".into());
         }
-        shell::set(on)
+        shell::set(on).map(|o| o.as_str().to_string())
     }
 
     /// Whether mpv draws into a layer under the window (the page then asks for a transparent backdrop).

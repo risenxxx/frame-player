@@ -22,16 +22,23 @@ export function systemAccent(): string | null {
 /** The system's accent was changed, to this. */
 export const systemAccentChanged = signal<string>();
 
-/** Windows: whether the file types open this copy now. False where the host has no answer (macOS). */
-export async function shellHandlerState(): Promise<boolean> {
+/**
+ * How many of the file types open this copy now: `all`, `some` (a registration that went part of the
+ * way, or another copy that took part of it since) or `none`. `none` where the host has no answer (macOS).
+ */
+export type HandlerState = 'all' | 'some' | 'none';
+const handlerState = (v: unknown): HandlerState => (v === 'all' || v === 'some' ? v : 'none');
+
+/** Windows: the file types' state for this copy, read from the registry. */
+export async function shellHandlerState(): Promise<HandlerState> {
   count('system.shellHandlerState');
-  return (await optional.shellHandlerState?.()) === true;
+  return handlerState(await optional.shellHandlerState?.());
 }
-/** Windows, a portable copy only: register it for the file types, or take that back. Throws the host's refusal. */
-export async function shellHandlerSet(arg: { on: boolean }): Promise<boolean> {
+/** Windows, a portable copy only: register it for the file types, or take that back; the state afterwards. Throws the host's refusal. */
+export async function shellHandlerSet(arg: { on: boolean }): Promise<HandlerState> {
   count('system.shellHandlerSet');
   if (!optional.shellHandlerSet) throw new Error('no shell registration on this host');
-  return (await optional.shellHandlerSet(arg.on)) === true;
+  return handlerState(await optional.shellHandlerSet(arg.on));
 }
 
 /** Whether this is a portable copy (Windows) and where its state is. An installed copy where the host has no answer (macOS). */

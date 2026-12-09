@@ -988,9 +988,9 @@ export const zh = {
   'set.default_app_audio': '同时包括音频',
   'set.default_app_audio_hint': 'mp3、flac、m4a 等音频文件也用此播放器打开。',
   'set.handler':
-    '用此副本打开视频文件',
+    '为视频文件注册此副本',
   'set.handler_hint':
-    '默认关闭，需手动开启：从 U 盘运行的副本不会改动这台电脑。Windows 只能把文件类型关联到一个具体路径；如果此副本之外还有常规安装的版本，则由最后运行的那一个打开文件。',
+    '默认关闭，需手动开启：从 U 盘运行的副本不会改动这台电脑。开启后，此副本会出现在“打开方式”和 Windows 的默认应用中，并打开尚未选择默认程序的视频类型；若要让它成为其余类型的默认程序，请通过上方的“打开设置”选择它。Windows 只能把文件类型关联到一个具体路径，因此如果此副本之外还有常规安装的版本，则由最后运行的那一个完成注册。',
   'set.portable_foot': '设置、观看历史和缓存位于 {path}',
   'set.licenses_foot': 'Frame Player 2 基于 mpv、FFmpeg 及其他自由软件库运行，它们采用 LGPL 及其他许可证，完整文本随应用一同提供。',
   'set.licenses_open': '查看许可证',

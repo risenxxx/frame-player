@@ -1654,14 +1654,21 @@ What was decided (2026-12-10) and built:
    path goes through `data_dir()` and `cache_dir()`: the logs, the preview
    verdicts, the torrents, mpv's shaders and Skathi's own storage among them.
 2. **The file types, only when asked.** A portable copy registers nothing
-   until the viewer turns on "Open video files with this copy" in Settings →
+   until the viewer turns on "Register this copy for video files" in Settings →
    General; off is the default, so a copy run from a stick leaves the machine
    as it found it (version 1's portable copy registers itself on its first
    start). Each of the three paths tells the two kinds of copy apart:
    Velopack's install hook never runs for a portable copy; its after-update
    hook re-registers one only when the file types already open it; and
-   `shell::refresh()` at start leaves a portable copy alone. The switch reads
-   what the registry says (`shell::points_here`), not what was asked:
+   `shell::refresh()` at start leaves a portable copy alone. Registering is
+   what an installation does: "Open with", Default apps, and the default only
+   for a type nobody chose one for; Windows lets the viewer alone make it the
+   default for the rest, through the "Open Settings" button beside it. The
+   switch reads what the registry says (`shell::ownership`: all, some or none
+   of the ProgIds open this copy), not what was asked, on start, when General
+   opens and when the window comes back to the front; it is on only for all,
+   so a registration that stopped part of the way is finished by the next
+   start or click, and "off" takes back any part:
    with an installed copy beside it, the last one to register holds the types,
    and an installed copy takes them back at its next start when a portable one
    let go of them. Turning the switch off puts back the defaults the player
@@ -1696,7 +1703,9 @@ Still open, the run on a PC:
   before and after. Velopack's `Update.exe` logs to
   `%LOCALAPPDATA%\velopack` when it runs (the root launcher starts it, and so
   does an update), which this run measures;
-- the switch on, then off: Explorer opens the copy, then what it opened before;
+- the switch on, then off: the copy appears in "Open with" and Default apps
+  and opens a type with no chosen default, a type with a chosen default
+  keeps it until "Open Settings" changes it; off restores what was there;
 - an update of the portable copy keeps `FramePlayer2-data` and, when it was
   registered, the registration;
 - the copy moved to another drive opens its history;

@@ -18,7 +18,7 @@
  * registration with it at its next start.
  */
 
-import { portableState, shellHandlerSet, shellHandlerState } from '$host/system';
+import { portableState, shellHandlerSet, shellHandlerState, type HandlerState } from '$host/system';
 
 import { IS_MAC } from './platform';
 
@@ -58,12 +58,14 @@ export async function initPortable() {
   // On only if it was turned on: a first run has nothing stored, and a copy
   // nobody asked to register writes nothing into the machine's registry.
   const wanted = localStorage.getItem(HANDLER_KEY) === 'on';
-  await readHandler();
+  const now = await readHandler();
   // Both ways, so the preference is what is true rather than what was once
-  // asked for: a copy that holds the registration while the switch says off
-  // gives it back, which is what makes turning it off reliable even if the
-  // moment it was turned off went wrong.
-  if (wanted !== portable.handler) {
+  // asked for. "On" is every type opening this copy: a registration that
+  // stopped part of the way is done again. "Off" is none: a copy that holds
+  // any of the types while the switch says off gives them back, which is what
+  // makes turning it off reliable even if the moment it was turned off went
+  // wrong.
+  if (wanted ? now !== 'all' : now !== 'none') {
     await shellHandlerSet({ on: wanted }).catch((e) => {
       console.warn('could not set the shell handler:', e);
     });
@@ -79,6 +81,18 @@ export async function setHandler(on: boolean) {
   await readHandler();
 }
 
-async function readHandler() {
-  portable.handler = await shellHandlerState().catch(() => false);
+/**
+ * The switch's state read again from the registry, changing nothing: another
+ * copy may have registered while this one ran. For the settings when they open
+ * and when the window comes back to the front.
+ */
+export async function refreshHandler() {
+  if (portable.active) await readHandler();
+}
+
+/** On only when every type opens this copy: a partial registration shows off, and the next click finishes it. */
+async function readHandler(): Promise<HandlerState> {
+  const now = await shellHandlerState().catch((): HandlerState => 'none');
+  portable.handler = now === 'all';
+  return now;
 }

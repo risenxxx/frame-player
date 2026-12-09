@@ -136,10 +136,10 @@ export interface OptionalCalls {
   defaultAppRestore(): Promise<unknown>;
   /** Windows: whether this is a portable copy, whether an installer put it here, and where its state is (commands.rs `portable_state`). */
   portableState(): { portable: boolean; installed: boolean; location: string };
-  /** Windows: whether the file types open this copy now (shell.rs `points_here`). */
-  shellHandlerState(): Promise<boolean>;
-  /** Windows, a portable copy only: register it for the file types, or take that back; whether they open it afterwards. */
-  shellHandlerSet(on: boolean): Promise<boolean>;
+  /** Windows: how many of the file types open this copy now (shell.rs `ownership`): all, some (a registration that went part of the way), none. */
+  shellHandlerState(): Promise<string>;
+  /** Windows, a portable copy only: register it for the file types, or take that back; the state afterwards. */
+  shellHandlerSet(on: boolean): Promise<string>;
   /** An installed copy: one check of the signed update feed (update.rs); the state after it. */
   updateCheck(): Promise<unknown>;
   /** Starts downloading the release the check found; the state at once (`downloading`). */
