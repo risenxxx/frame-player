@@ -202,6 +202,10 @@ impl TorrentService {
         // FILE_SHARE_DELETE.
         self.drop_from_session(&old_hash).await;
         crate::thumbs::release_under(crate::thumbs::state(), &from);
+        // The openings' fingerprints of the files in it are named by paths that
+        // stop existing with the rename, so they go now, by the old folder, and
+        // so does any still being made (whether or not the rename then works).
+        crate::thumbs::forget_deleted_folder(&from);
 
         std::fs::rename(&from, &to).map_err(|e| format!("{e}"))?;
         // The cached metadata describes the torrent that no longer owns this

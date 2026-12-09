@@ -124,8 +124,11 @@ pub fn intro_find(path: String, neighbour: String) -> Result<Option<Span>, Strin
     crate::thumbs::init();
     let _qos = crate::thumbs::background_qos_scoped();
     let config = Configuration::preset_test2();
-    let a = fingerprint(&path, &config)?;
-    let b = fingerprint(&neighbour, &config)?;
+    // Noted once, when the search is taken: a clear of the caches while either
+    // file is decoded revokes both writes, not only the one under way.
+    let epoch = crate::thumbs::cache_epoch();
+    let a = fingerprint(&path, &config, epoch)?;
+    let b = fingerprint(&neighbour, &config, epoch)?;
     let Some(a) = a else { return Ok(None) };
     let Some(b) = b else { return Ok(None) };
     let segments = match_fingerprints(&a.items, &b.items, &config).map_err(|e| format!("match: {e:?}"))?;
@@ -174,15 +177,13 @@ fn intro_from_pieces(pieces: &[Piece]) -> Option<Span> {
 /// The fingerprint of the first `HEAD_SECONDS` of the file's default audio,
 /// from memory or the disk when the file has not changed. `None` for a file
 /// too short or without sound.
-fn fingerprint(path: &str, config: &Configuration) -> Result<Option<Arc<Fingerprint>>, String> {
+fn fingerprint(path: &str, config: &Configuration, epoch: u64) -> Result<Option<Arc<Fingerprint>>, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
     let key = (path.to_string(), meta.len(), meta.modified().ok());
     if let Some(hit) = cache().lock().map_err(|e| e.to_string())?.get(&key) {
         return Ok(Some(hit.clone()));
     }
     let stamp = disk::Stamp::of(path, &meta);
-    // Noted before the decode: a clear of the caches during it revokes the write.
-    let epoch = crate::thumbs::cache_epoch();
     let file = if crate::thumbs::is_private(path) { None } else { disk::dir().map(|dir| disk::file_in(&dir, &stamp)) };
     let kept = file.as_deref().and_then(|file| disk::read(file, &stamp));
     let made = match kept {

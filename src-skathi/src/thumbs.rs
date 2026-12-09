@@ -888,7 +888,8 @@ pub fn forget_thumbs_under(folder: String) -> usize {
     removed
 }
 
-/// A torrent's folder whose data the player is deleting (torrent/storage.rs):
+/// A torrent's folder whose data the player is deleting or moving away (a
+/// re-upload taking its place, torrent/storage.rs):
 /// the openings' fingerprints of the files in it go with it, and so does any
 /// still being made. Their names are hashes of paths that will not exist any
 /// more, so this is the one time they can be found by folder.
