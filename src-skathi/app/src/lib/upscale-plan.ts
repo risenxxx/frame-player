@@ -199,7 +199,11 @@ export function denoiseWanted(on: boolean, mode: UpscaleMode, systemScale: numbe
 export function shaderFiles(shader: ShaderMode | null, denoise: 'yuv' | 'rgb' | null): string[] {
   const files: string[] = [];
   if (shader) files.push(UPSCALE_SHADERS[shader].file);
-  if (denoise) files.push(denoise === 'rgb' ? DENOISE_SHADER_RGB : DENOISE_SHADER);
+  // Asked for RGB, the filter still hands over NV12 when the driver refuses
+  // the conversion and goes on scaling: both files then, each hooked on planes
+  // the other's picture does not have, so exactly one of them runs.
+  if (denoise === 'rgb') files.push(DENOISE_SHADER_RGB);
+  if (denoise) files.push(DENOISE_SHADER);
   return files;
 }
 

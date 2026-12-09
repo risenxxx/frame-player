@@ -298,7 +298,8 @@ describe('the grain filter after a driver upscaler', () => {
     expect(shaderFiles(null, null)).toEqual([]);
     expect(shaderFiles(null, 'yuv')).toEqual(['nlmeans.glsl']);
     // The SDR-to-HDR conversion hands over RGB, which the stock file never hooks.
-    expect(shaderFiles(null, 'rgb')).toEqual(['nlmeans-rgb.glsl']);
+    // The stock file stays beside it, for a conversion the driver refused (NV12 again).
+    expect(shaderFiles(null, 'rgb')).toEqual(['nlmeans-rgb.glsl', 'nlmeans.glsl']);
     expect(shaderFiles('video', null)).toEqual(['ArtCNN_C4F16_DS.glsl']);
   });
 });
