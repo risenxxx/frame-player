@@ -431,13 +431,27 @@ function applyPendingAttachments() {
 /// for mpv's first start (a room's) yields to one the viewer began meanwhile.
 let opens = 0;
 export const opensBegun = () => opens;
+/// The calls of `loadFiles` still running: one may not have decided yet whether
+/// it plays anything (a drop of audio reads the durations first), so a waiting
+/// open settles them before it reads `opensBegun`.
+const running = new Set<Promise<void>>();
+export async function opensSettled() {
+  while (running.size) await Promise.allSettled([...running]);
+}
 
 /**
  * Several files become an mpv playlist: the first plays, the rest queue.
  * Subtitle and audio files are separated out and attached to the video instead
  * — the whole set usually arrives in one drop.
  */
-export async function loadFiles(paths: string[]) {
+export function loadFiles(paths: string[]): Promise<void> {
+  const run = loadFilesNow(paths);
+  running.add(run);
+  void run.catch(() => {}).finally(() => running.delete(run));
+  return run;
+}
+
+async function loadFilesNow(paths: string[]) {
   if (paths.length === 0) return;
   // mpv is created on the first open: started now, so that it comes up while
   // the rest of this (the durations of a drop's audio, `beforeLoad`'s look at

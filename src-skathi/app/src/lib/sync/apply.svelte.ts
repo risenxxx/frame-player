@@ -41,7 +41,7 @@ import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
 import { overlays } from '../overlays.svelte';
-import { hasYtdlp, isNetworkSource, loadFiles, opensBegun, player, positionNow, startPlayer } from '../player.svelte';
+import { hasYtdlp, isNetworkSource, loadFiles, opensBegun, opensSettled, player, positionNow, startPlayer } from '../player.svelte';
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
@@ -646,6 +646,7 @@ async function openContent(ref: ContentRef | null) {
   const opened = opensBegun();
   const playerStill = async () => {
     await startPlayer();
+    await opensSettled();
     return !run.stale && roomLeaves() === left && opensBegun() === opened;
   };
   roomOpens += 1;
