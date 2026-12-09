@@ -938,10 +938,14 @@ fn an_idle_session_stops_and_comes_back() {
         // One whole answer to a HEAD: its headers, through the blank line that
         // ends them, however many reads they take — so nothing of it is left to
         // be read as the next answer.
+        // The read timeout bounds one read; the deadline bounds the whole answer,
+        // so a server trickling bytes cannot hold the test.
         let answer = |kept: &mut std::net::TcpStream| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
             let mut got = Vec::new();
             let mut byte = [0u8; 1];
             while !got.ends_with(b"\r\n\r\n") {
+                assert!(std::time::Instant::now() < deadline, "the answer did not end in time");
                 kept.read_exact(&mut byte).expect("the answer did not end");
                 got.push(byte[0]);
             }
