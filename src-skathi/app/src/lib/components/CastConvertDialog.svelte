@@ -9,14 +9,18 @@
   /// **Neither answer is the default button**: converting loads the machine and fills its disk,
   /// and a keystroke meant for something else must not start it.
   ///
-  /// "Don't ask again for this TV and this kind of file" is a switch, off each time the dialog
-  /// opens, as the VPN question's "remember" is: a season cast to one television is asked about at
-  /// its first episode only when the viewer says so, never silently. It is about the yes alone — a
-  /// cancel is not remembered, so nothing ever stops a cast without a word.
+  /// "Convert without asking" is a segmented choice of how far the yes reaches on this television —
+  /// no further than this file (the default each time the dialog opens, as the VPN question's
+  /// "remember" is off), files like this one, or every file — named values, so pills and not a list.
+  /// A season cast to one television is asked about at its first episode only when the viewer says
+  /// so, never silently; the line under the pills says what the pick covers, with the codec and size
+  /// of the file open now. It is about the yes alone — a cancel is not remembered, so nothing ever
+  /// stops a cast without a word.
   import Dialog from '$lib/components/Dialog.svelte';
   import Parts from '$lib/components/Parts.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
   import { t } from '$lib/i18n.svelte';
+  import type { ConvertScope } from '$lib/cast.svelte';
   import type { Track } from '$lib/player.svelte';
 
   interface Props {
@@ -31,18 +35,24 @@
     /// since it holds the player's own track menu out of reach. Empty when no choice is needed.
     ownAudio: readonly Track[];
     onPickAudio: (track: Track) => void;
-    onAnswer: (convert: boolean, remember: boolean) => void;
-    /// The answer can be remembered: false when mpv gave no picture size, which a remembered yes is
-    /// bounded by (`convert-memory.ts`) — the switch is not shown rather than shown and ignored.
-    rememberable: boolean;
+    onAnswer: (convert: boolean, remember: ConvertScope | null) => void;
+    /// This file's kind as a remembered yes would hold it ("MPEG-4 up to 720p"), or `null` when mpv
+    /// gave no picture size, which such a yes is bounded by (`convert-memory.ts`) — then "files like
+    /// this" is not offered rather than offered and ignored; "all files" needs no size.
+    kind: string | null;
   }
 
-  let { device, reason, subtitles, ownAudio, onPickAudio, onAnswer, rememberable }: Props = $props();
+  let { device, reason, subtitles, ownAudio, onPickAudio, onAnswer, kind }: Props = $props();
 
-  let remember = $state(false);
+  let remember = $state<ConvertScope | null>(null);
+  const scopes = $derived<[ConvertScope | null, string][]>([
+    [null, t('cast.convert_scope_ask')],
+    ...(kind === null ? [] : [['kind', t('cast.convert_scope_kind')] as [ConvertScope, string]]),
+    ['device', t('cast.convert_scope_device')],
+  ]);
 </script>
 
-<Dialog title={t('cast.convert_title')} variant="link" onclose={() => onAnswer(false, false)}>
+<Dialog title={t('cast.convert_title')} variant="link" onclose={() => onAnswer(false, null)}>
   <div class="convert-device">{device}</div>
   <div class="convert-reason">{reason}</div>
   <div class="convert-body">{t('cast.convert_what')}</div>
@@ -56,23 +66,29 @@
     </div>
   {/if}
   <div class="note wait"><Glyph name="warn" />{t('cast.convert_cost')}</div>
-  {#if rememberable}
-    <div class="convert-remember">
-      <button
-        class="switch"
-        class:on={remember}
-        role="switch"
-        aria-checked={remember}
-        aria-label={t('cast.convert_remember')}
-        onclick={() => (remember = !remember)}
-      ><span class="switch-knob"></span></button>
-      <span>{t('cast.convert_remember')}</span>
+  <div class="convert-remember">
+    <div class="convert-remember-label" id="convert-remember-label">{t('cast.convert_remember')}</div>
+    <div class="segmented" role="radiogroup" aria-labelledby="convert-remember-label">
+      {#each scopes as [value, label] (value ?? 'ask')}
+        <button
+          class="segopt"
+          class:sel={remember === value}
+          role="radio"
+          aria-checked={remember === value}
+          onclick={() => (remember = value)}
+        >{label}</button>
+      {/each}
     </div>
-  {/if}
+    {#if remember === 'kind' && kind !== null}
+      <div class="convert-remember-hint">{t('cast.convert_scope_kind_hint', { kind })}</div>
+    {:else if remember === 'device'}
+      <div class="convert-remember-hint">{t('cast.convert_scope_device_hint')}</div>
+    {/if}
+  </div>
   {#snippet footer()}
-    <button class="btn-outline" onclick={() => onAnswer(false, false)}>{t('cast.convert_cancel')}</button>
+    <button class="btn-outline" onclick={() => onAnswer(false, null)}>{t('cast.convert_cancel')}</button>
     <span class="dlg-space"></span>
-    <button class="btn-fill" onclick={() => onAnswer(true, rememberable && remember)}>{t('cast.convert_accept')}</button>
+    <button class="btn-fill" onclick={() => onAnswer(true, remember === 'kind' && kind === null ? null : remember)}>{t('cast.convert_accept')}</button>
   {/snippet}
 </Dialog>
 
@@ -98,12 +114,20 @@
   }
 
   .convert-remember {
-    display: flex;
-    align-items: center;
-    gap: 12px;
     margin-top: 14px;
+  }
+
+  .convert-remember-label {
+    margin-bottom: 8px;
     color: var(--fg);
     font-size: 13.5px;
+  }
+
+  .convert-remember-hint {
+    margin-top: 8px;
+    color: var(--fg3);
+    font-size: 12.5px;
+    line-height: 1.45;
   }
 
   .convert-body {

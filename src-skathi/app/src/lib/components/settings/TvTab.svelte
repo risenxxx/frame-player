@@ -7,11 +7,10 @@
   import { t } from '$lib/i18n.svelte';
   import {
     castCacheCapGb,
-    codecName,
+    convertKind,
     forgetConversions,
     loadAllowances,
     setCastCacheCapGb,
-    sizeLabel,
     type ConvertAllowance,
   } from '$lib/cast.svelte';
   import { showOsd } from '$lib/osd.svelte';
@@ -49,11 +48,8 @@
 
   function allowedLine(entry: ConvertAllowance): string {
     const device = entry.name || entry.model;
-    const codec = codecName(entry.codec);
-    const size = sizeLabel(entry.size);
-    return entry.container
-      ? t('cast.convert_allowed_row_in', { device, codec, container: entry.container.toUpperCase(), size })
-      : t('cast.convert_allowed_row', { device, codec, size });
+    if (entry.scope === 'device') return t('cast.convert_allowed_row_device', { device });
+    return t('cast.convert_allowed_row', { device, kind: convertKind(entry) ?? '' });
   }
 
   function forgetAllowedHere() {
