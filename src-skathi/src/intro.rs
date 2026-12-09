@@ -19,6 +19,14 @@
 //!
 //! What it cannot do: a film, an episode with no neighbour, a cold open that
 //! moves the theme, closing credits that change their music each episode.
+//!
+//! **A fingerprint is kept on disk** (`<cache>/intro/<hash>.fp`, ~18 KB, see
+//! [`disk`]): making one reads the first ten minutes of the file, which for a
+//! 4K film is gigabytes — measured 3.9 GB in ~3 s on a 2160p HEVC MKV — and
+//! that was repeated on every open of every episode, the neighbour included.
+//! A private file (`thumbs::is_private`) keeps its fingerprint in memory only,
+//! as its storyboard does, and the store goes with the thumbnail cache: cleared
+//! with it, forgotten per file and per excluded folder with it.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -68,6 +76,10 @@ const CACHE_ENTRIES: usize = 8;
 /// that price.
 const DEADLINE: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// The fingerprints kept on disk, together. Eighteen kilobytes each, so this is
+/// about nine hundred episodes; the least recently used go first.
+const DISK_BUDGET_BYTES: u64 = 16 * 1024 * 1024;
+
 /// The opening, in seconds of the file asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Span {
@@ -89,6 +101,7 @@ impl Piece {
     }
 }
 
+#[derive(Debug, PartialEq)]
 struct Fingerprint {
     items: Vec<u32>,
     /// Where the first sample fingerprinted sits in the file, in seconds.
@@ -159,15 +172,27 @@ fn intro_from_pieces(pieces: &[Piece]) -> Option<Span> {
 }
 
 /// The fingerprint of the first `HEAD_SECONDS` of the file's default audio,
-/// from the cache when the file has not changed. `None` for a file too short
-/// or without sound.
+/// from memory or the disk when the file has not changed. `None` for a file
+/// too short or without sound.
 fn fingerprint(path: &str, config: &Configuration) -> Result<Option<Arc<Fingerprint>>, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
     let key = (path.to_string(), meta.len(), meta.modified().ok());
     if let Some(hit) = cache().lock().map_err(|e| e.to_string())?.get(&key) {
         return Ok(Some(hit.clone()));
     }
-    let Some(made) = decode(path, config)? else { return Ok(None) };
+    let stamp = disk::Stamp::of(path, &meta);
+    let file = if crate::thumbs::is_private(path) { None } else { disk::dir().map(|dir| disk::file_in(&dir, &stamp)) };
+    let kept = file.as_deref().and_then(|file| disk::read(file, &stamp));
+    let made = match kept {
+        Some(kept) => kept,
+        None => {
+            let Some(made) = decode(path, config)? else { return Ok(None) };
+            if let Some(file) = &file {
+                disk::write(file, &stamp, &made);
+            }
+            made
+        }
+    };
     let made = Arc::new(made);
     let mut cache = cache().lock().map_err(|e| e.to_string())?;
     if cache.len() >= CACHE_ENTRIES {
@@ -189,6 +214,12 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
     }
     let Some(stream) = ictx.streams().best(ffmpeg::media::Type::Audio) else { return Ok(None) };
     let index = stream.index();
+    // The picture's packets are read too, and that is most of the bytes. Setting
+    // the other streams to AVDISCARD_ALL was measured and saves none of them:
+    // Matroska reads a cluster whole to find its blocks, and an interleaved MP4
+    // was read to the same byte (300 MB for ten minutes of a 6 Mb/s file, either
+    // way) — only the packets the demuxer hands out get fewer. What saves the
+    // reading is the fingerprint kept on disk (`disk`).
     let tb = stream.time_base();
     let tb = f64::from(tb.numerator()) / f64::from(tb.denominator());
     // Times are counted from the start of the file (the container's start, in
@@ -261,6 +292,202 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
     Ok(Some(Fingerprint { items, start: first.unwrap_or(0.0) }))
 }
 
+/// The fingerprints on disk: one file per source, `<cache>/intro/<hash>.fp`.
+///
+/// The name is the hash the storyboard's file is named by (path, size, mtime:
+/// `thumbs::source_hash`), so a file rewritten in place is a new name. The
+/// header repeats the path, the size and the mtime in full, and an entry is used
+/// only when all three still agree — a hash is not trusted to tell two files
+/// apart, and the path is what lets an excluded folder take its entries with it
+/// (`forget_under`). Written to a temporary name and renamed, so a reader sees a
+/// whole file or none; a file that does not parse (damaged, cut short, another
+/// format version) is treated as absent and written over.
+///
+/// Little-endian: `FPIF`, version, path length (u32) and path, size (u64),
+/// mtime in nanoseconds since 1970 (u64, 0 when unknown), start (f64), item
+/// count (u32), the items (u32 each), and an FNV-1a hash of everything before it
+/// (u32).
+pub(crate) mod disk {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::{Fingerprint, DISK_BUDGET_BYTES};
+
+    const MAGIC: &[u8; 4] = b"FPIF";
+    /// Raised whenever the layout or the fingerprint's own algorithm (its
+    /// configuration, `HEAD_SECONDS`, the decoding) changes, so that what an
+    /// older build kept is made again rather than matched against.
+    const VERSION: u8 = 1;
+    const EXT: &str = "fp";
+
+    /// What a kept fingerprint must still agree with.
+    pub(super) struct Stamp {
+        pub path: String,
+        pub len: u64,
+        pub mtime_ns: u64,
+        /// The file's name in the store.
+        pub hash: u64,
+    }
+
+    impl Stamp {
+        pub(super) fn of(path: &str, meta: &std::fs::Metadata) -> Stamp {
+            let mtime = meta.modified().ok();
+            Stamp {
+                path: path.to_string(),
+                len: meta.len(),
+                mtime_ns: mtime
+                    .and_then(|m| m.duration_since(UNIX_EPOCH).ok())
+                    .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)),
+                hash: crate::thumbs::source_hash(path, meta.len(), mtime),
+            }
+        }
+    }
+
+    /// The store's folder, made when missing.
+    pub(super) fn dir() -> Option<PathBuf> {
+        let dir = crate::commands::cache_dir().join("intro");
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(dir)
+    }
+
+    pub(super) fn file_in(dir: &Path, stamp: &Stamp) -> PathBuf {
+        dir.join(format!("{:016x}.{EXT}", stamp.hash))
+    }
+
+    fn fnv(bytes: &[u8]) -> u32 {
+        bytes.iter().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193))
+    }
+
+    pub(super) fn encode(stamp: &Stamp, print: &Fingerprint) -> Vec<u8> {
+        let path = stamp.path.as_bytes();
+        let mut out = Vec::with_capacity(4 + 1 + 4 + path.len() + 8 + 8 + 8 + 4 + print.items.len() * 4 + 4);
+        out.extend_from_slice(MAGIC);
+        out.push(VERSION);
+        out.extend_from_slice(&(path.len() as u32).to_le_bytes());
+        out.extend_from_slice(path);
+        out.extend_from_slice(&stamp.len.to_le_bytes());
+        out.extend_from_slice(&stamp.mtime_ns.to_le_bytes());
+        out.extend_from_slice(&print.start.to_le_bytes());
+        out.extend_from_slice(&(print.items.len() as u32).to_le_bytes());
+        for item in &print.items {
+            out.extend_from_slice(&item.to_le_bytes());
+        }
+        let sum = fnv(&out);
+        out.extend_from_slice(&sum.to_le_bytes());
+        out
+    }
+
+    struct Reader<'a>(&'a [u8]);
+
+    impl<'a> Reader<'a> {
+        fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+            if self.0.len() < n {
+                return None;
+            }
+            let (head, rest) = self.0.split_at(n);
+            self.0 = rest;
+            Some(head)
+        }
+        fn u32(&mut self) -> Option<u32> {
+            Some(u32::from_le_bytes(self.take(4)?.try_into().ok()?))
+        }
+        fn u64(&mut self) -> Option<u64> {
+            Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+        }
+    }
+
+    /// The path a kept file was made for, its size, mtime and fingerprint —
+    /// or `None` for anything that is not a whole file of this version.
+    pub(super) fn parse(bytes: &[u8]) -> Option<(String, u64, u64, Fingerprint)> {
+        let body = bytes.len().checked_sub(4)?;
+        let (body, sum) = bytes.split_at(body);
+        if fnv(body) != u32::from_le_bytes(sum.try_into().ok()?) {
+            return None;
+        }
+        let mut r = Reader(body);
+        if r.take(4)? != MAGIC || r.take(1)?[0] != VERSION {
+            return None;
+        }
+        let path_len = r.u32()? as usize;
+        let path = String::from_utf8(r.take(path_len)?.to_vec()).ok()?;
+        let len = r.u64()?;
+        let mtime_ns = r.u64()?;
+        let start = f64::from_le_bytes(r.take(8)?.try_into().ok()?);
+        let count = r.u32()? as usize;
+        let items = r.take(count.checked_mul(4)?)?.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).collect();
+        if !r.0.is_empty() || !start.is_finite() {
+            return None;
+        }
+        Some((path, len, mtime_ns, Fingerprint { items, start }))
+    }
+
+    pub(super) fn decode(bytes: &[u8], stamp: &Stamp) -> Option<Fingerprint> {
+        let (path, len, mtime_ns, print) = parse(bytes)?;
+        (path == stamp.path && len == stamp.len && mtime_ns == stamp.mtime_ns && !print.items.is_empty()).then_some(print)
+    }
+
+    /// The fingerprint kept for `stamp`, if there is a whole one that agrees.
+    /// A hit is touched, so the budget lets go of what is not reached for.
+    pub(super) fn read(file: &Path, stamp: &Stamp) -> Option<Fingerprint> {
+        let print = decode(&std::fs::read(file).ok()?, stamp)?;
+        if let Ok(f) = std::fs::File::options().write(true).open(file) {
+            let _ = f.set_modified(SystemTime::now());
+        }
+        Some(print)
+    }
+
+    /// Keeps `print` for `stamp` (temporary name, then a rename), then holds the
+    /// folder to its budget. A failure costs only the next open a decode.
+    pub(super) fn write(file: &Path, stamp: &Stamp, print: &Fingerprint) {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let tmp = file.with_extension(format!("{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        if std::fs::write(&tmp, encode(stamp, print)).is_err() || std::fs::rename(&tmp, file).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return;
+        }
+        if let Some(dir) = file.parent() {
+            crate::thumbs::prune_dir(dir, EXT, DISK_BUDGET_BYTES, file);
+        }
+    }
+
+    /// Every kept fingerprint, and anything half-written (the thumbnail cache's
+    /// "clear").
+    pub fn clear() {
+        let Some(dir) = dir() else { return };
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for e in entries.flatten() {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+
+    /// The one kept for `path`, as it is now.
+    pub fn forget(path: &str) {
+        let (Ok(meta), Some(dir)) = (std::fs::metadata(path), dir()) else { return };
+        let _ = std::fs::remove_file(file_in(&dir, &Stamp::of(path, &meta)));
+    }
+
+    /// Every one made for a file inside `folder` — and every one that cannot say
+    /// what it was made for, which is nothing a current build can read either.
+    pub fn forget_under(folder: &str) -> usize {
+        let Some(dir) = dir() else { return 0 };
+        let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let file = entry.path();
+            let doomed = match std::fs::read(&file).ok().as_deref().and_then(parse) {
+                Some((source, ..)) => crate::thumbs::path_under(&source, folder),
+                None => true,
+            };
+            if doomed && std::fs::remove_file(&file).is_ok() {
+                removed += 1;
+            }
+        }
+        removed
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,6 +525,71 @@ mod tests {
     #[test]
     fn a_whole_shared_head_is_not_an_opening() {
         assert_eq!(intro_from_pieces(&[piece(0.0, 590.0, 0.0)]), None);
+    }
+
+    fn stamp(path: &str, len: u64, mtime_ns: u64) -> disk::Stamp {
+        disk::Stamp { path: path.into(), len, mtime_ns, hash: 0 }
+    }
+
+    fn print() -> Fingerprint {
+        Fingerprint { items: vec![0xdead_beef, 7, u32::MAX, 0], start: 12.5 }
+    }
+
+    /// The name changes with the path, the size and the mtime, and is the
+    /// storyboard's own (`thumbs::source_hash`), which must not move: a moved
+    /// hash orphans every file both caches hold.
+    #[test]
+    fn the_name_follows_the_file() {
+        use std::time::{Duration, UNIX_EPOCH};
+        let at = Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+        let key = crate::thumbs::source_hash("/v/e01.mkv", 100, at);
+        assert_eq!(key, crate::thumbs::source_hash("/v/e01.mkv", 100, at));
+        assert_ne!(key, crate::thumbs::source_hash("/v/e02.mkv", 100, at));
+        assert_ne!(key, crate::thumbs::source_hash("/v/e01.mkv", 101, at));
+        assert_ne!(key, crate::thumbs::source_hash("/v/e01.mkv", 100, Some(UNIX_EPOCH + Duration::from_secs(1_700_000_001))));
+        let dir = std::path::Path::new("/c/intro");
+        let named = disk::file_in(dir, &disk::Stamp { hash: 0x0123_4567_89ab_cdef, ..stamp("/v/e01.mkv", 1, 1) });
+        assert_eq!(named, dir.join("0123456789abcdef.fp"));
+    }
+
+    #[test]
+    fn a_fingerprint_survives_the_disk() {
+        let dir = std::env::temp_dir().join(format!("fp-intro-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.fp");
+        let s = stamp("/v/Ép 01.mkv", 10_000_000_000, 1_700_000_000_123_456_789);
+        disk::write(&file, &s, &print());
+        assert_eq!(disk::read(&file, &s), Some(print()));
+        // Nothing half-written is left beside it.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        // Another file at that name, or this one changed, is not answered.
+        assert_eq!(disk::read(&file, &stamp("/v/Ép 02.mkv", s.len, s.mtime_ns)), None);
+        assert_eq!(disk::read(&file, &stamp(&s.path, s.len + 1, s.mtime_ns)), None);
+        assert_eq!(disk::read(&file, &stamp(&s.path, s.len, s.mtime_ns + 1)), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_file_is_not_a_fingerprint() {
+        let s = stamp("/v/e01.mkv", 5, 6);
+        let whole = disk::encode(&s, &print());
+        assert_eq!(disk::decode(&whole, &s), Some(print()));
+        assert_eq!(disk::parse(&whole).map(|(path, ..)| path).as_deref(), Some("/v/e01.mkv"));
+        // Cut short anywhere, one bit flipped anywhere, another version, empty.
+        for cut in 0..whole.len() {
+            assert_eq!(disk::decode(&whole[..cut], &s), None, "cut at {cut}");
+        }
+        for at in 0..whole.len() {
+            let mut bad = whole.clone();
+            bad[at] ^= 0x10;
+            assert_eq!(disk::decode(&bad, &s), None, "flip at {at}");
+        }
+        let mut other = whole[..whole.len() - 4].to_vec();
+        other[4] += 1;
+        let sum = other.iter().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(*b)).wrapping_mul(0x0100_0193));
+        other.extend_from_slice(&sum.to_le_bytes());
+        assert_eq!(disk::decode(&other, &s), None);
+        assert_eq!(disk::decode(&disk::encode(&s, &Fingerprint { items: vec![], start: 0.0 }), &s), None);
     }
 
     /// Two real episodes of one season, by hand:

@@ -716,7 +716,7 @@ pub fn is_private(path: &str) -> bool {
 /// "/Movies" would swallow "/Movies2" — and case-insensitive, because macOS and
 /// Windows file systems are so by default. Mirrored in JS (`isPrivatePath`);
 /// change one, change the other.
-fn path_under(path: &str, root: &str) -> bool {
+pub(crate) fn path_under(path: &str, root: &str) -> bool {
     // Separators normalized on **both** sides, matching the JS twin
     // (`pathUnder` in history.svelte.ts). The two strings come from different
     // places — a folder picked in the OS dialog against whatever mpv reports as
@@ -751,6 +751,8 @@ pub fn forget_thumbs_under(folder: String) -> usize {
     // folder excluded from the history must take them with it — one caller,
     // both stores, or the second one is the leak nobody checks.
     purge_posters(&folder);
+    // The openings' fingerprints are a third (intro.rs `disk`).
+    crate::intro::disk::forget_under(&folder);
     let Some(dir) = thumbs_dir() else {
         return 0;
     };
@@ -788,11 +790,12 @@ fn thumbs_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// Forget one file: delete its storyboard from disk.
+/// Forget one file: delete its storyboard, and its opening's fingerprint, from disk.
 pub fn forget_thumbs(path: String) {
     if let Some(file) = cache_path_for(&path) {
         let _ = std::fs::remove_file(file);
     }
+    crate::intro::disk::forget(&path);
 }
 
 /// Delete the whole thumbnail disk cache (the "clear history" action).
@@ -801,6 +804,7 @@ pub fn clear_thumb_cache() {
     // saved poster is a frame this player kept — as is a link's frame mpv
     // wrote and nothing filed yet.
     sweep_poster_frames();
+    crate::intro::disk::clear();
     if let Some(posters) = posters_dir() {
         if let Ok(entries) = std::fs::read_dir(posters) {
             for e in entries.flatten() {
@@ -827,15 +831,21 @@ fn cache_path_for(path: &str) -> Option<PathBuf> {
         return None;
     }
     let meta = std::fs::metadata(path).ok()?;
+    let hash = source_hash(path, meta.len(), meta.modified().ok());
+    Some(thumbs_dir()?.join(format!("{hash:016x}.ktb")))
+}
+
+/// The name a file's entries in the disk caches are filed under: its path, size
+/// and mtime (to the second), so a file rewritten in place is a new name. The
+/// storyboard's `.ktb` and the opening's fingerprint (intro.rs) share it.
+pub(crate) fn source_hash(path: &str, len: u64, modified: Option<std::time::SystemTime>) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     path.hash(&mut h);
-    meta.len().hash(&mut h);
-    if let Ok(m) = meta.modified() {
-        if let Ok(d) = m.duration_since(std::time::UNIX_EPOCH) {
-            d.as_secs().hash(&mut h);
-        }
+    len.hash(&mut h);
+    if let Some(d) = modified.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()) {
+        d.as_secs().hash(&mut h);
     }
-    Some(thumbs_dir()?.join(format!("{:016x}.ktb", h.finish())))
+    h.finish()
 }
 
 /// Poster frame for the start screen: [f64 pts LE][JPEG].
@@ -1020,6 +1030,12 @@ const CACHE_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 /// or renamed leaves an orphan behind — the directory never shrinks on its own.
 /// Pruning is by budget: sort by mtime and delete the oldest until it fits.
 fn prune_cache(dir: &std::path::Path, keep: &std::path::Path) {
+    prune_dir(dir, "ktb", CACHE_BUDGET_BYTES, keep);
+}
+
+/// `prune_cache` for any folder of files with extension `ext`: the oldest by
+/// mtime are removed until the rest fit in `budget`, never `keep`.
+pub(crate) fn prune_dir(dir: &std::path::Path, ext: &str, budget: u64, keep: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -1027,7 +1043,7 @@ fn prune_cache(dir: &std::path::Path, keep: &std::path::Path) {
         .filter_map(|e| {
             let e = e.ok()?;
             let path = e.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("ktb") {
+            if path.extension().and_then(|s| s.to_str()) != Some(ext) {
                 return None;
             }
             let meta = e.metadata().ok()?;
@@ -1040,13 +1056,13 @@ fn prune_cache(dir: &std::path::Path, keep: &std::path::Path) {
         .collect();
 
     let mut total: u64 = files.iter().map(|(_, len, _)| *len).sum();
-    if total <= CACHE_BUDGET_BYTES {
+    if total <= budget {
         return;
     }
     // Oldest first.
     files.sort_by_key(|(mtime, _, _)| *mtime);
     for (_, len, path) in files {
-        if total <= CACHE_BUDGET_BYTES {
+        if total <= budget {
             break;
         }
         // Never touch the current file's cache, even if it is the oldest:
@@ -1080,8 +1096,15 @@ fn save_cache(file: &PathBuf, source: &str, interval: f64, thumbs: &HashMap<u32,
         out.extend_from_slice(&(cell.len() as u32).to_le_bytes());
         out.extend_from_slice(cell);
     }
-    if let Ok(mut f) = std::fs::File::create(file) {
-        let _ = f.write_all(&out);
+    // A temporary name and a rename, so that a reader (the same file opened
+    // again while this is written) sees the old storyboard or the new one,
+    // never half of one.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let tmp = file.with_extension(format!("{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let written = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(&out));
+    if written.is_err() || std::fs::rename(&tmp, file).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
     }
     if let Some(dir) = file.parent() {
         prune_cache(dir, file);
@@ -1089,8 +1112,22 @@ fn save_cache(file: &PathBuf, source: &str, interval: f64, thumbs: &HashMap<u32,
 }
 
 /// Resets the state for a new file (if it changed).
+///
+/// What the old file's storyboard had not saved yet is saved on the way out,
+/// on a thread of its own so that opening the next file does not wait for the
+/// write. Not when the old file is being let go of (`path` empty:
+/// `release_file`, `release_under`) — that is a file about to leave the disk.
 fn ensure_path(inner: &mut ThumbInner, path: &str) {
     if inner.path != path {
+        if !path.is_empty() && inner.dirty {
+            if let Some(file) = inner.cache_file.take() {
+                let source = std::mem::take(&mut inner.path);
+                let interval = inner.interval;
+                let thumbs = std::mem::take(&mut inner.thumbs);
+                let pq = std::mem::take(&mut inner.pq);
+                std::thread::spawn(move || save_cache(&file, &source, interval, &thumbs, &pq));
+            }
+        }
         inner.path = path.to_string();
         inner.session = None;
         inner.duration = 0.0;
@@ -1199,20 +1236,51 @@ fn interval_for(duration: f64) -> f64 {
 
 /// Lowers the service class of the current thread.
 ///
-/// The worker threads ffmpeg creates for frame-threaded decoding inherit their
-/// creator's QoS, so one call at thread start is enough. A no-op elsewhere
-/// (there the YIELD_RATIO duty cycle does the job).
+/// macOS: the worker threads ffmpeg creates for frame-threaded decoding inherit
+/// their creator's QoS, so one call at thread start is enough.
 ///
 /// UTILITY, not BACKGROUND: on Apple Silicon, BACKGROUND pins the thread to
 /// efficiency cores entirely, and a three-minute 4K60 storyboard stretched to
 /// minutes — thumbnails were not ready by the time they were reached for.
 /// UTILITY means "long work with a user-visible result": performance cores stay
 /// available, but the player preempts the storyboard rather than the reverse.
+///
+/// Windows: the thread's background mode (`THREAD_MODE_BACKGROUND_BEGIN`),
+/// which lowers its CPU priority and, what matters more here, its disk and
+/// memory priority, so a storyboard or an opening's fingerprint reading a file
+/// does not queue ahead of mpv reading the one that plays. Threads do not
+/// inherit it, so ffmpeg's decoding threads stay at normal priority; the
+/// reading is done on this one. Without either, the YIELD_RATIO duty cycle is
+/// what keeps the storyboard out of the way.
+///
+/// Only on a thread that is ours for the whole job (the storyboard's); a job on
+/// a thread that is kept and reused takes [`background_qos_scoped`].
 pub(crate) fn background_qos() {
+    lower_thread();
+}
+
+/// Lowers the calling thread; `true` when Windows' background mode was entered
+/// by this call and must be left again.
+fn lower_thread() -> bool {
     #[cfg(target_os = "macos")]
-    // SAFETY: sets the calling thread's own class; plain values, no memory.
-    unsafe {
-        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    {
+        // SAFETY: sets the calling thread's own class; plain values, no memory.
+        unsafe {
+            libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+        }
+        false
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+        // SAFETY: the calling thread's pseudo-handle and a plain value. Fails
+        // (ERROR_THREAD_MODE_ALREADY_BACKGROUND) when the thread is in the mode
+        // already, and then it is not ours to leave.
+        unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) }.is_ok()
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        false
     }
 }
 
@@ -1220,10 +1288,13 @@ pub(crate) fn background_qos() {
 ///
 /// Skathi's task workers are kept and reused, so a class lowered for a search
 /// would stay lowered for whatever interactive task (a preview frame) runs on
-/// that worker next. The guard puts back the class the thread had.
+/// that worker next. The guard puts back the class the thread had, and on
+/// Windows leaves the background mode it entered.
 pub(crate) struct QosGuard {
     #[cfg(target_os = "macos")]
     previous: Option<(libc::qos_class_t, libc::c_int)>,
+    #[cfg(windows)]
+    background: bool,
 }
 
 pub(crate) fn background_qos_scoped() -> QosGuard {
@@ -1233,12 +1304,16 @@ pub(crate) fn background_qos_scoped() -> QosGuard {
         let mut priority: libc::c_int = 0;
         // SAFETY: reads the calling thread's own class into two locals.
         let read = unsafe { libc::pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut priority) };
-        background_qos();
+        lower_thread();
         QosGuard { previous: (read == 0).then_some((class, priority)) }
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
     {
-        background_qos();
+        QosGuard { background: lower_thread() }
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        lower_thread();
         QosGuard {}
     }
 }
@@ -1252,8 +1327,21 @@ impl Drop for QosGuard {
                 libc::pthread_set_qos_class_self_np(class, priority);
             }
         }
+        #[cfg(windows)]
+        if self.background {
+            use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_END};
+            // SAFETY: the calling thread's pseudo-handle and a plain value. The
+            // guard is a local of the job it lowers, so this is the thread that
+            // entered the mode.
+            let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END) };
+        }
     }
 }
+
+/// The storyboard's first save while it is being made, and the longest wait
+/// between two later ones (each doubles the last).
+const SAVE_FIRST: std::time::Duration = std::time::Duration::from_secs(15);
+const SAVE_MOST: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Starts background storyboard generation for a file.
 pub fn thumb_start(path: String, duration: f64) {
@@ -1297,8 +1385,16 @@ pub fn thumb_start(path: String, duration: f64) {
             (inner.interval, bucket_count(duration, inner.interval))
         };
         // A storyboard on a long file runs for minutes: without intermediate
-        // saves, closing the player halfway threw all the work away.
+        // saves, closing the player halfway threw all the work away. But each
+        // save rewrites the whole file (every cell so far), so saving every
+        // 10 s wrote 16.8 MB for a 4.94 MB storyboard. The interval grows
+        // instead — 15 s, 30 s, then every minute — so a crash or a kill loses
+        // at most the last minute of cells, which the next open makes again.
+        // Moving to another file saves what is left (`ensure_path`), as does the
+        // end of the pass; a new pass over the same file keeps what this one
+        // made in memory and saves it itself.
         let mut last_save = std::time::Instant::now();
+        let mut save_every = SAVE_FIRST;
         for b in 0..buckets as u32 {
             if gen_arc.load(Ordering::SeqCst) != gen {
                 return;
@@ -1318,12 +1414,13 @@ pub fn thumb_start(path: String, duration: f64) {
                 if !inner.thumbs.contains_key(&b) {
                     let _ = thumb_at(&mut inner, b as f64 * interval);
                 }
-                if inner.dirty && last_save.elapsed() >= std::time::Duration::from_secs(10) {
+                if inner.dirty && last_save.elapsed() >= save_every {
                     if let Some(cf) = inner.cache_file.clone() {
                         save_cache(&cf, &inner.path, inner.interval, &inner.thumbs, &inner.pq);
                         inner.dirty = false;
                     }
                     last_save = std::time::Instant::now();
+                    save_every = (save_every * 2).min(SAVE_MOST);
                 }
             }
             // Duty cycle: rest for a fraction of what was spent. On cheap
@@ -1946,7 +2043,8 @@ pub fn poster_capture(id: String, path: String, positions: Vec<f64>) -> Result<b
         let Some(file) = poster_file(&id) else {
             return Ok(false);
         };
-        background_qos();
+        // A task, on a worker that runs the next task too: lowered for this job only.
+        let _qos = background_qos_scoped();
         let mut session = match ThumbSession::open(&path) {
             Ok(s) => s,
             Err(e) => {
