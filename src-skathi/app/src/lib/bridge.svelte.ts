@@ -81,12 +81,12 @@ let lastTaskbarUpdate = 0;
 const RELEASE_GRACE_MS = 300;
 let releaseTimer: ReturnType<typeof setTimeout> | undefined;
 
-/// Release the torrent `hash` unless, by the end of the grace, something has
-/// claimed it again: mpv playing one of its files, another torrent in its
-/// place, a resolve under way (a newer open, of it or of another, which sets
-/// `torrent.info` itself), or its file picker up (a newer open of the same
-/// torrent, whose `torrent.info` this would otherwise clear under the picker).
-/// The same claims `overtaken` in open.svelte.ts respects.
+/// Release the torrent `hash` unless, by the end of the grace, mpv is playing
+/// one of its files again, another torrent has taken its place, or a newer
+/// open has claimed it (a resolve under way, or its picker up), whose
+/// `torrent.info` this would otherwise clear. What the host keeps does not
+/// depend on this (`keepTorrents` is derived from what is open); it is the
+/// page's own record of the torrent it follows.
 function releaseUnlessReplaced(hash: string) {
   clearTimeout(releaseTimer);
   releaseTimer = setTimeout(() => {
@@ -147,17 +147,8 @@ export const playerHooks: PlayerHooks = {
     // viewer's own, the way back to the room's film is run once the failure
     // has been said (`syncNoteLoadFailed`).
     const backToRoom = syncNoteLoadFailed(opening.attempting);
-    // A torrent's file that never loaded leaves no `filename` change behind it
-    // to release the torrent, which would stay open with nothing playing and
-    // keep the host's session up. Released once the failure has been said
-    // (the dialog's advice reads its status), unless mpv is on it by then.
-    const failed = parseTorrentUrl(opening.attempting)?.infoHash ?? null;
     fileOpenFailed();
-    if (!demoLoadFailed())
-      reportLoadFailure(() => {
-        if (failed) releaseUnlessReplaced(failed);
-        backToRoom?.();
-      });
+    if (!demoLoadFailed()) reportLoadFailure(backToRoom ?? undefined);
   },
   openTorrentFile: (path) => void openTorrent(path),
   playbackRestart: () => {

@@ -33,7 +33,6 @@
     applyProxy,
     applyRoute,
     clearTorrentCache,
-    dismissPick,
     dropLink,
     fixYtdlp,
     openFileDialog,
@@ -162,7 +161,7 @@
     {info}
     positions={torrentPositions(info.info_hash)}
     finished={watchedFiles(info.info_hash)}
-    onclose={dismissPick}
+    onclose={() => (opening.pick = null)}
     onPick={(i, file) => void playTorrentFile(i, file)}
   />
 {/if}

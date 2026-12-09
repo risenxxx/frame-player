@@ -7,8 +7,6 @@
 import { torrentAdd, torrentKeep, torrentRelease } from '$host/torrents';
 
 import { t } from '../i18n.svelte';
-import { player } from '../player.svelte';
-import { parseTorrentUrl } from '../source';
 import { latest } from '../latest';
 import { askAboutVpn, effectiveRoute, torrentPrefs } from './prefs.svelte';
 import { type TorrentInfo, torrent } from './state.svelte';
@@ -107,26 +105,45 @@ export async function releaseTorrent() {
   if (hash) await torrentRelease({ infoHash: hash }).catch(() => {});
 }
 
-let keptKey: string | null = null;
+let sent: { hashes: string[]; key: string } = { hashes: [], key: '|' };
+let shrinkTimer: ReturnType<typeof setTimeout> | undefined;
+
+/// How long a torrent stays in the set after nothing holds it any more: the
+/// gap between one file of a season and the next, when mpv has no file, is
+/// far shorter, and without it every episode change paused the torrent and
+/// dropped its peers. The start screen's own wait (bridge.svelte.ts).
+export const KEEP_GRACE_MS = 300;
 
 /**
  * Tell the host which torrents the page has open: what keeps its session — the
  * listening port, the DHT, the router mapping — up (torrent/session.rs
- * `stop_when_idle`). Once the set is empty the session stops after the host's
- * grace, and the next add builds it again.
+ * `stop_when_idle`), and what it pauses (whatever leaves the set). Once the set
+ * is empty the session stops after the host's grace, and the next add builds
+ * it again.
  *
- * `wanted` is the whole of it, from an effect in `trackTorrentPlayback`: the
- * torrent the page follows (`torrent.info`), the one mpv plays, the one the
- * file picker shows. **Said whole, not as an add and a release per torrent**,
- * because the per-torrent version had a way to go wrong for every way a
- * torrent leaves the page: mpv leaving one for another torrent's file, a
- * picker dismissed, a resolve overtaken by a newer one, a release arriving
- * after the same torrent was opened again. The host applies these in the
- * order they are made (a plain call), and only a change is sent.
+ * **The set is derived, never edited.** `wanted` is recomputed from what is on
+ * screen, by an effect in `trackTorrentPlayback`: the torrent of mpv's file,
+ * the one a load is being made of (`opening.attempting` while it is under
+ * way), the one the file picker shows. Nothing releases a torrent from it:
+ * one stops being in it when nothing on screen holds it any more. Every
+ * imperative release tried before — a per-torrent add and release, a
+ * hold count, then releases at each place a torrent could be let go of (a
+ * dismissed picker, a failed load, an overtaken resolve, a room that moved
+ * on) — had a race of its own: a release lost while a newer resolve ran, a
+ * stale one clearing a newer open of the same torrent. Derived, a failed load
+ * stops contributing when it ends, and a newer open of the same torrent is in
+ * the set because it is on screen. The resolve itself is held by the host
+ * (`adding`); a torrent just resolved is added paused, so the moment between
+ * the answer and the load or the picker costs nothing.
+ *
+ * A torrent joins at once and leaves after `KEEP_GRACE_MS`; any recompute in
+ * between replaces what is pending, so the set sent is always one the page
+ * was recently in. The host applies these in the order they are made (a plain
+ * call), and only a change is sent.
  *
  * `playing` is mpv's current file, the one being read: its torrent is the only
  * one the host starts again after pausing it, and only while that file still
- * needs data. One held only by the picker or by `torrent.info`, or played from
+ * needs data. One held only by the picker or a load under way, or played from
  * a file already on disk, stays paused, or its old selection would download
  * while the viewer is choosing or watching another episode.
  */
@@ -137,20 +154,13 @@ export function keepTorrents(
   const hashes = [...wanted].map((h) => h.toLowerCase()).sort();
   const play = playing ? { infoHash: playing.infoHash.toLowerCase(), index: playing.index } : null;
   const key = `${hashes.join(',')}|${play ? `${play.infoHash}/${play.index}` : ''}`;
-  if (key === keptKey) return;
-  keptKey = key;
-  void torrentKeep({ infoHashes: hashes, playing: play }).catch(() => {});
-}
-
-/**
- * Let go of a torrent an open brought back and will not play: no video in it,
- * its file picker dismissed, a room's file not in it. Only while it is still
- * the torrent the page follows and not the one mpv plays — a newer open or the
- * film on screen is somebody else's. Without this `torrent.info` kept naming
- * it, and what the page has open (`keepTorrents`) kept the host's session up
- * for it.
- */
-export function letGoOf(info: TorrentInfo) {
-  const playing = player.filePath ? parseTorrentUrl(player.filePath)?.infoHash : undefined;
-  if (torrent.info?.info_hash === info.info_hash && playing !== info.info_hash) void releaseTorrent();
+  clearTimeout(shrinkTimer);
+  shrinkTimer = undefined;
+  if (key === sent.key) return;
+  const send = () => {
+    sent = { hashes, key };
+    void torrentKeep({ infoHashes: hashes, playing: play }).catch(() => {});
+  };
+  if (sent.hashes.every((h) => hashes.includes(h))) send();
+  else shrinkTimer = setTimeout(send, KEEP_GRACE_MS);
 }

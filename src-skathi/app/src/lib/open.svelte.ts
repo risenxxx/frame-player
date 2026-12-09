@@ -67,7 +67,6 @@ import {
 import {
   addTorrent,
   forgetResolve,
-  letGoOf,
   releaseTorrent,
   DELETE_STUCK,
   expectFeed,
@@ -638,13 +637,6 @@ function overtaken(run: Attempt, got: { info_hash: string } | null | undefined):
   return true;
 }
 
-/** The file picker closed without a choice. */
-export function dismissPick() {
-  const info = opening.pick;
-  opening.pick = null;
-  if (info) letGoOf(info);
-}
-
 /**
  * Ask the site for a name, but only when mpv came up empty-handed.
  *
@@ -683,10 +675,7 @@ export function resolveTitleIfMissing() {
 
 export async function openTorrent(source: string, origin?: CatalogOrigin) {
   opening.box.torrentError = null;
-  // A picker still up is dismissed by this open: its torrent is let go of
-  // now, or it stays `torrent.info` — open, with nothing playing — for as long
-  // as the new resolve takes, and for good if that one fails.
-  dismissPick();
+  opening.pick = null;
   opening.lastLink = source;
   const run = opens.begin();
   try {
@@ -718,7 +707,6 @@ export async function openTorrent(source: string, origin?: CatalogOrigin) {
       // Raised for the same reason the failure below raises it: a torrent
       // that did not come from the box would otherwise end in silence.
       opening.linkOpen = true;
-      letGoOf(info);
       return;
     }
     if (videos.length === 1) {
@@ -1070,7 +1058,6 @@ export async function openRememberedTorrent(row: TorrentRow) {
       // Raised for the same reason the failure below raises it: a torrent
       // that did not come from the box would otherwise end in silence.
       opening.linkOpen = true;
-      letGoOf(info);
       return;
     }
     const wanted =

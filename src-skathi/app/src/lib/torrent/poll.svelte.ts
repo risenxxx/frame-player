@@ -100,18 +100,17 @@ const polls = latest();
  */
 export function trackTorrentPlayback(
   onFileComplete: () => void = () => {},
-  picked: () => string | null = () => null,
+  held: () => readonly (string | null | undefined)[] = () => [],
 ) {
   // What the page has open, which is what keeps the host's torrent session up
-  // (`keepTorrents`): the torrent it follows, the one mpv plays, the one the
-  // file picker shows (`picked`, the picker's state being the opener's).
+  // (`keepTorrents`), derived from what is on screen: the torrent mpv plays,
+  // and what the page hands in (`held`: the picker's, a load under way — the
+  // opener's state).
   $effect(() => {
     const wanted = new Set<string>();
-    if (torrent.info) wanted.add(torrent.info.info_hash);
     const playing = player.filePath ? parseTorrentUrl(player.filePath) : null;
     if (playing) wanted.add(playing.infoHash);
-    const pick = picked();
-    if (pick) wanted.add(pick);
+    for (const hash of held()) if (hash) wanted.add(hash);
     keepTorrents(wanted, playing);
   });
 

@@ -23,7 +23,7 @@ import { catalog, closeCatalog, closeTitle } from './catalog.svelte';
 import { chrome, exitFullscreen } from './chrome.svelte';
 import { dismissEnd, dropAutoSkip, endOfFile } from './endscreen.svelte';
 import { home, unwindHome } from './home.svelte';
-import { dismissPick, opening } from './open.svelte';
+import { opening } from './open.svelte';
 import { menuLog } from './menu-log';
 import { loadChapters, loadTracks } from './player.svelte';
 import { ensureQueueTitles, loadPlaylist } from './playlist.svelte';
@@ -276,7 +276,7 @@ export function closeTopmost() {
     return;
   }
   if (opening.pick) {
-    dismissPick();
+    opening.pick = null;
     return;
   }
   if (opening.feedPick) {

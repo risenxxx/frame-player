@@ -221,8 +221,9 @@ pub struct TorrentService {
     /// (`keep`). What keeps the session alive (`stop_when_idle`).
     ///
     /// **Declared whole rather than counted per add and release.** The page
-    /// knows what it has open — the torrent it follows, the one mpv plays, the
-    /// one the file picker shows — and the host cannot: an add whose result
+    /// knows what it has open — derived from what is on screen: the torrent mpv
+    /// plays, the one a load is under way of, the one the file picker shows —
+    /// and the host cannot: an add whose result
     /// nobody plays (a dismissed picker, a resolve overtaken by a newer one),
     /// a file mpv leaves for another torrent's, a release that arrives after
     /// the same torrent was opened again, each left a per-torrent hold wrong

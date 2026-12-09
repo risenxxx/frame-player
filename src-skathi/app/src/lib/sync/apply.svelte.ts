@@ -45,15 +45,7 @@ import { hasYtdlp, isNetworkSource, loadFiles, player, positionNow } from '../pl
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
-import {
-  addTorrent,
-  letGoOf,
-  torrent,
-  torrentFailureText,
-  torrentVideos,
-  type TorrentInfo,
-} from '../torrent.svelte';
-import { opening } from '../open.svelte';
+import { addTorrent, torrent, torrentFailureText, torrentVideos } from '../torrent.svelte';
 import { followRoomTrack } from '../tracks.svelte';
 import { parseTorrentUrl, sourceId } from '../source';
 import { capFor, clientCaps } from './caps';
@@ -668,8 +660,6 @@ async function openContent(ref: ContentRef | null) {
   // room is watching" for the rest of the session, and with it a viewer
   // reporting themselves permanently not ready. Reachable by doing nothing
   // wrong: resolve a magnet, have the host switch to a local file.
-  // The torrent this run added, so a failure after the add lets go of it.
-  let added: TorrentInfo | null = null;
   try {
     if (!ref) return;
     if (ref.kind === 'file' || ref.kind === 'hidden') {
@@ -692,15 +682,7 @@ async function openContent(ref: ContentRef | null) {
       if (run.stale) return;
     } else {
       const info = await addTorrent(ref.magnet);
-      if (run.stale) {
-        // The room moved on while this resolved — to a file, or to a link —
-        // and nothing will play what it brought back; it may have become
-        // `torrent.info` all the same (the newest *resolve*). Let go of unless
-        // something newer claims it: a resolve under way, or the picker.
-        if (!torrent.resolving && opening.pick?.info_hash !== info.info_hash) letGoOf(info);
-        return;
-      }
-      added = info;
+      if (run.stale) return;
       const videos = torrentVideos(info);
       // By index first, because that is the identity. By name as a fallback: a
       // re-uploaded torrent renumbers its files, and landing on the right
@@ -711,7 +693,6 @@ async function openContent(ref: ContentRef | null) {
         null;
       if (!file) {
         reportOpenFailure(t('sync.no_such_file'));
-        letGoOf(info);
         return;
       }
       roomLoadSrc = file.url;
@@ -727,10 +708,6 @@ async function openContent(ref: ContentRef | null) {
     // produces and which used to reach the console and nothing else. A URL
     // failure is mpv's, and it has no reason worth putting in front of anyone.
     if (!run.stale) reportOpenFailure(ref?.kind === 'torrent' ? torrentFailureText(e) : '');
-    // Found in the torrent but not loaded: the torrent is let go of as when
-    // the file is not in it, or it is kept open with nothing playing and the
-    // session outlives it. Only by this run, and only if mpv is not on it.
-    if (!run.stale && added) letGoOf(added);
     console.warn('[sync] could not open what the room is watching:', e);
   } finally {
     if (!run.stale) sync.opening = false;

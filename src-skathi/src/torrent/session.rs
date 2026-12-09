@@ -426,17 +426,16 @@ impl TorrentService {
     /// Bring the session in line with what the page has open, under `gate`.
     ///
     /// **A torrent that leaves the set is paused**, the one rule for every way
-    /// it can leave: mpv going on to another torrent's file (the page's own
-    /// release is of `torrent.info`, by then the new one), a picker dismissed,
-    /// a resolve overtaken by a newer one. Without it the old torrent went on
+    /// it can leave: mpv going on to another torrent's file, a picker
+    /// dismissed, a load that failed, a resolve nobody plays. Without it the old torrent went on
     /// fetching its selected file behind the new film, its session kept up by
     /// the new one. Safe at once because the set holds the torrent of mpv's
     /// path: one that left it is not being read. **One this paused is
     /// unpaused only once mpv plays a file of it that still needs data**
     /// (`playing`) — a stream of a reopen waiting on a missing piece would
     /// otherwise wait with no new request to unpause it. Back in the set for
-    /// any other reason (the file picker showing it, `torrent.info` following
-    /// it), or played from a file already complete (which a paused torrent
+    /// any other reason (the file picker showing it, a load of it under way),
+    /// or played from a file already complete (which a paused torrent
     /// serves, see `select`), it stays paused: the reopen keeps its old
     /// selection, and unpausing it there downloaded the previous episode while
     /// the viewer was choosing or watching another one. A torrent this
