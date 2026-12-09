@@ -398,7 +398,9 @@ impl Vp {
     }
 
     /// One processor, one blit of the test frame into a new `format` target, read back as rows of u32.
-    unsafe fn blit(&self, inp: (u32, u32), out: (u32, u32), format: DXGI_FORMAT, hdr_out: bool, ext: &dyn Fn(&ID3D11VideoContext, &ID3D11VideoProcessor)) -> Result<Vec<u32>, String> {
+    /// `ext` sets a stream extension and returns the driver's HRESULT; a refused one is an error, not a
+    /// blit without it (which would read as the feature leaving the frame alone).
+    unsafe fn blit(&self, inp: (u32, u32), out: (u32, u32), format: DXGI_FORMAT, hdr_out: bool, ext: &dyn Fn(&ID3D11VideoContext, &ID3D11VideoProcessor) -> i32) -> Result<Vec<u32>, String> {
         let vp = self.vdev.CreateVideoProcessor(&self.en, 0).map_err(|e| format!("processor: {e}"))?;
         let src = windows::Win32::Foundation::RECT { left: 0, top: 0, right: inp.0 as i32, bottom: inp.1 as i32 };
         let dst = windows::Win32::Foundation::RECT { left: 0, top: 0, right: out.0 as i32, bottom: out.1 as i32 };
@@ -409,7 +411,10 @@ impl Vp {
         self.vctx.VideoProcessorSetStreamFrameFormat(&vp, 0, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE);
         self.vctx1.VideoProcessorSetStreamColorSpace1(&vp, 0, DXGI_COLOR_SPACE_YCBCR_STUDIO_G22_LEFT_P709);
         self.vctx1.VideoProcessorSetOutputColorSpace1(&vp, if hdr_out { DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 } else { DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 });
-        ext(&self.vctx, &vp);
+        let set = HRESULT(ext(&self.vctx, &vp));
+        if set.is_err() {
+            return Err(format!("extension refused: {set}"));
+        }
 
         let mut desc = D3D11_TEXTURE2D_DESC {
             Width: out.0,
@@ -477,6 +482,7 @@ pub unsafe fn measure_active(adapter: &IDXGIAdapter1, inp: (u32, u32), out: (u32
         .map_err(|e| format!("D3D11CreateDevice: {e}"))?;
     let dev = dev.ok_or("no device")?;
     let mut r = Reading::default();
+    let mut note = String::new();
 
     // VSR: the same frame through a plain processor and one with the extension, 8-bit BGRA out (the
     // format it engages in; a 10-bit RGB target makes the driver write PQ, see RESULTS.md).
@@ -484,32 +490,49 @@ pub unsafe fn measure_active(adapter: &IDXGIAdapter1, inp: (u32, u32), out: (u32
     let probe = vp.vdev.CreateVideoProcessor(&vp.en, 0).map_err(|e| format!("processor: {e}"))?;
     let vsr_known = get_flag(&vp.vctx, &probe, &NVIDIA_PPE) == 1;
     let hdr_known = get_flag(&vp.vctx, &probe, &NVIDIA_TRUE_HDR) == 1;
-    if vsr_known {
-        let plain = vp.blit(inp, out, DXGI_FORMAT_B8G8R8A8_UNORM, false, &|_, _| {})?;
+    // Each feature is measured on its own: one that fails (an error, or the driver refusing the
+    // extension) is unknown, and the other keeps its answer.
+    let vsr = vsr_known.then(|| -> Result<f64, String> {
+        let plain = vp.blit(inp, out, DXGI_FORMAT_B8G8R8A8_UNORM, false, &|_, _| 0)?;
         let vsr = vp.blit(inp, out, DXGI_FORMAT_B8G8R8A8_UNORM, false, &|c, p| {
             let ext: [u32; 3] = [1, 2, 1];
-            let _ = c.VideoProcessorSetStreamExtension(p, 0, &NVIDIA_PPE, 12, ext.as_ptr() as *const c_void);
+            c.VideoProcessorSetStreamExtension(p, 0, &NVIDIA_PPE, 12, ext.as_ptr() as *const c_void)
         })?;
-        r.vsr_differ = plain.iter().zip(&vsr).filter(|(a, b)| a != b).count() as f64 / plain.len().max(1) as f64;
+        Ok(plain.iter().zip(&vsr).filter(|(a, b)| a != b).count() as f64 / plain.len().max(1) as f64)
+    });
+    match &vsr {
+        Some(Ok(d)) => r.vsr_differ = *d,
+        Some(Err(e)) => note += &format!("; vsr unknown: {e}"),
+        None => {}
     }
 
     // RTX Video HDR: white and 80 % grey into a BT.2020/PQ 10-bit target, as d3d11vpp sets it.
-    if hdr_known {
+    let hdr = hdr_known.then(|| -> Result<(f64, f64), String> {
         let vp = Vp::new(&dev, &white_grey_frame(inp.0, inp.1), inp, out)?;
         let px = vp.blit(inp, out, DXGI_FORMAT_R10G10B10A2_UNORM, true, &|c, p| {
             // vf_d3d11vpp's `enable_nvidia_true_hdr`: { version 4, method 3, enable 1 }.
             let ext: [u32; 3] = [4, 3, 1];
-            let _ = c.VideoProcessorSetStreamExtension(p, 0, &NVIDIA_TRUE_HDR, 12, ext.as_ptr() as *const c_void);
+            c.VideoProcessorSetStreamExtension(p, 0, &NVIDIA_TRUE_HDR, 12, ext.as_ptr() as *const c_void)
         })?;
         let at = |x: u32| {
             let v = px[(out.1 / 2 * out.0 + x) as usize];
             pq_nits(((v >> 10) & 1023) as f64 / 1023.0) // green: the channel a grey has most of in nits
         };
-        r.white_nits = at(out.0 / 4);
-        r.grey_nits = at(out.0 * 3 / 4);
+        Ok((at(out.0 / 4), at(out.0 * 3 / 4)))
+    });
+    match &hdr {
+        Some(Ok((w, g))) => (r.white_nits, r.grey_nits) = (*w, *g),
+        Some(Err(e)) => note += &format!("; true-hdr unknown: {e}"),
+        None => {}
     }
     r.ms = t.elapsed().as_secs_f64() * 1000.0;
-    Ok((verdict(&r, vsr_known, hdr_known), r, format!("adapter {name}, ppe {}, true-hdr {}", vsr_known as u8, hdr_known as u8)))
+    let a = verdict(&r, measured(&vsr), measured(&hdr));
+    Ok((a, r, format!("adapter {name}, ppe {}, true-hdr {}{note}", vsr_known as u8, hdr_known as u8)))
+}
+
+/// Whether a feature was measured: asked (the driver has it) and answered (no error, extension accepted).
+fn measured<T>(m: &Option<Result<T, String>>) -> bool {
+    matches!(m, Some(Ok(_)))
 }
 
 #[cfg(test)]
@@ -568,6 +591,26 @@ mod tests {
         // No switch to read: the probe's answer. Not asked (Windows HDR off): unknown either way.
         assert_eq!(combine(p(Some(false), Some(false)), None), p(Some(false), Some(false)));
         assert_eq!(combine(p(Some(true), None), Some((true, true))), p(Some(true), None));
+    }
+
+    /// A feature whose measurement failed, or whose extension the driver refused, is unknown, even with
+    /// its switch on; the other feature keeps its own answer and its busy rule.
+    #[test]
+    fn a_failed_feature_is_unknown_alone() {
+        let failed: Option<Result<f64, String>> = Some(Err("extension refused".into()));
+        let ok: Option<Result<f64, String>> = Some(Ok(0.0));
+        let not_asked: Option<Result<f64, String>> = None;
+        assert!(!measured(&failed) && measured(&ok) && !measured(&not_asked));
+        let r = Reading { vsr_differ: 0.0, white_nits: 237.7, grey_nits: 145.9, ms: 0.0 };
+        // VSR left the frame alone, HDR failed: VSR off with its switch off, on (busy) with it on.
+        let a = verdict(&r, measured(&ok), measured(&failed));
+        assert_eq!(a, Active { rtx: Some(false), rtx_hdr: None });
+        assert_eq!(combine(a, Some((false, true))), Active { rtx: Some(false), rtx_hdr: None });
+        assert_eq!(combine(a, Some((true, true))), Active { rtx: Some(true), rtx_hdr: None });
+        // VSR refused, HDR measured plain: VSR unknown although its switch is on, HDR off.
+        let a = verdict(&r, measured(&failed), measured(&ok));
+        assert_eq!(a, Active { rtx: None, rtx_hdr: Some(false) });
+        assert_eq!(combine(a, Some((true, false))), Active { rtx: None, rtx_hdr: Some(false) });
     }
 
     /// The switches of the machine's first adapter: none on a runner without an NVIDIA driver, a pair here.
@@ -656,7 +699,7 @@ mod tests {
             while !s.load(Ordering::Relaxed) {
                 vp.blit(inp, out, DXGI_FORMAT_B8G8R8A8_UNORM, false, &|c, p| {
                     let ext: [u32; 3] = [1, 2, 1];
-                    let _ = c.VideoProcessorSetStreamExtension(p, 0, &NVIDIA_PPE, 12, ext.as_ptr() as *const c_void);
+                    c.VideoProcessorSetStreamExtension(p, 0, &NVIDIA_PPE, 12, ext.as_ptr() as *const c_void)
                 })
                 .unwrap();
                 n += 1;
