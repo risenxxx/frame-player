@@ -32,7 +32,6 @@
   /// (`head`): opening a submenu is exactly what the two do differently.
   import type { Snippet } from 'svelte';
   import Glyph, { type GlyphName } from '$lib/components/start/Glyph.svelte';
-  import { revealItemInDir } from '$host/app';
   import { canSetDefault, defaultApp, makeDefault, openDefaultAppsSettings } from '$lib/default-app.svelte';
   import { showOsd } from '$lib/osd.svelte';
 
@@ -42,7 +41,8 @@
   import { leveling, toggleLeveling } from '$lib/leveling.svelte';
   import { playback, setSpeed } from '$lib/playback.svelte';
   import { IS_MAC } from '$lib/platform';
-  import { ASPECT_AUTO, LOOP_LABEL, isNetworkSource, player } from '$lib/player.svelte';
+  import { canReveal, revealSource } from '$lib/reveal';
+  import { ASPECT_AUTO, LOOP_LABEL, player } from '$lib/player.svelte';
   import { copyScreenshot, saveScreenshot } from '$lib/screenshot';
   import { CROP_MODES, canDetectCrop, crop, cropLabel, setCrop, type CropMode } from '$lib/crop.svelte';
   import {
@@ -196,8 +196,8 @@
   </button>
   <button role={role}
     class="menu-item"
-    disabled={!player.filePath || isNetworkSource(player.filePath)} aria-disabled={roles && (!player.filePath || isNetworkSource(player.filePath)) ? 'true' : undefined}
-    onclick={() => { close(); if (player.filePath) void revealItemInDir(player.filePath); }}
+    disabled={!canReveal(player.filePath)} aria-disabled={roles && !canReveal(player.filePath) ? 'true' : undefined}
+    onclick={() => { close(); if (player.filePath) void revealSource(player.filePath).catch(() => {}); }}
   >
     {t(IS_MAC ? 'ctx.reveal_mac' : 'ctx.reveal_win')}
   </button>
