@@ -312,7 +312,6 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
 /// (u32).
 pub(crate) mod disk {
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{Fingerprint, DISK_BUDGET_BYTES};
@@ -355,18 +354,12 @@ pub(crate) mod disk {
         dir.join(name_for(&stamp.path))
     }
 
-    /// A hash of the path alone: one file per source, replaced when the source
-    /// changes (its header says what it was made from), and found without
-    /// reading anything when the source is forgotten.
-    fn path_hash(path: &str) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        path.hash(&mut h);
-        h.finish()
-    }
-
+    /// A hash of the path alone (`thumbs::path_hash`): one file per source,
+    /// replaced when the source changes (its header says what it was made
+    /// from), and found without reading anything when the source is forgotten —
+    /// its temporary files start with the same hash.
     pub(super) fn name_for(path: &str) -> String {
-        format!("{:016x}.{EXT}", path_hash(path))
+        format!("{:016x}.{EXT}", crate::thumbs::path_hash(path))
     }
 
     fn fnv(bytes: &[u8]) -> u32 {
@@ -457,8 +450,7 @@ pub(crate) mod disk {
     /// became private, or a cache cleared since `epoch`, while the fingerprint
     /// was made leaves nothing behind.
     pub(super) fn write(file: &Path, stamp: &Stamp, epoch: u64, print: &Fingerprint) {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let tmp = file.with_extension(format!("{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        let Some(tmp) = file.parent().map(|dir| dir.join(crate::thumbs::tmp_name(&stamp.path))) else { return };
         if std::fs::write(&tmp, encode(stamp, print)).is_err()
             || !crate::thumbs::commit_cache_write(&stamp.path, epoch, || std::fs::rename(&tmp, file).is_ok())
         {
@@ -486,6 +478,14 @@ pub(crate) mod disk {
     pub fn forget(path: &str) {
         if let Some(dir) = dir() {
             let _ = std::fs::remove_file(dir.join(name_for(path)));
+            crate::thumbs::remove_tmps(&dir, Some(path));
+        }
+    }
+
+    /// What interrupted writes of earlier runs left here.
+    pub fn sweep_leftovers() {
+        if let Some(dir) = dir() {
+            crate::thumbs::remove_tmps(&dir, None);
         }
     }
 
@@ -566,6 +566,35 @@ mod tests {
         assert_eq!(one, dir.join(disk::name_for("/v/e01.mkv")));
         assert_ne!(one, disk::file_in(dir, &stamp("/v/e02.mkv", 1, 1)));
         assert!(disk::name_for("/v/e01.mkv").ends_with(".fp"));
+    }
+
+    /// Forgetting a source takes its interrupted writes and no other's; the
+    /// sweep at start takes every other process's and none of this one's.
+    #[test]
+    fn leftovers_go_with_their_source() {
+        let dir = std::env::temp_dir().join(format!("fp-intro-tmps-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mine = crate::thumbs::tmp_name("/v/e01.mkv");
+        let other = crate::thumbs::tmp_name("/v/e02.mkv");
+        let old = format!("{:016x}.1-0.tmp", crate::thumbs::path_hash("/v/e03.mkv"));
+        let kept = disk::name_for("/v/e01.mkv");
+        for name in [&mine, &other, &old, &kept] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let left = || {
+            let mut names: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        };
+        crate::thumbs::remove_tmps(&dir, Some("/v/e01.mkv"));
+        let mut want = vec![other.clone(), old.clone(), kept.clone()];
+        want.sort();
+        assert_eq!(left(), want);
+        crate::thumbs::remove_tmps(&dir, None);
+        let mut want = vec![other.clone(), kept.clone()];
+        want.sort();
+        assert_eq!(left(), want);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

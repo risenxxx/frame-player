@@ -675,6 +675,7 @@ pub fn init() {
     ONCE.call_once(|| {
         let _ = ffmpeg::init();
         ffmpeg::util::log::set_level(ffmpeg::util::log::Level::Error);
+        sweep_leftovers();
     });
 }
 
@@ -781,10 +782,60 @@ pub(crate) fn commit_cache_write(source: &str, epoch: u64, commit: impl FnOnce()
     commit()
 }
 
-/// A temporary file of a cache write (`<name>.<pid>-<n>.tmp`): it holds what
-/// the finished file would, so every purge takes it too.
+/// A temporary file of a cache write: it holds what the finished file would,
+/// so every purge takes it too.
 fn is_tmp(path: &Path) -> bool {
     path.extension().and_then(|s| s.to_str()) == Some("tmp")
+}
+
+/// A hash of the source's path alone, which both caches' temporary files start
+/// with (and the fingerprints' own names are): what a file is forgotten by,
+/// with nothing to read and whether or not the file is still there.
+pub(crate) fn path_hash(path: &str) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut h);
+    h.finish()
+}
+
+/// `<path hash>.<pid>-<n>.tmp`: the source it holds, the process writing it.
+pub(crate) fn tmp_name(source: &str) -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!("{:016x}.{}-{}.tmp", path_hash(source), std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Removes `dir`'s temporary files: those of `source` when one is given, else
+/// those of every process but this one — what an interrupted write left (run
+/// once at start, `sweep_leftovers`).
+pub(crate) fn remove_tmps(dir: &Path, source: Option<&str>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let ours = format!(".{}-", std::process::id());
+    let prefix = source.map(|s| format!("{:016x}.", path_hash(s)));
+    for entry in entries.flatten() {
+        let file = entry.path();
+        if !is_tmp(&file) {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let doomed = match &prefix {
+            Some(prefix) => name.starts_with(prefix.as_str()),
+            None => !name.contains(&ours),
+        };
+        if doomed {
+            let _ = std::fs::remove_file(&file);
+        }
+    }
+}
+
+/// The temporary files a write interrupted in an earlier run left in both
+/// caches (the process stopped between the write and the rename), removed once
+/// per run in the background.
+fn sweep_leftovers() {
+    std::thread::spawn(|| {
+        if let Some(dir) = thumbs_dir() {
+            remove_tmps(&dir, None);
+        }
+        crate::intro::disk::sweep_leftovers();
+    });
 }
 
 /// Delete every cached storyboard for files inside a folder.
@@ -856,6 +907,9 @@ pub fn forget_thumbs(path: String) {
     gate.forgotten.get_or_insert_with(HashMap::new).insert(path.clone(), at);
     if let Some(file) = cache_path_for(&path) {
         let _ = std::fs::remove_file(file);
+    }
+    if let Some(dir) = thumbs_dir() {
+        remove_tmps(&dir, Some(&path));
     }
     crate::intro::disk::forget(&path);
 }
@@ -1177,8 +1231,7 @@ fn save_cache(file: &PathBuf, source: &str, epoch: u64, interval: f64, thumbs: &
     // A temporary name and a rename, so that a reader (the same file opened
     // again while this is written) sees the old storyboard or the new one,
     // never half of one.
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let tmp = file.with_extension(format!("{}-{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let Some(tmp) = file.parent().map(|dir| dir.join(tmp_name(source))) else { return };
     let written = std::fs::File::create(&tmp).and_then(|mut f| f.write_all(&out));
     // The rename is the commit, and it is refused for a file that became
     // private, or a cache cleared, while the storyboard was being made.
