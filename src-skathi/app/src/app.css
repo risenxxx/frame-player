@@ -1355,27 +1355,14 @@ html:root .popmenu.win :is(.menu-item, .adj-row) {
 
 /* 27, which is the 22 this was written as plus its 2.5px ring on each side:
    the same circle over the preview as before, now as an outer size. */
-.spinner::after {
-  content: '';
+.spinner-ring {
   width: 27px;
   height: 27px;
   border-radius: 50%;
   border: 2.5px solid rgba(255, 255, 255, 0.35);
   border-top-color: #fff;
-  animation: spin 0.8s linear infinite;
-}
-
-
-/* Travels with `.spinner` above. Svelte rewrites a keyframe name to a scoped
-   one and rewrites the `animation` shorthand that uses it — but only inside the
-   same component, so leaving this behind in a page whose spinner had moved out
-   left the rule pointing at a name that no longer existed and the spinner
-   simply stopped turning. Caught by `bun run css-diff`, which saw the compiled
-   `animation: svelte-<hash>-spin` become a bare `animation: spin`. */
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
+  /* Turned by `spin` from `$lib/loop`, a Web Animation, like every endless
+     motion in this page: see that file for why not a CSS `animation`. */
 }
 
 /* The two captions of a catalog card, here with the other shared vocabulary. */
@@ -1511,7 +1498,8 @@ html[data-accent-white] .cast-ground {
   border-radius: 50%;
   border: 2.5px solid rgba(255, 255, 255, 0.3);
   border-top-color: #fff;
-  animation: spin 0.8s linear infinite;
+  /* Turned by `spin` from `$lib/loop` (a Web Animation, cancelled when the
+     element goes). */
   /* A flex item shrinks to fit by default, and a squashed circle is an
      ellipse. */
   flex: none;
