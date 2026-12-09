@@ -427,8 +427,8 @@ function applyPendingAttachments() {
   })();
 }
 
-/// How many opens `loadFiles` has begun: an open waiting for mpv's first start
-/// (a room's) yields to one the viewer began meanwhile.
+/// How many opens of something playable `loadFiles` has begun: an open waiting
+/// for mpv's first start (a room's) yields to one the viewer began meanwhile.
 let opens = 0;
 export const opensBegun = () => opens;
 
@@ -439,7 +439,6 @@ export const opensBegun = () => opens;
  */
 export async function loadFiles(paths: string[]) {
   if (paths.length === 0) return;
-  opens += 1;
   // mpv is created on the first open: started now, so that it comes up while
   // the rest of this (the durations of a drop's audio, `beforeLoad`'s look at
   // the folder) runs, and waited for just before the file is handed over. A
@@ -465,6 +464,7 @@ export async function loadFiles(paths: string[]) {
   // the torrent it came from should play the film, which is the more certain
   // intent, and only one torrent can be opened at a time anyway.
   if (torrents.length && !videos.length) {
+    opens += 1;
     hooks.openTorrentFile?.(torrents[0]);
     return;
   }
@@ -501,6 +501,9 @@ export async function loadFiles(paths: string[]) {
     return;
   }
 
+  // Counted only here, where something will play: a drop of subtitles or a
+  // dub onto the film is not an open a room's waiting one should yield to.
+  opens += 1;
   // A player that could not be created leaves `player.initError` on screen,
   // and the open fails here, before `beforeLoad` takes it over (the busy
   // state, the open's bookkeeping) for a file nothing can play.
