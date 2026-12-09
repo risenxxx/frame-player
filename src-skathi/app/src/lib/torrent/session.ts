@@ -4,7 +4,7 @@
  * nothing is watching.
  */
 
-import { torrentAdd, torrentRelease } from '$host/torrents';
+import { torrentAdd, torrentKeep, torrentRelease } from '$host/torrents';
 
 import { t } from '../i18n.svelte';
 import { latest, type Attempt } from '../latest';
@@ -52,7 +52,10 @@ export async function addTorrent(
         route: effectiveRoute(),
       },
     });
-    torrent.info = info;
+    // Only the newest resolve is the torrent the page follows. One overtaken
+    // by a newer resolve (or let go of) is its caller's to use or drop:
+    // written here it replaced the newer one under a film already loading.
+    if (!run.stale) torrent.info = info;
     return info;
   } finally {
     // Only the newest resolve may say that resolving is over: one that was
@@ -113,4 +116,78 @@ export async function releaseTorrent() {
   torrent.info = null;
   torrent.status = null;
   if (hash) await torrentRelease({ infoHash: hash }).catch(() => {});
+}
+
+/// What was last said to the host; null until the first report, which is
+/// always sent: after a page reload the host still holds the previous page's
+/// set, and an empty first report deduplicated against an assumed empty one
+/// would leave it there.
+let sent: { hashes: string[]; key: string } | null = null;
+let shrinkTimer: ReturnType<typeof setTimeout> | undefined;
+
+/// How long a torrent stays in the set after nothing holds it any more: the
+/// gap between one file of a season and the next, when mpv has no file, is
+/// far shorter, and without it every episode change paused the torrent and
+/// dropped its peers. The start screen's own wait (bridge.svelte.ts).
+export const KEEP_GRACE_MS = 300;
+
+/**
+ * Tell the host which torrents the page has open: what keeps its session — the
+ * listening port, the DHT, the router mapping — up (torrent/session.rs
+ * `stop_when_idle`), and what it pauses (whatever leaves the set). Once the set
+ * is empty the session stops after the host's grace, and the next add builds
+ * it again.
+ *
+ * **The set is derived, never edited.** `wanted` is recomputed from what is on
+ * screen, by an effect in `trackTorrentPlayback`: the torrent of mpv's file,
+ * the one a load is being made of (`opening.attempting` while it is under
+ * way), the one the file picker shows. Nothing releases a torrent from it:
+ * one stops being in it when nothing on screen holds it any more. Every
+ * imperative release tried before — a per-torrent add and release, a
+ * hold count, then releases at each place a torrent could be let go of (a
+ * dismissed picker, a failed load, an overtaken resolve, a room that moved
+ * on) — had a race of its own: a release lost while a newer resolve ran, a
+ * stale one clearing a newer open of the same torrent. Derived, a failed load
+ * stops contributing when it ends, and a newer open of the same torrent is in
+ * the set because it is on screen. The resolve itself is held by the host
+ * (`adding`); a torrent just resolved is added paused, so the moment between
+ * the answer and the load or the picker costs nothing.
+ *
+ * A torrent joins at once and leaves after `KEEP_GRACE_MS`: what is said at
+ * once is the new set with the departing ones still in it, and the new set
+ * alone follows after the grace; any recompute in between replaces what is
+ * pending, so one that comes back within it never left. The host applies these in the order they are made (a plain
+ * call), and only a change is sent.
+ *
+ * `playing` is mpv's current file, the one being read: its torrent is the only
+ * one the host starts again after pausing it, and only while that file still
+ * needs data. One held only by the picker or a load under way, or played from
+ * a file already on disk, stays paused, or its old selection would download
+ * while the viewer is choosing or watching another episode.
+ */
+export function keepTorrents(
+  wanted: ReadonlySet<string>,
+  playing: { infoHash: string; index: number } | null = null,
+) {
+  const hashes = [...wanted].map((h) => h.toLowerCase()).sort();
+  const play = playing ? { infoHash: playing.infoHash.toLowerCase(), index: playing.index } : null;
+  const key = keyOf(hashes, play);
+  clearTimeout(shrinkTimer);
+  shrinkTimer = undefined;
+  if (key === sent?.key) return;
+  const send = (set: string[]) => {
+    const k = keyOf(set, play);
+    if (k === sent?.key) return;
+    sent = { hashes: set, key: k };
+    void torrentKeep({ infoHashes: set, playing: play }).catch(() => {});
+  };
+  // What joins, and the file mpv plays, are said at once; what leaves stays
+  // in what is said until the grace is over.
+  const departing = (sent?.hashes ?? []).filter((h) => !hashes.includes(h));
+  send(departing.length ? [...hashes, ...departing].sort() : hashes);
+  if (departing.length) shrinkTimer = setTimeout(() => send(hashes), KEEP_GRACE_MS);
+}
+
+function keyOf(hashes: string[], play: { infoHash: string; index: number } | null): string {
+  return `${hashes.join(',')}|${play ? `${play.infoHash}/${play.index}` : ''}`;
 }

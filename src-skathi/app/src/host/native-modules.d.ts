@@ -269,6 +269,7 @@ declare module 'native:torrents' {
   export function torrentOfflineFile(job: Job, infoHash: string, index: number): void;
   export function torrentPrefetch(job: Job, infoHash: string, index: number): void;
   export function torrentRelease(job: Job, infoHash: string): void;
+  export function torrentKeep(infoHashes: string[], playing: string, file: number): void;
   export function torrentRelocate(job: Job, oldHash: string, newHash: string): void;
   export function torrentList(job: Job): void;
   export function torrentForget(job: Job, path: string): void;

@@ -14,7 +14,10 @@
 //! talking to strangers. The overwhelming majority of launches never open a
 //! magnet, and a video player that joins a peer-to-peer network on startup is
 //! not one people would keep. So it is built on the first `torrent_add` and not
-//! before.
+//! before — and, for the same reason, **it does not outlive the torrents**: once
+//! the page has none of them open (`keep`) and nothing has asked for one for
+//! `IDLE_GRACE`, the session is stopped (`stop_when_idle` in session.rs), and
+//! the next `torrent_add` builds it again.
 //!
 //! **The identity lives in the URL path, not in the port.** A stream is served
 //! from `/t/<infohash>/<index>/<name.mkv>`, so `sourceId()` on the frontend can
@@ -60,7 +63,9 @@ pub use commands::*;
 pub(crate) use dirs::cache_metadata;
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, AtomicUsize};
 use std::sync::Arc;
+use std::time::Duration;
 
 use librqbit::{ManagedTorrent, Session};
 use serde::Serialize;
@@ -182,12 +187,103 @@ struct Entry {
     selected: HashSet<usize>,
 }
 
-#[derive(Default)]
+/// How long the session outlives the last torrent the page let go of.
+///
+/// Long enough that the moves which let go of a torrent and take it straight
+/// back — the start screen and the same film reopened from it, a torrent
+/// replaced by its re-upload, the room's film after a film of one's own —
+/// find the session still up and cost nothing; short enough that closing a
+/// film and going on with something else does not leave a listening port, the
+/// DHT and a router mapping behind it for the rest of the run. It also covers
+/// the moment between an add answering and the page saying the torrent is
+/// open (`keep`), when the torrent is in nobody's hands.
+const IDLE_GRACE: Duration = Duration::from_secs(45);
+
 pub struct TorrentService {
     /// Everything under one lock, and an *async* one: selecting a file awaits
     /// librqbit, and doing that under a `std::sync::Mutex` across an await point
     /// is the deadlock this avoids.
     inner: AsyncMutex<Inner>,
+    /// Held while the session is built or stopped, so the two never overlap: an
+    /// add that arrives while an idle session is stopping waits for the stop
+    /// (about a second, `Session::stop`) and then builds a fresh one, instead of
+    /// being handed the session that is going away.
+    lifecycle: AsyncMutex<()>,
+    /// Adds under way. An add holds nothing until its torrent is in `torrents`,
+    /// and a magnet's resolve can take a minute and a half — the idle check must
+    /// not stop the session under it.
+    adding: AtomicUsize,
+    /// Moved by every add and every idle check scheduled, so a check that wakes
+    /// to find it moved knows something happened since and leaves the decision
+    /// to the newer one.
+    idle_epoch: AtomicU64,
+    /// The torrents the page has open, by info hash, as it last said
+    /// (`keep`). What keeps the session alive (`stop_when_idle`).
+    ///
+    /// **Declared whole rather than counted per add and release.** The page
+    /// knows what it has open — derived from what is on screen: the torrent mpv
+    /// plays, the one a load is under way of, the one the file picker shows —
+    /// and the host cannot: an add whose result
+    /// nobody plays (a dismissed picker, a resolve overtaken by a newer one),
+    /// a file mpv leaves for another torrent's, a release that arrives after
+    /// the same torrent was opened again, each left a per-torrent hold wrong
+    /// in its own way. A set replaced as a whole has no order to get wrong:
+    /// `keep` is a plain call, answered on the page's thread in the order the
+    /// page makes it. A stream request never adds to it, so a read arriving
+    /// after mpv let go of a film cannot keep a swarm up.
+    open: std::sync::Mutex<Open>,
+    /// Held by `reconcile` (and the idle check) for the whole of a decision:
+    /// what it guards is the torrents it paused itself, the only ones it may
+    /// unpause when the page opens them again.
+    gate: AsyncMutex<HashSet<String>>,
+    /// Tests only: stops the next reconcile that reads this set right after
+    /// reading it — it says so on the first channel and waits on the second —
+    /// so a test can change the set while a reconcile is in progress.
+    #[cfg(test)]
+    reconcile_hook: std::sync::Mutex<Option<ReconcileHook>>,
+    /// `IDLE_GRACE`, apart from the constant so a test can wait less.
+    idle_grace: Duration,
+    /// Tests only: a session with no DHT, no trackers and no local discovery,
+    /// so a test that starts a torrent speaks to nobody. Always false in the
+    /// player.
+    offline: bool,
+}
+
+/// What the page has open (`TorrentService::keep`), the two halves written
+/// together so a reconcile never reads one without the other.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Open {
+    /// Every torrent the page holds: kept in the session, never paused by
+    /// `reconcile`.
+    pub(super) keep: HashSet<String>,
+    /// The file mpv plays (info hash, file index), the one being read: its
+    /// torrent is the only one `reconcile` starts again after pausing it, and
+    /// only while that file still needs data.
+    pub(super) playing: Option<(String, usize)>,
+}
+
+#[cfg(test)]
+type ReconcileHook = (
+    Open,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+impl Default for TorrentService {
+    fn default() -> Self {
+        TorrentService {
+            inner: AsyncMutex::default(),
+            lifecycle: AsyncMutex::default(),
+            adding: AtomicUsize::new(0),
+            idle_epoch: AtomicU64::new(0),
+            open: std::sync::Mutex::default(),
+            gate: AsyncMutex::default(),
+            #[cfg(test)]
+            reconcile_hook: std::sync::Mutex::default(),
+            idle_grace: IDLE_GRACE,
+            offline: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -195,6 +291,13 @@ struct Inner {
     session: Option<Arc<Session>>,
     /// The local server's port, once it is listening. Zero means not started.
     port: u16,
+    /// The local server's accept loop, which owns its listener. See
+    /// `stop_server`.
+    server: Option<crate::net_runtime::JoinHandle<()>>,
+    /// Which start of the local server this is. A connection carries the one
+    /// it was accepted under, and one accepted before an idle stop is refused
+    /// by the server that follows (`serve`).
+    server_gen: u64,
     /// By info hash, lower-case hex.
     torrents: HashMap<String, Entry>,
     /// What the **live session** was built with. Not the preferences — what is

@@ -82,11 +82,18 @@ const RELEASE_GRACE_MS = 300;
 let releaseTimer: ReturnType<typeof setTimeout> | undefined;
 
 /// Release the torrent `hash` unless, by the end of the grace, mpv is playing
-/// one of its files again (or another torrent has taken its place).
+/// one of its files again, another torrent has taken its place, or a newer
+/// open has claimed it (a resolve under way, its picker up, or a load of it
+/// under way — the keep set's own rule), whose
+/// `torrent.info` this would otherwise clear. What the host keeps does not
+/// depend on this (`keepTorrents` is derived from what is open); it is the
+/// page's own record of the torrent it follows.
 function releaseUnlessReplaced(hash: string) {
   clearTimeout(releaseTimer);
   releaseTimer = setTimeout(() => {
     if (torrent.info?.info_hash !== hash) return;
+    if (torrent.resolving || opening.pick?.info_hash === hash) return;
+    if (opening.busy && parseTorrentUrl(opening.attempting)?.infoHash === hash) return;
     const now = player.filename !== null ? player.filePath : null;
     if (now && parseTorrentUrl(now)?.infoHash === hash) return;
     void releaseTorrent();

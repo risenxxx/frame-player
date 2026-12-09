@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::net::SocketAddr;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,6 +39,20 @@ impl TorrentService {
     /// here", and answering it must not start a download. What turns a file into
     /// traffic is a request for it arriving at the server.
     pub async fn add(
+        self: &Arc<Self>,
+        dirs: &Dirs,
+        source: String,
+        prefs: &SessionPrefs,
+    ) -> Result<TorrentInfo, String> {
+        // Counted from before the session is asked for until the add answers,
+        // so the idle check cannot stop the session under a resolve. The guard also schedules a check when it
+        // goes, whatever the outcome: an add that failed, or panicked inside
+        // librqbit, may have just built a session nothing has open.
+        let _adding = AddGuard::new(self);
+        self.add_inner(dirs, source, prefs).await
+    }
+
+    async fn add_inner(
         self: &Arc<Self>,
         dirs: &Dirs,
         source: String,
@@ -343,7 +358,7 @@ impl TorrentService {
     /// nine-episode 7.5 GB season it is seconds and swallowed the whole of
     /// playback, which surfaced as a bare 404 — indistinguishable from "no such
     /// file" until the failure started reporting its reason.
-    pub(super) async fn select(&self, info_hash: &str, index: usize) -> Result<Arc<ManagedTorrent>, String> {
+    pub(super) async fn select(self: &Arc<Self>, info_hash: &str, index: usize) -> Result<Arc<ManagedTorrent>, String> {
         // The lock is dropped before each wait: initialization is seconds on a
         // large torrent, and holding it would serialize every other request —
         // including the parallel connections ffmpeg opens — behind it.
@@ -370,6 +385,14 @@ impl TorrentService {
         let wanted = {
             let mut inner = self.inner.lock().await;
             let entry = inner.torrents.get_mut(info_hash).ok_or("unknown torrent")?;
+            // The entry this records on must be the one whose handle is
+            // selected on below: a session stopped and rebuilt while this
+            // waited has a new entry under the same hash, and a selection
+            // written there for the old handle would make a later request for
+            // this file skip selecting it on the new one.
+            if !Arc::ptr_eq(&entry.handle, &handle) {
+                return Err("torrent replaced".into());
+            }
             entry.selected.insert(index).then(|| entry.selected.clone())
         };
         if let Some(wanted) = wanted {
@@ -378,11 +401,30 @@ impl TorrentService {
                 .await
                 .map_err(|e| format!("only_files: {e:#}"))?;
         }
-        if handle.is_paused() {
-            session
-                .unpause(&handle)
-                .await
-                .map_err(|e| format!("unpause: {e:#}"))?;
+        // Started under `gate`, the lock every pause and unpause is made
+        // under (`reconcile`): two starts of the same paused torrent — this
+        // and a reconcile's for a reopen — would otherwise both see it paused,
+        // and the second fail as "already live", answering a valid stream 503.
+        {
+            let mut paused = self.gate.lock().await;
+            if handle.is_paused() {
+                session
+                    .unpause(&handle)
+                    .await
+                    .map_err(|e| format!("unpause: {e:#}"))?;
+                // Started by a read: no longer the reconciler's to start.
+                paused.remove(info_hash);
+                // A request for a torrent the page has let go of (a prefetch
+                // or a read that arrived after it left the set) must not leave
+                // it running: the reconcile that paused it may already have
+                // run. One more, queued on the gate behind this, pauses it
+                // again; for a torrent in the set it changes nothing.
+                let gone = !self.open.lock().unwrap_or_else(|p| p.into_inner()).keep.contains(info_hash);
+                if gone {
+                    let me = self.clone();
+                    crate::net_runtime::spawn(async move { me.reconcile().await });
+                }
+            }
         }
         // Starting can pass back through `Initializing`, and `stream()` would
         // refuse it there. Cheap when it does not: this returns at once unless
@@ -412,7 +454,7 @@ impl TorrentService {
     /// leaves the old folder exactly as it was, and `folder_for` finds it by
     /// hash regardless — the readable name is a convenience, never the way back
     /// to the data.
-    async fn rename_legacy_folder(&self, dirs: &Dirs, hash: &str, name: &str) {
+    async fn rename_legacy_folder(self: &Arc<Self>, dirs: &Dirs, hash: &str, name: &str) {
         let hash = hash.to_ascii_lowercase();
         // In whichever root it turns up in, and renamed **in place** — moving it
         // to the current root would be a copy across volumes for a folder that
@@ -463,7 +505,7 @@ impl TorrentService {
     /// Goes through `select`, so it inherits the whole contract: the wait for
     /// initialization, and the early return that makes it free when the file is
     /// already on disk.
-    pub async fn prefetch(&self, info_hash: &str, index: usize) -> Result<(), String> {
+    pub async fn prefetch(self: &Arc<Self>, info_hash: &str, index: usize) -> Result<(), String> {
         self.select(info_hash, index).await.map(|_| ())
     }
 
@@ -474,30 +516,34 @@ impl TorrentService {
     /// does end is the uploading and the peer connections, which must not
     /// outlive the viewing.
     ///
-    /// **The lock is dropped before the wait, and that is not tidiness.**
-    /// `session.pause` reaches `ManagedTorrent::pause`, which blocks on the
-    /// torrent's own state lock — a lock a stream read holds for the whole of
-    /// its `pread`, and which upstream refuses outright while the storage is
-    /// still borrowed. Held across that await, `inner` would be unavailable for
-    /// as long as any of it takes, and **every** torrent command waits on
-    /// `inner`: deleting a torrent, pruning its watched episodes, the status
-    /// poll, opening the next magnet. This runs at exactly the wrong moment for
-    /// that — leaving a film for the start screen — which is the click before
-    /// the viewer reaches for the delete button beside it. Every other lock in
-    /// this module is already taken this way; this was the one that was not.
-    pub async fn release(&self, info_hash: &str) {
-        let (session, handle) = {
-            let inner = self.inner.lock().await;
-            let (Some(session), Some(entry)) =
-                (inner.session.clone(), inner.torrents.get(info_hash))
-            else {
-                return;
-            };
-            (session, entry.handle.clone())
-        };
-        if !handle.is_paused() {
-            let _ = session.pause(&handle).await;
-        }
+    /// **Which torrents are paused is decided by `reconcile` alone**, from the
+    /// set the page says it has open (`keep`): a torrent in it is left as it
+    /// is, whoever asked to release it — a release sent before the same
+    /// torrent was opened again finds it back in the set — and one out of it
+    /// is paused. So a release is a reconcile, and the idle check rescheduled.
+    pub async fn release(self: &Arc<Self>, _info_hash: &str) {
+        self.reconcile().await;
+        self.stop_when_idle();
+    }
+}
+
+/// An add under way, for as long as it is: see `TorrentService::adding`.
+struct AddGuard(Arc<TorrentService>);
+
+impl AddGuard {
+    fn new(service: &Arc<TorrentService>) -> Self {
+        service.adding.fetch_add(1, Ordering::SeqCst);
+        // An add is the strongest sign the session is wanted: a check already
+        // waiting is overtaken by it.
+        service.idle_epoch.fetch_add(1, Ordering::SeqCst);
+        AddGuard(service.clone())
+    }
+}
+
+impl Drop for AddGuard {
+    fn drop(&mut self) {
+        self.0.adding.fetch_sub(1, Ordering::SeqCst);
+        self.0.stop_when_idle();
     }
 }
 

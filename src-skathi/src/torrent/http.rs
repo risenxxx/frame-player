@@ -23,12 +23,17 @@ const STREAM_CHUNK: usize = 65536;
 type Body = BoxBody<Bytes, std::io::Error>;
 
 impl TorrentService {
-    /// The loopback HTTP server, started once and kept for the life of the app.
+    /// The loopback HTTP server, started with the first session and kept
+    /// through every rebuild of it.
     ///
     /// Deliberately independent of the session: the session is torn down and
     /// rebuilt whenever the seeding preference changes, and rebinding a listener
     /// each time would leak an accept loop and hand out URLs on a port the old
-    /// one still owns.
+    /// one still owns. The one moment it goes is when the session goes for
+    /// lack of torrents (`stop_when_idle`): then no URL it handed out can be
+    /// served any more — every torrent left with the session — the accept loop
+    /// is aborted rather than leaked (`stop_server`), and the next add starts it
+    /// again on a new port and hands out new URLs.
     pub(super) async fn ensure_server(self: &Arc<Self>) -> Result<u16, String> {
         {
             let inner = self.inner.lock().await;
@@ -45,8 +50,13 @@ impl TorrentService {
             .map_err(|e| format!("cannot read local stream port: {e}"))?
             .port();
 
+        let gen = {
+            let mut inner = self.inner.lock().await;
+            inner.server_gen += 1;
+            inner.server_gen
+        };
         let service = self.clone();
-        crate::net_runtime::spawn(async move {
+        let accept = crate::net_runtime::spawn(async move {
             loop {
                 let Ok((stream, _)) = listener.accept().await else {
                     continue;
@@ -59,7 +69,7 @@ impl TorrentService {
                             io,
                             service_fn(move |req| {
                                 let service = service.clone();
-                                async move { Ok::<_, std::convert::Infallible>(service.serve(req).await) }
+                                async move { Ok::<_, std::convert::Infallible>(service.serve(gen, req).await) }
                             }),
                         )
                         .await;
@@ -67,12 +77,36 @@ impl TorrentService {
             }
         });
 
-        self.inner.lock().await.port = port;
+        let mut inner = self.inner.lock().await;
+        inner.port = port;
+        inner.server = Some(accept);
         Ok(port)
     }
 
+    /// Close the loopback server: the accept loop, and the listener with it.
+    ///
+    /// A connection already accepted is not reached from here — it runs on its
+    /// own task — so it is closed by what it asks next instead: its requests
+    /// carry the start of the server they were accepted under, and `serve`
+    /// refuses one from a server that has been stopped. Without that a
+    /// keep-alive connection from before the stop would go on being served by
+    /// the session that follows. A response already under way ends with the
+    /// session it reads from.
+    pub(super) async fn stop_server(&self) {
+        let mut inner = self.inner.lock().await;
+        if let Some(accept) = inner.server.take() {
+            accept.abort();
+        }
+        inner.port = 0;
+        inner.server_gen += 1;
+    }
+
     /// The one route: `/t/<infohash>/<index>/<anything>`.
-    async fn serve(self: Arc<Self>, req: Request<hyper::body::Incoming>) -> Response<Body> {
+    async fn serve(self: Arc<Self>, gen: u64, req: Request<hyper::body::Incoming>) -> Response<Body> {
+        // A connection accepted by a server since stopped (`stop_server`).
+        if self.inner.lock().await.server_gen != gen {
+            return retired();
+        }
         if req.method() != Method::GET && req.method() != Method::HEAD {
             return simple(StatusCode::METHOD_NOT_ALLOWED);
         }
@@ -91,8 +125,17 @@ impl TorrentService {
             .get(header::RANGE)
             .and_then(|v| v.to_str().ok())
             .map(|v| v.to_string());
-        self.serve_file(hash, index, &name, range, req.method() == Method::HEAD)
-            .await
+        let res = self
+            .serve_file(hash, index, &name, range, req.method() == Method::HEAD)
+            .await;
+        // Asked again once the torrent is found: a request admitted just before
+        // the server stopped may have waited (a torrent initializing) through
+        // the stop and a reopen, and found the torrent in the session that
+        // followed — which is not the one it was admitted for.
+        if self.inner.lock().await.server_gen != gen {
+            return retired();
+        }
+        res
     }
 
     /// Serve one file of one torrent, Range and all. Split out of the route so
@@ -281,6 +324,16 @@ fn mime_for(name: &str) -> &'static str {
 
 fn empty() -> Body {
     BoxBody::new(Empty::<Bytes>::new().map_err(|e| match e {}))
+}
+
+/// The answer to a request on a connection of a server since stopped:
+/// `Connection: close` ends the connection with it.
+fn retired() -> Response<Body> {
+    Response::builder()
+        .status(StatusCode::SERVICE_UNAVAILABLE)
+        .header(header::CONNECTION, "close")
+        .body(empty())
+        .unwrap()
 }
 
 fn simple(status: StatusCode) -> Response<Body> {

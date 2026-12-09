@@ -4,8 +4,8 @@
 //! **Every call is started and answered by an event**, the way `native:cast` answers what waits on a
 //! television: the function takes a number and returns at once, the work runs on the network runtime
 //! (`net_runtime.rs`), and the answer comes back as the `done` event, `{id, ok, value | error}`.
-//! `host/torrents.ts` turns the pair into a promise. There is no plain call here, because there is
-//! nothing to answer without waiting:
+//! `host/torrents.ts` turns the pair into a promise. The one plain call is `torrent_keep`, which
+//! answers nothing and only replaces a set; for the rest there is nothing to answer without waiting:
 //! - the session's state sits behind an *async* lock that an add holds while it awaits librqbit, so
 //!   even the status of a playing torrent can wait for a moment that is not the page's to spend;
 //! - adding waits on the swarm (a magnet's metadata: up to the resolve timeout), the feeds and the
@@ -150,6 +150,18 @@ impl TorrentModule {
 
     pub fn torrent_release(&self, id: f64, info_hash: String) {
         job(id, async move { torrent::torrent_release(info_hash).await });
+    }
+
+    /// The info hashes the page has open, said whole; what keeps the session up. The one plain call
+    /// here, and that is the point of it: it only replaces a set behind a lock, so it is answered at
+    /// once and in the order the page makes it, which two jobs would not be.
+    /// `playing` and `file` are mpv's current file: its info hash (empty for none) and its index.
+    pub fn torrent_keep(&self, info_hashes: Vec<String>, playing: String, file: f64) {
+        let playing = match (playing.is_empty(), index(file)) {
+            (false, Ok(file)) => Some((playing, file)),
+            _ => None,
+        };
+        torrent::torrent_keep(info_hashes, playing);
     }
 
     /// A re-upload replaces a torrent: the data moves to the new hash's folder.

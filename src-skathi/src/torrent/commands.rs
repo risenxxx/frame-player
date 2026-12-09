@@ -124,6 +124,14 @@ pub async fn torrent_release(
     Ok(())
 }
 
+/// The torrents the page has open, by info hash: what keeps the session up
+/// (`TorrentService::keep`); `playing` is mpv's current file (info hash and
+/// file index), `None` for none.
+pub fn torrent_keep(info_hashes: Vec<String>, playing: Option<(String, usize)>) {
+    let playing = playing.map(|(h, i)| (h.to_ascii_lowercase(), i));
+    service().keep(info_hashes.into_iter().map(|h| h.to_ascii_lowercase()).collect(), playing);
+}
+
 /// Blocking: it measures every folder (`torrent_module.rs` runs it on the blocking pool).
 pub fn torrent_list_blocking() -> Result<Vec<TorrentOnDisk>, String> {
     let dirs = TorrentService::download_dir()?;

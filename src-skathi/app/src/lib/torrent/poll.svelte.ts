@@ -12,6 +12,7 @@ import { player } from '../player.svelte';
 import { parseTorrentUrl } from '../source';
 import { torrentVideos } from './files';
 import { markWatched, torrentFileName } from './remembered';
+import { keepTorrents } from './session';
 import { type TorrentStatus, torrent } from './state.svelte';
 
 /// How often the status is re-read while a torrent is playing.
@@ -29,7 +30,10 @@ const POLL_MS = 1000;
 const BUFFER_POLL_MS = 2000;
 
 /// What has already been asked for, so the one-second poll does not re-send it
-/// every tick for the rest of the episode.
+/// every tick for the rest of the episode. Cleared whenever mpv's file changes:
+/// leaving a torrent pauses it, prefetch included (torrent/session.rs
+/// `reconcile`), and playing a complete episode of it again does not start it,
+/// so returning has to ask for the next episode again.
 const prefetched = new Set<string>();
 
 /**
@@ -93,10 +97,26 @@ const polls = latest();
  * thumbnail service to start is not). Expect it on every poll while the file is
  * complete, so whatever it starts has to be idempotent.
  */
-export function trackTorrentPlayback(onFileComplete: () => void = () => {}) {
+export function trackTorrentPlayback(
+  onFileComplete: () => void = () => {},
+  held: () => readonly (string | null | undefined)[] = () => [],
+) {
+  // What the page has open, which is what keeps the host's torrent session up
+  // (`keepTorrents`), derived from what is on screen: the torrent mpv plays,
+  // and what the page hands in (`held`: the picker's, a load under way — the
+  // opener's state).
+  $effect(() => {
+    const wanted = new Set<string>();
+    const playing = player.filePath ? parseTorrentUrl(player.filePath) : null;
+    if (playing) wanted.add(playing.infoHash);
+    for (const hash of held()) if (hash) wanted.add(hash);
+    keepTorrents(wanted, playing);
+  });
+
   $effect(() => {
     const ref = player.filePath ? parseTorrentUrl(player.filePath) : null;
     const run = polls.begin();
+    prefetched.clear();
     clearInterval(timer);
     timer = undefined;
 

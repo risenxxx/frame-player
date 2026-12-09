@@ -1,6 +1,7 @@
 //! What may be deleted: the storage list, forgetting, pruning, relocating, the sweep.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use super::dirs::{
@@ -103,12 +104,16 @@ impl TorrentService {
     /// remove whatever librqbit thinks of it, and a torrent left in the session
     /// store with no folder on disk is precisely what `prune_orphaned_store`
     /// collects at the next launch.
-    pub(super) async fn drop_from_session(&self, hash: &str) {
+    pub(super) async fn drop_from_session(self: &Arc<Self>, hash: &str) {
         let session = {
             let mut inner = self.inner.lock().await;
             inner.torrents.remove(hash);
             inner.session.clone()
         };
+        // The entry may have been the last one open (a torrent deleted from the
+        // start screen before its release arrived): scheduled here, before any
+        // return below, and decided after the grace like every other check.
+        self.stop_when_idle();
         // Lazy session, and deleting from the start screen rarely follows
         // opening something — so this is the common path, and it is free.
         let Some(session) = session else {
@@ -161,7 +166,7 @@ impl TorrentService {
     /// name arrives one step later, through the path that already does it,
     /// instead of this function guessing with the superseded torrent's name.
     pub async fn relocate(
-        &self,
+        self: &Arc<Self>,
         dirs: &Dirs,
         old_hash: &str,
         new_hash: &str,
@@ -227,7 +232,7 @@ impl TorrentService {
     /// thing resolves — a path that cannot be canonicalised is refused rather
     /// than guessed at. The UI only ever sends back a row it was given, but a
     /// destructive command must not be safe *because* of what the UI does.
-    pub async fn forget(&self, dirs: &Dirs, path: &str) -> Result<u64, String> {
+    pub async fn forget(self: &Arc<Self>, dirs: &Dirs, path: &str) -> Result<u64, String> {
         let path = PathBuf::from(path);
         // Cheap and first: nothing below can turn a traversal into something
         // safe, and refusing it here keeps the rest reading as one rule.
@@ -301,7 +306,7 @@ impl TorrentService {
     /// episode — and the reason no name can escape: nothing is joined onto the
     /// folder path, only entries found within it are considered.
     pub async fn forget_files(
-        &self,
+        self: &Arc<Self>,
         dirs: &Dirs,
         path: &str,
         names: &[String],
