@@ -108,7 +108,23 @@ export function setPlaylistPref(key: 'queueFolder' | 'autoAdvance', value: boole
 /// round-trips, and several things ask for one.
 const queueReads = latest();
 
-export async function loadPlaylist() {
+/// The read started last: the one whose list is published.
+let lastRead: Promise<void> = Promise.resolve();
+
+/// Read mpv's playlist into `playlist.entries`. Resolves once a list at least
+/// as new as this call is published: a read overtaken by a later one waits
+/// for that one (`latest` drops the older list).
+export async function loadPlaylist(): Promise<void> {
+  let read = readPlaylist();
+  lastRead = read;
+  await read;
+  while (lastRead !== read) {
+    read = lastRead;
+    await read;
+  }
+}
+
+async function readPlaylist() {
   const run = queueReads.begin();
   const list = await readList('playlist', async (base, index) => {
     const path = await getStr(`${base}/filename`);
@@ -319,7 +335,9 @@ async function queueAround(entries: string[], at: number, what: string) {
       break;
     }
   }
-  void loadPlaylist();
+  // Awaited: the end of a short file asks for the queue once this returns
+  // (`growFolderQueue`), and must see the entries it added.
+  await loadPlaylist();
 }
 
 /// Read the opened file's folder: the files of its kind (a song's songs, an
