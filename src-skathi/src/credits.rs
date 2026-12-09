@@ -312,9 +312,9 @@ fn embedded_cues(ictx: &mut ffmpeg::format::context::Input, from: f64, to: f64, 
     ictx.seek(ts, ..=ts).ok()?;
     let mut cues = Vec::new();
     for item in ictx.packets() {
-        // A read the interrupt cut short ends here too, and is told apart from
-        // the end of the file by the clock below.
-        let Ok((s, packet)) = item else { break };
+        // The end of the file ends the iterator; an error is a read that failed
+        // or that the deadline cut short.
+        let Ok((s, packet)) = item else { return None };
         if Instant::now() >= deadline {
             return None;
         }
