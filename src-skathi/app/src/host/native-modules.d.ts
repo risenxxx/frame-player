@@ -9,7 +9,7 @@ declare module 'native:mpv' {
   export function takeFullscreenRequest(): boolean;
   export function openDialog(multiple: boolean, directory: boolean): Promise<string[]>;
   /** The player's small commands (src/commands.rs), under version 1's names in camelCase. */
-  export function folderEntries(path: string): string[];
+  export function folderEntries(path: string): Promise<string[]>;
   export function releaseHash(path: string): Promise<{ hash: string; size: number }>;
   export function pathsExist(paths: string[]): Promise<boolean[]>;
   export function externalTrackDirs(path: string): Promise<{ subs: string[]; audio: string[] }>;
