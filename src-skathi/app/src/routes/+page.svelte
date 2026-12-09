@@ -251,10 +251,10 @@
   initStallWatch();
   // Says so while mpv compiles the upscaler, which stops the picture for
   // seconds the first time on Windows — see upscale.svelte.ts.
-  initUpscaleWatch();
+  onDestroy(initUpscaleWatch());
   // Follows Windows HDR being switched under the player while the SDR-to-HDR
   // conversion is on.
-  initUpscaleDisplayWatch();
+  onDestroy(initUpscaleDisplayWatch());
   // Restores the remembered audio/subtitle choice as the track list fills up —
   // a standing effect, not a one-shot, because external subtitles arrive after
   // `file-loaded`.
