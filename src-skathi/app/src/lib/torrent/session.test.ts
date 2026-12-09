@@ -40,6 +40,14 @@ describe('keepTorrents', () => {
     vi.useRealTimers();
   });
 
+  it('always sends the first report, even an empty one', async () => {
+    // A fresh page (a reload): the host may still hold the last page's set.
+    vi.resetModules();
+    const fresh = await import('./session');
+    fresh.keepTorrents(new Set());
+    expect(torrentKeep).toHaveBeenCalledWith({ infoHashes: [], playing: null });
+  });
+
   it('sends the whole set, and only when it changes', () => {
     keepTorrents(new Set([B, A]));
     keepTorrents(new Set([A, B]));

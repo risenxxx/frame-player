@@ -118,7 +118,11 @@ export async function releaseTorrent() {
   if (hash) await torrentRelease({ infoHash: hash }).catch(() => {});
 }
 
-let sent: { hashes: string[]; key: string } = { hashes: [], key: '|' };
+/// What was last said to the host; null until the first report, which is
+/// always sent: after a page reload the host still holds the previous page's
+/// set, and an empty first report deduplicated against an assumed empty one
+/// would leave it there.
+let sent: { hashes: string[]; key: string } | null = null;
 let shrinkTimer: ReturnType<typeof setTimeout> | undefined;
 
 /// How long a torrent stays in the set after nothing holds it any more: the
@@ -170,16 +174,16 @@ export function keepTorrents(
   const key = keyOf(hashes, play);
   clearTimeout(shrinkTimer);
   shrinkTimer = undefined;
-  if (key === sent.key) return;
+  if (key === sent?.key) return;
   const send = (set: string[]) => {
     const k = keyOf(set, play);
-    if (k === sent.key) return;
+    if (k === sent?.key) return;
     sent = { hashes: set, key: k };
     void torrentKeep({ infoHashes: set, playing: play }).catch(() => {});
   };
   // What joins, and the file mpv plays, are said at once; what leaves stays
   // in what is said until the grace is over.
-  const departing = sent.hashes.filter((h) => !hashes.includes(h));
+  const departing = (sent?.hashes ?? []).filter((h) => !hashes.includes(h));
   send(departing.length ? [...hashes, ...departing].sort() : hashes);
   if (departing.length) shrinkTimer = setTimeout(() => send(hashes), KEEP_GRACE_MS);
 }
