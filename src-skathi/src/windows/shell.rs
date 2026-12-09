@@ -59,10 +59,11 @@ pub fn refresh() {
 /// How many of the player's ProgIds open a given executable.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ownership {
-    /// Every one: a registration that went through.
+    /// Every one, and this executable's marker written: a registration that went through.
     All,
-    /// Some: a registration that failed part of the way, or another copy that registered since
-    /// over part of it. Not done, and not nothing to take back either.
+    /// Some, or all without the marker: a registration that failed or stopped part of the way, or
+    /// another copy that registered since over part of it. Not done, and not nothing to take back
+    /// either.
     Some,
     None,
 }
@@ -91,9 +92,13 @@ pub fn ownership(exe: &str) -> Ownership {
             .is_ok_and(|c| c.eq_ignore_ascii_case(&command));
         ours += usize::from(here);
     }
+    // Every command here is not yet a finished registration: `register` writes the commands
+    // first, then the extensions' defaults, then the marker. One stopped between the two looks
+    // complete by the commands alone, so "all" also needs this executable's marker at [`SCHEME`].
+    let marked = CURRENT_USER.open(MARKERS).and_then(|k| k.get_string(exe)).as_deref() == Ok(SCHEME);
     match ours {
         0 => Ownership::None,
-        n if n == total => Ownership::All,
+        n if n == total && marked => Ownership::All,
         _ => Ownership::Some,
     }
 }

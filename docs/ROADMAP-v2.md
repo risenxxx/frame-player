@@ -1665,14 +1665,22 @@ What was decided (2026-12-10) and built:
    for a type nobody chose one for; Windows lets the viewer alone make it the
    default for the rest, through the "Open Settings" button beside it. The
    switch reads what the registry says (`shell::ownership`: all, some or none
-   of the ProgIds open this copy), not what was asked, on start, when General
-   opens and when the window comes back to the front; it is on only for all,
-   so a registration that stopped part of the way is finished by the next
-   start or click, and "off" takes back any part:
-   with an installed copy beside it, the last one to register holds the types,
+   of the ProgIds open this copy, "all" only with this executable's marker
+   written, so a registration stopped between its commands and its defaults is
+   not taken for a finished one), not what was asked, on start, when General
+   opens and when the window comes back to the front, and a read that began
+   before a change of the registration does not overwrite that change's
+   result. It is on only for all. A registration that stopped part of the way
+   therefore shows off; a click on it asks for on and finishes it, and the
+   switch itself cannot take a partial one back: the next start does, when the
+   saved preference is off.
+   With an installed copy beside it, the last one to register holds the types,
    and an installed copy takes them back at its next start when a portable one
-   let go of them. Turning the switch off puts back the defaults the player
-   displaced; a copy moved to another folder re-registers at its new path at
+   let go of them. The ProgIds (`FramePlayer2.<ext>`) are shared by the two
+   copies, so this holds for a type the viewer chose Frame Player 2 for in
+   Windows Settings too: the choice names the ProgId, and the ProgId opens the
+   copy that registered last. Turning the switch off puts back the defaults the
+   player displaced in `Classes`, not a choice made in Windows Settings; a copy moved to another folder re-registers at its new path at
    its next start, and the old path's marker is dropped.
 3. **Beside a version 1 portable copy.** Nothing moves one: version 2 keeps
    its own folder (step 1) and never writes version 1's `.data`; reading it is
@@ -1705,7 +1713,9 @@ Still open, the run on a PC:
   does an update), which this run measures;
 - the switch on, then off: the copy appears in "Open with" and Default apps
   and opens a type with no chosen default, a type with a chosen default
-  keeps it until "Open Settings" changes it; off restores what was there;
+  keeps it until "Open Settings" changes it; off restores the `Classes`
+  defaults, but not a choice made in "Open Settings", which the viewer makes
+  again there;
 - an update of the portable copy keeps `FramePlayer2-data` and, when it was
   registered, the registration;
 - the copy moved to another drive opens its history;

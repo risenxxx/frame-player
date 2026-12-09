@@ -73,11 +73,17 @@ export async function initPortable() {
   }
 }
 
+/// Bumped before and after every change of the registration: a read that
+/// began before a change and answers after it would show the state from before.
+let generation = 0;
+
 export async function setHandler(on: boolean) {
   localStorage.setItem(HANDLER_KEY, on ? 'on' : 'off');
+  generation++;
   await shellHandlerSet({ on }).catch((e) => {
     console.warn('could not change the shell handler:', e);
   });
+  generation++;
   await readHandler();
 }
 
@@ -92,7 +98,9 @@ export async function refreshHandler() {
 
 /** On only when every type opens this copy: a partial registration shows off, and the next click finishes it. */
 async function readHandler(): Promise<HandlerState> {
+  const began = generation;
   const now = await shellHandlerState().catch((): HandlerState => 'none');
-  portable.handler = now === 'all';
+  // A change of the registration started or finished meanwhile: its own read follows and is the true one.
+  if (began === generation) portable.handler = now === 'all';
   return now;
 }
