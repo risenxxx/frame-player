@@ -12,9 +12,11 @@
 #
 #   updates — one group per version (`FramePlayer_<version>_…`). The `.exe` and
 #             `.dmg` are also attached to the GitHub Release, so pruning here
-#             does not put a version out of reach; the `.app.tar.gz` is the
-#             updater's payload and lives only here, reachable only through
-#             `latest.json`, which always names the newest version.
+#             does not put a version out of reach, and so are the updater's
+#             payloads. The newest version is always kept: the worker in front
+#             of `latest.json` (site/updates/) sends most countries to its
+#             copies here, and keeps the release's URL for any file it does
+#             not find.
 #   libs    — one group per set (`macos-<arch>-<key>`), the archive and its
 #             `.sha256` together. `fetch-macos-libs.sh` refuses an archive whose
 #             checksum is missing, so separating the pair would leave a set that

@@ -17,7 +17,11 @@ import { resolve } from 'node:path'
  * exists, and the file names follow from it. The files are linked on the
  * release rather than in the bucket: a release asset is reachable on networks
  * that cut long transfers from the bucket's host, and a `/releases/download/`
- * address hands over the file itself, never the release page. Each link is
+ * address hands over the file itself, never the release page. Outside the
+ * networks that cut the bucket the bucket is the faster of the two, so the
+ * same files are also resolved there, and `/download/*` picks between them by
+ * the visitor's country in the site's worker (`update-source.ts`); the
+ * release's link stays the default and the fallback. Each link is
  * checked at build time and falls back to the same file in the bucket, then
  * to the release page, so a manifest that names a version whose release never
  * finished (or a restored older one) does not turn a button into a 404.
@@ -54,6 +58,10 @@ export interface Release {
   date: string | null
   /** True when the buttons hand over a file rather than a release page. */
   direct: boolean
+  /** The same three files in the update bucket, each only when the bucket
+      answered for it — what `/download/*` sends a visitor whose first source is
+      the bucket (`update-source.ts`). Null without the manifest. */
+  bucket: { windows: string | null; windowsArm: string | null; macos: string | null } | null
 }
 
 /*
@@ -130,6 +138,7 @@ async function resolveRelease(): Promise<Release> {
     macos: RELEASES_PAGE,
     date: null,
     direct: false,
+    bucket: null,
   })
 
   if (!origin) return fallback()
@@ -157,10 +166,22 @@ async function resolveRelease(): Promise<Release> {
       console.warn(`[site] ${name} is neither on the release nor in the bucket; linking the release page`)
       return RELEASES_PAGE
     }
-    const [windows, windowsArm, macos] = await Promise.all([
-      pick(`FramePlayer_${version}_x64-setup.exe`),
-      manifest.platforms?.['windows-aarch64'] ? pick(`FramePlayer_${version}_arm64-setup.exe`) : null,
-      pick(`FramePlayer_${version}_aarch64.dmg`),
+    // The bucket's copy on its own, for the visitors who get it first: kept
+    // only when it answers, or `/download/*` falls back to the choice above.
+    const inBucket = async (name: string): Promise<string | null> =>
+      (await reachable(`${origin}/${name}`)) ? `${origin}/${name}` : null
+    const names = {
+      windows: `FramePlayer_${version}_x64-setup.exe`,
+      windowsArm: manifest.platforms?.['windows-aarch64'] ? `FramePlayer_${version}_arm64-setup.exe` : null,
+      macos: `FramePlayer_${version}_aarch64.dmg`,
+    }
+    const [windows, windowsArm, macos, bucketWindows, bucketArm, bucketMacos] = await Promise.all([
+      pick(names.windows),
+      names.windowsArm ? pick(names.windowsArm) : null,
+      pick(names.macos),
+      inBucket(names.windows),
+      names.windowsArm ? inBucket(names.windowsArm) : null,
+      inBucket(names.macos),
     ])
     return {
       version,
@@ -169,6 +190,7 @@ async function resolveRelease(): Promise<Release> {
       macos,
       date: manifest.pub_date ?? null,
       direct: windows !== RELEASES_PAGE,
+      bucket: { windows: bucketWindows, windowsArm: bucketArm, macos: bucketMacos },
     }
   } catch (error) {
     // A build must not fail because the update host is having a moment.

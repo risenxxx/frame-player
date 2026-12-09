@@ -8,6 +8,7 @@
     "build": "node scripts/images.mjs --check && astro build",
     "preview": "astro preview",
     "typecheck": "node scripts/images.mjs --check && astro check",
+    "test": "node --test src/*.test.ts",
     "og": "node tools/og.mjs",
     "deploy": "bun run build && wrangler deploy",
     "images": "node scripts/images.mjs",

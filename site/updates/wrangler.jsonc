@@ -1,0 +1,22 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "frame-player-updates",
+  "compatibility_date": "2026-09-01",
+  /*
+    The update manifest by country (index.ts). One route, the manifest's own
+    address on the bucket's public domain; everything else on that host is the
+    bucket, untouched. No workers.dev address and no previews: the manifest has
+    one address, the one compiled into every player.
+  */
+  "main": "index.ts",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "updates.frameplayer.app/latest.json", "zone_name": "frameplayer.app" }],
+  /*
+    The bucket's name is the repository variable R2_BUCKET_UPDATES, the one the
+    release workflow uploads to; site.yml writes it over the placeholder below
+    before deploying and refuses to deploy without it, so it is named in one
+    place.
+  */
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "replaced-by-site-yml" }]
+}

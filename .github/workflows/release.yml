@@ -684,9 +684,11 @@ jobs:
           [ -n "$bucket" ] || { echo "R2_BUCKET_UPDATES is not set" >&2; exit 1; }
           # The binaries only. `latest.json` goes up in a step of its own, after
           # the GitHub Release exists, because that is where its URLs point.
-          # The bucket still gets the installers and the image (the site's
-          # download buttons link to them) and the payloads beside them, so
-          # pointing the manifest back at the bucket is a one-line change.
+          # The bucket still gets every file, and outside the countries that
+          # cut it the bucket is what is served: the manifest's URLs are
+          # rewritten to these copies by the worker in front of it
+          # (site/updates/), and the site's /download/* points here too
+          # (site/src/update-source.ts decides who gets which).
           for f in dist/*; do
             [ "$(basename "$f")" = "latest.json" ] && continue
             # dist/portable/ is a GitHub-release-only artifact, and a directory
