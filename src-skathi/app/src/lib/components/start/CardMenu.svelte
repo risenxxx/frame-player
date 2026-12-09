@@ -154,7 +154,9 @@
     outline: none;
   }
 
-  .menu-item.danger:hover:not(:disabled) {
+  /* The glyph follows the row's colour: app.css holds it at --fg2 otherwise. */
+  .menu-item.danger:hover:not(:disabled),
+  .menu-item.danger:hover:not(:disabled) > :global(.glyph) {
     color: var(--error);
   }
 </style>
