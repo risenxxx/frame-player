@@ -207,7 +207,7 @@ export function onReachedEnd() {
   if (!next) {
     const at = player.filePath;
     void growFolderQueue().then((added) => {
-      if (added && endHandled && player.eofReached && at && player.filePath && samePath(player.filePath, at)) {
+      if (added && endHandled && !endOfFile.dismissed && player.eofReached && at && player.filePath && samePath(player.filePath, at)) {
         endHandled = false;
         onReachedEnd();
       }

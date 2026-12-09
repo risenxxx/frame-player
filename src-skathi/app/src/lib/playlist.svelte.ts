@@ -430,6 +430,9 @@ export async function growFolderQueue(): Promise<boolean> {
     );
     let added = 0;
     for (const { path, at } of inserts) {
+      // Something else opened meanwhile (`beforeLoad`): mpv's playlist is no
+      // longer the one these places were worked out for.
+      if (watched !== w) break;
       try {
         await command('loadfile', at === null ? [path, 'append'] : [path, 'insert-at', String(at)]);
         added++;
