@@ -20,6 +20,7 @@ import {
   type MpvConfig,
 } from '$host/mpv';
 
+import { beforeClose } from '../before-close';
 import { looksLikeDub } from '../dub-match';
 import { latest, type Attempt } from '../latest';
 import { extensionOf } from '../format';
@@ -526,6 +527,8 @@ export async function loadFiles(paths: string[], claim?: Attempt): Promise<boole
   // state, the open's bookkeeping) for a file nothing can play.
   if (!(await ready)) throw new Error('mpv is not initialized');
   if (mine.stale) return false;
+  // The poster of the file being replaced, from its picture (before-close.ts).
+  if (player.hasFile) await beforeClose();
   await hooks.beforeLoad?.(videos[0]);
   if (mine.stale) return false;
   pendingAttach = [

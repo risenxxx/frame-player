@@ -25,7 +25,7 @@ import { chrome, enterFullscreen, fullscreenPending, pokeUi, scheduleVeilRelease
 import { holdBarsForStart } from './curtain.svelte';
 import { home } from './home.svelte';
 import { flushPosition, loadHistoryPrefs, loadRecent, maybeRecordPosition } from './history.svelte';
-import { sweepLinkPosterFrames, tickLinkPoster } from './link-poster';
+import { initFramePosters, tickFramePoster } from './frame-poster';
 import { locale, onLocale } from './i18n.svelte';
 import { refreshLeveling } from './leveling.svelte';
 import { refreshAudioOutput } from './audio-output.svelte';
@@ -140,7 +140,7 @@ async function mpvStarted() {
     if (seek.dragging || seek.scrubbing) return;
     void resyncState().then(() => {
       maybeRecordPosition();
-      tickLinkPoster();
+      tickFramePoster();
     });
   }, 1000);
   unlisteners.push(() => clearInterval(resyncTimer));
@@ -266,7 +266,7 @@ export async function boot() {
   // frame comes no later than it did — the open below waits on this same start.
   if (initial.length || resumeRaw || onboard) void startPlayer();
 
-  sweepLinkPosterFrames();
+  initFramePosters();
 
   unlisteners.push(
     mainWindow.onDragDrop((event) => {

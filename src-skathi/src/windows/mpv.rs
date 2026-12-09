@@ -604,6 +604,8 @@ const FORMAT_STRING: c_int = 1;
 const FORMAT_FLAG: c_int = 3;
 const FORMAT_INT64: c_int = 4;
 const FORMAT_DOUBLE: c_int = 5;
+/// preview_link.rs: a link's options, carried from playback to the preview core as they are.
+const FORMAT_NODE: c_int = 6;
 
 type Handle = *mut c_void;
 
@@ -613,6 +615,7 @@ struct Api {
     initialize: unsafe extern "C" fn(Handle) -> c_int,
     terminate_destroy: unsafe extern "C" fn(Handle),
     set_option_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
+    set_option: unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int,
     set_property_string: unsafe extern "C" fn(Handle, *const c_char, *const c_char) -> c_int,
     get_property: unsafe extern "C" fn(Handle, *const c_char, c_int, *mut c_void) -> c_int,
     observe_property: unsafe extern "C" fn(Handle, u64, *const c_char, c_int) -> c_int,
@@ -638,7 +641,8 @@ struct Api {
 unsafe impl Send for Api {}
 unsafe impl Sync for Api {}
 
-/// `mpv_node`: the value union (a pointer wide) and its format. Read here for one string only.
+/// `mpv_node`: the value union (a pointer wide) and its format. Read here for one string, and carried
+/// whole from playback to a link's preview core (`preview::Carried`).
 #[repr(C)]
 struct Node {
     u: *mut c_void,
@@ -686,6 +690,7 @@ impl Api {
                 initialize: sym!("mpv_initialize"),
                 terminate_destroy: sym!("mpv_terminate_destroy"),
                 set_option_string: sym!("mpv_set_option_string"),
+                set_option: sym!("mpv_set_option"),
                 set_property_string: sym!("mpv_set_property_string"),
                 get_property: sym!("mpv_get_property"),
                 observe_property: sym!("mpv_observe_property"),

@@ -46,6 +46,7 @@ mod crop;
 mod hdr_choice;
 mod intro;
 mod power;
+mod preview_link;
 mod preview_release;
 mod preview_verdict;
 mod render_watch;

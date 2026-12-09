@@ -12,7 +12,8 @@ stands:
 - **decided**: settled, and the work starts from it;
 - **planned**: wanted, with the shape known;
 - **to measure**: depends on a number nobody has yet;
-- **considered**: an idea, not a commitment.
+- **considered**: an idea, not a commitment;
+- **done**: built; what is left is checking it on screen, said in the item.
 
 The measure is the same as for version 1: **value ÷ effort against what a
 viewer actually does**. A theme or a glass panel earns its place by being what
@@ -212,7 +213,11 @@ files. Otherwise the 614 come back one at a time.
 
 ## Appearance
 
-### V2-5. Themes: Classic and Glass (planned)
+### V2-5. Themes: Classic and Glass (done)
+
+**Where it stands (2026-12-09):** built. Three looks (Glass, Matte, Minimal, `appearance.svelte.ts`) on the same
+components, the accent chosen by the viewer (`AccentPicker.svelte`), and the choice in onboarding (V2-9) and in
+Settings → Appearance. What follows is the plan it was built from.
 
 Two built-in themes on the same components. A theme is a set of token values
 plus a material per surface. It is not a second layout.
@@ -500,7 +505,10 @@ proposes the same and does not add them).
   `SK_ADAPTER` for the row's logic on a one-card machine.
 - macOS: Apple silicon has one GPU; nothing to show there.
 
-### One compact FFmpeg on Windows (in progress, 2026-12-07)
+### One compact FFmpeg on Windows (done, 2026-12-07)
+
+**Where it stands (2026-12-09):** shipped in #105; the Windows releases take the set from CI and BtbN's build is
+gone. The checks on real files and real GPUs listed at the end are the beta's, not this item's.
 
 The Windows package is 148 MB against macOS's 61 MB, and most of the difference is FFmpeg shipped twice. In
 2.0.0-beta.83's full package (328 MB unpacked):
@@ -553,7 +561,12 @@ shared by libmpv, the decoder and the tool.
   Media Foundation's software H.264 encoded there); then the set is published (`docs/v2-beta-release.md`) and the
   item is done.
 
-### V2-12. Previews and posters through a preview core of mpv (planned, required for version 2, 2026-12-04)
+### V2-12. Previews and posters through a preview core of mpv (done, 2026-12-10; required for version 2)
+
+**Where it stands (2026-12-10):** built on both systems, from #94 on: the second libmpv core, the HDR storyboard,
+the exact frame with its Auto / Always / Off verdict, the crop, the home screen's poster from the frame on screen
+(step 3) and a link's exact frame under a resting cursor (step 4), the last two run on macOS and written for Windows,
+not yet run there (below, "Steps 3 and 4"). The steps and measurements below are the record of how it got there.
 
 The owner's decision: version 2 ships with this. Today the seekbar's previews, the exact frame under a resting
 cursor and the home screen's posters are decoded by our own FFmpeg session (`src-skathi/src/thumbs.rs`, version 1's
@@ -796,6 +809,35 @@ the fix above; every popup showed the hovered frame; hovers 48 to 71 ms on 4K HE
 Headless numbers did not move from the forced-HDR run (4K HEVC 44 / 122 ms, +878 MiB of GPU memory). Playing 4K HEVC
 kept its hardware decoder and 30 fps with no drops through eight hovers; delayed frames +42 with the exact frame on
 against +22 with the storyboard alone.
+
+**Steps 3 and 4 (2026-12-10).**
+
+- **The poster is mpv's screenshot of the frame on screen, not a read-back of the presented texture** (the owner,
+  2026-12-10). The presented frame of an HDR film is PQ in BT.2020 (or extended linear), so a JPEG of it needs an
+  HDR-to-SDR mapping of our own on both systems; `screenshot-to-file … video` renders the same frame through
+  playback's renderer and maps it to SDR there, and the route existed already for links. `frame-poster.ts` takes it
+  for every source — a file, a torrent (filed with its file on disk as the source, as its own capture did, so the
+  link switch keeps it), a link (behind that switch) — at close (back to the start screen, another file opened, a
+  playlist move: `before-close.ts`, awaited before mpv is told, until mpv has the frame and at most 700 ms) and on
+  the link schedule while it plays (a first frame after 30 s, then every two minutes and whenever a pause settles),
+  which is what covers a window closed or the app quit. `poster_from_frame` files it at the wide cards' 960 px
+  (it was the small cards' 320) behind `poster_usable`, and `posterOf` reads it before anything is decoded, so a
+  refused or missing frame leaves the decode from the file as before. The torrent's capture from its buffered map
+  (`poster_capture`, `rgb_score`) is gone: it read the file a second time for what the screen already has.
+  Measured on the M3 Max, a release build: the close waited 59 to 131 ms on a 1080p H.264 file and 108 to 380 ms
+  on a 4K HEVC HDR10 one (the first run of the set), the poster the frame on screen within the half second the
+  close took (64.0 s where the position was written at 63.4).
+- **A link's frame under a resting cursor** (`thumbs.stream`): no storyboard and no frame service, whatever the
+  exact-frame setting says (the owner, 2026-12-10: Off would leave a link with no preview at all); a moving cursor
+  shows the time. The core opens what playback opened (`stream-open-filename`, so yt-dlp is not run again) with
+  playback's network options carried as nodes (`preview_link.rs` `CARRIED`: headers, cookies, user agent, proxy,
+  `stream-lavf-o`), is not timed and has no Auto verdict (a network's time is not the machine's). A torrent's
+  loopback address is refused: the page asks with its file on disk. Measured against a local range server: the
+  core's open took three requests (the start, the index at the end, the data), then one request per rest of about
+  one group of pictures (1.1 MB at 6 Mbit/s); the exact frame in 40 to 46 ms; a header with a comma in it reached
+  the server whole. A link the core cannot open loses the popup's frame for the file.
+- **Not yet:** either step on Windows on screen; a yt-dlp source (an EDL of separate video and audio) and a server
+  slower than loopback; whether the close's wait (audio goes on under the start screen meanwhile) is noticed.
 
 **Measurements still owed:**
 
@@ -1442,7 +1484,12 @@ and only for the formats whose meaning is unambiguous.
 
 ## First run
 
-### V2-9. The welcome screen (planned)
+### V2-9. The welcome screen (done)
+
+**Where it stands (2026-12-09):** built (`Onboarding.svelte`, `onboarding-steps.ts`) in a shape of its own: the
+look and the accent in one panel with the language as a control of it, the import of version 1's data when there
+is some, the habits people differ on, and what to know before the first film. Not in it, against the plan below:
+the preset (V2-7 is not built), file types, and the privacy step, which arrives with V2-24 and V2-25.
 
 Shown once after installation, and again in a shorter form after a version
 that adds a step.
@@ -1618,9 +1665,13 @@ agent session that can be pointed at "the reports about casting since 2.0.0-beta
 
 ## Parity with version 1
 
-### V2-10. Casting: connecting and playing (planned)
+### V2-10. Casting: connecting and playing (done)
 
-Discovery is ported: Google Cast and DLNA devices on the network are listed in
+**Where it stands (2026-12-09):** ported. Connecting, the LAN server, the session and the remote control run on
+the host (`src-skathi/src/cast/`), with Convert for the TV (V2-23), the casting screen and the mini player while
+casting (#99 to #154). A real television on Windows is the beta's check. The text below is what the item was.
+
+Discovery was ported first: Google Cast and DLNA devices on the network are listed in
 the cast menu. Connecting to a device, the LAN media server that feeds it, the
 cast session and the remote-control rules (`docs/rules/casting.md`) are not:
 picking a device is refused with a message. Porting them means the host side of

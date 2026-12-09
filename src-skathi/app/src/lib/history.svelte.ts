@@ -48,7 +48,7 @@ const RESUME_KEY = 'frameplayer.resume';
 const TRACKS_KEY = 'frameplayer.tracks';
 
 /// `linkPosters`: whether a link's card gets a frame taken while it played
-/// (link-poster.ts). Its own switch because it is the one picture the player
+/// (frame-poster.ts). Its own switch because it is the one picture the player
 /// keeps that it did not decode from a file on this disk. Absent means on.
 type HistoryPrefs = { enabled: boolean; excluded: string[]; linkPosters?: boolean };
 
@@ -734,7 +734,7 @@ export function hasPrivateInside(folder: string): boolean {
 export const FINISHED_FRACTION = 0.97;
 
 /// Whether `persistPosition` keeps an entry for this place in this file — the
-/// one test, so a link's poster (link-poster.ts) is not taken for an entry the
+/// one test, so a poster (frame-poster.ts) is not taken for an entry the
 /// history is about to drop.
 export function positionKept(path: string, pos: number, dur: number): boolean {
   // The "started watching" threshold is 15 seconds, but no more than 5% of
@@ -783,10 +783,10 @@ export function persistPosition(path: string, pos: number, dur: number, title?: 
   }
 }
 
-/// Who wants to hear that a saved poster went with its entry: the torrent
-/// capture, which takes one poster per file per run and must be let to take
-/// another (`torrent/poster.ts` registers itself; it imports this module, so
-/// the call cannot go the other way).
+/// Who wants to hear that a saved poster went with its entry: the capture from
+/// the picture on screen, which then takes the next frame as if none had been
+/// kept (`frame-poster.ts` registers itself; it imports this module, so the
+/// call cannot go the other way).
 const posterForgottenHooks: ((id: string) => void)[] = [];
 
 export function onPosterForgotten(hook: (id: string) => void) {
@@ -990,6 +990,10 @@ async function markMissing(items: RecentItem[]) {
 /// for again.
 const posterDone = new Map<string, 'small' | 'wide'>();
 const posterReads = latest();
+/// Moves on each time a poster is filed from the picture on screen
+/// (`posterRenewed`): a read begun before then is of an older picture and must
+/// not replace the new one when it lands.
+const posterRevision = new Map<string, number>();
 
 /**
  * The pictures of what is on screen, one at a time rather than in a batch: each
@@ -1011,9 +1015,12 @@ export async function wantPosters(ids: readonly string[], size: 'small' | 'wide'
     const item = history.recent.find((r) => r.id === id);
     if (!item || item.missing) continue;
     posterDone.set(id, size);
+    const revision = posterRevision.get(id) ?? 0;
     const buf = await posterOf({ ...item }, size);
+    // Filed from the screen meanwhile: that picture stands (`posterRenewed`).
+    const renewed = (posterRevision.get(id) ?? 0) !== revision;
     const live = history.recent.find((r) => r.id === id);
-    if (buf && buf.byteLength > 8 && live) {
+    if (buf && buf.byteLength > 8 && live && !renewed) {
       if (live.poster) URL.revokeObjectURL(live.poster);
       live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
     }
@@ -1022,6 +1029,24 @@ export async function wantPosters(ids: readonly string[], size: 'small' | 'wide'
     if (!live) posterDone.delete(id);
     if (run.stale) return;
   }
+}
+
+/// A new poster was filed for `id` from the picture on screen (frame-poster.ts):
+/// a card already showing gets it now, and the next `wantPosters` reads it
+/// rather than keeping what it decoded before. The close that took it raised
+/// the start screen first, so its card may well have been drawn already.
+export async function posterRenewed(id: string) {
+  const revision = (posterRevision.get(id) ?? 0) + 1;
+  posterRevision.set(id, revision);
+  posterDone.delete(id);
+  const buf = await posterSaved({ id }).catch(() => null);
+  if (posterRevision.get(id) !== revision) return;
+  const live = history.recent.find((r) => r.id === id);
+  if (!buf || buf.byteLength <= 8 || !live) return;
+  if (live.poster) URL.revokeObjectURL(live.poster);
+  live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
+  // Saved at the wide cards' size: nothing wider is ever asked for.
+  posterDone.set(id, 'wide');
 }
 
 async function posterOf(item: RecentItem, size: 'small' | 'wide'): Promise<ArrayBuffer | null> {
@@ -1204,7 +1229,14 @@ export function clearRecent() {
   showOsd(t('osd.recent_cleared'));
 }
 
+/** How many times the history was cleared: a poster save started before a clear is not kept after it. */
+let clears = 0;
+export function historyClears(): number {
+  return clears;
+}
+
 export async function clearHistory() {
+  clears++;
   forgetUndo();
   lastKnownPos = null;
   forgetLinks();
