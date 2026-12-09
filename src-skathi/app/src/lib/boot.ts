@@ -420,7 +420,13 @@ export async function boot() {
     try {
       const r = JSON.parse(resumeRaw) as { path: string; pos: number; paused: boolean };
       setPendingResume(r.pos, r.paused);
-      void openResumeSnapshot(r.path).then((opened) => {
+      // A rejection is mpv failing to start (it is created by this open): the
+      // open marked itself busy, and nothing else will take that down.
+      const failed = () => {
+        opening.busy = false;
+        return false;
+      };
+      void openResumeSnapshot(r.path).then((opened) => opened, failed).then((opened) => {
         if (!opened) {
           startScreen.showEmpty = true;
           void loadRecent();

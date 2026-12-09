@@ -224,8 +224,11 @@ function onPlayerProperty(name: ObservedName) {
         // Not when the picker is already up: `backToStart` raises it before
         // issuing the stop, and re-running this would rebuild the recents
         // list a second time — visible, because the cards would reshuffle
-        // under the cursor as the posters arrive again.
-        if (!startScreen.showEmpty) startScreen.emptyTimer = setTimeout(enterStartScreen, 300);
+        // under the cursor as the posters arrive again. Nor for mpv's first
+        // report, made as it is created on the first open: nothing went away,
+        // the open that created it is still on its way (a failed one is the
+        // safety net's and the failure dialog's, as before).
+        if (!startScreen.showEmpty && hadFile) startScreen.emptyTimer = setTimeout(enterStartScreen, 300);
       } else {
         startScreen.showEmpty = false;
         if (!hadFile) quietUi();
