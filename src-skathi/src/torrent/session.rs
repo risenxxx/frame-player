@@ -448,6 +448,23 @@ impl TorrentService {
     pub(super) async fn reconcile(&self) {
         let mut paused = self.gate.lock().await;
         let open = self.open.lock().unwrap_or_else(|p| p.into_inner()).clone();
+        #[cfg(test)]
+        {
+            let hook = {
+                let mut hook = self.reconcile_hook.lock().unwrap_or_else(|p| p.into_inner());
+                match hook.take() {
+                    Some((set, reached, go)) if set == open => Some((reached, go)),
+                    other => {
+                        *hook = other;
+                        None
+                    }
+                }
+            };
+            if let Some((reached, go)) = hook {
+                let _ = reached.send(());
+                let _ = go.await;
+            }
+        }
         // The handles only: a pause waits on the torrent's own lock, which a
         // stream read holds through its `pread` (see `release`), and `inner`
         // must not wait with it.

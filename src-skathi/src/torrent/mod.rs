@@ -235,6 +235,11 @@ pub struct TorrentService {
     /// what it guards is the torrents it paused itself, the only ones it may
     /// unpause when the page opens them again.
     gate: AsyncMutex<HashSet<String>>,
+    /// Tests only: stops the next reconcile that reads this set right after
+    /// reading it — it says so on the first channel and waits on the second —
+    /// so a test can change the set while a reconcile is in progress.
+    #[cfg(test)]
+    reconcile_hook: std::sync::Mutex<Option<ReconcileHook>>,
     /// `IDLE_GRACE`, apart from the constant so a test can wait less.
     idle_grace: Duration,
     /// Tests only: a session with no DHT, no trackers and no local discovery,
@@ -242,6 +247,13 @@ pub struct TorrentService {
     /// player.
     offline: bool,
 }
+
+#[cfg(test)]
+type ReconcileHook = (
+    HashSet<String>,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
 
 impl Default for TorrentService {
     fn default() -> Self {
@@ -252,6 +264,8 @@ impl Default for TorrentService {
             idle_epoch: AtomicU64::new(0),
             open: std::sync::Mutex::default(),
             gate: AsyncMutex::default(),
+            #[cfg(test)]
+            reconcile_hook: std::sync::Mutex::default(),
             idle_grace: IDLE_GRACE,
             offline: false,
         }

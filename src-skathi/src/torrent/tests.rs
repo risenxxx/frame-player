@@ -985,9 +985,26 @@ fn an_idle_session_stops_and_comes_back() {
         service.keep(open(&[&again.info_hash, &other.info_hash]));
         service.reconcile().await;
         assert!(!handle.is_paused(), "a torrent open at the end was left paused");
-        service.keep(other_gone);
+        service.keep(other_gone.clone());
         service.reconcile().await;
         assert!(handle.is_paused());
+        // The set changing *while* a reconcile is in progress, forced: the
+        // reconcile that reads the reopened set is stopped right after reading
+        // it, the torrent is let go of again meanwhile, and only then does the
+        // stopped one go on (acting on the set it read: it unpauses). The
+        // reconcile the second change spawned runs after it, under the gate,
+        // and the session ends as the newest set says: paused.
+        let reopened = open(&[&again.info_hash, &other.info_hash]);
+        let (reached_tx, reached) = tokio::sync::oneshot::channel();
+        let (go, go_rx) = tokio::sync::oneshot::channel();
+        *service.reconcile_hook.lock().unwrap() = Some((reopened.clone(), reached_tx, go_rx));
+        service.keep(reopened);
+        reached.await.expect("no reconcile read the reopened set");
+        service.keep(other_gone);
+        go.send(()).unwrap();
+        // Queued behind both under the gate, so it returns after them.
+        service.reconcile().await;
+        assert!(handle.is_paused(), "a change made during a reconcile was lost");
         drop(handle);
         assert_eq!(service.listen_port().await, bt_port);
 
