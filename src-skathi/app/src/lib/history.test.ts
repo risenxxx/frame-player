@@ -26,6 +26,7 @@ vi.mock('$host/thumbs', async (orig) => ({
     throw new Error('no saved poster');
   }),
   purgeLinkPosters: vi.fn(async () => {}),
+  clearThumbCache: vi.fn(async () => {}),
 }));
 vi.mock('$host/files', async (orig) => ({
   ...(await orig<typeof import('$host/files')>()),
@@ -34,11 +35,12 @@ vi.mock('$host/files', async (orig) => ({
 
 import { open } from '$host/dialogs';
 import { pathsExist } from '$host/files';
-import { forgetThumbsUnder, posterSaved } from '$host/thumbs';
+import { clearThumbCache, forgetThumbsUnder, posterSaved } from '$host/thumbs';
 
 const existing = pathsExist as unknown as ReturnType<typeof vi.fn>;
 const thumbsForgotten = forgetThumbsUnder as unknown as ReturnType<typeof vi.fn>;
 const savedPoster = posterSaved as unknown as ReturnType<typeof vi.fn>;
+const thumbCacheCleared = clearThumbCache as unknown as ReturnType<typeof vi.fn>;
 
 import {
   addExcludedFolder,
@@ -833,5 +835,27 @@ describe('a poster read when its folder is excluded', () => {
     land(new ArrayBuffer(64));
     await reading;
     expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+  });
+});
+
+describe('a poster read when the history is cleared', () => {
+  it('is not put on a card while the clear is still under way', async () => {
+    const url = 'https://example.com/cleared.mp4';
+    persistPosition(url, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    // The native clear is still deleting thumbnails: the card is on the list until it ends.
+    let cleared!: () => void;
+    thumbCacheCleared.mockImplementationOnce(() => new Promise<void>((resolve) => (cleared = resolve)));
+    const clearing = clearHistory();
+    land(new ArrayBuffer(64));
+    await reading;
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+    cleared();
+    await clearing;
   });
 });
