@@ -18,6 +18,7 @@ import {
   markWatched,
   rememberTorrent,
   torrentPositions,
+  torrentFileName,
   torrentResume,
   watchedFiles,
   type TorrentOnDisk,
@@ -174,6 +175,15 @@ describe('watched episodes', () => {
     history.prefs.enabled = false;
     markWatched(HASH, 'ep1.mkv');
     expect(watchedFiles(HASH)).toEqual(new Set());
+  });
+
+  it('names an episode from an older stream URL once another file plays', () => {
+    // The history's finish arrives after the next file opened: neither the
+    // playing path nor `torrent.info` is that episode's any more.
+    const url = `http://127.0.0.1:51234/t/${HASH}/3/Show%20ep%203.mkv`;
+    expect(torrentFileName(HASH, 3, url)).toBe('Show ep 3.mkv');
+    expect(torrentFileName(HASH, 3, null)).toBe('');
+    expect(torrentFileName(HASH, 4, url)).toBe('');
   });
 
   it('does not invent an entry for a torrent it has never seen', () => {

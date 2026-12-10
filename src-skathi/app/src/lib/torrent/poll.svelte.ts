@@ -6,7 +6,7 @@
 import { isDemoSource } from '../demo.svelte';
 import { torrentBuffered, torrentPrefetch, torrentStatus } from '$host/torrents';
 
-import { FINISHED_FRACTION } from '../history.svelte';
+import { finishedAt, onFinished } from '../history.svelte';
 import { latest } from '../latest';
 import { player } from '../player.svelte';
 import { parseTorrentUrl } from '../source';
@@ -35,6 +35,14 @@ const BUFFER_POLL_MS = 2000;
 /// `reconcile`), and playing a complete episode of it again does not start it,
 /// so returning has to ask for the next episode again.
 const prefetched = new Set<string>();
+
+// A finish the history heard between two polls (a pause in the credits, then
+// the window closed): the mark is written there too. `markWatched` keeps one
+// entry per name, so hearing it twice is harmless.
+onFinished((path) => {
+  const ref = parseTorrentUrl(path);
+  if (ref) markWatched(ref.infoHash, torrentFileName(ref.infoHash, ref.index, path));
+});
 
 /**
  * Get the next episode ready while the current one plays.
@@ -147,7 +155,7 @@ export function trackTorrentPlayback(
         // the info hash, the index and how far playback has got. It ticks once a
         // second for exactly as long as a torrent is playing, which is precisely
         // when an episode can become finished.
-        if (player.duration > 0 && player.timePos / player.duration > FINISHED_FRACTION) {
+        if (player.filePath && finishedAt(player.filePath, player.timePos, player.duration)) {
           markWatched(ref.infoHash, torrentFileName(ref.infoHash, ref.index));
         }
         // The episode being watched is fully here, so the swarm is idle as far

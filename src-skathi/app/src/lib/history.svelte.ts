@@ -29,8 +29,10 @@ import { baseName, displayName, pathUnder } from './format';
 import { t } from './i18n.svelte';
 import { showOsd } from './osd.svelte';
 import { type Attempt, latest } from './latest';
-import { isNetworkSource, isSong, player, type TrackWish } from './player.svelte';
+import { isNetworkSource, isSong, player, skipKind, type TrackWish } from './player.svelte';
 import { neighbours, type RecentItem } from './recents';
+import { creditsOf } from './skip-detect.svelte';
+import { closingCreditsStart } from './closing-credits';
 import { isLocalFile, parseTorrentUrl, sourceId, torrentFolderKey } from './source';
 import { storedMode, type UpscaleMode } from './upscale-plan';
 
@@ -737,16 +739,48 @@ export function hasPrivateInside(folder: string): boolean {
  * Past this, a video counts as finished: its position record is deleted, so it
  * leaves "continue watching" rather than sitting there at 99 %.
  *
- * Exported because that deletion is *why* a finished episode leaves no trace,
- * and the torrent store keeps its own record of watched episodes precisely to
- * fill the gap. Two thresholds that must agree would drift; one does not.
+ * That deletion is *why* a finished episode leaves no trace, and the torrent
+ * store keeps its own record of watched episodes precisely to fill the gap —
+ * through `finishedAt`, the same test, since two that must agree would drift.
+ * The closing credits end a film earlier than this (`finishedAt`).
  */
 export const FINISHED_FRACTION = 0.97;
 
+/// Where the closing credits of the file playing begin, or null — for another
+/// file, or one whose credits are not known (closing-credits.ts).
+function creditsFrom(path: string): number | null {
+  if (path !== player.filePath) return null;
+  // Only this file's chapters: right after a file opens the list is still the
+  // previous one's, whose credits would end this film wherever it resumes.
+  const own = player.chaptersOf === path ? player.chapters : [];
+  const chapters = own.map((c) => ({ time: c.time, credits: skipKind(c) === 'credits' }));
+  return closingCreditsStart(chapters, player.duration, creditsOf(path)?.start ?? null);
+}
+
+/// Whether this place in this file counts as having watched it: past 97 %, or
+/// in the closing credits — a chapter named so, or credits found by their song
+/// or picture. Stopped there, a "continue watching" card would open on the cast
+/// list, and nobody comes back for that. The torrent store's "watched" mark
+/// asks the same question (torrent/poll.svelte.ts).
+export function finishedAt(
+  path: string,
+  pos: number,
+  dur: number,
+  credits: number | null = creditsFrom(path),
+): boolean {
+  return (dur > 0 && pos / dur > FINISHED_FRACTION) || (credits !== null && pos >= credits);
+}
+
 /// Whether `persistPosition` keeps an entry for this place in this file — the
 /// one test, so a poster (frame-poster.ts) is not taken for an entry the
-/// history is about to drop.
-export function positionKept(path: string, pos: number, dur: number): boolean {
+/// history is about to drop. `credits` is where the closing credits begin,
+/// looked up for the file playing unless the caller kept it from earlier.
+export function positionKept(
+  path: string,
+  pos: number,
+  dur: number,
+  credits: number | null = creditsFrom(path),
+): boolean {
   // The "started watching" threshold is 15 seconds, but no more than 5% of
   // the duration. A flat 15 s on its own made short clips unrecordable in
   // principle: a 17-second clip had a two-second window between "not started"
@@ -755,7 +789,7 @@ export function positionKept(path: string, pos: number, dur: number): boolean {
   // two-hour film is 6 minutes, so the threshold stays those same 15 s.
   const startedAt = dur > 0 ? Math.min(15, dur * 0.05) : 15;
   const watched = pos >= startedAt;
-  const finished = dur > 0 && pos / dur > FINISHED_FRACTION;
+  const finished = finishedAt(path, pos, dur, credits);
   // A song starts from the top every time and is not something to "continue
   // watching": an album played through would otherwise fill the start screen
   // with half-heard tracks, and the next play of each would open mid-verse.
@@ -763,14 +797,33 @@ export function positionKept(path: string, pos: number, dur: number): boolean {
   return watched && !finished && !isSong(path, dur);
 }
 
-export function persistPosition(path: string, pos: number, dur: number, title?: string) {
+/// Who wants to hear that a file was finished as its position was written: the
+/// torrent store's "watched" mark, which otherwise hears it only from its
+/// once-a-second poll — and a pause in the credits followed by closing the
+/// window can fall between two polls, leaving the episode with neither a
+/// position nor the mark. `torrent/poll.svelte.ts` registers itself; it
+/// imports this module, so the call cannot go the other way.
+const finishedHooks: ((path: string) => void)[] = [];
+
+export function onFinished(hook: (path: string) => void) {
+  finishedHooks.push(hook);
+}
+
+export function persistPosition(
+  path: string,
+  pos: number,
+  dur: number,
+  title?: string,
+  credits: number | null = creditsFrom(path),
+) {
   // A demo is nobody's file: neither its place nor its made-up title is kept.
   if (isPrivatePath(path) || isDemoSource(path)) return;
   try {
     const map = positionsLoad();
     const id = sourceId(path);
     const before = Object.keys(map);
-    if (!positionKept(path, pos, dur)) delete map[id];
+    if (finishedAt(path, pos, dur, credits)) for (const hook of finishedHooks) hook(path);
+    if (!positionKept(path, pos, dur, credits)) delete map[id];
     // The title is only overwritten by a real one: mpv reports `media-title` a
     // beat after the file opens, and a null in the meantime must not erase what
     // an earlier viewing recorded.
@@ -823,7 +876,10 @@ function prunePostersNow() {
 
 /// Last position seen, so it can still be committed once the file is already
 /// gone from mpv (a playlist switch blanks the mirrors first).
-let lastKnownPos: { path: string; pos: number; dur: number; title: string | null } | null = null;
+/// The credits' start goes with it for the same reason: the chapters and the
+/// found credits are the next file's by the time it is committed.
+let lastKnownPos: { path: string; pos: number; dur: number; title: string | null; credits: number | null } | null =
+  null;
 let lastPosSaveTs = 0;
 
 /** Updates lastKnownPos on every call, writes to the store at most every 5 s. */
@@ -836,11 +892,18 @@ export function maybeRecordPosition(force = false) {
     // What the title bar is showing, which for a link is the name yt-dlp
     // resolved and for a container its own metadata.
     title: player.mediaTitle,
+    credits: creditsFrom(player.filePath),
   };
   const now = performance.now();
   if (!force && now - lastPosSaveTs < 5000) return;
   lastPosSaveTs = now;
-  persistPosition(player.filePath, player.timePos, player.duration, player.mediaTitle ?? undefined);
+  persistPosition(
+    player.filePath,
+    player.timePos,
+    player.duration,
+    player.mediaTitle ?? undefined,
+    lastKnownPos.credits,
+  );
 }
 
 /** Commit whatever was last seen — on file change and on window close. */
@@ -851,6 +914,7 @@ export function flushPosition() {
     lastKnownPos.pos,
     lastKnownPos.dur,
     lastKnownPos.title ?? undefined,
+    lastKnownPos.credits,
   );
   lastKnownPos = null;
 }

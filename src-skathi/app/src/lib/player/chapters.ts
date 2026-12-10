@@ -31,6 +31,12 @@ export async function loadChapters() {
   // A demo's chapters are made up (demo.svelte.ts); its source has none to read.
   if (demo.on) return;
   const run = chapterReads.begin();
+  // Whose chapters these are, asked of mpv rather than the path mirror: the
+  // `file-loaded` that starts this read can arrive before the path's own
+  // notification, and the mirror would then name the previous file. Asked
+  // again after the read, so a list that straddles a file change is dropped —
+  // the next file's `file-loaded` reads its own.
+  const of = await getProperty('path', 'string').catch(() => null);
   const list = await readList('chapter-list', async (base, index) => {
     // A chapter without a time is not navigable, and mpv does not produce one —
     // but the read can also fail simply because the file went away underneath.
@@ -41,7 +47,10 @@ export async function loadChapters() {
     return { index, time, title } satisfies Chapter;
   }).catch(() => [] as Chapter[]);
   if (run.stale) return;
+  const still = await getProperty('path', 'string').catch(() => null);
+  if (run.stale || still !== of) return;
   player.chapters = list;
+  player.chaptersOf = of;
 }
 
 /// Formatted at the call site rather than stored, so nameless chapters are
