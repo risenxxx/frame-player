@@ -1,0 +1,106 @@
+---
+title: "免费 Windows 视频播放器，Win11 和 10 都能用，无需解码包 · Frame Player"
+description: "免费开源的 Windows 11 和 10 视频播放器，基于 mpv。不用商店扩展或解码器，就能播放 HEVC、MKV、DTS 和杜比音频。与 VLC、PotPlayer、MPC-HC 对比。"
+heading: "一款不需要从商店装解码器的免费 Windows 11 和 10 视频播放器"
+lede: "Frame Player 是一款免费、开源的 Windows 和 Mac 视频播放器，基于 mpv。在 Windows 10 和 11 上，无论 x64 还是 ARM64，它都用自带的解码器播放 HEVC、AV1、MKV、杜比数字、DTS 和 TrueHD：不用商店扩展，不用解码包，也不需要账号。"
+eyebrow: Windows
+short: "Windows 视频播放器"
+updated: 2026-12-10
+translated: 2026-12-10
+order: 6
+related:
+  - guides/hevc-ac3-windows-11
+  - compare/potplayer
+  - compare/vlc
+  - compare/iina
+  - guides/play-rmvb
+  - guides/hdr-washed-out
+faq:
+  - q: "Windows 11 自带视频播放器吗？"
+    a: "自带，媒体播放器是内置的，但它只能播放 Windows 有解码器的内容。HEVC 需要从商店另装扩展，而且从 24H2 版本起，新安装的系统没有杜比数字的解码器，所以很多电影打开时会报错 0xc00d5212，或者播放时没有声音。自带解码器的播放器两样都不需要。"
+  - q: "Windows 上用什么播放 MKV？"
+    a: "任何自带解码器的播放器都能播放 MKV 及其中的所有编解码器：Frame Player、VLC、PotPlayer、MPC-HC 和 mpv。媒体播放器能打开这种封装格式，但里面的 HEVC 画面，或者杜比、DTS、TrueHD 音轨，需要 Windows 可能没有的解码器。"
+  - q: "Frame Player 在 Windows 上免费吗？"
+    a: "免费。它以 GPL-3.0 开源，没有账号、没有订阅、没有付费版，也没有广告。它只上报一件事，而且只报一次：已安装。"
+  - q: "我需要 HEVC 视频扩展或解码包吗？"
+    a: "不需要。那些是给使用 Windows 自带解码器的程序用的，例如媒体播放器。Frame Player 自带 HEVC、AV1、VP9、杜比数字、DTS 和 TrueHD 的解码器，不会更改 Windows 的任何东西。"
+  - q: "它能在哪些版本的 Windows 上运行？"
+    a: "Windows 10 和 11，x64 和 ARM64 都可以。使用 ARM 处理器的笔记本电脑有原生的 ARM64 版；x64 版在那里也能通过模拟运行，但更慢。"
+  - q: "为什么 SmartScreen 会对安装程序发出警告？"
+    a: "Windows 安装程序目前还没有代码签名，而 SmartScreen 根据签名和信誉来判断文件。点击“更多信息”，然后点击“仍要运行”。安装程序在公开仓库中公开构建，每次更新都用项目自己的密钥签名，并由播放器在安装前校验。"
+  - q: "有便携版吗？"
+    a: "有。发布页面上每个安装程序旁边都有一个 zip，里面的副本把设置和历史记录保存在自己的文件夹中。它会用自己打开视频文件，除非你在它的设置中关闭这一项；它也和安装版一样会自己更新。"
+  - q: "也有 Mac 版吗？"
+    a: "有，适用于搭载 Apple Silicon 的 Mac，功能、快捷键和设置都相同，另外还支持 AirPlay。"
+---
+
+import Mock from '../../../components/prose/Mock.astro'
+import Note from '../../../components/prose/Note.astro'
+
+Windows 自带媒体播放器，而媒体播放器只能播放 Windows 有解码器的内容。HEVC 是商店里单独的扩展，而且从 24H2 起，新安装的 Windows 11 连杜比数字的解码器也没有了，所以电影打开时会报错 `0xc00d5212`，或者只有画面没有声音。[Frame Player](/zh) 自带解码器，不需要 Windows 提供任何东西。同一个播放器也能[在 Mac 上](/zh/mac)运行，所以 Windows 电脑和 Mac 可以用同一个。
+
+<Mock kind="preview">
+  悬停在进度条上，会显示你将跳到的那一帧及其所属章节。
+</Mock>
+
+## 能播哪些格式？
+
+Frame Player 用 FFmpeg 解码，通过 mpv 使用，而 mpv 是目前最好的视频引擎之一，所以一个文件能不能播，不取决于这台电脑装了哪些扩展：
+
+- **封装格式**：MKV、MP4、AVI、WebM、TS 和 M2TS、WMV、FLV、VOB，甚至 RealMedia（[RMVB](/zh/guides/play-rmvb)）。
+- **视频**：H.264、HEVC（包括 10 位）、AV1、VP9、MPEG-2 及更老的格式，能用显卡硬件解码的地方就用硬件解码。
+- **声音**：AAC、杜比数字和杜比数字增强版、DTS 和 DTS-HD MA、杜比 TrueHD、FLAC、Opus，均由播放器解码，所以电影绝不会没有声音。
+- **HDR 和杜比视界**，按你的屏幕做色调映射（[HDR 看起来发灰？](/zh/guides/hdr-washed-out)）。
+- **字幕**：SRT、带样式的 ASS、蓝光的 PGS、VobSub，以及 MKV 内嵌的字幕。
+
+除了磁盘上的文件，它还能打开视频网页的链接（通过 yt-dlp，第一次需要时从播放器内安装）、磁力链接和 `.torrent` 文件，以及网络共享上的文件夹。
+
+## Windows 11 上最好的视频播放器对比
+
+| 对比项 | [Frame Player](/zh) | VLC | PotPlayer | MPC-HC | mpv.net |
+|---|---|---|---|---|---|
+| 支持平台 | Windows 10 和 11，x64 和 ARM64；macOS | Windows、macOS、Linux、手机 | Windows 7 到 11，含 ARM64 | Windows | Windows |
+| 不装商店扩展就能播 HEVC、AC-3、DTS | 支持 | 支持 | 支持 | 支持 | 支持 |
+| 进度条预览 | 内置，精确到那一帧 | — | 支持 | 支持，需开启选项 | 借助 thumbfast 脚本 |
+| 后退一帧 | `,` | 没有对应按键 | `D` | Ctrl+← | `,` |
+| 字幕搜索 | 内置，精确匹配你的版本 | VLSub 扩展 | 内置 | 内置 | — |
+| 投屏到电视 | Chromecast 和 DLNA | Chromecast | — | — | — |
+| 种子 | 内置，边下边播 | — | — | — | — |
+| 一起看 | 内置 | 通过 Syncplay | — | 通过 Syncplay | 通过 Syncplay |
+| 价格与源代码 | 免费，GPL-3.0 | 免费，GPL-2.0 或更高版本 | 免费，闭源 | 免费，GPL-3.0 | 免费，GPL-2.0 |
+
+<p class="table-note">2026 年 12 月更新，使用 Frame Player 1.53、VLC 3.0.24、PotPlayer 2026 年 10 月 21 日的版本、MPC-HC 2.8.5 和 mpv.net 7.1.2，Windows 11。</p>
+
+## 该用哪款 Windows 视频播放器？
+
+- **你想要一个能播所有文件、而且不只是播放的播放器**（预览、字幕搜索、投屏、种子、和朋友一起看的房间），并且在 Mac 上也用同一个：[Frame Player](/zh)。
+- **你想什么都能设置**，madVR、3D、采集和录制：PotPlayer（[对比](/zh/compare/potplayer)）。
+- **你想在自己的每个系统上都用同一个播放器，包括 Linux 和手机**：VLC（[对比](/zh/compare/vlc)）。
+- **你想手动配置 mpv，以键盘为主**：mpv.net 或 mpv 本身（[mpv 前端对比](/zh/compare/iina)）。
+- **你想在老电脑上用一个小巧、经典的播放器**：MPC-HC。
+
+## 为 Windows 打造
+
+**原生 ARM64 版**。在搭载骁龙或其他 ARM 处理器的笔记本电脑上，选择 ARM64 安装程序；播放器会原生运行，而不是通过模拟。从 x64 版换过来会保留你的设置和历史记录。
+
+**便携版**。每个安装程序旁边都有一个 zip，可以从任意文件夹或 U 盘运行，把设置和观看历史保存在自己旁边，并和安装版一样自己更新。
+
+**规范的文件类型**。每种格式在文件资源管理器中都是独立的文件类型，如“MKV video file”“MP4 video file”，播放器也列在**设置 › 应用 › 默认应用**中，你可以让它只成为某些格式的播放器。它会为音频文件提供打开方式，但不会把它们从你的音乐播放器那里抢走。
+
+**Chromecast 和 DLNA**。电视能播放的文件，发送到 Chromecast 或 DLNA 电视时不会重新编码，包括 4K HEVC HDR 的 MKV。[投屏到电视](/zh/cast-to-tv)。
+
+<Mock kind="cast">
+  投屏面板。每台电视都会说明这个文件在它上面会怎样播放。
+</Mock>
+
+## 如何安装
+
+1. 用下面的按钮下载安装程序，它始终是当前版本。在使用 ARM 处理器的电脑上，选择它下方的 ARM64 版。
+2. 运行它。SmartScreen 会显示 **Windows 已保护你的电脑**：点击**更多信息**，然后点击**仍要运行**。
+3. 打开一个视频，或者右键点击视频并选择**打开方式 › Frame Player**。
+
+播放器会自动保持最新。更新在播放器内安装，不经过 SmartScreen，并会在原来的位置重新打开视频。
+
+<Note>
+  安装程序目前还没有代码签名，SmartScreen 警告正是因为这一点。它在公开仓库中公开构建，每次更新都用项目自己的密钥签名，并在安装前校验。
+</Note>

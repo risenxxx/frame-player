@@ -36,6 +36,9 @@ interface Props {
   feed?: { href: string; title: string }
   /** The 404: no canonical address, and nothing for a search engine to keep. */
   noindex?: boolean
+  /** The system the page is about (`/mac`, `/windows`): its mocks draw that
+      system's window and its download comes first, whatever the visitor runs. */
+  os?: 'macos' | 'windows'
 }
 
 const { lang, s, meta, href } = useLocale(Astro)
@@ -59,6 +62,7 @@ const {
   markdown,
   feed,
   noindex = false,
+  os,
 } = Astro.props
 
 /*
@@ -136,7 +140,7 @@ const jsonLd = { '@context': 'https://schema.org', '@graph': [website, app, ...s
 ---
 
 <!doctype html>
-<html lang={meta.htmlLang} data-lang={multilingual() ? lang : undefined}>
+<html lang={meta.htmlLang} data-lang={multilingual() ? lang : undefined} data-os={os}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -210,9 +214,12 @@ const jsonLd = { '@context': 'https://schema.org', '@graph': [website, app, ...s
       // (`.os-mac` / `.os-win`). An iPad reports itself as a Mac, which is the
       // right answer for a visitor on Apple hardware; anything that is neither
       // keeps the Mac drawing the markup carries.
+      // A page about one system (`os` above) has said which already.
       const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || navigator.userAgent
-      if (/mac|iphone|ipad|ipod/i.test(platform)) document.documentElement.dataset.os = 'macos'
-      else if (/win/i.test(platform)) document.documentElement.dataset.os = 'windows'
+      if (!document.documentElement.dataset.os) {
+        if (/mac|iphone|ipad|ipod/i.test(platform)) document.documentElement.dataset.os = 'macos'
+        else if (/win/i.test(platform)) document.documentElement.dataset.os = 'windows'
+      }
       // Which installer the header's Download button hands over (chrome.css).
       // Only a desktop that can run one: an iPad passes the Mac test above with
       // a touch screen, and anything else keeps the link to the download block.

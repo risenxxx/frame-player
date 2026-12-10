@@ -6,7 +6,10 @@ import T from '../i18n/T.astro'
 import { useLocale } from '../i18n/index.ts'
 
 const { version, windows, windowsArm, macos } = await downloads()
-const { lang, s } = useLocale(Astro)
+const { lang, s, href } = useLocale(Astro)
+/* The two systems in the facts line lead to their own pages, by position:
+   Windows first, the Mac second, as the string has them. */
+const systems = s.download.platforms.split('{sep}').map((label, i) => ({ label, to: href(i === 0 ? '/windows' : '/mac') }))
 ---
 
   <section class="hero">
@@ -29,7 +32,7 @@ const { lang, s } = useLocale(Astro)
         </a>
       </div>
       <p class="fine facts-line mid enter" style="--dl:3">
-        <span class="nb"><T s={s.download.version} p={{ version }} /></span><span class="sep"></span><span class="nb" data-installs={s.download.installs}>{installsLabel(s.download.installs, INSTALLS_BASE, lang)}</span><span class="sep"></span><span class="nb"><T s={s.download.platforms} /></span><span class="sep"></span>{windowsArm && <><span class="nb"><a class="dl-arm" href={windowsArm} data-rybbit-event="download" data-rybbit-prop-platform="windows-arm64" data-rybbit-prop-place="hero"><T s={s.download.windowsArm} /></a></span><span class="sep"></span></>}<span class="nb"><T s={s.download.license} /></span>
+        <span class="nb"><T s={s.download.version} p={{ version }} /></span><span class="sep"></span><span class="nb" data-installs={s.download.installs}>{installsLabel(s.download.installs, INSTALLS_BASE, lang)}</span><span class="sep"></span>{systems.map((x, i) => <>{i > 0 && <span class="sep"></span>}<span class="nb"><a class="sys" href={x.to}><T s={x.label} /></a></span></>)}<span class="sep"></span>{windowsArm && <><span class="nb"><a class="dl-arm" href={windowsArm} data-rybbit-event="download" data-rybbit-prop-platform="windows-arm64" data-rybbit-prop-place="hero"><T s={s.download.windowsArm} /></a></span><span class="sep"></span></>}<span class="nb"><T s={s.download.license} /></span>
       </p>
     </div>
 
