@@ -798,9 +798,11 @@ describe('link posters switched off', () => {
     await loadRecent();
     const id = history.recent[0].id;
     history.prefs = { ...history.prefs, linkPosters: false };
-    // A frame filed as the switch went off, read before its capture deletes it again.
-    savedPoster.mockImplementationOnce(async () => new ArrayBuffer(64));
+    // A frame filed as the switch went off is on disk until its capture deletes it again: no read
+    // is started for the card, and none would be shown (`posterAllowed`).
+    savedPoster.mockClear();
     await wantPosters([{ id, width: 384, wide: false }]);
+    expect(savedPoster).not.toHaveBeenCalled();
     expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
   });
 
@@ -809,12 +811,12 @@ describe('link posters switched off', () => {
     persistPosition(url, 30, 600);
     await loadRecent();
     const id = history.recent[0].id;
-    await toggleLinkPosters(); // off: the read below begins after the cleanup
     let land!: (buf: ArrayBuffer) => void;
     savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
     const reading = wantPosters([{ id, width: 384, wide: false }]);
     await vi.waitFor(() => expect(land).toBeTypeOf('function'));
-    await toggleLinkPosters(); // on again before it lands
+    await toggleLinkPosters(); // off while it reads (none is started while they are off)
+    await toggleLinkPosters(); // and on again before it lands
     land(new ArrayBuffer(64));
     await reading;
     expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
@@ -858,4 +860,23 @@ describe('a poster read when the history is cleared', () => {
     cleared();
     await clearing;
   });
+
+  it('starts and shows no read while the clear is still under way', async () => {
+    const url = 'https://example.com/during.mp4';
+    persistPosition(url, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    let cleared!: () => void;
+    thumbCacheCleared.mockImplementationOnce(() => new Promise<void>((resolve) => (cleared = resolve)));
+    const clearing = clearHistory();
+    // A width change on the start screen, whose cards are still the old ones.
+    savedPoster.mockClear();
+    savedPoster.mockImplementationOnce(async () => new ArrayBuffer(64));
+    await wantPosters([{ id, width: 512, wide: false }]);
+    expect(savedPoster).not.toHaveBeenCalled();
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+    cleared();
+    await clearing;
+  });
 });
+

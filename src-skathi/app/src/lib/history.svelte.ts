@@ -859,7 +859,11 @@ export function onPosterForgotten(hook: (id: string) => void) {
 /// Delete one entry's saved poster, and say so.
 function dropPoster(id: string) {
   posterInvalidated(id);
-  void forgetPoster({ id }).catch(() => {});
+  // Its card may stay until the list is next read: no read of it is started or shown meanwhile.
+  posterDeleting.add(id);
+  void forgetPoster({ id })
+    .catch(() => {})
+    .finally(() => posterDeleting.delete(id));
   for (const hook of posterForgottenHooks) hook(id);
 }
 
@@ -1091,6 +1095,12 @@ let linkSwitches = 0;
 
 /// The card's entry went, or its saved poster did: a read begun before then is of a picture that
 /// is no longer to be shown (`posterAllowed`).
+/// Saved posters being deleted (`dropPoster`), and whether a Clear History is under way
+/// (`clearHistory`): while either lasts the cards are still on screen and their files may still be
+/// on disk, so no read is started for them and none is shown (`posterAllowed`).
+const posterDeleting = new Set<string>();
+let clearing = false;
+
 function posterInvalidated(id: string) {
   posterRevision.set(id, (posterRevision.get(id) ?? 0) + 1);
 }
@@ -1114,7 +1124,9 @@ function posterToken(id: string): PosterToken {
  * - **the entry** — forgotten, cleared from the list, a pin let go, finished, a torrent forgotten,
  *   left the list on a refresh, or its poster deleted or filed anew: its revision moved
  *   (`posterInvalidated`, `posterRenewed`);
- * - **the history cleared** (`clearHistory`): `clears` moved, at the start of the clear;
+ * - **the history cleared** (`clearHistory`): `clears` moved, at the start of the clear, and
+ *   nothing at all is shown while it runs (`clearing`): a read begun during it has the new count;
+ * - **a saved poster being deleted** (`dropPoster`, its card still listed): `posterDeleting`;
  * - **its source private** — a folder excluded, the history switched off: the list's own test
  *   (`isPrivatePath`, as `loadRecent` asks it), true from the moment either is recorded;
  * - **link posters** — off now, or switched since the read began (`linkSwitches`): a frame filed as
@@ -1122,6 +1134,7 @@ function posterToken(id: string): PosterToken {
  *   read can find it in between and hold it past a switch back on.
  */
 function posterAllowed(item: RecentItem, token: PosterToken): boolean {
+  if (clearing || posterDeleting.has(item.id)) return false;
   if ((posterRevision.get(item.id) ?? 0) !== token.revision || token.clears !== clears) return false;
   if (isPrivatePath(item.path) || isPrivatePath(item.id)) return false;
   const link = isNetworkSource(item.path) && !parseTorrentUrl(item.path);
@@ -1152,7 +1165,8 @@ export async function wantPosters(asks: readonly PosterAsk[]) {
     posterAsked.set(id, { width: ask.width, wide: ask.wide });
     if (posterCovers(posterDone.get(id), ask)) continue;
     const item = history.recent.find((r) => r.id === id);
-    if (!item || item.missing) continue;
+    // Nothing that could not be shown is read (`posterAllowed`, asked again when it lands).
+    if (!item || item.missing || !posterAllowed(item, posterToken(id))) continue;
     const mark = { width: ask.width, wide: ask.wide };
     posterDone.set(id, mark);
     const token = posterToken(id);
@@ -1382,7 +1396,17 @@ export function historyClears(): number {
 }
 
 export async function clearHistory() {
+  clearing = true;
   clears++;
+  try {
+    await clearEverything();
+  } finally {
+    clearing = false;
+  }
+  showOsd(t('osd.history_cleared'));
+}
+
+async function clearEverything() {
   forgetUndo();
   lastKnownPos = null;
   forgetLinks();
@@ -1395,7 +1419,6 @@ export async function clearHistory() {
   }
   await clearThumbCache().catch(() => {});
   dropRecent(() => true);
-  showOsd(t('osd.history_cleared'));
 }
 
 // ---- The stores, as a list rather than as three lists ---------------------
