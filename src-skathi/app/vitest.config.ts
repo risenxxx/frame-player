@@ -23,6 +23,8 @@ export default defineConfig({
       'native:cast': here('src/host/native-absent.ts'),
       'native:torrents': here('src/host/native-absent.ts'),
       'native:catalog': here('src/host/native-absent.ts'),
+      'native:subtitles': here('src/host/native-absent.ts'),
+      'native:ytdlp': here('src/host/native-absent.ts'),
       '@skathi-native/runtime': here('src/host/native-absent.ts'),
       'skathi:app': here('src/host/native-absent.ts'),
       'skathi:os': here('src/host/native-absent.ts'),

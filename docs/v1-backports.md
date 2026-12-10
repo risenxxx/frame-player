@@ -541,3 +541,62 @@ hash, which is then marked as having the file selected on a handle that never
 had it, so a later request skips selecting it there. Version 2 checks that the
 entry still holds the handle it waited on (`Arc::ptr_eq`) and answers 503
 otherwise.
+
+## 18. yt-dlp: no console window on Windows, and no `PATH` written at run time
+
+`ytdlp_install` and `ytdlp_update` in `src-tauri/src/lib.rs` run yt-dlp
+(`--version`, `-U`) with a plain `std::process::Command`. On Windows the player
+is a GUI-subsystem process and yt-dlp a console program, so each run opens a
+console window of its own for as long as it lasts (**inferred** from how
+Windows starts a console program from a GUI one, not seen in version 1).
+Version 2's copy (`src-skathi/src/ytdlp.rs`) passes `CREATE_NO_WINDOW`, as its
+cast `prepare` does for ffmpeg. **Not checked** on Windows in either version.
+
+`ytdlp_path` also prepends yt-dlp's folder to `PATH` with `std::env::set_var`
+while the process runs, which is racy against libmpv and the webview reading
+the environment from their own threads (**from source**). Version 2 leaves
+`PATH` alone and relies on the absolute path in `ytdl_hook-ytdl_path`, which
+version 1's own comment says the hook runs (measured there).
+
+**Check before porting.** On Windows, an install and an update from the link
+box with no window flashing; a YouTube link playing afterwards with `PATH`
+untouched, on both systems.
+
+## 19. Subtitle search: what review of version 2's copy found in version 1's code
+
+Each **from source**, in `src-tauri/src/opensubtitles.rs` and the page's
+`subs.svelte.ts` / `history.svelte.ts`, fixed in version 2's copy:
+
+- The panel's automatic search for a file under an excluded folder still sends
+  the prefilled title (the hash is withheld, the title is not).
+- `SESSION_LOADED` is set before the keychain read finishes, so a download at
+  that moment goes out without the token; a renewal in flight can write a token
+  back after a sign-out; a 401 on an old token can clear a newer session.
+- `subs_logout` ignores a failed deletion and says "signed out";
+  `remembered_password` reports the request, not what the keychain took.
+- `writable` probes with a fixed file name that would truncate a file of that
+  name; `free_name` hands back an occupied name after `(99)`, and the write
+  that follows is not exclusive.
+- Removing a downloaded subtitle deletes whatever is at the recorded path,
+  including a corrected copy the viewer saved over it.
+- yt-dlp's first download is not checked against `SHA2-256SUMS`, and is written
+  over the existing copy before it is known to run.
+- The provider's language field goes into the file name unfiltered (`../`
+  included), and the remote name's extension is kept whatever it is.
+- Requests are not held to HTTPS: a VIP `base_url` given as `http://` gets the
+  token over HTTP, and the download link's scheme is not checked.
+- The remembered password is not tied to its account: a sign-in with "remember"
+  off ignores a failed deletion, and a renewal can send an earlier account's
+  password with the current name.
+- A search, a download or an account refresh that answers after the dialog was
+  reopened for another file, or after a sign-out, lands in the new state; the
+  automatic search checks the privacy of whatever file is open by then; a failed
+  sign-out is only logged.
+- A managed yt-dlp that no longer runs can only be "updated" by running it.
+- A download's retry after a 401 takes whatever session is current, so a
+  sign-in to another account meanwhile pays for it.
+- A hash search answers `match_kind: hash` for any non-empty answer, flagged
+  `moviehash_match` or not.
+
+**Check before porting.** Version 2's tests for each (`opensubtitles.rs`,
+`ytdlp.rs`, `history.test.ts`) carried over.

@@ -37,6 +37,19 @@ export function applyYtdlpPath() {
   void command('set', ['script-opts', `ytdl_hook-ytdl_path=${ytdlp.path}`]).catch(() => {});
 }
 
+let applied: Promise<void> | null = null;
+
+/**
+ * The status asked for and the path handed to mpv, once per session: the first
+ * caller starts it, the rest wait for the same answer. What waits on it is an
+ * open that needs yt-dlp (a web page's link, a room's) — not mpv's creation and
+ * not a local file. After an install or an update the two are called directly.
+ */
+export function ensureYtdlpPath(): Promise<void> {
+  applied ??= refreshYtdlp().then(applyYtdlpPath);
+  return applied;
+}
+
 export function hasYtdlp(): boolean {
   return ytdlp.present;
 }

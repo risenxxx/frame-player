@@ -315,5 +315,44 @@ declare module 'native:catalog' {
   export function on(event: 'done', handler: (answer: { id: number; ok: boolean; value?: unknown; error?: string }) => void): () => void;
 }
 
+declare module 'native:subtitles' {
+  /** Every call but `subsDeleteFile` takes a `job` number and returns at once; its answer is the `done` event (subtitles_module.rs). */
+  type Job = number;
+  /** The account as known here: `{signed_in, username, remembered_password, allowed_downloads, remaining_downloads, level, keychain_failed}`; with `refresh`, the live allowance. */
+  export function subsAccount(job: Job, refresh: boolean): void;
+  /** Answers the account, as `subsAccount` does. */
+  export function subsLogin(job: Job, username: string, password: string, rememberPassword: boolean): void;
+  /** Answers the signed-out account. */
+  export function subsLogout(job: Job): void;
+  /** Answers `{items, match_kind, hash_tried, hash_blocked, total}`. */
+  export function subsSearch(
+    job: Job,
+    query: { path: string | null; query: string | null; languages: string; season: number | null; episode: number | null },
+  ): void;
+  /** Answers `{path, remaining, reset, sha256}`: where the file landed, the day's allowance, and the file's SHA-256. */
+  export function subsDownload(job: Job, fileId: number, videoPath: string | null, language: string): void;
+  /** Deletes a subtitle file this player downloaded if its content is still `sha256`; refuses any other kind of file, and one that changed with `changed`. */
+  export function subsDeleteFile(path: string, sha256: string): Promise<void>;
+
+  /** A failure: the API's words in `error`, `kind` `quota` for a spent daily allowance (else `other`), `reset` when it renews. */
+  export function on(
+    event: 'done',
+    handler: (answer: { id: number; ok: boolean; value?: unknown; error?: string; kind?: string; reset?: string | null }) => void,
+  ): () => void;
+}
+
+declare module 'native:ytdlp' {
+  /** Where yt-dlp is and whether it is the player's own copy; `version` is always null (reading it means running it). */
+  export function ytdlpStatus(): Promise<{ path: string | null; managed: boolean; version: string | null }>;
+  /** Downloads the player's own copy; the `done` event answers the version it says it is. */
+  export function ytdlpInstall(job: number): void;
+  /** Updates the player's own copy with yt-dlp's updater; the `done` event answers the version after it. */
+  export function ytdlpUpdate(job: number): void;
+
+  export function on(event: 'done', handler: (answer: { id: number; ok: boolean; value?: unknown; error?: string }) => void): () => void;
+  /** The download's whole percent. */
+  export function on(event: 'progress', handler: (percent: number) => void): () => void;
+}
+
 /** Build-time switch (vite.config.ts `define`): `always` opens onboarding at every start without a file. */
 declare const __FP_ONBOARDING__: string;

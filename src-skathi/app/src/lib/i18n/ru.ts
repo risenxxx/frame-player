@@ -442,6 +442,7 @@ export const ru = {
   'subs.no_account': 'Нет аккаунта?',
   'subs.register': 'Зарегистрироваться на OpenSubtitles',
   'subs.sign_in_failed': 'Не удалось войти: {reason}',
+  'subs.sign_out_failed': 'Не удалось убрать вход из связки ключей. Нажмите «Выйти» ещё раз.',
   'subs.signed_in': 'Вход выполнен: {name}',
   'subs.username': 'Логин или e-mail',
   'subs.password': 'Пароль',

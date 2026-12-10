@@ -51,7 +51,7 @@ export {
   waitTimePosChange,
   type ObservedName,
 } from './player/mirrors';
-export { applyYtdlpPath, hasYtdlp, refreshYtdlp, ytdlp } from './player/ytdlp.svelte';
+export { applyYtdlpPath, ensureYtdlpPath, hasYtdlp, refreshYtdlp, ytdlp } from './player/ytdlp.svelte';
 export { initPlayer, beginOpen, loadFiles, pickAndLoadFiles, startPlayer, type PlayerHooks } from './player/session';
 export {
   applyLoopMode,

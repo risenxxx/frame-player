@@ -238,22 +238,32 @@ export async function resolveTitle(src: string): Promise<string | null> {
 const DOWNLOADED_SUBS_KEY = 'frameplayer.subs';
 const DOWNLOADED_SUBS_LIMIT = 200;
 
-function downloadedSubs(): string[] {
+/**
+ * Path → the file's SHA-256 as downloaded, newest first: the hash is what lets
+ * the host tell the file still at that path from one the viewer put there since,
+ * which is then only detached. A bare list of paths (version 1's shape) reads as
+ * paths with no hash, and is written back as the map.
+ */
+function downloadedSubs(): Record<string, string | null> {
   try {
-    const list = JSON.parse(localStorage.getItem(DOWNLOADED_SUBS_KEY) ?? '[]');
-    return Array.isArray(list) ? list.filter((x) => typeof x === 'string') : [];
+    const stored = JSON.parse(localStorage.getItem(DOWNLOADED_SUBS_KEY) ?? '{}');
+    if (Array.isArray(stored)) {
+      return Object.fromEntries(stored.filter((x) => typeof x === 'string').map((x: string) => [x, null]));
+    }
+    if (!stored || typeof stored !== 'object') return {};
+    return Object.fromEntries(
+      Object.entries(stored as Record<string, unknown>).map(([k, v]) => [k, typeof v === 'string' ? v : null]),
+    );
   } catch {
-    return [];
+    return {};
   }
 }
 
-export function rememberDownloadedSub(path: string) {
+export function rememberDownloadedSub(path: string, sha256: string) {
   if (!history.prefs.enabled || isPrivatePath(path)) return;
   try {
-    const next = [path, ...downloadedSubs().filter((x) => x !== path)].slice(
-      0,
-      DOWNLOADED_SUBS_LIMIT,
-    );
+    const rest = Object.entries(downloadedSubs()).filter(([k]) => k !== path);
+    const next = Object.fromEntries([[path, sha256], ...rest].slice(0, DOWNLOADED_SUBS_LIMIT));
     localStorage.setItem(DOWNLOADED_SUBS_KEY, JSON.stringify(next));
   } catch {
     // localStorage unavailable — the subtitle still works, it just cannot be
@@ -261,16 +271,16 @@ export function rememberDownloadedSub(path: string) {
   }
 }
 
-export function isDownloadedSub(path: string): boolean {
-  return downloadedSubs().includes(path);
+/** The SHA-256 of the file this player downloaded to `path`, or null: not ours, or recorded without one. */
+export function downloadedSubIdentity(path: string): string | null {
+  return downloadedSubs()[path] ?? null;
 }
 
 export function forgetDownloadedSub(path: string) {
   try {
-    localStorage.setItem(
-      DOWNLOADED_SUBS_KEY,
-      JSON.stringify(downloadedSubs().filter((x) => x !== path)),
-    );
+    const next = downloadedSubs();
+    delete next[path];
+    localStorage.setItem(DOWNLOADED_SUBS_KEY, JSON.stringify(next));
   } catch {
     // nothing to do
   }
@@ -1324,21 +1334,21 @@ function mapStore(
   };
 }
 
-/// A bare list of paths.
-function listStore(key: string): IdentifiedStore {
+/// The downloaded subtitles' map, with a bare list of paths (version 1's shape) written back as the
+/// map first: read as a map, a list is keyed by its indices, and no folder holds "0".
+function downloadedSubsStore(): IdentifiedStore {
+  const map = mapStore(DOWNLOADED_SUBS_KEY);
   return {
-    key,
+    key: DOWNLOADED_SUBS_KEY,
     purge(matches) {
-      const list = jsonAt(key, '[]');
-      if (!Array.isArray(list)) return null;
-      const kept = list.filter((p: unknown) => typeof p !== 'string' || !matches(p));
-      if (kept.length === list.length) return null;
-      const taken = list.filter((p: unknown) => !kept.includes(p));
-      localStorage.setItem(key, JSON.stringify(kept));
-      return () => {
-        const now = jsonAt(key, '[]') as unknown[];
-        localStorage.setItem(key, JSON.stringify([...now, ...taken.filter((p) => !now.includes(p))]));
-      };
+      try {
+        if (Array.isArray(jsonAt(DOWNLOADED_SUBS_KEY, '{}'))) {
+          localStorage.setItem(DOWNLOADED_SUBS_KEY, JSON.stringify(downloadedSubs()));
+        }
+      } catch {
+        // localStorage unavailable: nothing stored to purge either
+      }
+      return map.purge(matches);
     },
   };
 }
@@ -1392,7 +1402,7 @@ const IDENTIFIED_STORES: IdentifiedStore[] = [
   // `torrent:<hash>/` prefix the torrent purge asks about.
   mapStore(FOLDER_TRACKS_KEY),
   mapStore(TITLES_KEY),
-  listStore(DOWNLOADED_SUBS_KEY),
+  downloadedSubsStore(),
   // The snapshot restores itself after an update, unasked — a video the viewer
   // has excluded must not be what comes back.
   singleStore(RESUME_KEY, 'path'),

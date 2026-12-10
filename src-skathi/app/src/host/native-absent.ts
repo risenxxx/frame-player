@@ -1,4 +1,5 @@
-// What the unit tests resolve `native:mpv`, `native:cast`, `native:torrents`, `native:catalog`, `@skathi-native/runtime` and the
+// What the unit tests resolve `native:mpv`, `native:cast`, `native:torrents`, `native:catalog`, `native:subtitles`,
+// `native:ytdlp`, `@skathi-native/runtime` and the
 // `skathi:*` modules to (`vitest.config.ts`): node has none of them. `native.ts` then takes the JS
 // fake for mpv, and a test that needs an answer from the host mocks the typed module it goes through.
 export const appWindow = {};

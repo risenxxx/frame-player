@@ -13,6 +13,7 @@ vite.config.ts.timestamp-*
 # in at compile time and can override it through the same signed channel as
 # latest.json.
 src-tauri/.opensubtitles-key
+src-skathi/.opensubtitles-key
 
 # Binary SDKs — large, downloaded by scripts/fetch-libs.ps1
 src-tauri/lib/*.dll

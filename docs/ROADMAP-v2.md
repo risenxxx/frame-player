@@ -1331,8 +1331,8 @@ disk passes the source check, because it is a path, and is then refused by its e
   codecs are H.264/HEVC and AAC/AC-3, otherwise the V2-23 conversion.
 
 **Why a direct handoff is not enough on its own.**
-- mpv may open the stream with headers, cookies or a referrer (and, once the `ytdlp` feature is ported, with what
-  yt-dlp resolved); the television would ask without them and be refused.
+- mpv may open the stream with headers, cookies or a referrer (and with what yt-dlp resolved); the television would
+  ask without them and be refused.
 - Signed links expire, and some are tied to the address that asked for them.
 - The television must reach the host itself; a stream that only the computer reaches (a VPN, a local proxy) fails.
 - The link leaves the computer for the television, and with Cast for the receiver application. Against

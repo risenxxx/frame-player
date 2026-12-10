@@ -25,8 +25,8 @@ export type ClientCap = 'torrent' | 'url' | 'file';
 
 /**
  * What this build can open right now. A web page's video needs yt-dlp, which
- * version 2 does not install yet (`ytdlp` in host/unavailable.ts) — so it is
- * on the list only when one was found.
+ * is not part of the player (the viewer installs it from the link box) — so it
+ * is on the list only when one was found.
  */
 export function clientCaps(ytdlp: boolean): ClientCap[] {
   return ytdlp ? ['torrent', 'url', 'file'] : ['torrent', 'file'];

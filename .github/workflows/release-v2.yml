@@ -255,7 +255,14 @@ jobs:
         if: runner.os == 'macOS'
         run: node scripts/gen-notices.mjs --check
 
+      # FP_OPENSUBTITLES_KEY is the application key for subtitle search, baked in with option_env!
+      # (src-skathi/src/opensubtitles.rs): the same secret version 1's release builds with, and as
+      # little a secret there (it names the program, not a person; a leak costs availability, and a
+      # key file in the data folder replaces it without a release). Unset, the build succeeds and
+      # subtitle search says it has no key.
       - name: Build
+        env:
+          FP_OPENSUBTITLES_KEY: ${{ secrets.FP_OPENSUBTITLES_KEY }}
         run: |
           set -euo pipefail
           export FP_VERSION="$VERSION"
