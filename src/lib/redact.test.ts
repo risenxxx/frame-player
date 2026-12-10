@@ -267,6 +267,37 @@ describe('what a real report showed', () => {
     expect(r(`[file] Opening ${long}`, [{ kind: 'file', value: long }])).toBe('[file] Opening <path>.mkv');
   });
 
+  it('hides the folders next to the video that mpv is pointed at', () => {
+    const out = r(
+      [
+        '[cplayer] Run command: set, flags=64, args=[name="sub-file-paths", value="Family Archive;Old Phone/Subs;Subs;subs;Subtitles;subtitles"]',
+        '[cplayer] Set property: sub-file-paths=Family Archive;Old Phone/Subs;Subs;subs;Subtitles;subtitles -> 1',
+        '[cplayer] Run command: set, flags=64, args=[name="audio-file-paths", value="Work Calls"]',
+        '[cplayer] Set property: audio-file-paths=Work Calls:Dub/Studio Name -> 1',
+        '[cplayer] Set property: audio-file-paths= -> 1',
+      ].join('\n'),
+    );
+    gone(out, 'Family', 'Archive', 'Old Phone', 'Work', 'Calls', 'Studio');
+    expect(out).toContain('value="<path>;<path>;Subs;subs;Subtitles;subtitles"]');
+    expect(out).toContain('sub-file-paths=<path>;<path>;Subs;subs;Subtitles;subtitles -> 1');
+    expect(out).toContain('audio-file-paths=<path>:<path> -> 1');
+    expect(out).toContain('audio-file-paths= -> 1');
+  });
+
+  it('hides a searched folder whose last name is several words', () => {
+    const file: Literal = { kind: 'file', value: 'D:\\Videos\\Trip\\clip.mp4' };
+    const out = r(
+      [
+        '[find_files] Loading external files in D:\\Videos\\Trip\\Old - Phone',
+        '[find_files] Loading external files in D:\\Videos\\Trip/Family Archive of Ours',
+        '[cplayer] next line stays',
+      ].join('\n'),
+      [file],
+    );
+    gone(out, 'Phone', 'Family', 'Archive', 'Ours');
+    expect(out).toContain('[cplayer] next line stays');
+  });
+
   it("keeps the GPU's and the driver's names, which follow another word", () => {
     const line = '    Device Name: Apple M3 Max\n    Driver name: MoltenVK';
     expect(r(line)).toBe(line);
