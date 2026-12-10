@@ -74,6 +74,14 @@ cp "$here/icons/icon.icns" "$c/Resources/icon.icns"
 # The file types the player opens and the type declarations they need (file-types.json, one list
 # with the default-app commands and the Windows registration).
 doc_types=$(node "$here/scripts/file-types.mjs" plist)
+# LSEnvironment: MallocLargeCache=0 stops the allocator keeping freed large blocks (decoded
+# frames, pictures; a 4K frame is ~12 MB) as cached memory the process is still charged for. Measured
+# on an M-series Mac: the start screen ~265 -> ~185 MB, 1080p ~840 -> ~720 MB, 4K with seeking
+# ~1000 -> ~830 MB, with no measurable CPU cost and no dropped frames. The allocator reads it
+# before main(), so it has to come from the launch; LaunchServices applies it to Finder, Dock and
+# `open` launches, Velopack's restart included (it relaunches through /usr/bin/open). A copy run
+# from a terminal does not get it and behaves as before. Undocumented: a macOS that drops the
+# variable just keeps the cache again.
 cat > "$c/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -91,6 +99,10 @@ cat > "$c/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>LSEnvironment</key>
+  <dict>
+    <key>MallocLargeCache</key><string>0</string>
+  </dict>
   <key>NSLocalNetworkUsageDescription</key><string>Frame Player 2 looks for televisions and media receivers on your network so it can play videos on them.</string>
   <key>NSBonjourServices</key>
   <array>
