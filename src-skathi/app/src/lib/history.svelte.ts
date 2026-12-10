@@ -1083,11 +1083,21 @@ const posterAsked = new Map<string, { width: number; wide: boolean }>();
 /// not replace the new one when it lands.
 const posterRevision = new Map<string, number>();
 
-/// A link's card while link posters are off: no picture is installed on it. A frame filed as the
-/// switch went off is on disk until its capture deletes it again (frame-poster.ts), and a read made
-/// after the cleanup (`toggleLinkPosters`) can find it in between.
-function linkPosterOff(item: RecentItem): boolean {
-  return isNetworkSource(item.path) && !parseTorrentUrl(item.path) && !linkPostersOn();
+/// Moves on each time link posters are switched (`toggleLinkPosters`).
+let linkSwitches = 0;
+
+/**
+ * Whether a picture read for `item` may go on its card now, `switches` being `linkSwitches` when
+ * the read began. A link's card takes none while link posters are off, nor one read before the
+ * switch last moved: a frame filed as the switch went off is on disk until its capture deletes it
+ * again (frame-poster.ts), and a read can find it in between and hold it past a switch back on.
+ * Nor does a card whose source has just been excluded (the list's own test, `loadRecent`): the read
+ * may hold a picture the purge has since deleted, and the list drops the card a moment later.
+ */
+function posterAllowed(item: RecentItem, switches: number): boolean {
+  if (isPrivatePath(item.path) || isPrivatePath(item.id)) return false;
+  const link = isNetworkSource(item.path) && !parseTorrentUrl(item.path);
+  return !link || (linkPostersOn() && switches === linkSwitches);
 }
 
 function posterCovers(done: { width: number; wide: boolean } | undefined, ask: { width: number; wide: boolean }): boolean {
@@ -1118,6 +1128,7 @@ export async function wantPosters(asks: readonly PosterAsk[]) {
     const mark = { width: ask.width, wide: ask.wide };
     posterDone.set(id, mark);
     const revision = posterRevision.get(id) ?? 0;
+    const switches = linkSwitches;
     const buf = await posterOf({ ...item }, ask);
     // Filed from the screen meanwhile: that picture stands (`posterRenewed`).
     const renewed = (posterRevision.get(id) ?? 0) !== revision;
@@ -1125,7 +1136,7 @@ export async function wantPosters(asks: readonly PosterAsk[]) {
     // order): that read's picture is the one to keep, whichever finishes last.
     const superseded = posterDone.get(id) !== mark;
     const live = history.recent.find((r) => r.id === id);
-    if (buf && buf.byteLength > 8 && live && !renewed && !superseded && !linkPosterOff(live)) {
+    if (buf && buf.byteLength > 8 && live && !renewed && !superseded && posterAllowed(live, switches)) {
       if (live.poster) URL.revokeObjectURL(live.poster);
       live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
     }
@@ -1147,12 +1158,13 @@ export async function posterRenewed(id: string) {
   // At the width its card last asked; a card not drawn yet asks again when it is.
   const ask = posterAsked.get(id);
   if (!ask) return;
+  const switches = linkSwitches;
   const buf = await posterSaved({ id, width: ask.width }).catch(() => null);
   // Filed again meanwhile, or asked for by a card since (`wantPosters`, which reads this same file
   // at that card's width): the later read stands.
   if (posterRevision.get(id) !== revision || posterDone.has(id)) return;
   const live = history.recent.find((r) => r.id === id);
-  if (!buf || buf.byteLength <= 8 || !live || linkPosterOff(live)) return;
+  if (!buf || buf.byteLength <= 8 || !live || !posterAllowed(live, switches)) return;
   if (live.poster) URL.revokeObjectURL(live.poster);
   live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
   // A saved poster is as good as a wide decode: it was filed at the widest size.
@@ -1615,6 +1627,7 @@ export function linkPostersOn(): boolean {
 /// A torrent's saved poster is its own feature and stays.
 export async function toggleLinkPosters() {
   history.prefs.linkPosters = !linkPostersOn();
+  linkSwitches++;
   saveHistoryPrefs();
   if (!linkPostersOn()) {
     await purgeLinkPosters().catch(() => {});

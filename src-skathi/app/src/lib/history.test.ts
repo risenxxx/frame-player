@@ -801,4 +801,37 @@ describe('link posters switched off', () => {
     await wantPosters([{ id, width: 384, wide: false }]);
     expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
   });
+
+  it('keeps a frame read across an off and on again', async () => {
+    const url = 'https://example.com/again.mp4';
+    persistPosition(url, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    await toggleLinkPosters(); // off: the read below begins after the cleanup
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    await toggleLinkPosters(); // on again before it lands
+    land(new ArrayBuffer(64));
+    await reading;
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+  });
+});
+
+describe('a poster read when its folder is excluded', () => {
+  it('is not put on the card the list is about to drop', async () => {
+    persistPosition('/Private/film.mkv', 30, 600);
+    existing.mockImplementationOnce(async (args: { paths: string[] }) => args.paths.map(() => true));
+    await loadRecent();
+    const id = history.recent[0].id;
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    history.prefs = { ...history.prefs, excluded: ['/Private'] };
+    land(new ArrayBuffer(64));
+    await reading;
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+  });
 });
