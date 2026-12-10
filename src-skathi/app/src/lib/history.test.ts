@@ -56,6 +56,7 @@ import {
   loadRecent,
   purgeTorrentHistory,
   persistPosition,
+  posterRenewed,
   positionsLoad,
   rememberDownloadedSub,
   rememberTitle,
@@ -917,6 +918,32 @@ describe('a torrent poster read when a folder is excluded', () => {
     await reading;
     await vi.waitFor(() => expect(history.recent.find((r) => r.id === id)?.poster).toBeTruthy());
     expect(savedPoster).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not renewed from the screen while the purge runs; the card asks once it is over', async () => {
+    const HASH = '89abcdef0123456789abcdef0123456789abcdef';
+    persistPosition(`http://127.0.0.1:51234/t/${HASH}/2/ep2.mkv`, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    await wantPosters([{ id, width: 384, wide: false }]); // the card has asked, and has no picture
+    let purged!: () => void;
+    thumbsForgotten.mockImplementationOnce(() => new Promise<number>((resolve) => (purged = () => resolve(0))));
+    const excluding = addExcludedFolder();
+    await vi.waitFor(() => expect(purged).toBeTypeOf('function'));
+    // A capture filed before the exclusion is handled while the purge deletes it.
+    savedPoster.mockClear();
+    savedPoster.mockImplementationOnce(async () => new ArrayBuffer(64));
+    await posterRenewed(id);
+    expect(savedPoster).not.toHaveBeenCalled();
+    savedPoster.mockReset();
+    savedPoster.mockImplementation(async () => {
+      throw new Error('no saved poster');
+    });
+    purged();
+    await excluding;
+    // Asked again once the purge is over, of what is left on disk: nothing here.
+    await vi.waitFor(() => expect(savedPoster).toHaveBeenCalledTimes(1));
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
   });
 });
 

@@ -1246,6 +1246,14 @@ export async function posterRenewed(id: string) {
   // At the width its card last asked; a card not drawn yet asks again when it is.
   const ask = posterAsked.get(id);
   if (!ask) return;
+  // Asked as a card's read is before it starts (`readPoster`): while a clear, a purge or a deletion
+  // runs, it waits for that to end (`retryPoster`) rather than carry a picture across it.
+  const card = history.recent.find((r) => r.id === id);
+  if (!card) return;
+  if (!posterAllowed(card, posterToken(id))) {
+    retryPoster(id);
+    return;
+  }
   const token = posterToken(id);
   const buf = await posterSaved({ id, width: ask.width }).catch(() => null);
   // Asked for by a card since (`wantPosters`, which reads this same file at that card's width):
