@@ -217,15 +217,19 @@ export function watchedFiles(infoHash: string): Set<string> {
  * URL always carries the file's name as its last component — percent-encoded,
  * hence `displayName`'s decoding rather than a raw `baseName`.
  */
-export function torrentFileName(infoHash: string, index: number): string {
+///
+/// `url` is the stream URL to fall back on: the one playing unless the caller
+/// has an older one (the history's finish, committed after the next file
+/// opened).
+export function torrentFileName(infoHash: string, index: number, url: string | null = player.filePath): string {
   const info = torrent.info;
   if (info?.info_hash?.toLowerCase() === infoHash.toLowerCase()) {
     const file = info.files.find((f) => f.index === index);
     if (file) return baseName(file.path);
   }
-  const ref = player.filePath ? parseTorrentUrl(player.filePath) : null;
-  if (ref && ref.infoHash.toLowerCase() === infoHash.toLowerCase() && ref.index === index) {
-    return decodeURIComponent(baseName(player.filePath!.split('?')[0]));
+  const ref = url ? parseTorrentUrl(url) : null;
+  if (url && ref && ref.infoHash.toLowerCase() === infoHash.toLowerCase() && ref.index === index) {
+    return decodeURIComponent(baseName(url.split('?')[0]));
   }
   return '';
 }

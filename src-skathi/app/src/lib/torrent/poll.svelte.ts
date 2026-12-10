@@ -41,7 +41,7 @@ const prefetched = new Set<string>();
 // entry per name, so hearing it twice is harmless.
 onFinished((path) => {
   const ref = parseTorrentUrl(path);
-  if (ref) markWatched(ref.infoHash, torrentFileName(ref.infoHash, ref.index));
+  if (ref) markWatched(ref.infoHash, torrentFileName(ref.infoHash, ref.index, path));
 });
 
 /**
