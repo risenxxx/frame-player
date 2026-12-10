@@ -595,6 +595,8 @@ Each **from source**, in `src-tauri/src/opensubtitles.rs` and the page's
 - A managed yt-dlp that no longer runs can only be "updated" by running it.
 - A download's retry after a 401 takes whatever session is current, so a
   sign-in to another account meanwhile pays for it.
+- A hash search answers `match_kind: hash` for any non-empty answer, flagged
+  `moviehash_match` or not.
 
 **Check before porting.** Version 2's tests for each (`opensubtitles.rs`,
 `ytdlp.rs`, `history.test.ts`) carried over.

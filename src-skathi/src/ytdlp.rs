@@ -279,8 +279,13 @@ async fn download(target: PathBuf) -> Result<String, String> {
 /// Puts `bytes` beside `target` under a name of their own, runs that, and moves it over `target`
 /// only once it said its version: a file of the right size can still be a build for the wrong
 /// architecture. On a failure the staged file goes and `target` is left as it was.
+///
+/// The staged name is this operation's own (the process and a counter): another player sharing the
+/// data folder can be doing the same at the same moment, and `Busy` only holds within one process.
 fn publish(target: &Path, bytes: &[u8]) -> Result<String, String> {
-    let staged = target.with_file_name(format!("yt-dlp-staged{}", std::env::consts::EXE_SUFFIX));
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let staged = target.with_file_name(format!("yt-dlp-staged-{}-{n}{}", std::process::id(), std::env::consts::EXE_SUFFIX));
     put(&staged, bytes)?;
     let Some(version) = version_of(&staged) else {
         let _ = std::fs::remove_file(&staged);

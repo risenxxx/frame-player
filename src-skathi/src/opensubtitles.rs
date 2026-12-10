@@ -386,6 +386,18 @@ fn match_kind(items: &[SubtitleHit]) -> &'static str {
     }
 }
 
+/// What a hash search found for the file, and how many: only the hits flagged as a match, whatever
+/// `moviehash_match=only` was supposed to leave out. None flagged is the empty answer, and the
+/// title search follows it as it follows an empty one.
+fn hash_hits(body: &Value) -> (Vec<SubtitleHit>, i64) {
+    let mut items = parse_hits(body);
+    let all = items.len();
+    items.retain(|i| i.hash_match);
+    items.sort_by_key(|i| std::cmp::Reverse(i.downloads));
+    let total = if items.len() == all { body.get("total_count").and_then(|v| v.as_i64()).unwrap_or(0) } else { items.len() as i64 };
+    (items, total)
+}
+
 /// Search by the file's hash, by a typed query, or both.
 ///
 /// The hash is only computed for a local file that is **not** in a private
@@ -421,11 +433,9 @@ pub async fn subs_search(q: SearchQuery) -> Result<SearchResult, SubsError> {
     if let Some(h) = hash {
         hash_tried = true;
         let body = get_json(&key, &hash_params(&q.languages, h)).await?;
-        let mut items = parse_hits(&body);
+        let (items, total) = hash_hits(&body);
         if !items.is_empty() {
-            items.sort_by_key(|i| std::cmp::Reverse(i.downloads));
-            let total = body.get("total_count").and_then(|v| v.as_i64()).unwrap_or(0);
-            return Ok(SearchResult { items, match_kind: "hash", hash_tried, hash_blocked, total });
+            return Ok(SearchResult { match_kind: match_kind(&items), items, hash_tried, hash_blocked, total });
         }
     }
 
@@ -1082,6 +1092,16 @@ mod tests {
         hits.retain(|h| !h.hash_match);
         assert_eq!(match_kind(&hits), "title");
         assert_eq!(match_kind(&[]), "title");
+    }
+
+    #[test]
+    fn a_hash_answer_counts_only_its_flagged_hits() {
+        let hit = |id: i64, flagged: bool| json!({ "attributes": { "language": "en", "moviehash_match": flagged, "download_count": id, "files": [{ "file_id": id, "file_name": "a.srt" }] } });
+        let (items, total) = hash_hits(&json!({ "total_count": 2, "data": [hit(1, true), hit(2, false)] }));
+        assert_eq!((items.iter().map(|i| i.file_id).collect::<Vec<_>>(), total), (vec![1], 1));
+        let (items, total) = hash_hits(&json!({ "total_count": 1, "data": [hit(2, false)] }));
+        assert_eq!((items.len(), total), (0, 0), "none flagged is the empty answer: the title search follows");
+        assert_eq!(hash_hits(&json!({ "total_count": 7, "data": [hit(1, true)] })).1, 7);
     }
 
     #[test]
