@@ -92,6 +92,11 @@ export type { AnimeModel, UpscaleMode, UpscaleScope };
 const MODEL_KEY = 'frameplayer.upscale.animeModel';
 const HDR_KEY = 'frameplayer.upscale.rtxHdr';
 const DENOISE_KEY = 'frameplayer.upscale.denoise';
+/// The grain filter after a driver upscaler is switched off for now (the owner,
+/// 2026-12-10): nlmeans after RTX smears the picture more than the grain it
+/// removes. Neither offered nor sent, whatever the viewer left stored; the code
+/// stays for whatever replaces it (ROADMAP-v2 V2-28, "Grain without the blur").
+const DENOISE_ENABLED = false;
 
 function stored(key: string): string | null {
   try {
@@ -196,12 +201,12 @@ class Upscale {
   /// The grain filter has a place in the panel: a driver upscaler is chosen
   /// and the shader list is ours to add to.
   get denoiseOffered(): boolean {
-    return (this.mode === 'rtx' || this.mode === 'intel') && !this.userShaders;
+    return DENOISE_ENABLED && (this.mode === 'rtx' || this.mode === 'intel') && !this.userShaders;
   }
 
   /// The grain filter is in mpv's list for this picture.
   get denoiseActive(): boolean {
-    return !this.userShaders && denoiseWanted(this.denoise, this.mode, this.systemScale, this.applied.rtx);
+    return DENOISE_ENABLED && !this.userShaders && denoiseWanted(this.denoise, this.mode, this.systemScale, this.applied.rtx);
   }
 
   /// VideoToolbox's scaler takes this source: null until the decoder has said.

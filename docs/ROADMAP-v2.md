@@ -1197,6 +1197,17 @@ they replace the shaders rather than add to them: choosing one empties the shade
   the stock file never hooks (it loaded and did nothing), so a copy hooked on `RGB` goes in instead: 0.486 to 0.310
   on the converted picture, patches within 1 % in nits, +14 W. First compile on a machine: a 0.5 s freeze. Not
   measured: Intel, Apple's scaler, other kinds of grain.
+  **Switched off on 2026-12-10** (the owner, after beta.89): on real viewing it smears the picture far more than the
+  flat-wall number suggested, so the switch is gone from the panel and the shader is never sent (`DENOISE_ENABLED`);
+  the code, the shaders and the stored choice stay.
+- **Grain without the blur (to research).** What could take the grain the driver upscaler sharpens without taking the
+  detail with it, to replace the switched-off filter: grain-aware or detail-preserving denoisers as shaders after the
+  upscaler (lighter nlmeans settings, a guided or bilateral filter, a luma-only pass, a strength scale in the panel);
+  neural ones trained for it (ArtCNN's denoising variants, other small video-denoise CNNs) and their cost at 4K;
+  denoising *before* RTX on the GPU (the earlier test was CPU filters only); and film-grain synthesis in reverse —
+  removing the grain and adding a finer one back. Each measured the way the first was (noise of a flat region, and
+  now also detail: edges and textures on the same frames, plus a look at faces), on grainy, compressed and clean
+  sources, before anything is offered again.
 
 - **NVIDIA RTX Video Super Resolution** (Windows; measured on an RTX 5080, driver 610, a 4K display): mpv's
   `d3d11vpp` with `scaling-mode=nvidia` runs on our own D3D11 device with zero-copy d3d11va, and software-decoded

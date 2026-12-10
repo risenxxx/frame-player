@@ -67,6 +67,12 @@ let dragRowHeight = 0;
 /// Read from the markup, so it has to be state — the row's lifted styling
 /// and the shift of its neighbours both key off it.
 let dragArmed = $state(false);
+/// The click a drag ends with. `onQueueUp` clears `dragArmed` before the
+/// browser sends that click, so the row's handler cannot ask the drag itself —
+/// it read a finished drag as a press and opened the entry that was moved.
+/// Cleared in the next task: the click is dispatched in the same one as the
+/// release, and a later keyboard activation must not be swallowed.
+let swallowClick = false;
 
 function onQueueDown(event: PointerEvent, index: number) {
   // The × is a control of its own; a press there is never a drag.
@@ -95,6 +101,10 @@ async function onQueueUp(event: PointerEvent) {
   const from = dragFrom;
   const to = dragTo;
   const wasDrag = dragArmed;
+  if (wasDrag) {
+    swallowClick = true;
+    setTimeout(() => (swallowClick = false));
+  }
   dragFrom = null;
   dragTo = null;
   dragArmed = false;
@@ -131,7 +141,7 @@ function queueRowShift(index: number): number {
 /// one playing is the only row the viewer has a reference point for.
 </script>
 
-<div class="menu chapters queue" class:pictured={pictures} bind:this={el}>
+<div class="menu chapters queue" class:pictured={pictures} class:grabbing={dragArmed} bind:this={el}>
   <MenuBody>
     <MenuBack />
     <div class="menu-title">{t('osc.queue')}<span class="menu-count">{playlist.entries.length}</span></div>
@@ -155,7 +165,10 @@ function queueRowShift(index: number): number {
           onclick={() => {
             // A drag ends with a click on the same element; the guard is
             // the flag the pointer handlers leave behind.
-            if (dragArmed) return;
+            if (swallowClick) {
+              swallowClick = false;
+              return;
+            }
             close();
             openEntry(entry);
           }}
@@ -198,12 +211,22 @@ function queueRowShift(index: number): number {
     border-radius: calc(var(--r2) - 5px);
   }
 
-  /* The whole row is what is dragged; this says that it can be. */
+  /* The whole row is what is dragged; this says that it can be. The row
+     itself keeps the pointer — a click on it plays the entry — and the grip,
+     the one part that only means "move", is where the hand appears. */
   .queue-grip {
     flex: none;
     width: 8px;
     height: 14px;
     color: var(--fg3);
+    cursor: grab;
+  }
+
+  /* Over the whole panel while a drag is in flight: the pointer leaves the
+     grip at once, and the rows it crosses would each put back their own. */
+  .menu.queue.grabbing,
+  .menu.queue.grabbing :global(*) {
+    cursor: grabbing;
   }
 
   /* Wider than the chapter list it shares its markup with: those are sentences,
