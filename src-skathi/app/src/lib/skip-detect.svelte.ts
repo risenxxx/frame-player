@@ -129,6 +129,9 @@ async function searchIntro(path: string, candidates: string[]) {
 
 async function searchCredits(path: string, subtitles: string[], candidates: string[]) {
   const run = creditsSearches.begin();
+  // A clear of the caches ends the wait for a neighbour: the search it would
+  // start again could write a fingerprint after the clear (as `searchIntro`).
+  const clears = thumbCacheClears();
   const here = await wholeOnDisk(path);
   if (!here || run.stale) return;
   // The neighbours whose bytes are all here; the host tries them in order.
@@ -151,10 +154,10 @@ async function searchCredits(path: string, subtitles: string[], candidates: stri
   // the run — another file, another queue, a retry of its own.
   while (waiting.length > 0) {
     await new Promise((resolve) => setTimeout(resolve, NEIGHBOUR_POLL_MS));
-    if (run.stale) return;
+    if (run.stale || thumbCacheClears() !== clears) return;
     for (const candidate of waiting) {
       const there = await wholeOnDisk(candidate);
-      if (run.stale) return;
+      if (run.stale || thumbCacheClears() !== clears) return;
       if (there) {
         creditsRetry += 1;
         return;
