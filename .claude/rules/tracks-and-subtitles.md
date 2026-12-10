@@ -47,7 +47,7 @@ Bash, which is why `CLAUDE.md` says to read it before changing the area.
 
 Each line is the rule; the chapter it links to is the whole of it.
 
-**Two generations.** Track choice, the remembered choice and subtitle placement hold for both pages. Subtitle search (`opensubtitles.rs`) is version 1's: in version 2 its commands are not answered yet. Imported fonts are in both (`src-skathi/src/subtitle_fonts.rs`, version 1's code with Tauri taken out). The paths in the tables below are version 1's; version 2's file has the same name under `src-skathi/app/src/`. A change made in one page is not made in the other by itself (`CLAUDE.md`, "Two generations").
+**Two generations.** Track choice, the remembered choice and subtitle placement hold for both pages. Subtitle search holds for both: version 2's `src-skathi/src/opensubtitles.rs` is version 1's file without Tauri, behind `native:subtitles` (`subtitles_module.rs`, every call to the API started and answered by its `done` event), with its account in the system's store under version 2's own name (`credentials.rs`: `app.frameplayer2.opensubtitles`, nothing of version 1's read) and its replacement key in version 2's data folder. Imported fonts are in both (`src-skathi/src/subtitle_fonts.rs`, version 1's code with Tauri taken out). The paths in the tables below are version 1's; version 2's file has the same name under `src-skathi/app/src/`. A change made in one page is not made in the other by itself (`CLAUDE.md`, "Two generations").
 
 ## Modules
 

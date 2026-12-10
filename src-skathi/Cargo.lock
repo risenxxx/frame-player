@@ -2038,6 +2038,7 @@ dependencies = [
  "reqwest",
  "ring",
  "rusty-chromaprint",
+ "security-framework",
  "semver",
  "serde",
  "serde_json",

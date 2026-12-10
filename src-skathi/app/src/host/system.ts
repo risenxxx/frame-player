@@ -1,10 +1,10 @@
 // What the page asks of the system around the player: its accent colour, whether its display is in HDR,
-// a portable copy and its registration for the file types, and what is not ported (the default audio
-// device, yt-dlp, the macOS menu).
-import { count } from './calls';
+// a portable copy and its registration for the file types, yt-dlp, and what is not ported (the default
+// audio device, a web video's title, the macOS menu).
+import { call, count } from './calls';
 import { signal } from './events';
-import { mpv, optional } from './native';
-import { FEATURES, neverReports, notYet } from './unavailable';
+import { mpv, optional, ytdlp as ytdlpModule } from './native';
+import { neverReports, notYet } from './unavailable';
 
 /**
  * The system's accent colour, `#rrggbb` (macOS: NSColor.controlAccentColor; Windows: UISettings), or
@@ -115,23 +115,63 @@ export function onAudioOutput<D>(_handler: (device: D | null) => void): () => vo
   return neverReports('audioOutput');
 }
 
-/** Whether yt-dlp can be installed or updated from here. */
-export const managesYtdlp = !('ytdlp' in FEATURES);
+// yt-dlp, which mpv's ytdl hook runs to open a web page's video: `native:ytdlp` (`src-skathi/src/ytdlp.rs`,
+// version 1's commands without Tauri). The status is a task (a look at a few paths); installing and
+// updating are started with a number and answered by the module's `done` event, the download's percent
+// coming as `progress` between, as `host/catalog.ts` answers a request.
 
-/** Feature `ytdlp`. */
-export function ytdlpStatus<R>(): Promise<R> {
-  return notYet('ytdlp', 'system.ytdlpStatus');
+/** Whether yt-dlp can be installed or updated from here: the host has the module. */
+export const managesYtdlp = !!ytdlpModule;
+
+const ytdlpWaiting = new Map<number, { resolve: (version: string) => void; reject: (message: string) => void }>();
+// From a random start: a download started before a reload answers into the new page's numbering.
+let ytdlpJob = Math.floor(Math.random() * 2 ** 40);
+let ytdlpListening = false;
+
+/** An install or an update, answered with the version yt-dlp says it is after it. */
+function ytdlpRun(id: string, start: (module: NonNullable<typeof ytdlpModule>, job: number) => void): Promise<string> {
+  return call(id, () => {
+    const module = ytdlpModule;
+    if (!module) return Promise.reject('no yt-dlp in this host');
+    if (!ytdlpListening) {
+      ytdlpListening = true;
+      module.on('done', (answer) => {
+        const asked = ytdlpWaiting.get(answer.id);
+        if (!asked) return;
+        ytdlpWaiting.delete(answer.id);
+        if (answer.ok) asked.resolve(String(answer.value ?? ''));
+        else asked.reject(String(answer.error ?? 'failed'));
+      });
+    }
+    const n = ++ytdlpJob;
+    return new Promise<string>((resolve, reject) => {
+      ytdlpWaiting.set(n, { resolve, reject });
+      try {
+        start(module, n);
+      } catch (e) {
+        ytdlpWaiting.delete(n);
+        reject(e instanceof Error ? e.message : String(e));
+      }
+    });
+  });
 }
-/** Feature `ytdlp`: the version installed. */
-export function ytdlpInstall<R = string>(): Promise<R> {
-  return notYet('ytdlp', 'system.ytdlpInstall');
+
+/** Where yt-dlp is and whether it is our copy; `version` is always null here (reading it means running yt-dlp). Null where the host has no module. */
+export function ytdlpStatus<R = { path: string | null; managed: boolean; version: string | null }>(): Promise<R | null> {
+  return call('system.ytdlpStatus', () => (ytdlpModule ? (ytdlpModule.ytdlpStatus() as Promise<R>) : null));
 }
-export function ytdlpUpdate<R = string>(): Promise<R> {
-  return notYet('ytdlp', 'system.ytdlpUpdate');
+/** Downloads our copy into the data folder; the version it says it is. */
+export function ytdlpInstall(): Promise<string> {
+  return ytdlpRun('system.ytdlpInstall', (m, n) => m.ytdlpInstall(n));
 }
-/** Feature `ytdlp`: the download's progress, percent. */
-export function onYtdlpProgress(_handler: (percent: number) => void): () => void {
-  return neverReports('ytdlp');
+/** Updates our copy with yt-dlp's own updater; the version after it. */
+export function ytdlpUpdate(): Promise<string> {
+  return ytdlpRun('system.ytdlpUpdate', (m, n) => m.ytdlpUpdate(n));
+}
+/** The download's progress, in whole percent. */
+export function onYtdlpProgress(handler: (percent: number) => void): () => void {
+  count('system.onYtdlpProgress');
+  return ytdlpModule?.on('progress', (percent) => handler(Number(percent))) ?? (() => {});
 }
 
 /** Feature `webTitles`. */

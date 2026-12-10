@@ -274,7 +274,7 @@ const HASH_CHUNK: u64 = 64 * 1024;
 
 /// The OpenSubtitles hash: the file's size plus every little-endian 64-bit word of its first and last
 /// 64 KiB, wrapping. Version 1's, word for word: the two versions meet in one room.
-fn movie_hash(path: &Path) -> std::io::Result<(u64, u64)> {
+pub(crate) fn movie_hash(path: &Path) -> std::io::Result<(u64, u64)> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path)?;
     let size = file.metadata()?.len();

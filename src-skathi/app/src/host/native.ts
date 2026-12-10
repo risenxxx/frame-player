@@ -1,6 +1,7 @@
 // The host's own modules, and the one file that imports them. `native:mpv`, `native:cast`,
-// `native:torrents` and `native:catalog` are defined in Rust (`src-skathi/src/{macos,windows}/app.rs`,
-// `cast_module.rs`, `torrent_module.rs`, `catalog_module.rs`) and typed in
+// `native:torrents`, `native:catalog`, `native:subtitles` and `native:ytdlp` are defined in Rust
+// (`src-skathi/src/{macos,windows}/app.rs`, `cast_module.rs`, `torrent_module.rs`, `catalog_module.rs`,
+// `subtitles_module.rs`, `ytdlp.rs`) and typed in
 // `native-modules.d.ts`; the window and dropped files come from Skathi's own `skathi:app` (the same
 // objects under `@skathi-native/runtime` are its deprecated spelling). Everything else under
 // `host/` goes through what this file exports, and the page goes through those typed modules:
@@ -8,7 +9,9 @@
 import * as nativeCast from 'native:cast';
 import * as nativeCatalog from 'native:catalog';
 import * as nativeMpv from 'native:mpv';
+import * as nativeSubtitles from 'native:subtitles';
 import * as nativeTorrents from 'native:torrents';
+import * as nativeYtdlp from 'native:ytdlp';
 
 import { fake } from './mpv-fake';
 
@@ -16,13 +19,15 @@ export { app, appFiles, appLaunch, appShell, appWindow } from 'skathi:app';
 export { runtime } from 'skathi:runtime';
 
 // Only a host built with the skathi crate has the modules: on a stock workload (no embedder) the
-// stand-ins for `native:*` throw, so mpv is the JS fake there and there is no cast, torrent or catalog module.
+// stand-ins for `native:*` throw, so mpv is the JS fake there and there is no cast, torrent, catalog, subtitle or yt-dlp module.
 const embedded = typeof (globalThis as Record<string, unknown>).__sk_native_module === 'function';
 
 export const mpv = (embedded ? nativeMpv : fake) as typeof nativeMpv;
 export const cast: typeof nativeCast | null = embedded ? nativeCast : null;
 export const torrents: typeof nativeTorrents | null = embedded ? nativeTorrents : null;
 export const catalog: typeof nativeCatalog | null = embedded ? nativeCatalog : null;
+export const subtitles: typeof nativeSubtitles | null = embedded ? nativeSubtitles : null;
+export const ytdlp: typeof nativeYtdlp | null = embedded ? nativeYtdlp : null;
 
 /**
  * Calls a host may not have: an older build, or the other system's. Each is asked for through

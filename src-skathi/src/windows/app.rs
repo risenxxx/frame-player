@@ -847,6 +847,8 @@ pub fn main() {
         .module("mpv", module)
         .module("cast", crate::cast_module::CastModule)
         .module("catalog", crate::catalog_module::CatalogModule)
+        .module("subtitles", crate::subtitles_module::SubtitlesModule)
+        .module("ytdlp", crate::ytdlp::YtdlpModule)
         .module("torrents", crate::torrent_module::TorrentModule)
         .on_display_change({
             // The window's display, when first known and when it changes (skathi#47).
@@ -871,6 +873,8 @@ pub fn main() {
                 let _ = core.ui.set(host.handle());
                 crate::cast_module::attach(host.handle());
                 crate::catalog_module::attach(host.handle());
+                crate::subtitles_module::attach(host.handle());
+                crate::ytdlp::attach(host.handle());
                 crate::torrent_module::attach(host.handle());
                 let _ = core.surface.set(host.surface("video"));
                 let _ = core.overlay.set(host.surface("overlay"));

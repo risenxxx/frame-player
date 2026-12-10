@@ -541,3 +541,23 @@ hash, which is then marked as having the file selected on a handle that never
 had it, so a later request skips selecting it there. Version 2 checks that the
 entry still holds the handle it waited on (`Arc::ptr_eq`) and answers 503
 otherwise.
+
+## 18. yt-dlp: no console window on Windows, and no `PATH` written at run time
+
+`ytdlp_install` and `ytdlp_update` in `src-tauri/src/lib.rs` run yt-dlp
+(`--version`, `-U`) with a plain `std::process::Command`. On Windows the player
+is a GUI-subsystem process and yt-dlp a console program, so each run opens a
+console window of its own for as long as it lasts (**inferred** from how
+Windows starts a console program from a GUI one, not seen in version 1).
+Version 2's copy (`src-skathi/src/ytdlp.rs`) passes `CREATE_NO_WINDOW`, as its
+cast `prepare` does for ffmpeg. **Not checked** on Windows in either version.
+
+`ytdlp_path` also prepends yt-dlp's folder to `PATH` with `std::env::set_var`
+while the process runs, which is racy against libmpv and the webview reading
+the environment from their own threads (**from source**). Version 2 leaves
+`PATH` alone and relies on the absolute path in `ytdl_hook-ytdl_path`, which
+version 1's own comment says the hook runs (measured there).
+
+**Check before porting.** On Windows, an install and an update from the link
+box with no window flashing; a YouTube link playing afterwards with `PATH`
+untouched, on both systems.

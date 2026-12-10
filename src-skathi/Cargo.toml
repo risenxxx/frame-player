@@ -87,6 +87,9 @@ libc = "0.2"
 core-foundation = "0.10"
 # The Vulkan render API's producer (src/macos/vk.rs).
 ash = { version = "0.38", default-features = false, features = ["loaded", "std"] }
+# The login keychain for the OpenSubtitles session (src/credentials.rs): the version Skathi already
+# links (native-tls), so no crate joins the build.
+security-framework = "3"
 
 [target.'cfg(windows)'.dependencies]
 skathi = { version = "0.12", default-features = false, features = ["native-dx12"] }
@@ -100,10 +103,12 @@ windows-registry = "0.100"
 # `Win32_Devices_Display` + `Win32_Graphics_Gdi`: whether the window's display is in HDR (sys.rs
 # `hdr_status`), version 1's DisplayConfig query as it is.
 # `Win32_System_SystemInformation`: physical memory for the frame stepper's budget (frame_step.rs).
+# `Win32_Security_Credentials`: the Credential Manager for the OpenSubtitles session (credentials.rs).
 windows-sys = { version = "0.61.2", features = [
     "Win32_Devices_Display",
     "Win32_Graphics_Gdi",
     "Win32_Foundation",
+    "Win32_Security_Credentials",
     "Win32_System_Power",
     "Win32_System_SystemInformation",
     "Win32_System_IO",

@@ -16,12 +16,10 @@ export type Status = 'missing' | 'partial' | 'never';
 export const FEATURES = {
   importV1: { status: 'missing', what: "version 1's data found on this computer and copied over (onboarding's import step)" },
   frameStep: { status: 'partial', what: "the frame-step engine (the FFmpeg sidecar), which version 1 no longer starts either; the GOP probe that lets mpv decode backward is ported" },
-  subtitleSearch: { status: 'missing', what: 'OpenSubtitles: the account, the search, downloads' },
   audioOutput: { status: 'missing', what: 'the default audio device and its changes' },
   audioFiles: { status: 'missing', what: 'durations and track numbers of the audio files beside the one opened (the music queue)' },
   coverArt: { status: 'missing', what: 'the cover of an audio file' },
   webTitles: { status: 'missing', what: 'the title of a web video, for the history' },
-  ytdlp: { status: 'missing', what: 'yt-dlp: whether it is there, installing and updating it, the progress of that' },
   deepLinks: { status: 'missing', what: 'the `frameplayer://` scheme: registering it, links that arrive while running, the link the process was started with' },
   appMenu: { status: 'partial', what: "the macOS menu: its fullscreen item and the Settings item the host adds (in the page's language) reach the page; the rest of its language, its check marks and every other item's action do not" },
   scrollPhase: { status: 'missing', what: 'whether fingers are on the trackpad during a scroll (macOS)' },
