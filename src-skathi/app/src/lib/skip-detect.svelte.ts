@@ -144,6 +144,7 @@ async function searchCredits(path: string, subtitles: string[], candidates: stri
     if (there) neighbours.push(there);
     else waiting.push(candidate);
   }
+  if (thumbCacheClears() !== clears) return;
   const span = await creditsFind({ path: here, subtitles, neighbours }).catch(() => null);
   if (run.stale) return;
   if (span) {
