@@ -1,0 +1,114 @@
+---
+title: "免费 Mac 视频播放器，MacBook 上也能播 MKV · Frame Player"
+description: "免费开源的 Mac（Apple Silicon）和 Windows 视频播放器，基于 mpv。能播 QuickTime 不肯播的 MKV、AVI、DTS 和 TrueHD。与 IINA、VLC、QuickTime 对比。"
+heading: "QuickTime 不肯播的，这款免费 Mac 视频播放器都能播"
+lede: "Frame Player 是一款免费、开源的 Mac 和 Windows 视频播放器，基于 mpv。在 Apple Silicon Mac 上，它能打开 MKV、AVI 和 WebM，播放 DTS 和杜比 TrueHD 音频，并投屏到 AirPlay、Chromecast 和 DLNA 电视。除了播放器本身不用装任何东西，也不需要账号。"
+eyebrow: Mac
+short: "Mac 视频播放器"
+updated: 2026-12-10
+translated: 2026-12-10
+order: 5
+related:
+  - guides/play-mkv-on-mac
+  - compare/iina
+  - guides/darker-than-quicktime
+  - mini-player
+  - cast-to-tv
+  - compare/infuse
+faq:
+  - q: "Mac 上最好的免费视频播放器是哪个？"
+    a: "取决于你的 Mac 和你看什么。在 Apple Silicon 上，Frame Player 能播所有常见格式，还有进度条预览、字幕搜索、投屏、种子和一起看。IINA 是原生的选择，支持插件，也是 Intel Mac 上该用的那个。VLC 哪里都能运行，包括 Linux 和手机。三者都免费开源；macOS 自带的 QuickTime Player 不能播放 MKV。"
+  - q: "Frame Player 在 Mac 上免费吗？"
+    a: "免费。它以 GPL-3.0 开源，没有账号、没有订阅、没有付费版，也没有广告。它只上报一件事，而且只报一次：已安装。"
+  - q: "它能在哪些 Mac 上运行？"
+    a: "搭载 Apple Silicon（M1 及更新）的 Mac，macOS 15 或更高版本。没有 Intel 版；在 Intel Mac 上，请使用 IINA 或 VLC。"
+  - q: "打开时会有安全警告吗？"
+    a: "不会。Mac 版使用 Apple Developer ID 签名，并经过 Apple 公证，所以它和其他从网上下载的应用一样直接打开。"
+  - q: "能用 Homebrew 安装吗？"
+    a: "能：`brew install --cask risenxxx/tap/frame-player`。之后播放器会自己更新，所以 `brew upgrade` 不会动它。"
+  - q: "QuickTime 为什么不能播放 MKV？"
+    a: "QuickTime 只播放 macOS 有解码器和封装读取器的内容，而 MKV 不在这些封装格式之列。即使转封装成 MP4，DTS 或 TrueHD 音轨依然没有声音。Frame Player 自带解码器，所以这两点都无关紧要。"
+  - q: "VLC 在 Mac 上好用吗？"
+    a: "论格式，好用：它几乎什么都能播，Intel Mac 上也一样。它缺的是播放之外的顺手：进度条上没有预览，没有后退一帧的按键，字幕搜索也只能靠扩展。"
+  - q: "Frame Player 和 IINA 一样吗？"
+    a: "引擎相同，都是 libmpv，所以格式和画质一致。Frame Player 增加了种子边下边播、投屏和一起看，并且也能在 Windows 上运行；IINA 是原生 Mac 应用，也能在 Intel Mac 上运行，并支持插件。"
+---
+
+import Mock from '../../../components/prose/Mock.astro'
+import Note from '../../../components/prose/Note.astro'
+
+Mac 自带 QuickTime Player，Apple 自己的格式，即采用 macOS 能解码的编解码器的 MP4 和 MOV，QuickTime 都能处理好。其他的，比如 MKV、带 DTS 声音的电影、老的 AVI，它要么拒绝打开，要么只有画面没有声音。[Frame Player](/zh) 自带解码器，所以这些都能播；它的界面用鼠标和用键盘一样顺手。同一个播放器也能[在 Windows 上](/zh/windows)运行，所以 Windows 电脑和 Mac 可以用同一个。
+
+<Mock kind="preview">
+  悬停在进度条上，会显示你将跳到的那一帧及其所属章节。
+</Mock>
+
+## 能播哪些格式？
+
+Frame Player 用 FFmpeg 解码，通过 mpv 使用，而 mpv 是目前最好的视频引擎之一，所以一个文件能不能播，不取决于 macOS 恰好支持什么：
+
+- **封装格式**：MKV、MP4、MOV、AVI、WebM、TS、FLV，甚至 RealMedia（[RMVB](/zh/guides/play-rmvb)）。
+- **视频**：H.264、HEVC（包括 10 位）、AV1、VP9、MPEG-2 及更老的格式，在 Mac 芯片支持时使用硬件解码。
+- **声音**：AAC、杜比数字和杜比数字增强版、DTS 和 DTS-HD MA、杜比 TrueHD、FLAC、Opus，均由播放器解码，所以电影绝不会没有声音。
+- **HDR 和杜比视界**，按你的屏幕做色调映射，包括杜比视界 Profile 5；不支持它的播放器会显示成[发绿或发紫](/zh/guides/dolby-vision-green-purple)。
+- **字幕**：SRT、带样式的 ASS、蓝光的 PGS、VobSub，以及 MKV 内嵌的字幕。
+
+除了磁盘上的文件，它还能打开视频网页的链接（通过 yt-dlp，第一次需要时从播放器内安装）、磁力链接和 `.torrent` 文件，以及在访达中装载的网络共享上的文件夹。
+
+## Mac 上最好的视频播放器对比
+
+| 对比项 | [Frame Player](/zh) | IINA | VLC | QuickTime Player |
+|---|---|---|---|---|
+| 支持平台 | Apple Silicon 上的 macOS 15+；Windows 10 和 11 | macOS，Intel 和 Apple Silicon | macOS、Windows、Linux、手机 | macOS，系统自带 |
+| MKV | 支持 | 支持 | 支持 | 不支持 |
+| DTS 和 TrueHD 声音 | 支持 | 支持 | 支持 | 不支持，转封装成 MP4 也不行 |
+| 后退一帧 | `,` | `,` 或 Option+← | 没有对应按键 | ← |
+| 字幕搜索 | 内置，精确匹配你的版本 | OpenSubtitles 插件，随附 | VLSub 扩展 | — |
+| 投屏到电视 | AirPlay、Chromecast、DLNA | 未内置 | Chromecast | AirPlay |
+| 种子 | 内置，边下边播 | — | — | — |
+| 一起看 | 内置 | 通过 Syncplay | 通过 Syncplay | — |
+| 价格与源代码 | 免费，GPL-3.0 | 免费，GPL-3.0 | 免费，GPL-2.0 或更高版本 | 随 macOS 免费，闭源 |
+
+<p class="table-note">2026 年 12 月更新，使用 Frame Player 1.53、IINA 1.5.2、VLC 3.0.24 和 QuickTime Player 10.5，macOS，Apple Silicon。</p>
+
+## 该用哪款 Mac 视频播放器？
+
+- **你想要一个能播所有文件、而且不只是播放的播放器**（预览、字幕搜索、投屏、种子、和朋友一起看的房间）：[Frame Player](/zh)。
+- **你用的是 Intel Mac**，或者想要用 Apple 自己的框架编写、支持插件的播放器：IINA（[对比](/zh/compare/iina)）。它使用同一个引擎，所以文件的播放效果相同。
+- **你想在自己的每个系统上都用同一个播放器，包括 Linux 和手机**：VLC（[对比](/zh/compare/vlc)）。
+- **你在服务器上存着一个电影库，想看海报而不是文件夹**：Infuse，有付费的 Pro 版（[对比](/zh/compare/infuse)）。
+- **你看的全是来自 iPhone 或网页的 MP4**：QuickTime Player 已经够用。
+
+## 为 Mac 打造
+
+播放器在两个系统上的用法相同，但有几样东西是因为 Mac 的工作方式不同才有的：
+
+**一个悬浮在全屏应用之上的迷你播放器**。按 **P**，视频就缩进屏幕一角，位于所有窗口之上。在 macOS 上，全屏应用是一个独立的空间，普通的“始终置顶”窗口会被留在桌面上，迷你播放器则不会。[实现方法](/zh/mini-player)。
+
+<Mock kind="mini">
+  位于文档之上的迷你播放器，贴边吸附在程序坞上方的角落。
+</Mock>
+
+**AirPlay 与 Chromecast、DLNA 并列**。电影可以从同一个投屏面板发送到 Apple TV 或 AirPlay 电视，和另外两种一样，使用的是系统自己的 AirPlay。[投屏到电视](/zh/cast-to-tv)。
+
+**菜单栏、标题栏和触控板**。常用的菜单带着各自的 ⌘ 快捷键，窗口按钮在你预期的位置，在触控板上捏合即可调整窗口大小或放大画面。
+
+**如果你更喜欢，也可以用 QuickTime 的亮度**。基于 mpv 的播放器显示 SDR 视频时比 QuickTime 稍暗。两者都没有错（我们测量过），Frame Player 默认保留 mpv 的效果，要换成 QuickTime 的效果，只需打开一个开关：**设置 › 视频 › SDR 视频色彩 › 与 macOS 一致**。[为什么会不同](/zh/guides/darker-than-quicktime)。
+
+## 如何安装
+
+1. 用下面的按钮下载磁盘映像，每次都是同一个文件，即当前版本。
+2. 打开它，把 **Frame Player** 拖到**应用程序**。
+3. 从“应用程序”中打开它。要让它成为某种文件类型的播放器，在访达中使用**显示简介 › 打开方式 › 全部更改**。
+
+或者使用 [Homebrew](https://brew.sh)：
+
+```bash
+brew install --cask risenxxx/tap/frame-player
+```
+
+应用已由 Apple 签名和公证，所以打开时没有警告。它会自动保持最新，更新后会在原来的位置重新打开视频。
+
+<Note>
+  Frame Player 需要搭载 Apple Silicon（M1 或更新）的 Mac 和 macOS 15 或更高版本。在 Intel Mac 上，IINA 和 VLC 都运行良好。
+</Note>

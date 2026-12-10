@@ -1,0 +1,140 @@
+---
+title: "Free video player for Windows 11 and 10, no codec pack — Frame Player"
+description: "Free, open-source video player for Windows 11 and 10, on mpv. Plays HEVC, MKV, DTS and Dolby sound without Store extensions or codecs. Compared: VLC, PotPlayer, MPC-HC."
+heading: A free video player for Windows 11 and 10 that needs no codecs from the Store
+lede: Frame Player is a free, open-source video player for Windows and Mac, built on mpv. On Windows 10 and 11, x64 or ARM64, it plays HEVC, AV1, MKV, Dolby Digital, DTS and TrueHD with its own decoders — no Store extension, no codec pack, no account.
+eyebrow: Windows
+short: Video player for Windows
+updated: 2026-12-10
+order: 6
+related:
+  - guides/hevc-ac3-windows-11
+  - compare/potplayer
+  - compare/vlc
+  - compare/iina
+  - guides/play-rmvb
+  - guides/hdr-washed-out
+faq:
+  - q: Does Windows 11 have a video player?
+    a: Yes, Media Player is built in, but it plays only what Windows has decoders for. HEVC needs a separate extension from the Store, and since version 24H2 new installations have no decoder for Dolby Digital, so many films open with error 0xc00d5212 or play without sound. A player with its own decoders needs neither.
+  - q: What plays MKV on Windows?
+    a: Any player that brings its own decoders plays MKV with every codec inside it — Frame Player, VLC, PotPlayer, MPC-HC and mpv. Media Player opens the container, but an HEVC picture or a Dolby, DTS or TrueHD soundtrack inside it needs decoders Windows may not have.
+  - q: Is Frame Player free on Windows?
+    a: Yes. It is free and open source under the GPL-3.0, with no account, no subscription, no paid tier and no advertising. The one thing it reports, once, is that it was installed.
+  - q: Do I need the HEVC Video Extensions or a codec pack?
+    a: No. Those are for programs that use Windows' own decoders, such as Media Player. Frame Player brings its own decoders for HEVC, AV1, VP9, Dolby Digital, DTS and TrueHD and changes nothing in Windows.
+  - q: Which versions of Windows does it run on?
+    a: Windows 10 and 11, on x64 and on ARM64. Laptops with an ARM processor get a native ARM64 build; the x64 one runs there too, under emulation, but slower.
+  - q: Why does SmartScreen warn about the installer?
+    a: The Windows installer is not code-signed yet, and SmartScreen judges a file by its signature and its reputation. Click More info, then Run anyway. The installer is built in the open from the public repository, and every update is signed with the project's own key and checked by the player before it installs.
+  - q: Is there a portable version?
+    a: Yes. A zip beside each installer on the release page holds a copy that keeps its settings and history in its own folder. It opens video files with itself unless you turn that off in its settings, and it updates itself like the installed one.
+  - q: Is there a Mac version too?
+    a: Yes, for Macs with Apple Silicon, with the same features, the same shortcuts and the same settings, plus AirPlay.
+---
+
+import Mock from '../../components/prose/Mock.astro'
+import Note from '../../components/prose/Note.astro'
+
+Windows comes with Media Player, and Media Player plays what Windows has a
+decoder for. HEVC is a separate extension in the Store, and since 24H2 new
+installations of Windows 11 have no decoder for Dolby Digital either — so a film
+opens with error `0xc00d5212`, or with a picture and no sound.
+[Frame Player](/) carries its own decoders and needs nothing from Windows. The
+same player runs [on the Mac](/mac), so a PC and a Mac can share one.
+
+<Mock kind="preview">
+  Hovering the seekbar shows the frame you would land on, and the chapter it
+  belongs to.
+</Mock>
+
+## What formats does it play?
+
+Frame Player decodes with FFmpeg, through mpv — one of the best video engines
+there is — so a file does not depend on which extensions this PC has:
+
+- **Containers:** MKV, MP4, AVI, WebM, TS and M2TS, WMV, FLV, VOB, even
+  RealMedia ([RMVB](/guides/play-rmvb)).
+- **Video:** H.264, HEVC (10-bit too), AV1, VP9, MPEG-2 and the older ones,
+  with hardware decoding on the graphics card where it can.
+- **Sound:** AAC, Dolby Digital and Digital Plus, DTS and DTS-HD MA, Dolby
+  TrueHD, FLAC, Opus — decoded by the player, so a film is never silent.
+- **HDR and Dolby Vision**, tone-mapped for the screen you have
+  ([HDR looks washed out?](/guides/hdr-washed-out)).
+- **Subtitles:** SRT, ASS with its styling, PGS from Blu-ray, VobSub, and the
+  subtitles inside an MKV.
+
+Beyond files on the disk it opens links to a video page (through yt-dlp,
+installed from the player when you first need it), magnet links and `.torrent`
+files, and folders on a network share.
+
+## Best video players for Windows 11, compared
+
+| Compared | [Frame Player](/) | VLC | PotPlayer | MPC-HC | mpv.net |
+|---|---|---|---|---|---|
+| Runs on | Windows 10 and 11, x64 and ARM64; macOS | Windows, macOS, Linux, phones | Windows 7 to 11, ARM64 too | Windows | Windows |
+| HEVC, AC-3, DTS without Store extensions | Yes | Yes | Yes | Yes | Yes |
+| Seekbar previews | Built in, sharpened to the exact frame | — | Yes | Yes, an option | With the thumbfast script |
+| One frame back | `,` | No key for it | `D` | Ctrl+← | `,` |
+| Subtitle search | Built in, matched to the exact release | VLSub extension | Built in | Built in | — |
+| Cast to a TV | Chromecast and DLNA | Chromecast | — | — | — |
+| Torrents | Built in, watch while downloading | — | — | — | — |
+| Watch together | Built in | Through Syncplay | — | Through Syncplay | Through Syncplay |
+| Price and source | Free, GPL-3.0 | Free, GPL-2.0 or later | Free, closed source | Free, GPL-3.0 | Free, GPL-2.0 |
+
+<p class="table-note">Updated December 2026, with Frame Player 1.53, VLC 3.0.24, PotPlayer's build of 21 October 2026, MPC-HC 2.8.5 and mpv.net 7.1.2 on Windows 11.</p>
+
+## Which Windows video player should you use?
+
+- **You want a player that plays every file and does more than play** —
+  previews, subtitle search, casting, torrents, a room to watch with friends —
+  and the same one on a Mac: [Frame Player](/).
+- **You want a setting for everything**, madVR, 3D, capture and recording:
+  PotPlayer ([compared](/compare/potplayer)).
+- **You want the same player on every system you own, Linux and phones
+  included**: VLC ([compared](/compare/vlc)).
+- **You want mpv configured by hand, keyboard first**: mpv.net or mpv itself
+  ([the mpv front ends](/compare/iina)).
+- **You want something small and classic on an older PC**: MPC-HC.
+
+## Made for Windows
+
+**A native ARM64 build.** On a laptop with a Snapdragon or another ARM
+processor, take the ARM64 installer; the player runs natively rather than
+through emulation. Switching from the x64 one keeps your settings and history.
+
+**A portable copy.** A zip beside every installer runs from any folder or a USB
+stick, keeps its settings and watch history beside itself, and updates itself
+like the installed one.
+
+**File types done properly.** Each format is its own file type in Explorer —
+"MKV video file", "MP4 video file" — and the player is listed under **Settings ›
+Apps › Default apps**, where you can make it the player for some formats and not
+others. It offers itself for audio files without taking them from your music
+player.
+
+**Chromecast and DLNA.** A film goes to a Chromecast or a DLNA television without
+being re-encoded where the set can play it — a 4K HEVC HDR MKV included.
+[Cast to the TV](/cast-to-tv).
+
+<Mock kind="cast">
+  The cast panel. Each television says what will happen to this particular file
+  on it.
+</Mock>
+
+## How to install it
+
+1. Download the installer from the button below — it is always the current
+   version. On a PC with an ARM processor, take the ARM64 one under it.
+2. Run it. SmartScreen shows **Windows protected your PC**: click **More info**,
+   then **Run anyway**.
+3. Open a video, or right-click one and choose **Open with › Frame Player**.
+
+The player keeps itself up to date. An update installs from inside the player,
+without SmartScreen, and reopens the video where it was.
+
+<Note>
+  The installer is not code-signed yet, which is what the SmartScreen warning is
+  about. It is built in the open from the public repository, and every update is
+  signed with the project's own key and checked before it installs.
+</Note>

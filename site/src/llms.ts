@@ -22,15 +22,21 @@ export async function llmsText(lang: Locale, site: URL): Promise<string> {
   const group = (label: string, prefix: (id: string) => boolean): string[] => {
     const rows = pages.filter((p) => prefix(baseId(p)))
     if (rows.length === 0) return []
-    return ['', `## ${label}`, '', ...rows.map((p) => `- [${p.data.short}](${at(`/${p.id}.md`)}): ${p.data.description}`)]
+    return ['', `## ${label}`, '', ...rows.map(line)]
   }
+
+  /* The two system pages are where an agent asking for "a player for Mac" or
+     "for Windows" starts, so they sit under "Start here", not among features. */
+  const SYSTEMS = ['mac', 'windows']
+  const line = (p: (typeof pages)[number]): string => `- [${p.data.short}](${at(`/${p.id}.md`)}): ${p.data.description}`
+  const systems = SYSTEMS.flatMap((id) => pages.filter((p) => baseId(p) === id)).map(line)
 
   const others = multilingual() ? enabledLocales().filter((l) => l !== lang) : []
 
   return [
     '# Frame Player',
     '',
-    ...s.summary.map((line) => `> ${line}`),
+    ...s.summary.map((l) => `> ${l}`),
     '',
     fill(s.version, { version, released: date ? fill(s.released, { date: date.slice(0, 10) }) : '' }),
     s.platforms,
@@ -40,7 +46,8 @@ export async function llmsText(lang: Locale, site: URL): Promise<string> {
     `- ${fill(s.home, { url: at(localePath(lang, '/')) })}`,
     `- ${fill(s.updates, { url: at('/updates.md') })}`,
     `- ${fill(s.downloads, { windows: at('/download/windows'), windowsArm: at('/download/windows-arm64'), macos: at('/download/macos') })}`,
-    ...group(s.features, (id) => !id.includes('/')),
+    ...systems,
+    ...group(s.features, (id) => !id.includes('/') && !SYSTEMS.includes(id)),
     ...group(s.comparisons, (id) => id.startsWith('compare/')),
     ...group(s.guides, (id) => id.startsWith('guides/')),
     '',

@@ -141,8 +141,8 @@ section[id], #download { scroll-margin-top: 72px; }
 }
 .cta-c + .facts-line, .facts-line.mid { justify-content: center; }
 /* The one link in a row of facts: the Windows on ARM installer. */
-.facts-line .dl-arm { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line3); }
-.facts-line .dl-arm:hover { text-decoration-color: currentColor; }
+.facts-line .dl-arm, .facts-line .sys { color: var(--fg); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line3); }
+.facts-line .dl-arm:hover, .facts-line .sys:hover { text-decoration-color: currentColor; }
 
 /*
   Below the width where any of these lines wraps, the facts stack instead.

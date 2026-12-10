@@ -1,0 +1,151 @@
+---
+title: "Free video player for Mac and MacBook: plays MKV — Frame Player"
+description: "Free, open-source video player for Mac (Apple Silicon) and Windows, on mpv. Plays the MKV, AVI, DTS and TrueHD QuickTime refuses. Compared with IINA, VLC, QuickTime."
+heading: A free video player for Mac that plays everything QuickTime refuses
+lede: Frame Player is a free, open-source video player for Mac and Windows, built on mpv. On a Mac with Apple Silicon it opens MKV, AVI and WebM, plays DTS and Dolby TrueHD sound, and casts to AirPlay, Chromecast and DLNA televisions — nothing to install besides the player, and no account.
+eyebrow: Mac
+short: Video player for Mac
+updated: 2026-12-10
+order: 5
+related:
+  - guides/play-mkv-on-mac
+  - compare/iina
+  - guides/darker-than-quicktime
+  - mini-player
+  - cast-to-tv
+  - compare/infuse
+faq:
+  - q: What is the best free video player for Mac?
+    a: It depends on the Mac and on what you watch. On Apple Silicon, Frame Player plays every common format and adds seekbar previews, subtitle search, casting, torrents and watching together. IINA is the native choice, with plugins, and the one for an Intel Mac. VLC runs everywhere, Linux and phones included. All three are free and open source; QuickTime Player, built into macOS, does not play MKV.
+  - q: Is Frame Player free on the Mac?
+    a: Yes. It is free and open source under the GPL-3.0, with no account, no subscription, no paid tier and no advertising. The one thing it reports, once, is that it was installed.
+  - q: Which Macs does it run on?
+    a: Macs with Apple Silicon (M1 and later), on macOS 15 or newer. There is no Intel build; on an Intel Mac, IINA or VLC is the one to use.
+  - q: Will it open without a security warning?
+    a: Yes. The Mac build is signed with an Apple Developer ID and notarised by Apple, so it opens like any other application downloaded from the web.
+  - q: Can I install it with Homebrew?
+    a: "Yes: `brew install --cask risenxxx/tap/frame-player`. The player updates itself afterwards, so `brew upgrade` leaves it alone."
+  - q: Why does QuickTime not play MKV?
+    a: QuickTime plays what macOS has decoders and a container reader for, and MKV is not one of the containers. Even repacked into an MP4, a DTS or TrueHD soundtrack stays silent. Frame Player carries its own decoders, so neither matters.
+  - q: Is VLC good on a Mac?
+    a: For formats, yes — it plays nearly anything, on Intel Macs too. What it lacks is the comfort around playback — no preview on the seekbar, no key for stepping one frame back, and subtitle search only through an extension.
+  - q: Is Frame Player the same as IINA?
+    a: The engine is the same, libmpv, so formats and picture quality match. Frame Player adds torrent streaming, casting and watching together, and also runs on Windows; IINA is a native Mac app that also runs on Intel Macs and has plugins.
+---
+
+import Mock from '../../components/prose/Mock.astro'
+import Note from '../../components/prose/Note.astro'
+
+A Mac comes with QuickTime Player, and QuickTime handles Apple's own formats
+well: MP4 and MOV with the codecs macOS decodes. Anything else — an MKV, a film
+with DTS sound, an old AVI — it refuses, or opens with a picture and no sound.
+[Frame Player](/) carries its own decoders, so it plays all of them, with an
+interface you can use with the mouse as much as the keyboard. The same player
+runs [on Windows](/windows), so a PC and a Mac can share one.
+
+<Mock kind="preview">
+  Hovering the seekbar shows the frame you would land on, and the chapter it
+  belongs to.
+</Mock>
+
+## What formats does it play?
+
+Frame Player decodes with FFmpeg, through mpv — one of the best video engines
+there is — so a file does not depend on what macOS happens to support:
+
+- **Containers:** MKV, MP4, MOV, AVI, WebM, TS, FLV, even RealMedia
+  ([RMVB](/guides/play-rmvb)).
+- **Video:** H.264, HEVC (10-bit too), AV1, VP9, MPEG-2 and the older ones,
+  with hardware decoding where the Mac's chip supports it.
+- **Sound:** AAC, Dolby Digital and Digital Plus, DTS and DTS-HD MA, Dolby
+  TrueHD, FLAC, Opus — decoded by the player, so a film is never silent.
+- **HDR and Dolby Vision**, tone-mapped for the screen you have, including
+  Dolby Vision profile 5, which comes out [green or purple](/guides/dolby-vision-green-purple)
+  in players that do not handle it.
+- **Subtitles:** SRT, ASS with its styling, PGS from Blu-ray, VobSub, and the
+  subtitles inside an MKV.
+
+Beyond files on the disk it opens links to a video page (through yt-dlp,
+installed from the player when you first need it), magnet links and `.torrent`
+files, and folders on a network share mounted in Finder.
+
+## Best video players for Mac, compared
+
+| Compared | [Frame Player](/) | IINA | VLC | QuickTime Player |
+|---|---|---|---|---|
+| Runs on | macOS 15+ on Apple Silicon; Windows 10 and 11 | macOS, Intel and Apple Silicon | macOS, Windows, Linux, phones | macOS, built in |
+| MKV | Yes | Yes | Yes | No |
+| DTS and TrueHD sound | Yes | Yes | Yes | No, not even repacked into MP4 |
+| One frame back | `,` | `,` or Option+← | No key for it | ← |
+| Subtitle search | Built in, matched to the exact release | OpenSubtitles plugin, included | VLSub extension | — |
+| Cast to a TV | AirPlay, Chromecast, DLNA | Not built in | Chromecast | AirPlay |
+| Torrents | Built in, watch while downloading | — | — | — |
+| Watch together | Built in | Through Syncplay | Through Syncplay | — |
+| Price and source | Free, GPL-3.0 | Free, GPL-3.0 | Free, GPL-2.0 or later | Free with macOS, closed |
+
+<p class="table-note">Updated December 2026, with Frame Player 1.53, IINA 1.5.2, VLC 3.0.24 and QuickTime Player 10.5 on macOS, Apple Silicon.</p>
+
+## Which Mac video player should you use?
+
+- **You want one player that plays every file and does more than play** —
+  previews, subtitle search, casting, torrents, a room to watch with friends:
+  [Frame Player](/).
+- **You have an Intel Mac**, or want a player written in Apple's own
+  frameworks, with plugins: IINA ([compared](/compare/iina)). It uses the same
+  engine, so files play the same way.
+- **You want the same player on every system you own, Linux and phones
+  included**: VLC ([compared](/compare/vlc)).
+- **You keep a library of films on a server and want posters, not folders**:
+  Infuse, with a paid Pro tier ([compared](/compare/infuse)).
+- **Everything you watch is MP4 from an iPhone or the web**: QuickTime Player
+  already does that.
+
+## Made for the Mac
+
+The player works the same way on both systems, but a few things are there
+because a Mac works differently:
+
+**A mini player that stays over full-screen apps.** Press **P** and the video
+shrinks into a corner above every window. On macOS a full-screen app is a space
+of its own, and an ordinary "always on top" window is left behind on the
+desktop; the mini player is not. [How it is done](/mini-player).
+
+<Mock kind="mini">
+  The mini player over a document, snapped to the corner above the Dock.
+</Mock>
+
+**AirPlay beside Chromecast and DLNA.** A film goes to an Apple TV or an
+AirPlay television from the same cast panel as the other two, through the
+system's own AirPlay. [Cast to the TV](/cast-to-tv).
+
+**The menu bar, the title bar and the trackpad.** The usual menus with their
+⌘ shortcuts, the window buttons where you expect them, and a pinch on the
+trackpad to size the window or zoom into the picture.
+
+**QuickTime's brightness, if you prefer it.** mpv-based players draw SDR video
+a little darker than QuickTime does. Neither is wrong — we measured both — and
+Frame Player keeps mpv's look by default, with QuickTime's one switch away:
+**Settings › Video › SDR video color › As in macOS**.
+[Why they differ](/guides/darker-than-quicktime).
+
+## How to install it
+
+1. Download the disk image from the button below — it is the same file every
+   time, the current version.
+2. Open it and drag **Frame Player** to **Applications**.
+3. Open it from Applications. To make it the player for a file type, use
+   **Get Info › Open with › Change All** in Finder.
+
+Or, with [Homebrew](https://brew.sh):
+
+```bash
+brew install --cask risenxxx/tap/frame-player
+```
+
+The app is signed and notarised by Apple, so it opens without a warning. It
+keeps itself up to date, and an update reopens the video where it was.
+
+<Note>
+  Frame Player needs a Mac with Apple Silicon (M1 or later) and macOS 15 or
+  newer. On an Intel Mac, IINA and VLC both run well.
+</Note>
