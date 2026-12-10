@@ -32,7 +32,8 @@
  * be dialling in a position measured from ours, and closing the sheet would
  * shift it again on top of that.
  *
- * The move is instant while the bar fades over 0.25 s. mpv has no animation for
+ * The move is instant while the bar fades in (0.25 s by default, at the speed
+ * the viewer picked for the window). mpv has no animation for
  * a property, and driving one from here would be ~15 writes on its core thread
  * per fade; going first reads as the subtitles getting out of the way, which is
  * what they are doing. The way back is the other way round: the line comes
