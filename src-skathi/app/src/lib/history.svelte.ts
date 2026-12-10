@@ -1083,6 +1083,13 @@ const posterAsked = new Map<string, { width: number; wide: boolean }>();
 /// not replace the new one when it lands.
 const posterRevision = new Map<string, number>();
 
+/// A link's card while link posters are off: no picture is installed on it. A frame filed as the
+/// switch went off is on disk until its capture deletes it again (frame-poster.ts), and a read made
+/// after the cleanup (`toggleLinkPosters`) can find it in between.
+function linkPosterOff(item: RecentItem): boolean {
+  return isNetworkSource(item.path) && !parseTorrentUrl(item.path) && !linkPostersOn();
+}
+
 function posterCovers(done: { width: number; wide: boolean } | undefined, ask: { width: number; wide: boolean }): boolean {
   return !!done && done.width === ask.width && (done.wide || !ask.wide);
 }
@@ -1118,7 +1125,7 @@ export async function wantPosters(asks: readonly PosterAsk[]) {
     // order): that read's picture is the one to keep, whichever finishes last.
     const superseded = posterDone.get(id) !== mark;
     const live = history.recent.find((r) => r.id === id);
-    if (buf && buf.byteLength > 8 && live && !renewed && !superseded) {
+    if (buf && buf.byteLength > 8 && live && !renewed && !superseded && !linkPosterOff(live)) {
       if (live.poster) URL.revokeObjectURL(live.poster);
       live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
     }
@@ -1145,7 +1152,7 @@ export async function posterRenewed(id: string) {
   // at that card's width): the later read stands.
   if (posterRevision.get(id) !== revision || posterDone.has(id)) return;
   const live = history.recent.find((r) => r.id === id);
-  if (!buf || buf.byteLength <= 8 || !live) return;
+  if (!buf || buf.byteLength <= 8 || !live || linkPosterOff(live)) return;
   if (live.poster) URL.revokeObjectURL(live.poster);
   live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
   // A saved poster is as good as a wide decode: it was filed at the widest size.

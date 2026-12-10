@@ -789,4 +789,16 @@ describe('link posters switched off', () => {
     await reading;
     expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
   });
+
+  it('installs nothing on a link card while they are off, whatever a read finds on disk', async () => {
+    const url = 'https://example.com/other.mp4';
+    persistPosition(url, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    history.prefs = { ...history.prefs, linkPosters: false };
+    // A frame filed as the switch went off, read before its capture deletes it again.
+    savedPoster.mockImplementationOnce(async () => new ArrayBuffer(64));
+    await wantPosters([{ id, width: 384, wide: false }]);
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+  });
 });
