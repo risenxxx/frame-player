@@ -114,9 +114,11 @@ struct Cue {
 pub fn credits_find(path: String, subtitles: Vec<String>, neighbours: Vec<String>) -> Result<Option<Span>, String> {
     crate::thumbs::init();
     let _qos = crate::thumbs::background_qos_scoped();
-    // A neighbour that cannot be read is skipped: the next one, or the
-    // picture, may still answer.
-    let song = neighbours.iter().find_map(|n| crate::intro::ending_find(&path, n).ok().flatten());
+    // One epoch for every neighbour: a clear of the caches during the search
+    // revokes all its writes. A neighbour that cannot be read is skipped: the
+    // next one, or the picture, may still answer.
+    let epoch = crate::thumbs::cache_epoch();
+    let song = neighbours.iter().find_map(|n| crate::intro::ending_find(&path, n, epoch).ok().flatten());
     let (duration, black) = by_picture(&path, &subtitles)?;
     Ok(combine(song, black, duration))
 }

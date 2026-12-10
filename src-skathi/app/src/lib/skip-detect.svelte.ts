@@ -44,6 +44,10 @@ const INTRO_DELAY_MS = 4000;
 /// external subtitles they are checked against have been found.
 const CREDITS_DELAY_MS = 30_000;
 
+/// How often a neighbour still downloading is asked whether it has arrived,
+/// when the credits were not found without it.
+const NEIGHBOUR_POLL_MS = 30_000;
+
 export interface FoundSpan {
   /// The source it was found for, as mpv holds it.
   path: string;
@@ -98,6 +102,10 @@ async function wholeOnDisk(path: string): Promise<string | null> {
 const introSearches = latest();
 const creditsSearches = latest();
 
+/// Bumped when a neighbour the credits' search had to leave out has arrived
+/// whole: the search runs again, for the file still open.
+let creditsRetry = $state(0);
+
 async function searchIntro(path: string, candidates: string[]) {
   const run = introSearches.begin();
   // One search, one admission: each `introFind` binds its own writes to the
@@ -124,15 +132,35 @@ async function searchCredits(path: string, subtitles: string[], candidates: stri
   const here = await wholeOnDisk(path);
   if (!here || run.stale) return;
   // The neighbours whose bytes are all here; the host tries them in order.
+  // One still downloading is never read (holes read as zeros), but waited for.
   const neighbours: string[] = [];
+  const waiting: string[] = [];
   for (const candidate of candidates) {
     const there = await wholeOnDisk(candidate);
     if (run.stale) return;
     if (there) neighbours.push(there);
+    else waiting.push(candidate);
   }
   const span = await creditsFind({ path: here, subtitles, neighbours }).catch(() => null);
-  if (run.stale || !span) return;
-  found.credits = { path, start: span.start, end: span.end };
+  if (run.stale) return;
+  if (span) {
+    found.credits = { path, start: span.start, end: span.end };
+    return;
+  }
+  // Nothing without them: try again once one of them has arrived. Ends with
+  // the run — another file, another queue, a retry of its own.
+  while (waiting.length > 0) {
+    await new Promise((resolve) => setTimeout(resolve, NEIGHBOUR_POLL_MS));
+    if (run.stale) return;
+    for (const candidate of waiting) {
+      const there = await wholeOnDisk(candidate);
+      if (run.stale) return;
+      if (there) {
+        creditsRetry += 1;
+        return;
+      }
+    }
+  }
 }
 
 /// The neighbours an opening is compared with: the next episode first, the
@@ -172,9 +200,11 @@ export function initSkipDetect() {
   $effect(() => {
     const path = player.filePath;
     if (!path || !player.hasFile || player.hasChapters || player.duration <= 0 || !found.whole) return;
-    // The queue, for the song's neighbours, as the opening's search reads it.
+    // The queue, for the song's neighbours, as the opening's search reads it,
+    // and a neighbour that has finished downloading since.
     void playlist.entries.length;
     void player.playlistPos;
+    void creditsRetry;
     if (untrack(() => creditsOf(path))) return;
     const timer = setTimeout(() => {
       // The external subtitle files mpv found for it, of every language: the

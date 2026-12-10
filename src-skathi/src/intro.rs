@@ -141,27 +141,28 @@ fn cache() -> &'static Mutex<HashMap<Key, Arc<Fingerprint>>> {
 /// The opening of `path`, found by comparing it with `neighbour` — another
 /// episode of the same season. `None` when nothing long enough is shared.
 pub fn intro_find(path: String, neighbour: String) -> Result<Option<Span>, String> {
-    shared_find(&path, &neighbour, Part::Head)
+    // Noted once, when the search is taken: a clear of the caches while either
+    // file is decoded revokes both writes, not only the one under way.
+    shared_find(&path, &neighbour, Part::Head, crate::thumbs::cache_epoch())
 }
 
 /// The ending song of `path`, found by comparing its last minutes with
 /// `neighbour`'s — another episode of the same season. `None` when nothing long
 /// enough is shared. It can end before the file does: a scene after the
-/// credits follows it.
-pub fn ending_find(path: &str, neighbour: &str) -> Result<Option<Span>, String> {
-    shared_find(path, neighbour, Part::Tail)
+/// credits follows it. `epoch` is the cache's when the whole search was taken
+/// (`thumbs::cache_epoch`), so a clear during it revokes the writes of every
+/// neighbour tried, not only of the one under way.
+pub fn ending_find(path: &str, neighbour: &str, epoch: u64) -> Result<Option<Span>, String> {
+    shared_find(path, neighbour, Part::Tail, epoch)
 }
 
-fn shared_find(path: &str, neighbour: &str, part: Part) -> Result<Option<Span>, String> {
+fn shared_find(path: &str, neighbour: &str, part: Part, epoch: u64) -> Result<Option<Span>, String> {
     if path == neighbour {
         return Ok(None);
     }
     crate::thumbs::init();
     let _qos = crate::thumbs::background_qos_scoped();
     let config = Configuration::preset_test2();
-    // Noted once, when the search is taken: a clear of the caches while either
-    // file is decoded revokes both writes, not only the one under way.
-    let epoch = crate::thumbs::cache_epoch();
     let a = fingerprint(path, &config, epoch, part)?;
     let b = fingerprint(neighbour, &config, epoch, part)?;
     let Some(a) = a else { return Ok(None) };
@@ -717,7 +718,7 @@ mod tests {
             let found = intro_find(x.clone(), y.clone()).expect("intro_find");
             println!("{x}: opening {found:?} in {:.2} s", t.elapsed().as_secs_f64());
             let t = std::time::Instant::now();
-            let found = ending_find(x, y).expect("ending_find");
+            let found = ending_find(x, y, crate::thumbs::cache_epoch()).expect("ending_find");
             println!("{x}: ending {found:?} in {:.2} s", t.elapsed().as_secs_f64());
         }
     }
