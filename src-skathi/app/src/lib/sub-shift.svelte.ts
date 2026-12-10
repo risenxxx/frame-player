@@ -32,18 +32,25 @@
  * be dialling in a position measured from ours, and closing the sheet would
  * shift it again on top of that.
  *
- * The move is instant while the bar fades over 0.25 s. mpv has no animation for
+ * The move is instant while the bar fades in (0.25 s by default, at the speed
+ * the viewer picked for the window). mpv has no animation for
  * a property, and driving one from here would be ~15 writes on its core thread
  * per fade; going first reads as the subtitles getting out of the way, which is
- * what they are doing.
+ * what they are doing. The way back is the other way round: the line comes
+ * down once the bar has faded (`subShift.faded`, at the viewer's fade speed),
+ * not as it starts to — coming down at once put it under the bar for the
+ * length of the fade, and a line that waits that long is not something anyone
+ * sees.
  */
 
+import { untrack } from 'svelte';
 import { command, getProperty } from '$host/mpv';
 
 import { mpvConfSet } from '$host/mpv';
 
 import { bars } from './bars.svelte';
 import { chrome } from './chrome.svelte';
+import { fadeOffMs } from './chrome-fade';
 import { DEFAULT_SUB_MARGIN_Y, liftCeiling } from './main-line';
 import { player } from './player.svelte';
 
@@ -86,6 +93,13 @@ class SubShift {
   /// Until then its default, which is also what a refusal leaves in place.
   marginY = $state(DEFAULT_SUB_MARGIN_Y);
 
+  /// The bars have gone idle *and finished fading out* (`chrome.fadeMs` after
+  /// `chrome.idle`, the timer `faded.svelte.ts` keeps for the bars themselves). What the lines step back on, for both of them: on
+  /// `chrome.idle` itself the main line came down at the start of the fade and
+  /// sat under the still visible bar for its length. Coming back is instant,
+  /// as the lift is.
+  faded = $state(false);
+
   /// While the pointer is over the main line or drags it (MainSubLine.svelte):
   /// the ceiling in force when it arrived. The pointer raises the bar, the bar
   /// would move the line out from under the pointer, and the line would then
@@ -99,7 +113,7 @@ class SubShift {
     if (!this.enabled) return null;
     if (!bars.reach || !bars.windowPx) return null;
     // The bar is faded out and no longer covers anything.
-    if (chrome.idle) return null;
+    if (this.faded) return null;
     // A dialog dims the window and owns the screen; the bar behind it is not
     // covering anything the viewer is reading, and standing down here is what
     // keeps the settings slider writing against an unshifted `sub-pos`.
@@ -212,12 +226,28 @@ function applyEffect() {
   });
 }
 
+function fadedEffect() {
+  // Set a fade after the bars go idle and cleared the moment they come back:
+  // the lines go up at once and come down once nothing is fading over them.
+  $effect(() => {
+    if (!chrome.idle) {
+      subShift.faded = false;
+      return;
+    }
+    // The viewer's fade speed, and the margin `faded()` adds to it, so the
+    // lines move after the last frame of the fade rather than on it.
+    const done = setTimeout(() => (subShift.faded = true), fadeOffMs(untrack(() => chrome.fadeMs)));
+    return () => clearTimeout(done);
+  });
+}
+
 /**
- * Start the two standing effects; what they read of the bar is `initBars`'s. **Must be called from a component's
+ * Start the three standing effects; what they read of the bar is `initBars`'s. **Must be called from a component's
  * initialization** — see the note on `initChrome` for what a `$effect` at a
  * module's top level costs.
  */
 export function initSubShift() {
   marginEffect();
+  fadedEffect();
   applyEffect();
 }
