@@ -692,13 +692,7 @@ fn forget_both() -> Result<(), String> {
 /// the live quota — worth doing when the panel opens, and never worth a
 /// download to find out.
 pub async fn subs_account(refresh: bool) -> Result<AccountInfo, SubsError> {
-    let (session, generation, has_password) = blocking(|| {
-        let (session, generation) = session_now();
-        let has_password = session.as_ref().is_some_and(|s| stored_password(&s.username).is_some());
-        (session, generation, has_password)
-    })
-    .await
-    .unwrap_or((None, 0, false));
+    let (session, generation, has_password) = blocking(account_now).await.unwrap_or((None, 0, false));
 
     let Some(session) = session else {
         return Ok(AccountInfo::default());
@@ -729,7 +723,7 @@ pub async fn subs_account(refresh: bool) -> Result<AccountInfo, SubsError> {
     // endpoint. With a remembered password that is invisible; without one the
     // panel simply shows the signed-out state again.
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Some(renewed) = renew(&key, &session.username, generation).await {
+        if let Some((renewed, _)) = renew(&key, &session.username, generation).await {
             return Ok(renewed);
         }
         let _ = blocking(move || forget_session(Some(generation))).await;
@@ -742,18 +736,34 @@ pub async fn subs_account(refresh: bool) -> Result<AccountInfo, SubsError> {
         }
         return Ok(info);
     }
-    let Ok(body) = response.json::<Value>().await else {
-        return Ok(info);
-    };
-    fill_allowance(&mut info, body.get("data"));
+    let body = response.json::<Value>().await.ok();
+    // A sign-out or a sign-in while the server answered: the account read is the session that was,
+    // and the state now is said instead.
+    let (now, now_generation, now_password) = blocking(account_now).await.unwrap_or((None, 0, false));
+    if now_generation != generation {
+        return Ok(AccountInfo {
+            signed_in: now.is_some(),
+            username: now.map(|s| s.username),
+            remembered_password: now_password,
+            ..Default::default()
+        });
+    }
+    fill_allowance(&mut info, body.as_ref().and_then(|b| b.get("data")));
     Ok(info)
+}
+
+/// The session, its generation, and whether a password is remembered for its account. Blocking.
+fn account_now() -> (Option<Session>, u64, bool) {
+    let (session, generation) = session_now();
+    let has_password = session.as_ref().is_some_and(|s| stored_password(&s.username).is_some());
+    (session, generation, has_password)
 }
 
 /// Sign in again with the remembered password, if there is one. Returns `None`
 /// when there is nothing to try, or when the session of generation `from` was
-/// replaced or signed out while this ran (nothing is written then), which is
-/// the caller's cue to read the session again.
-async fn renew(key: &str, username: &str, from: u64) -> Option<AccountInfo> {
+/// replaced or signed out while this ran (nothing is written then). With the
+/// answer, the renewed session itself: the same account's, for a retry.
+async fn renew(key: &str, username: &str, from: u64) -> Option<(AccountInfo, Session)> {
     let password = blocking({
         let username = username.to_string();
         move || stored_password(&username)
@@ -765,7 +775,13 @@ async fn renew(key: &str, username: &str, from: u64) -> Option<AccountInfo> {
         .await
         .ok()?;
     let session = session_from_login(username, &body)?;
-    let kept = blocking(move || remember_session(&session, Some(from))).await.ok().flatten()?;
+    let kept = blocking({
+        let session = session.clone();
+        move || remember_session(&session, Some(from))
+    })
+    .await
+    .ok()
+    .flatten()?;
     let mut info = AccountInfo {
         signed_in: true,
         username: Some(username.to_string()),
@@ -774,7 +790,7 @@ async fn renew(key: &str, username: &str, from: u64) -> Option<AccountInfo> {
         ..Default::default()
     };
     fill_allowance(&mut info, body.get("user"));
-    Some(info)
+    Some((info, session))
 }
 
 #[derive(serde::Serialize, Debug)]
@@ -825,14 +841,16 @@ pub async fn subs_download(file_id: i64, video_path: Option<String>, language: S
         // remembered, otherwise fall back to the anonymous quota rather
         // than failing outright — the viewer asked for a subtitle, not for
         // a lecture about tokens.
+        // Retried for the account it was asked for and no other: renewed, with that account's new
+        // token; otherwise anonymously — a session a sign-in put there meanwhile is another
+        // account, and its quota is not this download's to spend.
         Err(e) if e.status == 401 && session.is_some() => {
             let username = session.as_ref().map(|s| s.username.clone()).unwrap_or_default();
-            if renew(&key, &username, generation).await.is_none() {
+            let renewed = renew(&key, &username, generation).await.map(|(_, session)| session);
+            if renewed.is_none() {
                 let _ = blocking(move || forget_session(Some(generation))).await;
             }
-            // The renewed session, a newer one a sign-in put there meanwhile, or none.
-            let (token, _) = blocking(session_now).await.unwrap_or((None, 0));
-            post_json(&key, &base_for(token.as_ref()), "/download", token.as_ref().map(|s| s.token.as_str()), &request)
+            post_json(&key, &base_for(renewed.as_ref()), "/download", renewed.as_ref().map(|s| s.token.as_str()), &request)
                 .await?
         }
         Err(e) => return Err(e.into()),

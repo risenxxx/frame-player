@@ -204,15 +204,17 @@ export async function subsSignIn() {
     // Kept nowhere on this side: the password's only home is the keychain, and
     // only when it was asked for.
     subs.pass = '';
-    // `/login` reports the account's allowance but not what is left of it today;
-    // `/infos/user` does. Asked for straight away, because the line that says
-    // "12 of 20 left" is also the proof that the token works.
-    void loadSubsAccount(true);
   } catch (e) {
     subs.authError = t('subs.sign_in_failed', { reason: String(e) });
   } finally {
+    // Reads begun while it ran answer for the account before it.
+    accountEpoch++;
     subs.authBusy = false;
   }
+  // `/login` reports the account's allowance but not what is left of it today;
+  // `/infos/user` does. Asked for straight away, because the line that says
+  // "12 of 20 left" is also the proof that the token works.
+  if (subs.account?.signed_in) void loadSubsAccount(true);
 }
 
 export async function subsSignOut() {
@@ -227,6 +229,8 @@ export async function subsSignOut() {
     console.warn('sign out failed:', e);
     subs.authError = t('subs.sign_out_failed');
   } finally {
+    // Reads begun while it ran answer for the account before it.
+    accountEpoch++;
     subs.authBusy = false;
   }
 }
@@ -311,8 +315,9 @@ export async function openSubsDialog(slot: 'main' | 'second' = 'main') {
   subs.open = true;
   subs.authOpen = false;
   subs.authError = null;
-  // The live quota, which is worth knowing before spending one to find out.
-  void loadSubsAccount(true);
+  // The live quota, which is worth knowing before spending one to find out. Not while a sign-in
+  // or a sign-out is under way: its own answer is the account then.
+  if (!subs.authBusy) void loadSubsAccount(true);
   await tick();
   subs.inputEl?.focus();
   subs.inputEl?.select();

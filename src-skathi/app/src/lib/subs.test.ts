@@ -52,8 +52,8 @@ vi.mock('$lib/history.svelte', () => ({
 vi.mock('$lib/osd.svelte', () => ({ showOsd: vi.fn() }));
 vi.mock('$lib/tracks.svelte', () => ({ rememberSecondTrack: vi.fn(), setSubSpeedHere: vi.fn() }));
 
-import { subsSearch } from '$host/subtitle-search';
-import { openSubsDialog, subs } from './subs.svelte';
+import { subsAccount, subsLogout, subsSearch } from '$host/subtitle-search';
+import { loadSubsAccount, openSubsDialog, subs, subsSignOut } from './subs.svelte';
 
 const searched = subsSearch as unknown as ReturnType<typeof vi.fn>;
 
@@ -108,5 +108,32 @@ describe('the automatic search', () => {
     expect(searched.mock.calls[0][0]).toMatchObject({ query: 'Some Film' });
     fake.player.mediaTitleOf = null;
     fake.player.ownTitle = null;
+  });
+});
+
+describe('the account line', () => {
+  const account = subsAccount as unknown as ReturnType<typeof vi.fn>;
+  const logout = subsLogout as unknown as ReturnType<typeof vi.fn>;
+  const me = { signed_in: true, username: 'me' };
+
+  it('is not read while a sign-out is under way', async () => {
+    playing('/Private/Secret.Title.mkv');
+    account.mockClear();
+    subs.authBusy = true;
+    await open();
+    expect(account).not.toHaveBeenCalled();
+    subs.authBusy = false;
+  });
+
+  it('drops a read that began before a sign-out', async () => {
+    let answer!: (value: unknown) => void;
+    account.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)));
+    logout.mockImplementationOnce(async () => ({ signed_in: false, username: null }));
+    subs.account = me as unknown as typeof subs.account;
+    const reading = loadSubsAccount(true);
+    await subsSignOut();
+    answer(me);
+    await reading;
+    expect(subs.account?.signed_in).toBe(false);
   });
 });
