@@ -65,6 +65,7 @@
     refreshUpscaleDisplay,
     rtxHdrStatus,
     setAnimeModel,
+    setDenoise,
     setRtxHdr,
     setUpscale,
     setUpscaleScope,
@@ -412,6 +413,19 @@
         <div class="crop-note">{note}</div>
       {/if}
       <div class="crop-note">{upscaleStatus(chrome.fullscreen)}</div>
+    {/if}
+    <!-- A driver upscaler sharpens grain with everything else; this follows
+         it. The player's choice, like the model, and only under those modes; below
+         the mode's own note, which would otherwise read as this row's. -->
+    {#if upscale.denoiseOffered}
+      <button role={role}
+        class="menu-item"
+        class:active={upscale.denoise}
+        data-tip={t('upscale.denoise_tip')}
+        onclick={() => setDenoise(!upscale.denoise)}
+      >
+        {t('upscale.denoise')}
+      </button>
     {/if}
     <div class="speedrow">
       {#each ['file', 'folder'] as const as scope (scope)}

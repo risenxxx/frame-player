@@ -736,6 +736,8 @@ export const zh = {
   'upscale.model_fast_tip': 'Anime4K CNN：还原干净的线条，对显卡负担小',
   'upscale.model_detail_tip': 'Anime4K GAN 会在整个画面中补绘细节，可能出现伪影和闪烁；适用于 720p 及以下的视频',
   'upscale.detail_fallback': '高于 720p 的视频使用快速模型',
+  'upscale.denoise': '减少颗粒',
+  'upscale.denoise_tip': '平滑被驱动超分辨率放大的胶片颗粒和噪点。会略微增加显卡负担；对所有视频生效',
   'upscale.hdr': 'SDR 转 HDR（RTX）',
   'upscale.hdr_tip': 'RTX Video HDR：由 NVIDIA 驱动让 SDR 画面更亮、更鲜艳。这并非影片自带的 HDR；亮度在 NVIDIA 应用的“系统”→“视频”中设置',
   'upscale.hdr_all': '对所有 SDR 视频生效，不限于此文件',

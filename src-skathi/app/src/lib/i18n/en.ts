@@ -806,6 +806,8 @@ export const en = {
   'upscale.model_fast_tip': 'Anime4K CNN: restores clean lines and is light on the graphics card',
   'upscale.model_detail_tip': 'Anime4K GAN draws in detail across the frame. Expect artifacts and shimmer; for video up to 720p',
   'upscale.detail_fallback': 'Above 720p the fast model is used',
+  'upscale.denoise': 'Reduce grain',
+  'upscale.denoise_tip': 'Smooths the grain and noise a driver upscaler makes more visible. A small extra load on the graphics card; applies to every video',
   'upscale.hdr': 'SDR to HDR (RTX)',
   'upscale.hdr_tip': 'RTX Video HDR: the NVIDIA driver makes an SDR picture brighter and more vivid. It is not the film’s own HDR; how bright it gets is set in the NVIDIA app, under System → Video',
   'upscale.hdr_all': 'For every SDR video, not only this file',

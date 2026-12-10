@@ -159,6 +159,55 @@ export function shaderToSend(mode: UpscaleMode, model: AnimeModel, plane: { w: n
 }
 
 /**
+ * The grain filter that follows a driver upscaler: non-local means, as a
+ * shader, so it runs on what the filter chain hands over (the enlarged
+ * picture). The driver upscalers sharpen grain along with everything else:
+ * on a grainy 400-line episode enlarged to 4K, RTX Video Super Resolution
+ * tripled the noise of a flat wall (0.33 to 0.97, the standard deviation of
+ * its luma), this shader after it brought it to 0.64 with eyebrows, pores and
+ * branches as sharp as before, for 7 W and no late frame on an RTX 5080. Its
+ * temporal variant was a little cleaner at twice the board's power; any
+ * filter *before* the upscaler was worse (the driver draws new texture from
+ * what noise is left, and faces go waxy).
+ */
+export const DENOISE_SHADER = 'nlmeans.glsl';
+
+/**
+ * The same filter for a picture that arrives as RGB. With RTX Video HDR the
+ * driver's filter hands over RGB, which has no luma and chroma planes for
+ * `nlmeans.glsl` to hook: it loaded and never ran (captures byte-identical
+ * with and without it). This copy differs only in its hooks. Measured on the
+ * converted picture of the same episode: grain 0.486 to 0.310, patches within
+ * 1 % in nits, +14 W (twice the SDR cost: three channels at full size).
+ */
+export const DENOISE_SHADER_RGB = 'nlmeans-rgb.glsl';
+
+/**
+ * Whether the grain filter goes in: the switch is on and a driver upscaler is
+ * really enlarging this picture. Never without one: at the same strength a
+ * low-resolution picture that nothing sharpened turns to plastic.
+ */
+export function denoiseWanted(on: boolean, mode: UpscaleMode, systemScale: number | null, rtxApplied: boolean | null): boolean {
+  if (!on || systemScale === null) return false;
+  if (mode === 'rtx') return rtxApplied !== false;
+  return mode === 'intel';
+}
+
+/// The files of mpv's shader list, in order: the upscaler's network, or the
+/// grain filter (never both: a driver upscaler is a filter, not a shader),
+/// `rgb` for the picture the SDR-to-HDR conversion hands over.
+export function shaderFiles(shader: ShaderMode | null, denoise: 'yuv' | 'rgb' | null): string[] {
+  const files: string[] = [];
+  if (shader) files.push(UPSCALE_SHADERS[shader].file);
+  // Asked for RGB, the filter still hands over NV12 when the driver refuses
+  // the conversion and goes on scaling: both files then, each hooked on planes
+  // the other's picture does not have, so exactly one of them runs.
+  if (denoise === 'rgb') files.push(DENOISE_SHADER_RGB);
+  if (denoise) files.push(DENOISE_SHADER);
+  return files;
+}
+
+/**
  * Whether VideoToolbox's scaler takes this source: null while the decoder has
  * not said (size 0x0), false for a source larger than the system's limit or
  * an HDR one. Measured on an M3 Max with macOS 26.5: the low-latency scaler,
