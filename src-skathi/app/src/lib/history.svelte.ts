@@ -1060,14 +1060,32 @@ async function markMissing(items: RecentItem[]) {
   items.forEach((item, i) => (item.missing = !ok[i]));
 }
 
-/// What has been decoded or tried, and how wide; an entry in neither is asked
-/// for again.
-const posterDone = new Map<string, 'small' | 'wide'>();
+/**
+ * What a card asks of its picture: its width in device pixels (`posterWidth`), and whether a frame
+ * decoded for it may be wider than a storyboard cell (`wide`: the large cards; the others take the
+ * storyboard's frame, which needs no decode once the file has one). A saved poster is fitted to the
+ * width either way. The width is `posterWidth`'s (home-layout.ts).
+ */
+export interface PosterAsk {
+  id: string;
+  width: number;
+  wide: boolean;
+}
+
+/// What has been decoded or tried, at which width and how; an entry not here, or asked differently,
+/// is asked for again (its old picture stays until the new one is there).
+const posterDone = new Map<string, { width: number; wide: boolean }>();
 const posterReads = latest();
+/// What a picture filed from the screen is read at (`posterRenewed`): the last width a card asked.
+const posterAsked = new Map<string, { width: number; wide: boolean }>();
 /// Moves on each time a poster is filed from the picture on screen
 /// (`posterRenewed`): a read begun before then is of an older picture and must
 /// not replace the new one when it lands.
 const posterRevision = new Map<string, number>();
+
+function posterCovers(done: { width: number; wide: boolean } | undefined, ask: { width: number; wide: boolean }): boolean {
+  return !!done && done.width === ask.width && (done.wide || !ask.wide);
+}
 
 /**
  * The pictures of what is on screen, one at a time rather than in a batch: each
@@ -1079,18 +1097,20 @@ const posterRevision = new Map<string, number>();
  * source — a YouTube link, a torrent episode — and dropping those on that basis
  * meant they could never stay in the list at all.
  *
- * `size` is the width asked for: the cards of a tall window's panel are larger than a small frame.
+ * Each card says the width it is drawn at (`PosterAsk`): the cards of a tall window's panel are
+ * larger than a small frame, and none is given a picture larger than it shows.
  */
-export async function wantPosters(ids: readonly string[], size: 'small' | 'wide') {
+export async function wantPosters(asks: readonly PosterAsk[]) {
   const run = posterReads.begin();
-  for (const id of ids) {
-    const done = posterDone.get(id);
-    if (done === size || done === 'wide') continue;
+  for (const ask of asks) {
+    const { id } = ask;
+    posterAsked.set(id, { width: ask.width, wide: ask.wide });
+    if (posterCovers(posterDone.get(id), ask)) continue;
     const item = history.recent.find((r) => r.id === id);
     if (!item || item.missing) continue;
-    posterDone.set(id, size);
+    posterDone.set(id, { width: ask.width, wide: ask.wide });
     const revision = posterRevision.get(id) ?? 0;
-    const buf = await posterOf({ ...item }, size);
+    const buf = await posterOf({ ...item }, ask);
     // Filed from the screen meanwhile: that picture stands (`posterRenewed`).
     const renewed = (posterRevision.get(id) ?? 0) !== revision;
     const live = history.recent.find((r) => r.id === id);
@@ -1113,29 +1133,32 @@ export async function posterRenewed(id: string) {
   const revision = (posterRevision.get(id) ?? 0) + 1;
   posterRevision.set(id, revision);
   posterDone.delete(id);
-  const buf = await posterSaved({ id }).catch(() => null);
+  // At the width its card last asked; a card not drawn yet asks again when it is.
+  const ask = posterAsked.get(id);
+  if (!ask) return;
+  const buf = await posterSaved({ id, width: ask.width }).catch(() => null);
   if (posterRevision.get(id) !== revision) return;
   const live = history.recent.find((r) => r.id === id);
   if (!buf || buf.byteLength <= 8 || !live) return;
   if (live.poster) URL.revokeObjectURL(live.poster);
   live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
-  // Saved at the wide cards' size: nothing wider is ever asked for.
-  posterDone.set(id, 'wide');
+  // A saved poster is as good as a wide decode: it was filed at the widest size.
+  posterDone.set(id, { width: ask.width, wide: true });
 }
 
-async function posterOf(item: RecentItem, size: 'small' | 'wide'): Promise<ArrayBuffer | null> {
+async function posterOf(item: RecentItem, ask: { width: number; wide: boolean }): Promise<ArrayBuffer | null> {
   // A poster captured while the file played beats anything decodable now: it
   // exists for entries whose file is incomplete, gone or unreadable, and it
   // was chosen for looking like a picture rather than for sitting at a
   // particular second.
-  const saved = await posterSaved({ id: item.id }).catch(() => null);
+  const saved = await posterSaved({ id: item.id, width: ask.width }).catch(() => null);
   if (saved) return saved;
   const source = await posterSource(item);
   // Asked again here: the folder may have been excluded since the list was read.
   if (!source || isPrivatePath(source)) return null;
   const small = () => posterFrame({ path: source, pos: item.pos }).catch(() => null);
-  if (size === 'small') return small();
-  return posterFrameWide({ path: source, pos: item.pos }).catch(small);
+  if (!ask.wide) return small();
+  return posterFrameWide({ path: source, pos: item.pos, width: ask.width }).catch(small);
 }
 
 /**

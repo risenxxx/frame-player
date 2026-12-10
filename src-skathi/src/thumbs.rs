@@ -42,8 +42,11 @@ use ffmpeg::util::frame::video::Video;
 use ffmpeg_the_third as ffmpeg;
 
 const THUMB_WIDTH: u32 = 320;
-/// The large cards of the home screen: 320 CSS px and more, at a display scale of 2.
+/// The widest a poster is ever filed or decoded: a saved poster is kept at this size and every card
+/// is served from it, scaled to the box the card asks for (`poster_box`).
 const POSTER_WIDE: u32 = 960;
+/// The narrowest box a card may ask for.
+const POSTER_MIN: u32 = 64;
 const JPEG_QUALITY: u8 = 78;
 const MAX_BUCKETS: usize = 1000;
 /// How many grid cells we would like per file (the step is clamped to
@@ -152,8 +155,13 @@ impl ThumbSession {
         Self::open_width(path, THUMB_WIDTH)
     }
 
-    /// A session whose frames are at most this wide: the previews' own width, or a poster's.
+    /// A session whose frames are at most this wide: the previews' own width.
     fn open_width(path: &str, width: u32) -> Result<Self, String> {
+        Self::open_fit(path, width, u32::MAX)
+    }
+
+    /// A session whose frames fit inside `max_w` × `max_h`, keeping the picture's shape: a poster's box.
+    fn open_fit(path: &str, max_w: u32, max_h: u32) -> Result<Self, String> {
         let ictx = ffmpeg::format::input(path).map_err(|e| format!("open: {e}"))?;
         let stream = ictx
             .streams()
@@ -192,8 +200,7 @@ impl ThumbSession {
         } else {
             vw as f64
         };
-        let out_w = (width.min(disp_w.round().max(2.0) as u32)).max(2) & !1;
-        let out_h = (((out_w as f64 * vh as f64 / disp_w).round().max(2.0)) as u32).max(2) & !1;
+        let (out_w, out_h) = fit_even(disp_w, vh as f64, max_w, max_h);
         let hdr = Self::detect_hdr(&stream, &decoder);
         Ok(ThumbSession {
             ictx,
@@ -1023,14 +1030,16 @@ pub fn poster_frame(path: String, pos: f64) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The frame of one of the home screen's large cards: `poster_frame` decoded wider. The storyboard is not
-/// asked, its frames are the size of a hover preview; nothing is written to disk.
-pub fn poster_frame_wide(path: String, pos: f64) -> Result<Vec<u8>, String> {
+/// The frame of one of the home screen's large cards: `poster_frame` decoded wider, to fit the card's
+/// box in device pixels (`width`, 0 for the widest; `poster_box`). The storyboard is not asked, its
+/// frames are the size of a hover preview; nothing is written to disk.
+pub fn poster_frame_wide(path: String, pos: f64, width: u32) -> Result<Vec<u8>, String> {
     init();
     if !std::path::Path::new(&path).exists() {
         return Err("file is gone".to_string());
     }
-    let mut session = ThumbSession::open_width(&path, POSTER_WIDE)?;
+    let (max_w, max_h) = poster_box(width);
+    let mut session = ThumbSession::open_fit(&path, max_w, max_h)?;
     let (pts, jpeg) = session.frame_at(pos.max(0.0), MAX_INTERVAL)?;
     Ok(respond(pts, &jpeg))
 }
@@ -1118,6 +1127,27 @@ fn luma_of(frame: &Video) -> Option<crop::Luma<'_>> {
         depth: c.depth as u32,
         full_range: frame.color_range() == ffmpeg::util::color::Range::JPEG,
     })
+}
+
+/// The largest even size of a `w` × `h` picture that fits inside `max_w` × `max_h`, never enlarged.
+fn fit_even(w: f64, h: f64, max_w: u32, max_h: u32) -> (u32, u32) {
+    let (w, h) = (w.max(1.0), h.max(1.0));
+    let scale = (f64::from(max_w) / w).min(f64::from(max_h) / h).min(1.0);
+    let out_w = ((w * scale).round().max(2.0) as u32).max(2) & !1;
+    let out_h = ((out_w as f64 * h / w).round().max(2.0) as u32).max(2) & !1;
+    (out_w, out_h)
+}
+
+/// The box a card of `width` device pixels shows its picture in: that width by 16:9 of it, an upright
+/// picture standing whole inside it. 0 asks for the widest.
+///
+/// **A poster is decoded at the size it is drawn.** Skathi keeps the decoded pixels of every `<img>`
+/// it shows (gpui's `RenderImage`, in its asset cache) besides the texture, and an image drawn below
+/// 0.8 of its size gets a second, smaller copy from its resampler on top of both. A 960 px frame on a
+/// 640 px card was two textures and two pixel buffers.
+fn poster_box(width: u32) -> (u32, u32) {
+    let w = if width == 0 { POSTER_WIDE } else { width.clamp(POSTER_MIN, POSTER_WIDE) };
+    (w, (w * 9).div_ceil(16))
 }
 
 fn respond(pts: f64, jpeg: &[u8]) -> Vec<u8> {
@@ -1628,6 +1658,40 @@ pub fn thumb_start(path: String, duration: f64) {
 #[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
+    /// A card's box is its width by 16:9, within the poster's limits; an upright picture stands whole
+    /// in it, and nothing is enlarged.
+    #[test]
+    fn a_poster_fits_its_cards_box() {
+        use super::{fit_even, poster_box};
+        assert_eq!(poster_box(640), (640, 360));
+        assert_eq!(poster_box(0), (960, 540));
+        assert_eq!(poster_box(4000), (960, 540));
+        assert_eq!(poster_box(10), (64, 36));
+        // A 4K frame into the large card's box, a phone's upright one into it, a small file left as it is.
+        assert_eq!(fit_even(3840.0, 2160.0, 640, 360), (640, 360));
+        assert_eq!(fit_even(1080.0, 1920.0, 640, 360), (202, 358));
+        assert_eq!(fit_even(480.0, 270.0, 640, 360), (480, 270));
+        // The storyboard's width alone, as before: only the width is bounded.
+        assert_eq!(fit_even(1920.0, 800.0, 320, u32::MAX), (320, 132));
+    }
+
+    /// A saved poster is scaled down to the card that asks, and handed over untouched when it fits.
+    #[test]
+    fn a_saved_poster_is_fitted_to_the_card() {
+        use super::fit_jpeg;
+        let (w, h) = (960u32, 540u32);
+        let rgb: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, (i / w % 256) as u8, 90]).collect();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 78)
+            .encode(&rgb, w, h, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let size = |bytes: &[u8]| image::load_from_memory(bytes).map(|i| (i.width(), i.height())).unwrap();
+        assert_eq!(size(&fit_jpeg(&jpeg, 640).unwrap()), (640, 360));
+        assert_eq!(size(&fit_jpeg(&jpeg, 384).unwrap()), (384, 216));
+        assert!(matches!(fit_jpeg(&jpeg, 960).unwrap(), std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(fit_jpeg(&jpeg, 0).unwrap(), std::borrow::Cow::Borrowed(_)));
+    }
+
     /// A torrent's folder going away takes the storyboard's file with it when
     /// the file is inside that folder, and only then (`release_under`).
     #[test]
@@ -2139,14 +2203,46 @@ fn poster_file(id: &str) -> Option<PathBuf> {
     Some(posters_dir()?.join(format!("{:016x}.fpp", h.finish())))
 }
 
-/// The saved poster for `id`, if there is one. Answers with the same 8-byte
-/// header the decoded posters use, so the caller cannot tell them apart.
-pub fn poster_saved(id: String) -> Result<Vec<u8>, String> {
+/// The saved poster for `id`, if there is one, fitted to the box of a card `width` device pixels
+/// wide (`poster_box`; 0 as it was filed). Answers with the same 8-byte header the decoded posters
+/// use, so the caller cannot tell them apart.
+///
+/// The file keeps the widest size, so one file serves every card; a smaller card is given a smaller
+/// picture rather than the page being handed 960 px to draw at 400 (`poster_box` says why).
+pub fn poster_saved(id: String, width: u32) -> Result<Vec<u8>, String> {
     let file = poster_file(&id).ok_or("no cache directory")?;
     let bytes = std::fs::read(file).map_err(|_| "no saved poster".to_string())?;
     let (jpeg, _) = poster_parse(&bytes).ok_or("unreadable poster")?;
-    Ok(respond(0.0, jpeg))
+    Ok(respond(0.0, &fit_jpeg(jpeg, width)?))
 }
+
+/// A JPEG fitted to a card's box (`poster_box`); the same bytes when it already fits.
+fn fit_jpeg(jpeg: &[u8], width: u32) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    use std::borrow::Cow;
+    if width == 0 {
+        return Ok(Cow::Borrowed(jpeg));
+    }
+    let (max_w, max_h) = poster_box(width);
+    let decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(jpeg)).map_err(|e| e.to_string())?;
+    let (w, h) = image::ImageDecoder::dimensions(&decoder);
+    if w <= max_w && h <= max_h {
+        return Ok(Cow::Borrowed(jpeg));
+    }
+    let decoded = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?.to_rgb8();
+    let (out_w, out_h) = fit_even(f64::from(w), f64::from(h), max_w, max_h);
+    // Catmull-Rom: a reduction of at most a few times keeps its edges, where the triangle filter the
+    // filing uses softens a second time what was softened once.
+    let small = image::imageops::resize(&decoded, out_w, out_h, image::imageops::FilterType::CatmullRom);
+    let mut out = Vec::new();
+    // Above the filing's quality: this is a second encoding of the same picture.
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, POSTER_REFIT_QUALITY)
+        .encode(small.as_raw(), out_w, out_h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| format!("jpeg: {e}"))?;
+    Ok(Cow::Owned(out))
+}
+
+/// The quality of a saved poster scaled down for a card (`fit_jpeg`).
+const POSTER_REFIT_QUALITY: u8 = 88;
 
 /// `(jpeg, source path)` out of a stored poster.
 fn poster_parse(bytes: &[u8]) -> Option<(&[u8], String)> {

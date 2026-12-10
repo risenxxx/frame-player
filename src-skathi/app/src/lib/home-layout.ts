@@ -138,6 +138,25 @@ export function homeSize(chosen: HomeLayout, w: number, h: number): HomeSize {
   };
 }
 
+/// The steps a card's width is rounded up to, in device pixels: a few sizes rather than one per
+/// window width, and never so far over the drawn size that it is drawn below 0.8 of it, where
+/// Skathi's resampler keeps a second, smaller copy of the picture besides the decode. Finer under
+/// `POSTER_FINE`, where one coarse step would be more than that.
+const POSTER_STEP = 64;
+const POSTER_FINE = 320;
+const POSTER_MAX = 960;
+
+/**
+ * The width to ask a card's picture at: its CSS width at the display's scale, rounded up to a step.
+ * **A poster is decoded at the size it is drawn**: Skathi keeps the decoded pixels of every picture it
+ * shows besides the texture, and a picture drawn below 0.8 of its size gets a second copy on top.
+ */
+export function posterWidth(cssWidth: number, scale: number): number {
+  const device = Math.max(1, cssWidth) * (scale > 0 ? scale : 1);
+  const step = device > POSTER_FINE ? POSTER_STEP : POSTER_STEP / 2;
+  return Math.min(POSTER_MAX, Math.ceil(device / step) * step);
+}
+
 /** How many of the rail's cards are in view or next to it, for a rail scrolled by `x`. */
 export function inView(x: number, size: Pick<HomeSize, 'view' | 'card'>): number {
   return Math.ceil((x + size.view) / (size.card + GAP)) + 1;
