@@ -372,7 +372,6 @@ export async function downloadSub(hit: SubHit) {
       videoPath: path,
       language: hit.language || 'sub',
     });
-    subs.quota = { remaining: result.remaining, reset: result.reset };
     // Recorded as ours before it is attached: this is the only thing that later
     // tells it apart from a subtitle the viewer made, and it is what lets
     // removing it delete the file instead of leaving one `sub-auto` brings
@@ -381,6 +380,7 @@ export async function downloadSub(hit: SubHit) {
     // Fetched for a file, or a dialog, that is no longer the one open: it stays where it was
     // saved (beside its own video, where `sub-auto` finds it), but is not attached to this one.
     if (staleFor(epoch, path)) return;
+    subs.quota = { remaining: result.remaining, reset: result.reset };
     // Straight through the same path a dropped .srt takes, so it is selected and
     // the track list refreshes without a second mechanism.
     if (subs.slot === 'second') {

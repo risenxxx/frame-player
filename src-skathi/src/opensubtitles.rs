@@ -526,10 +526,13 @@ fn remember_session(session: &Session, from: Option<u64>) -> Option<bool> {
     st.session = Some(session.clone());
     st.loaded = true;
     st.generation += 1;
-    let Ok(raw) = serde_json::to_string(session) else {
-        return Some(false);
-    };
-    Some(crate::credentials::set(STORE, STORE_SESSION, &raw).is_ok())
+    let kept = serde_json::to_string(session).is_ok_and(|raw| crate::credentials::set(STORE, STORE_SESSION, &raw).is_ok());
+    if !kept {
+        // The one stored before (another account's, perhaps) must not be what the next launch
+        // restores: dropped as best it can be, and the refusal is `keychain_failed` either way.
+        let _ = crate::credentials::delete(STORE, STORE_SESSION);
+    }
+    Some(kept)
 }
 
 /// Drops the session, in memory and in the store; with `from`, only if it is still the session of
@@ -846,9 +849,16 @@ pub async fn subs_download(file_id: i64, video_path: Option<String>, language: S
         // account, and its quota is not this download's to spend.
         Err(e) if e.status == 401 && session.is_some() => {
             let username = session.as_ref().map(|s| s.username.clone()).unwrap_or_default();
-            let renewed = renew(&key, &username, generation).await.map(|(_, session)| session);
+            let mut renewed = renew(&key, &username, generation).await.map(|(_, session)| session);
             if renewed.is_none() {
-                let _ = blocking(move || forget_session(Some(generation))).await;
+                // A renewal that ran alongside, for this same account, may have replaced it already:
+                // that one is used. Any other session is left alone.
+                let old = session.as_ref().map(|s| s.token.clone());
+                let (now, _) = blocking(session_now).await.unwrap_or((None, 0));
+                renewed = now.filter(|s| s.username == username && Some(&s.token) != old.as_ref());
+                if renewed.is_none() {
+                    let _ = blocking(move || forget_session(Some(generation))).await;
+                }
             }
             post_json(&key, &base_for(renewed.as_ref()), "/download", renewed.as_ref().map(|s| s.token.as_str()), &request)
                 .await?
