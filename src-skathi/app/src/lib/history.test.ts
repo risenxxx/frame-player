@@ -22,6 +22,10 @@ vi.mock('$host/dialogs', () => ({ open: vi.fn(async () => '/Private') }));
 vi.mock('$host/thumbs', async (orig) => ({
   ...(await orig<typeof import('$host/thumbs')>()),
   forgetThumbsUnder: vi.fn(async () => 0),
+  posterSaved: vi.fn(async () => {
+    throw new Error('no saved poster');
+  }),
+  purgeLinkPosters: vi.fn(async () => {}),
 }));
 vi.mock('$host/files', async (orig) => ({
   ...(await orig<typeof import('$host/files')>()),
@@ -30,10 +34,11 @@ vi.mock('$host/files', async (orig) => ({
 
 import { open } from '$host/dialogs';
 import { pathsExist } from '$host/files';
-import { forgetThumbsUnder } from '$host/thumbs';
+import { forgetThumbsUnder, posterSaved } from '$host/thumbs';
 
 const existing = pathsExist as unknown as ReturnType<typeof vi.fn>;
 const thumbsForgotten = forgetThumbsUnder as unknown as ReturnType<typeof vi.fn>;
+const savedPoster = posterSaved as unknown as ReturnType<typeof vi.fn>;
 
 import {
   addExcludedFolder,
@@ -56,8 +61,10 @@ import {
   rememberTrack,
   setPinned,
   titleFor,
+  toggleLinkPosters,
   trackWishFor,
   undoForget,
+  wantPosters,
 } from './history.svelte';
 
 const POSITIONS = 'frameplayer.positions';
@@ -763,5 +770,23 @@ describe('the start screen', () => {
     localStorage.setItem(POSITIONS, JSON.stringify({ '/f/old.mkv': { pos: 60, dur: 600, ts: 5 } }));
     await loadRecent();
     expect(card('/f/old.mkv')).toMatchObject({ name: 'old', pos: 60, pinned: false });
+  });
+});
+
+describe('link posters switched off', () => {
+  it('keeps a frame read before the switch off a card that had none yet', async () => {
+    const url = 'https://example.com/film.mp4';
+    persistPosition(url, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    // The saved poster's read is a task: it can land after the purge and the cleanup.
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    await toggleLinkPosters();
+    land(new ArrayBuffer(64));
+    await reading;
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
   });
 });

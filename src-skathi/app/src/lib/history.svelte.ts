@@ -1611,12 +1611,15 @@ export async function toggleLinkPosters() {
   saveHistoryPrefs();
   if (!linkPostersOn()) {
     await purgeLinkPosters().catch(() => {});
-    // The pictures already on screen were decoded from those files.
+    // The pictures already on screen were decoded from those files, and a read still under way
+    // for a link's card may have read one before it went: moving its revision on keeps that
+    // read (and a renewal) from installing it when it lands (`wantPosters`, `posterRenewed`).
     for (const item of history.recent) {
-      if (item.poster && isNetworkSource(item.path) && !parseTorrentUrl(item.path)) {
-        URL.revokeObjectURL(item.poster);
-        item.poster = null;
+      if (isNetworkSource(item.path) && !parseTorrentUrl(item.path)) {
+        posterRevision.set(item.id, (posterRevision.get(item.id) ?? 0) + 1);
         posterDone.delete(item.id);
+        if (item.poster) URL.revokeObjectURL(item.poster);
+        item.poster = null;
       }
     }
   }
