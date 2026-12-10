@@ -201,12 +201,18 @@
   /// in it (what the source has, the played part, the A–B band) grow together about the track's middle
   /// line by a transform (`.seekpiece.hot`), so nothing around the bar moves and the hit band stays what
   /// it was. While the bar is held it is the piece of the drag's place, the one the preview names. Under
-  /// the same gate as the preview (`hoverEngaged`): a pointer passing over the bar thickens nothing. A file
-  /// without chapters is one piece, which thickens whole. Not in the mini player, whose whole track grows
+  /// the same gate as the preview (`hoverEngaged`): a pointer passing over the bar thickens nothing. Only
+  /// where there is more than one piece: a file without chapters (or with one) used to thicken whole, which
+  /// told nothing the knob and the preview do not, and arrived after the rest's delay as a jump of the whole
+  /// bar for no visible reason (the owner, 2026-12-10). Not in the mini player, whose whole track grows
   /// (Overrides.svelte). A number that changes only where the hover crosses a boundary, so a pointer
   /// moving inside one chapter restyles nothing.
   const hot = $derived(
-    mini || !pieced || !(barDuration > 0) || !hoverEngaged(seek.hoverTime !== null, seek.rested, seek.dragging)
+    mini ||
+      !pieced ||
+      pieces.length < 2 ||
+      !(barDuration > 0) ||
+      !hoverEngaged(seek.hoverTime !== null, seek.rested, seek.dragging)
       ? -1
       : hotPiece(edges, (seek.hoverTime ?? 0) / barDuration),
   );
