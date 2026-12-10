@@ -858,7 +858,15 @@ export function onPosterForgotten(hook: (id: string) => void) {
 
 /// Delete one entry's saved poster, and say so.
 function dropPoster(id: string) {
-  void forgetPoster({ id }).catch(() => {});
+  posterInvalidated(id);
+  // Its card may stay until the list is next read: no read of it is started or shown meanwhile.
+  posterDeleting.add(id);
+  void forgetPoster({ id })
+    .catch(() => {})
+    .finally(() => {
+      posterDeleting.delete(id);
+      retryPosters();
+    });
   for (const hook of posterForgottenHooks) hook(id);
 }
 
@@ -974,6 +982,7 @@ function dropRecent(gone: (item: RecentItem) => boolean) {
   const dropped = history.recent.filter(gone);
   if (!dropped.length) return;
   for (const item of dropped) {
+    posterInvalidated(item.id);
     posterDone.delete(item.id);
     if (item.poster) URL.revokeObjectURL(item.poster);
   }
@@ -1041,6 +1050,7 @@ export async function loadRecent() {
     if (Math.abs(old.pos - r.pos) >= 1) posterDone.delete(r.id);
   }
   for (const [id, gone] of shown) {
+    posterInvalidated(id);
     posterDone.delete(id);
     if (gone.poster) URL.revokeObjectURL(gone.poster);
   }
@@ -1060,14 +1070,94 @@ async function markMissing(items: RecentItem[]) {
   items.forEach((item, i) => (item.missing = !ok[i]));
 }
 
-/// What has been decoded or tried, and how wide; an entry in neither is asked
-/// for again.
-const posterDone = new Map<string, 'small' | 'wide'>();
+/**
+ * What a card asks of its picture: its width in device pixels (`posterWidth`), and whether a frame
+ * decoded for it may be wider than a storyboard cell (`wide`: the large cards; the others take the
+ * storyboard's frame, which needs no decode once the file has one). A saved poster is fitted to the
+ * width either way. The width is `posterWidth`'s (home-layout.ts).
+ */
+export interface PosterAsk {
+  id: string;
+  width: number;
+  wide: boolean;
+}
+
+/// What has been decoded or tried, at which width and how; an entry not here, or asked differently,
+/// is asked for again (its old picture stays until the new one is there).
+const posterDone = new Map<string, { width: number; wide: boolean }>();
 const posterReads = latest();
+/// What a picture filed from the screen is read at (`posterRenewed`): the last width a card asked.
+const posterAsked = new Map<string, { width: number; wide: boolean }>();
 /// Moves on each time a poster is filed from the picture on screen
 /// (`posterRenewed`): a read begun before then is of an older picture and must
 /// not replace the new one when it lands.
 const posterRevision = new Map<string, number>();
+
+/// Moves on each time link posters are switched (`toggleLinkPosters`).
+let linkSwitches = 0;
+
+/// The card's entry went, or its saved poster did: a read begun before then is of a picture that
+/// is no longer to be shown (`posterAllowed`).
+/// Saved posters being deleted (`dropPoster`), and whether a Clear History is under way
+/// (`clearHistory`): while either lasts the cards are still on screen and their files may still be
+/// on disk, so no read is started for them and none is shown (`posterAllowed`).
+const posterDeleting = new Set<string>();
+let clearing = false;
+/// How many folders were excluded, and how many purges are under way (`addExcludedFolder`). A
+/// torrent's saved poster is filed and purged under the file it was downloaded to, which its card
+/// does not carry, so an exclusion drops every read begun before it and shows none while it runs;
+/// the cards ask again when the list is read after it.
+let exclusions = 0;
+let excluding = 0;
+
+function posterInvalidated(id: string) {
+  posterRevision.set(id, (posterRevision.get(id) ?? 0) + 1);
+}
+
+/** What a poster read is checked against when it lands, taken when it begins (`posterAllowed`). */
+interface PosterToken {
+  revision: number;
+  switches: number;
+  clears: number;
+  exclusions: number;
+}
+
+function posterToken(id: string): PosterToken {
+  return { revision: posterRevision.get(id) ?? 0, switches: linkSwitches, clears, exclusions };
+}
+
+/**
+ * Whether a picture read for `item` may go on its card now. The reads are tasks and a worker can
+ * hold a picture while what it was read for goes, so every way a poster stops being showable is
+ * asked here, at publication, by both `wantPosters` and `posterRenewed`:
+ *
+ * - **the entry** — forgotten, cleared from the list, a pin let go, finished, a torrent forgotten,
+ *   left the list on a refresh, or its poster deleted or filed anew: its revision moved
+ *   (`posterInvalidated`, `posterRenewed`);
+ * - **the history cleared** (`clearHistory`): `clears` moved, at the start of the clear, and
+ *   nothing at all is shown while it runs (`clearing`): a read begun during it has the new count;
+ * - **a saved poster being deleted** (`dropPoster`, its card still listed): `posterDeleting`;
+ * - **its source private** — a folder excluded, the history switched off: the list's own test
+ *   (`isPrivatePath`, as `loadRecent` asks it), true from the moment either is recorded; and, as
+ *   a torrent card's source is the file it was downloaded to, which the card does not carry, any
+ *   exclusion drops every read begun before it and shows nothing while its purge runs
+ *   (`exclusions`, `excluding`);
+ * - **link posters** — off now, or switched since the read began (`linkSwitches`): a frame filed as
+ *   the switch went off is on disk until its capture deletes it again (frame-poster.ts), and a
+ *   read can find it in between and hold it past a switch back on.
+ */
+function posterAllowed(item: RecentItem, token: PosterToken): boolean {
+  if (clearing || excluding || posterDeleting.has(item.id)) return false;
+  if ((posterRevision.get(item.id) ?? 0) !== token.revision || token.clears !== clears) return false;
+  if (token.exclusions !== exclusions) return false;
+  if (isPrivatePath(item.path) || isPrivatePath(item.id)) return false;
+  const link = isNetworkSource(item.path) && !parseTorrentUrl(item.path);
+  return !link || (linkPostersOn() && token.switches === linkSwitches);
+}
+
+function posterCovers(done: { width: number; wide: boolean } | undefined, ask: { width: number; wide: boolean }): boolean {
+  return !!done && done.width === ask.width && (done.wide || !ask.wide);
+}
 
 /**
  * The pictures of what is on screen, one at a time rather than in a batch: each
@@ -1079,30 +1169,71 @@ const posterRevision = new Map<string, number>();
  * source — a YouTube link, a torrent episode — and dropping those on that basis
  * meant they could never stay in the list at all.
  *
- * `size` is the width asked for: the cards of a tall window's panel are larger than a small frame.
+ * Each card says the width it is drawn at (`PosterAsk`): the cards of a tall window's panel are
+ * larger than a small frame, and none is given a picture larger than it shows.
  */
-export async function wantPosters(ids: readonly string[], size: 'small' | 'wide') {
+export async function wantPosters(asks: readonly PosterAsk[]) {
   const run = posterReads.begin();
-  for (const id of ids) {
-    const done = posterDone.get(id);
-    if (done === size || done === 'wide') continue;
-    const item = history.recent.find((r) => r.id === id);
-    if (!item || item.missing) continue;
-    posterDone.set(id, size);
-    const revision = posterRevision.get(id) ?? 0;
-    const buf = await posterOf({ ...item }, size);
-    // Filed from the screen meanwhile: that picture stands (`posterRenewed`).
-    const renewed = (posterRevision.get(id) ?? 0) !== revision;
-    const live = history.recent.find((r) => r.id === id);
-    if (buf && buf.byteLength > 8 && live && !renewed) {
-      if (live.poster) URL.revokeObjectURL(live.poster);
-      live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
-    }
-    // Decoded for an entry that has left the list: whatever comes back under
-    // its id starts over.
-    if (!live) posterDone.delete(id);
+  for (const ask of asks) {
+    posterAsked.set(ask.id, { width: ask.width, wide: ask.wide });
+    if (!(await readPoster(ask))) continue;
     if (run.stale) return;
   }
+}
+
+/// One card's picture (`wantPosters`, `retryPoster`); false when nothing was read.
+async function readPoster(ask: PosterAsk): Promise<boolean> {
+  const { id } = ask;
+  if (posterCovers(posterDone.get(id), ask)) return false;
+  const item = history.recent.find((r) => r.id === id);
+  // Nothing that could not be shown is read (`posterAllowed`, asked again when it lands).
+  if (!item || item.missing || !posterAllowed(item, posterToken(id))) return false;
+  const mark = { width: ask.width, wide: ask.wide };
+  posterDone.set(id, mark);
+  const token = posterToken(id);
+  const buf = await posterOf({ ...item }, ask);
+  // Asked again at another width meanwhile (a later call; the reads are tasks and land in any
+  // order): that read's picture is the one to keep, whichever finishes last.
+  const superseded = posterDone.get(id) !== mark;
+  const live = history.recent.find((r) => r.id === id);
+  const allowed = !!live && posterAllowed(live, token);
+  if (buf && buf.byteLength > 8 && live && !superseded && allowed) {
+    if (live.poster) URL.revokeObjectURL(live.poster);
+    live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
+  }
+  // Decoded for an entry that has left the list, or dropped (`posterAllowed`): whatever is asked
+  // under its id next starts over. A card still listed is asked again now: the list may have
+  // been read, and the screen asked, while this read still held its place.
+  if (!allowed && !superseded) {
+    posterDone.delete(id);
+    if (live) retryPoster(id);
+  }
+  return true;
+}
+
+/// Cards whose read was dropped while a clear, a purge or a deletion was under way: asked again
+/// when it ends (`retryPosters`).
+const posterRetries = new Set<string>();
+
+/**
+ * Ask again for the picture of a card whose read was dropped (`posterAllowed`), at the width it
+ * last asked, if it may have one now. While a clear, an exclusion's purge or its poster's deletion
+ * runs, it waits for that to end instead: a read started then would be dropped again.
+ */
+function retryPoster(id: string) {
+  const ask = posterAsked.get(id);
+  if (!ask) return;
+  if (clearing || excluding || posterDeleting.has(id)) {
+    posterRetries.add(id);
+    return;
+  }
+  void readPoster({ id, ...ask });
+}
+
+function retryPosters() {
+  const ids = [...posterRetries];
+  posterRetries.clear();
+  for (const id of ids) retryPoster(id);
 }
 
 /// A new poster was filed for `id` from the picture on screen (frame-poster.ts):
@@ -1110,32 +1241,49 @@ export async function wantPosters(ids: readonly string[], size: 'small' | 'wide'
 /// rather than keeping what it decoded before. The close that took it raised
 /// the start screen first, so its card may well have been drawn already.
 export async function posterRenewed(id: string) {
-  const revision = (posterRevision.get(id) ?? 0) + 1;
-  posterRevision.set(id, revision);
+  posterInvalidated(id);
   posterDone.delete(id);
-  const buf = await posterSaved({ id }).catch(() => null);
-  if (posterRevision.get(id) !== revision) return;
+  // At the width its card last asked; a card not drawn yet asks again when it is.
+  const ask = posterAsked.get(id);
+  if (!ask) return;
+  // Asked as a card's read is before it starts (`readPoster`): while a clear, a purge or a deletion
+  // runs, it waits for that to end (`retryPoster`) rather than carry a picture across it.
+  const card = history.recent.find((r) => r.id === id);
+  if (!card) return;
+  if (!posterAllowed(card, posterToken(id))) {
+    retryPoster(id);
+    return;
+  }
+  const token = posterToken(id);
+  const buf = await posterSaved({ id, width: ask.width }).catch(() => null);
+  // Asked for by a card since (`wantPosters`, which reads this same file at that card's width):
+  // the later read stands. Filed again, or gone, meanwhile: `posterAllowed`.
+  if (posterDone.has(id)) return;
   const live = history.recent.find((r) => r.id === id);
   if (!buf || buf.byteLength <= 8 || !live) return;
+  if (!posterAllowed(live, token)) {
+    retryPoster(id);
+    return;
+  }
   if (live.poster) URL.revokeObjectURL(live.poster);
   live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
-  // Saved at the wide cards' size: nothing wider is ever asked for.
-  posterDone.set(id, 'wide');
+  // A saved poster is as good as a wide decode: it was filed at the widest size.
+  posterDone.set(id, { width: ask.width, wide: true });
 }
 
-async function posterOf(item: RecentItem, size: 'small' | 'wide'): Promise<ArrayBuffer | null> {
+async function posterOf(item: RecentItem, ask: { width: number; wide: boolean }): Promise<ArrayBuffer | null> {
   // A poster captured while the file played beats anything decodable now: it
   // exists for entries whose file is incomplete, gone or unreadable, and it
   // was chosen for looking like a picture rather than for sitting at a
   // particular second.
-  const saved = await posterSaved({ id: item.id }).catch(() => null);
+  const saved = await posterSaved({ id: item.id, width: ask.width }).catch(() => null);
   if (saved) return saved;
   const source = await posterSource(item);
   // Asked again here: the folder may have been excluded since the list was read.
   if (!source || isPrivatePath(source)) return null;
   const small = () => posterFrame({ path: source, pos: item.pos }).catch(() => null);
-  if (size === 'small') return small();
-  return posterFrameWide({ path: source, pos: item.pos }).catch(small);
+  if (!ask.wide) return small();
+  return posterFrameWide({ path: source, pos: item.pos, width: ask.width }).catch(small);
 }
 
 /**
@@ -1310,7 +1458,18 @@ export function historyClears(): number {
 }
 
 export async function clearHistory() {
+  clearing = true;
   clears++;
+  try {
+    await clearEverything();
+  } finally {
+    clearing = false;
+    retryPosters();
+  }
+  showOsd(t('osd.history_cleared'));
+}
+
+async function clearEverything() {
   forgetUndo();
   lastKnownPos = null;
   forgetLinks();
@@ -1323,7 +1482,6 @@ export async function clearHistory() {
   }
   await clearThumbCache().catch(() => {});
   dropRecent(() => true);
-  showOsd(t('osd.history_cleared'));
 }
 
 // ---- The stores, as a list rather than as three lists ---------------------
@@ -1554,11 +1712,18 @@ export async function addExcludedFolder() {
   if (typeof dir !== 'string') return;
   if (!history.prefs.excluded.includes(dir)) {
     history.prefs.excluded = [...history.prefs.excluded, dir];
+    exclusions++;
     saveHistoryPrefs();
     // Order matters: the folder is in the list before anything is deleted, so a
     // write racing this purge (the position timer fires every ~5 s) is already
     // refused by `isPrivatePath` rather than landing behind it.
-    await purgeFolder(dir);
+    excluding++;
+    try {
+      await purgeFolder(dir);
+    } finally {
+      excluding--;
+      retryPosters();
+    }
     void loadRecent();
   }
 }
@@ -1579,15 +1744,19 @@ export function linkPostersOn(): boolean {
 /// A torrent's saved poster is its own feature and stays.
 export async function toggleLinkPosters() {
   history.prefs.linkPosters = !linkPostersOn();
+  linkSwitches++;
   saveHistoryPrefs();
   if (!linkPostersOn()) {
     await purgeLinkPosters().catch(() => {});
-    // The pictures already on screen were decoded from those files.
+    // The pictures already on screen were decoded from those files, and a read still under way
+    // for a link's card may have read one before it went: moving its revision on keeps that
+    // read (and a renewal) from installing it when it lands (`wantPosters`, `posterRenewed`).
     for (const item of history.recent) {
-      if (item.poster && isNetworkSource(item.path) && !parseTorrentUrl(item.path)) {
-        URL.revokeObjectURL(item.poster);
-        item.poster = null;
+      if (isNetworkSource(item.path) && !parseTorrentUrl(item.path)) {
+        posterInvalidated(item.id);
         posterDone.delete(item.id);
+        if (item.poster) URL.revokeObjectURL(item.poster);
+        item.poster = null;
       }
     }
   }

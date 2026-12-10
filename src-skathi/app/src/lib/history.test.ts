@@ -22,6 +22,11 @@ vi.mock('$host/dialogs', () => ({ open: vi.fn(async () => '/Private') }));
 vi.mock('$host/thumbs', async (orig) => ({
   ...(await orig<typeof import('$host/thumbs')>()),
   forgetThumbsUnder: vi.fn(async () => 0),
+  posterSaved: vi.fn(async () => {
+    throw new Error('no saved poster');
+  }),
+  purgeLinkPosters: vi.fn(async () => {}),
+  clearThumbCache: vi.fn(async () => {}),
 }));
 vi.mock('$host/files', async (orig) => ({
   ...(await orig<typeof import('$host/files')>()),
@@ -30,10 +35,12 @@ vi.mock('$host/files', async (orig) => ({
 
 import { open } from '$host/dialogs';
 import { pathsExist } from '$host/files';
-import { forgetThumbsUnder } from '$host/thumbs';
+import { clearThumbCache, forgetThumbsUnder, posterSaved } from '$host/thumbs';
 
 const existing = pathsExist as unknown as ReturnType<typeof vi.fn>;
 const thumbsForgotten = forgetThumbsUnder as unknown as ReturnType<typeof vi.fn>;
+const savedPoster = posterSaved as unknown as ReturnType<typeof vi.fn>;
+const thumbCacheCleared = clearThumbCache as unknown as ReturnType<typeof vi.fn>;
 
 import {
   addExcludedFolder,
@@ -49,6 +56,7 @@ import {
   loadRecent,
   purgeTorrentHistory,
   persistPosition,
+  posterRenewed,
   positionsLoad,
   rememberDownloadedSub,
   rememberTitle,
@@ -56,8 +64,10 @@ import {
   rememberTrack,
   setPinned,
   titleFor,
+  toggleLinkPosters,
   trackWishFor,
   undoForget,
+  wantPosters,
 } from './history.svelte';
 
 const POSITIONS = 'frameplayer.positions';
@@ -765,3 +775,175 @@ describe('the start screen', () => {
     expect(card('/f/old.mkv')).toMatchObject({ name: 'old', pos: 60, pinned: false });
   });
 });
+
+describe('link posters switched off', () => {
+  it('keeps a frame read before the switch off a card that had none yet', async () => {
+    const url = 'https://example.com/film.mp4';
+    persistPosition(url, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    // The saved poster's read is a task: it can land after the purge and the cleanup.
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    await toggleLinkPosters();
+    land(new ArrayBuffer(64));
+    await reading;
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+  });
+
+  it('installs nothing on a link card while they are off, whatever a read finds on disk', async () => {
+    const url = 'https://example.com/other.mp4';
+    persistPosition(url, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    history.prefs = { ...history.prefs, linkPosters: false };
+    // A frame filed as the switch went off is on disk until its capture deletes it again: no read
+    // is started for the card, and none would be shown (`posterAllowed`).
+    savedPoster.mockClear();
+    await wantPosters([{ id, width: 384, wide: false }]);
+    expect(savedPoster).not.toHaveBeenCalled();
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+  });
+
+  it('keeps a frame read across an off and on again', async () => {
+    const url = 'https://example.com/again.mp4';
+    persistPosition(url, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    await toggleLinkPosters(); // off while it reads (none is started while they are off)
+    await toggleLinkPosters(); // and on again before it lands
+    land(new ArrayBuffer(64));
+    await reading;
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+  });
+});
+
+describe('a poster read when its folder is excluded', () => {
+  it('is not put on the card the list is about to drop', async () => {
+    persistPosition('/Private/film.mkv', 30, 600);
+    existing.mockImplementationOnce(async (args: { paths: string[] }) => args.paths.map(() => true));
+    await loadRecent();
+    const id = history.recent[0].id;
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    history.prefs = { ...history.prefs, excluded: ['/Private'] };
+    land(new ArrayBuffer(64));
+    await reading;
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+  });
+});
+
+describe('a poster read when the history is cleared', () => {
+  it('is not put on a card while the clear is still under way', async () => {
+    const url = 'https://example.com/cleared.mp4';
+    persistPosition(url, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    // The native clear is still deleting thumbnails: the card is on the list until it ends.
+    let cleared!: () => void;
+    thumbCacheCleared.mockImplementationOnce(() => new Promise<void>((resolve) => (cleared = resolve)));
+    const clearing = clearHistory();
+    land(new ArrayBuffer(64));
+    await reading;
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+    cleared();
+    await clearing;
+  });
+
+  it('starts and shows no read while the clear is still under way', async () => {
+    const url = 'https://example.com/during.mp4';
+    persistPosition(url, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    let cleared!: () => void;
+    thumbCacheCleared.mockImplementationOnce(() => new Promise<void>((resolve) => (cleared = resolve)));
+    const clearing = clearHistory();
+    // A width change on the start screen, whose cards are still the old ones.
+    savedPoster.mockClear();
+    await wantPosters([{ id, width: 512, wide: false }]);
+    expect(savedPoster).not.toHaveBeenCalled();
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+    cleared();
+    await clearing;
+  });
+});
+
+describe('a torrent poster read when a folder is excluded', () => {
+  it('is dropped, as its card does not carry the file the poster was filed under', async () => {
+    const HASH = '78bcf88ca2dca689d8e0ac2551b7a38e9a404773';
+    persistPosition(`http://127.0.0.1:51234/t/${HASH}/0/ep0.mkv`, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    // The download is under the folder; the card's own id and URL are not.
+    await addExcludedFolder();
+    land(new ArrayBuffer(64));
+    await reading;
+    const card = history.recent.find((r) => r.id === id);
+    expect(card).toBeDefined();
+    expect(card?.poster ?? null).toBeNull();
+  });
+
+  it('is asked again when it lands after the list was read again', async () => {
+    const HASH = '0123456789abcdef0123456789abcdef01234567';
+    persistPosition(`http://127.0.0.1:51234/t/${HASH}/1/ep1.mkv`, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    await addExcludedFolder();
+    // The list is read again and the screen asks while the old read still holds its place.
+    await loadRecent();
+    await wantPosters([{ id, width: 384, wide: false }]);
+    savedPoster.mockClear();
+    savedPoster.mockImplementationOnce(async () => new ArrayBuffer(64));
+    land(new ArrayBuffer(64));
+    await reading;
+    await vi.waitFor(() => expect(history.recent.find((r) => r.id === id)?.poster).toBeTruthy());
+    expect(savedPoster).toHaveBeenCalledTimes(1);
+  });
+
+  it('is not renewed from the screen while the purge runs; the card asks once it is over', async () => {
+    const HASH = '89abcdef0123456789abcdef0123456789abcdef';
+    persistPosition(`http://127.0.0.1:51234/t/${HASH}/2/ep2.mkv`, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    await wantPosters([{ id, width: 384, wide: false }]); // the card has asked, and has no picture
+    let purged!: () => void;
+    thumbsForgotten.mockImplementationOnce(() => new Promise<number>((resolve) => (purged = () => resolve(0))));
+    const excluding = addExcludedFolder();
+    await vi.waitFor(() => expect(purged).toBeTypeOf('function'));
+    // A capture filed before the exclusion is handled while the purge deletes it.
+    savedPoster.mockClear();
+    savedPoster.mockImplementationOnce(async () => new ArrayBuffer(64));
+    await posterRenewed(id);
+    expect(savedPoster).not.toHaveBeenCalled();
+    savedPoster.mockReset();
+    savedPoster.mockImplementation(async () => {
+      throw new Error('no saved poster');
+    });
+    purged();
+    await excluding;
+    // Asked again once the purge is over, of what is left on disk: nothing here.
+    await vi.waitFor(() => expect(savedPoster).toHaveBeenCalledTimes(1));
+    expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+  });
+});
+

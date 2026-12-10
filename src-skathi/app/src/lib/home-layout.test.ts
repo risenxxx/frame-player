@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { TORRENT_GAP, TORRENT_H, TORRENT_MIN, TORRENT_PICTURE, asLayout, asTab, gridCard, homeSize, inView, railLength, railStep, tabIn, torrentGrid } from './home-layout';
+import { TORRENT_GAP, TORRENT_H, TORRENT_MIN, TORRENT_PICTURE, asLayout, asTab, gridCard, homeSize, inView, posterWidth, railLength, railStep, tabIn, torrentGrid } from './home-layout';
 
 describe('what is remembered', () => {
   it('takes what it knows and falls back', () => {
@@ -100,5 +100,34 @@ describe('a rail', () => {
     expect(railStep('ArrowUp', 3, 5, 2)).toBe(2);
     expect(railStep('ArrowUp', 2, 5, 2)).toBeNull();
     expect(railStep('KeyA', 2, 5, 2)).toBeNull();
+  });
+});
+
+describe('the width a card asks its picture at', () => {
+  it('is the drawn width in device pixels, rounded up to a step', () => {
+    // The large card at a scale of 2: exactly what is drawn, so no second copy is kept.
+    expect(posterWidth(320, 2)).toBe(640);
+    expect(posterWidth(200, 2)).toBe(448);
+    expect(posterWidth(TORRENT_PICTURE, 2)).toBe(384);
+    expect(posterWidth(320, 1)).toBe(320);
+    expect(posterWidth(320, 1.5)).toBe(512);
+  });
+
+  it('never asks past the widest poster, and never at nothing', () => {
+    expect(posterWidth(600, 2)).toBe(960);
+    expect(posterWidth(0, 2)).toBe(32);
+    expect(posterWidth(200, 0)).toBe(224);
+  });
+
+  it('stays above the size under which a second, smaller copy is made', () => {
+    // From the narrowest picture a card draws (a torrent's, 192px) at a scale of 1.
+    for (let css = 128; css <= 480; css += 3) {
+      for (const scale of [1, 1.25, 1.5, 2]) {
+        const drawn = css * scale;
+        const w = posterWidth(css, scale);
+        expect(w).toBeGreaterThanOrEqual(Math.min(drawn, 960));
+        if (w < 960) expect(drawn / w).toBeGreaterThanOrEqual(0.8);
+      }
+    }
   });
 });

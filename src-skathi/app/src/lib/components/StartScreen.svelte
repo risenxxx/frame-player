@@ -25,8 +25,9 @@
     setPinned,
     undoForget,
     wantPosters,
+    type PosterAsk,
   } from '$lib/history.svelte';
-  import { CAPTION, GAP, HOME_TABS, TORRENT_GAP, TORRENT_H, TORRENT_W, gridCard, homeSize, inView, railLength, tabIn, torrentGrid, type HomeTab } from '$lib/home-layout';
+  import { CAPTION, GAP, HOME_TABS, TORRENT_GAP, TORRENT_H, TORRENT_PICTURE, TORRENT_W, gridCard, homeSize, inView, posterWidth, railLength, tabIn, torrentGrid, type HomeTab } from '$lib/home-layout';
   import { endSearch, home, resetHome, setHomeTab } from '$lib/home.svelte';
   import { t } from '$lib/i18n.svelte';
   import { showOsd } from '$lib/osd.svelte';
@@ -151,18 +152,35 @@
   const grid = $derived(torrentGrid(size.body, torrents.length));
 
   const reach = $derived(inView(recentX, size));
-  /// The pictures of what is on screen.
-  const wanted = $derived([
-    ...(has.recent && recentsShown ? (hits || home.all ? cards : cards.slice(0, reach)).map((g) => g.head.id) : []),
-    ...(torrentsShown ? torrents.flatMap((row) => ofTorrent(history.recent, row.info_hash)?.id ?? []) : []),
-  ]);
-  const wantedKey = $derived(wanted.join('\n'));
+  /// The pictures of what is on screen, each at the width its card draws it (`posterWidth`): a
+  /// recent card of the rail or of the grid (the whole list, or a search outside the centred
+  /// layout), or a torrent's picture. An entry shown by two cards has one picture, so it is asked
+  /// once, at the wider of the two.
+  const wanted = $derived.by((): PosterAsk[] => {
+    const scale = window.devicePixelRatio || 1;
+    const inGrid = home.all || (!!hits && size.layout !== 'center');
+    const wide = size.large && !home.all;
+    const card = posterWidth(inGrid ? gridCard(size.body, size.columns) : size.card, scale);
+    const picture = posterWidth(TORRENT_PICTURE, scale);
+    const asks = new Map<string, PosterAsk>();
+    const ask = (id: string, width: number) => {
+      const had = asks.get(id);
+      if (!had || had.width < width) asks.set(id, { id, width, wide });
+    };
+    if (has.recent && recentsShown) for (const g of hits || home.all ? cards : cards.slice(0, reach)) ask(g.head.id, card);
+    if (torrentsShown)
+      for (const row of torrents) {
+        const id = ofTorrent(history.recent, row.info_hash)?.id;
+        if (id) ask(id, picture);
+      }
+    return [...asks.values()];
+  });
+  const wantedKey = $derived(wanted.map((a) => `${a.id}\t${a.width}\t${a.wide}`).join('\n'));
   $effect(() => {
     void wantedKey;
-    const frame = size.large && !home.all ? 'wide' : 'small';
     // Whatever the list says about an entry may have changed with it.
     void history.recent;
-    untrack(() => void wantPosters(wanted, frame));
+    untrack(() => void wantPosters(wanted));
   });
 
   onDestroy(resetHome);

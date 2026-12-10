@@ -42,8 +42,11 @@ use ffmpeg::util::frame::video::Video;
 use ffmpeg_the_third as ffmpeg;
 
 const THUMB_WIDTH: u32 = 320;
-/// The large cards of the home screen: 320 CSS px and more, at a display scale of 2.
+/// The widest a poster is ever filed or decoded: a saved poster is kept at this size and every card
+/// is served from it, scaled to the box the card asks for (`poster_box`).
 const POSTER_WIDE: u32 = 960;
+/// The narrowest box a card may ask for.
+const POSTER_MIN: u32 = 64;
 const JPEG_QUALITY: u8 = 78;
 const MAX_BUCKETS: usize = 1000;
 /// How many grid cells we would like per file (the step is clamped to
@@ -152,8 +155,13 @@ impl ThumbSession {
         Self::open_width(path, THUMB_WIDTH)
     }
 
-    /// A session whose frames are at most this wide: the previews' own width, or a poster's.
+    /// A session whose frames are at most this wide: the previews' own width.
     fn open_width(path: &str, width: u32) -> Result<Self, String> {
+        Self::open_fit(path, width, u32::MAX)
+    }
+
+    /// A session whose frames fit inside `max_w` × `max_h`, keeping the picture's shape: a poster's box.
+    fn open_fit(path: &str, max_w: u32, max_h: u32) -> Result<Self, String> {
         let ictx = ffmpeg::format::input(path).map_err(|e| format!("open: {e}"))?;
         let stream = ictx
             .streams()
@@ -192,8 +200,7 @@ impl ThumbSession {
         } else {
             vw as f64
         };
-        let out_w = (width.min(disp_w.round().max(2.0) as u32)).max(2) & !1;
-        let out_h = (((out_w as f64 * vh as f64 / disp_w).round().max(2.0)) as u32).max(2) & !1;
+        let (out_w, out_h) = fit_even(disp_w, vh as f64, max_w, max_h);
         let hdr = Self::detect_hdr(&stream, &decoder);
         Ok(ThumbSession {
             ictx,
@@ -835,6 +842,9 @@ fn sweep_leftovers() {
         if let Some(dir) = thumbs_dir() {
             remove_tmps(&dir, None);
         }
+        if let Some(dir) = posters_dir() {
+            remove_tmps(&dir, None);
+        }
         crate::intro::disk::sweep_leftovers();
     });
 }
@@ -851,14 +861,17 @@ fn sweep_leftovers() {
 /// they are removed as well: they are unreadable to the current build anyway
 /// and would otherwise be the one place an excluded video could still be found.
 pub fn forget_thumbs_under(folder: String) -> usize {
-    // Saved posters are the same kind of thing kept in a different file, so a
-    // folder excluded from the history must take them with it — one caller,
-    // both stores, or the second one is the leak nobody checks.
-    purge_posters(&folder);
     let mut gate = cache_gate();
     // One rule with forgetting and deleting: a write of a file in the folder
     // already under way is revoked, and commits only if it started after this.
     revoke(&mut gate, &folder);
+    // Saved posters are the same kind of thing kept in a different file, so a
+    // folder excluded from the history must take them with it — one caller,
+    // both stores, or the second one is the leak nobody checks. Under the gate
+    // and after the revocation, as the storyboards below are: a poster's commit
+    // (`file_poster`) either landed before this and is removed here, or comes
+    // after it and is refused — whatever order the page set the private folders in.
+    purge_posters(&folder);
     // The openings' fingerprints are a third (intro.rs `disk`).
     crate::intro::disk::forget_under(&folder);
     let Some(dir) = thumbs_dir() else {
@@ -1023,14 +1036,16 @@ pub fn poster_frame(path: String, pos: f64) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The frame of one of the home screen's large cards: `poster_frame` decoded wider. The storyboard is not
-/// asked, its frames are the size of a hover preview; nothing is written to disk.
-pub fn poster_frame_wide(path: String, pos: f64) -> Result<Vec<u8>, String> {
+/// The frame of one of the home screen's large cards: `poster_frame` decoded wider, to fit the card's
+/// box in device pixels (`width`, 0 for the widest; `poster_box`). The storyboard is not asked, its
+/// frames are the size of a hover preview; nothing is written to disk.
+pub fn poster_frame_wide(path: String, pos: f64, width: u32) -> Result<Vec<u8>, String> {
     init();
     if !std::path::Path::new(&path).exists() {
         return Err("file is gone".to_string());
     }
-    let mut session = ThumbSession::open_width(&path, POSTER_WIDE)?;
+    let (max_w, max_h) = poster_box(width);
+    let mut session = ThumbSession::open_fit(&path, max_w, max_h)?;
     let (pts, jpeg) = session.frame_at(pos.max(0.0), MAX_INTERVAL)?;
     Ok(respond(pts, &jpeg))
 }
@@ -1118,6 +1133,29 @@ fn luma_of(frame: &Video) -> Option<crop::Luma<'_>> {
         depth: c.depth as u32,
         full_range: frame.color_range() == ffmpeg::util::color::Range::JPEG,
     })
+}
+
+/// The largest even size of a `w` × `h` picture that fits inside `max_w` × `max_h`, never enlarged.
+fn fit_even(w: f64, h: f64, max_w: u32, max_h: u32) -> (u32, u32) {
+    let (w, h) = (w.max(1.0), h.max(1.0));
+    let scale = (f64::from(max_w) / w).min(f64::from(max_h) / h).min(1.0);
+    // Rounding either side can step past its bound (720×3840 into 640×360 rounds to 68 wide and so
+    // 362 high), so each is held to its own.
+    let out_w = (((w * scale).round().max(2.0) as u32).min(max_w).max(2)) & !1;
+    let out_h = (((out_w as f64 * h / w).round().max(2.0) as u32).min(max_h).max(2)) & !1;
+    (out_w, out_h)
+}
+
+/// The box a card of `width` device pixels shows its picture in: that width by 16:9 of it, an upright
+/// picture standing whole inside it. 0 asks for the widest.
+///
+/// **A poster is decoded at the size it is drawn.** Skathi keeps the decoded pixels of every `<img>`
+/// it shows (gpui's `RenderImage`, in its asset cache) besides the texture, and an image drawn below
+/// 0.8 of its size gets a second, smaller copy from its resampler on top of both. A 960 px frame on a
+/// 640 px card was two textures and two pixel buffers.
+fn poster_box(width: u32) -> (u32, u32) {
+    let w = if width == 0 { POSTER_WIDE } else { width.clamp(POSTER_MIN, POSTER_WIDE) };
+    (w, (w * 9).div_ceil(16))
 }
 
 fn respond(pts: f64, jpeg: &[u8]) -> Vec<u8> {
@@ -1628,6 +1666,69 @@ pub fn thumb_start(path: String, duration: f64) {
 #[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
+    /// A card's box is its width by 16:9, within the poster's limits; an upright picture stands whole
+    /// in it, and nothing is enlarged.
+    #[test]
+    fn a_poster_fits_its_cards_box() {
+        use super::{fit_even, poster_box};
+        assert_eq!(poster_box(640), (640, 360));
+        assert_eq!(poster_box(0), (960, 540));
+        assert_eq!(poster_box(4000), (960, 540));
+        assert_eq!(poster_box(10), (64, 36));
+        // A 4K frame into the large card's box, a phone's upright one into it, a small file left as it is.
+        assert_eq!(fit_even(3840.0, 2160.0, 640, 360), (640, 360));
+        assert_eq!(fit_even(1080.0, 1920.0, 640, 360), (202, 358));
+        assert_eq!(fit_even(720.0, 3840.0, 640, 360), (68, 360));
+        assert_eq!(fit_even(480.0, 270.0, 640, 360), (480, 270));
+        // The storyboard's width alone, as before: only the width is bounded.
+        assert_eq!(fit_even(1920.0, 800.0, 320, u32::MAX), (320, 132));
+    }
+
+    /// A poster from the screen is put in place by a rename once it is let in, never written in place
+    /// first: refused (its folder forgotten since the write began), nothing is left under either name.
+    #[test]
+    fn a_frame_poster_is_in_place_only_once_let_in() {
+        use super::{cache_epoch, cache_gate, file_poster, revoke};
+        let dir = std::env::temp_dir().join(format!("fp-poster-commit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("poster.fpp");
+        let listing = || -> Vec<String> {
+            let mut names: Vec<String> =
+                std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        };
+        let root = format!("/fp-test-{}-poster-commit", std::process::id());
+        let source = format!("{root}/film.mkv");
+        // Refused: its folder forgotten after the write began.
+        let epoch = cache_epoch();
+        revoke(&mut cache_gate(), &root);
+        assert!(!file_poster(&file, &source, epoch, b"refused").unwrap());
+        assert!(listing().is_empty(), "{:?}", listing());
+        // Let in: only the poster's own name, with the bytes written.
+        assert!(file_poster(&file, &source, cache_epoch(), b"kept").unwrap());
+        assert_eq!(listing(), vec!["poster.fpp".to_string()]);
+        assert_eq!(std::fs::read(&file).unwrap(), b"kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A saved poster is scaled down to the card that asks, and handed over untouched when it fits.
+    #[test]
+    fn a_saved_poster_is_fitted_to_the_card() {
+        use super::fit_jpeg;
+        let (w, h) = (960u32, 540u32);
+        let rgb: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, (i / w % 256) as u8, 90]).collect();
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 78)
+            .encode(&rgb, w, h, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let size = |bytes: &[u8]| image::load_from_memory(bytes).map(|i| (i.width(), i.height())).unwrap();
+        assert_eq!(size(&fit_jpeg(&jpeg, 640).unwrap()), (640, 360));
+        assert_eq!(size(&fit_jpeg(&jpeg, 384).unwrap()), (384, 216));
+        assert!(matches!(fit_jpeg(&jpeg, 960).unwrap(), std::borrow::Cow::Borrowed(_)));
+        assert!(matches!(fit_jpeg(&jpeg, 0).unwrap(), std::borrow::Cow::Borrowed(_)));
+    }
+
     /// A torrent's folder going away takes the storyboard's file with it when
     /// the file is inside that folder, and only then (`release_under`).
     #[test]
@@ -2139,14 +2240,46 @@ fn poster_file(id: &str) -> Option<PathBuf> {
     Some(posters_dir()?.join(format!("{:016x}.fpp", h.finish())))
 }
 
-/// The saved poster for `id`, if there is one. Answers with the same 8-byte
-/// header the decoded posters use, so the caller cannot tell them apart.
-pub fn poster_saved(id: String) -> Result<Vec<u8>, String> {
+/// The saved poster for `id`, if there is one, fitted to the box of a card `width` device pixels
+/// wide (`poster_box`; 0 as it was filed). Answers with the same 8-byte header the decoded posters
+/// use, so the caller cannot tell them apart.
+///
+/// The file keeps the widest size, so one file serves every card; a smaller card is given a smaller
+/// picture rather than the page being handed 960 px to draw at 400 (`poster_box` says why).
+pub fn poster_saved(id: String, width: u32) -> Result<Vec<u8>, String> {
     let file = poster_file(&id).ok_or("no cache directory")?;
     let bytes = std::fs::read(file).map_err(|_| "no saved poster".to_string())?;
     let (jpeg, _) = poster_parse(&bytes).ok_or("unreadable poster")?;
-    Ok(respond(0.0, jpeg))
+    Ok(respond(0.0, &fit_jpeg(jpeg, width)?))
 }
+
+/// A JPEG fitted to a card's box (`poster_box`); the same bytes when it already fits.
+fn fit_jpeg(jpeg: &[u8], width: u32) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    use std::borrow::Cow;
+    if width == 0 {
+        return Ok(Cow::Borrowed(jpeg));
+    }
+    let (max_w, max_h) = poster_box(width);
+    let decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(jpeg)).map_err(|e| e.to_string())?;
+    let (w, h) = image::ImageDecoder::dimensions(&decoder);
+    if w <= max_w && h <= max_h {
+        return Ok(Cow::Borrowed(jpeg));
+    }
+    let decoded = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?.to_rgb8();
+    let (out_w, out_h) = fit_even(f64::from(w), f64::from(h), max_w, max_h);
+    // Catmull-Rom: a reduction of at most a few times keeps its edges, where the triangle filter the
+    // filing uses softens a second time what was softened once.
+    let small = image::imageops::resize(&decoded, out_w, out_h, image::imageops::FilterType::CatmullRom);
+    let mut out = Vec::new();
+    // Above the filing's quality: this is a second encoding of the same picture.
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, POSTER_REFIT_QUALITY)
+        .encode(small.as_raw(), out_w, out_h, image::ExtendedColorType::Rgb8)
+        .map_err(|e| format!("jpeg: {e}"))?;
+    Ok(Cow::Owned(out))
+}
+
+/// The quality of a saved poster scaled down for a card (`fit_jpeg`).
+const POSTER_REFIT_QUALITY: u8 = 88;
 
 /// `(jpeg, source path)` out of a stored poster.
 fn poster_parse(bytes: &[u8]) -> Option<(&[u8], String)> {
@@ -2255,6 +2388,8 @@ pub fn poster_from_frame(id: String, source: String) -> Result<bool, String> {
 }
 
 fn save_frame_poster(id: &str, source: &str, frame: &[u8]) -> Result<bool, String> {
+    // Noted before anything is made: a purge or a clear after this refuses the commit.
+    let epoch = cache_epoch();
     // History off is private wholesale, which `is_private` answers for a URL too.
     if is_private(source) {
         return Ok(false);
@@ -2282,19 +2417,31 @@ fn save_frame_poster(id: &str, source: &str, frame: &[u8]) -> Result<bool, Strin
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
         .encode(rgb, out_w, out_h, image::ExtendedColorType::Rgb8)
         .map_err(|e| format!("jpeg: {e}"))?;
-    if let Err(e) = std::fs::write(&file, poster_bytes(source, &jpeg)) {
-        // A write cut short leaves a partial file that the next read would take for a poster.
-        let _ = std::fs::remove_file(&file);
-        return Err(e.to_string());
-    }
-    // Asked again after the write: a folder excluded while the frame was being scaled has had its
-    // posters purged already (the page sets the roots, then purges), and the purge may have run
-    // before this file existed. Either the purge saw the file, or this sees the exclusion.
-    if is_private(source) {
-        let _ = std::fs::remove_file(&file);
+    if !file_poster(&file, source, epoch, &poster_bytes(source, &jpeg))? {
         return Ok(false);
     }
     eprintln!("[poster] {id}: saved from the frame on screen");
+    Ok(true)
+}
+
+/// Puts a poster in place at `file` the way the storyboards are (`commit_cache_write`): written
+/// under a temporary name beside it, then renamed under the gate the purges hold, and only if its
+/// source is still not private and nothing covering it was cleared or forgotten since `epoch`.
+/// **A saved read never sees a poster that was not let in**: written in place and deleted when the
+/// second check refused it, the file was there in between for any read of it (`poster_saved`).
+/// False when refused; the temporary file goes either way (one an interrupted run left is swept
+/// at start, `sweep_leftovers`).
+fn file_poster(file: &Path, source: &str, epoch: u64, bytes: &[u8]) -> Result<bool, String> {
+    let dir = file.parent().ok_or("no poster folder")?;
+    let tmp = dir.join(tmp_name(source));
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if !commit_cache_write(source, epoch, || std::fs::rename(&tmp, file).is_ok()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Ok(false);
+    }
     Ok(true)
 }
 

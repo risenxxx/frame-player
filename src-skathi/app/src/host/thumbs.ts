@@ -133,13 +133,24 @@ export function posterFrame(arg: { path: string; pos: number }): Promise<ArrayBu
   return call('thumbs.posterFrame', () => mpv.posterFrame(String(arg.path ?? ''), Number(arg.pos) || 0).then(arrayBuffer));
 }
 
-/** The same for the home screen's large cards: a wider frame, decoded and not kept. */
-export function posterFrameWide(arg: { path: string; pos: number }): Promise<ArrayBuffer> {
-  return call('thumbs.posterFrameWide', () => mpv.posterFrameWide(String(arg.path ?? ''), Number(arg.pos) || 0).then(arrayBuffer));
+/**
+ * The same for the home screen's large cards: a wider frame, decoded and not kept. `width` is the
+ * card's width in device pixels; the frame fits its 16:9 box (0: the widest the host makes).
+ */
+export function posterFrameWide(arg: { path: string; pos: number; width?: number }): Promise<ArrayBuffer> {
+  return call('thumbs.posterFrameWide', () =>
+    mpv.posterFrameWide(String(arg.path ?? ''), Number(arg.pos) || 0, devicePixels(arg.width)).then(arrayBuffer),
+  );
 }
 
-export function posterSaved(arg: { id: string }): Promise<ArrayBuffer> {
-  return call('thumbs.posterSaved', () => arrayBuffer(mpv.posterSaved(String(arg.id ?? ''))));
+/** The poster filed for `id`, fitted to a card `width` device pixels wide (0: as filed). */
+export function posterSaved(arg: { id: string; width?: number }): Promise<ArrayBuffer> {
+  return call('thumbs.posterSaved', () => mpv.posterSaved(String(arg.id ?? ''), devicePixels(arg.width)).then(arrayBuffer));
+}
+
+function devicePixels(width: number | undefined): number {
+  const w = Math.round(Number(width) || 0);
+  return w > 0 ? w : 0;
 }
 
 /** Where mpv is to write the frame a poster is made from (frame-poster.ts); emptied first. */
