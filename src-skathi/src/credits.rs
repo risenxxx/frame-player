@@ -1,8 +1,15 @@
-//! Finding an episode's closing credits without chapters, by the picture.
+//! Finding an episode's closing credits without chapters, by their song and by
+//! the picture.
 //!
-//! The opening is found by sound (`intro.rs`), but closing credits often run
-//! under a different song each episode, so there the sound shares nothing.
-//! What they do share is how they look: text on black. So the last minutes are
+//! **By the song first.** A series whose credits run under the same song each
+//! episode shares it with its neighbour, as it shares its opening, and
+//! `intro::ending_find` finds it the same way. That is the only way to find
+//! credits drawn over a picture, which the search below cannot see; and the
+//! song can end before the file does, when a scene follows the credits.
+//!
+//! **By the picture otherwise.** Closing credits often run under a different
+//! song each episode, so there the sound shares nothing. What they do share is
+//! how they look: text on black. So the last minutes are
 //! sampled one keyframe every few seconds, and the credits are the last long
 //! run of frames that are almost entirely black. A subtitle line inside that
 //! run means somebody is still talking — a dark scene, not the credits — so the
@@ -21,7 +28,11 @@
 //! hunting for a cluster across gigabytes of zeros was measured spinning a core
 //! for ten minutes — which is what the deadline is also for.
 //!
-//! What it cannot do: credits over a picture, credits that are not at the end
+//! **The two together** (`combine`): a run of black that starts right after the
+//! song (a distributor's list of the dub's cast after the series' own credits)
+//! is one stretch with it, to the end of the file.
+//!
+//! What the picture cannot do: credits over a picture, credits that are not at the end
 //! (a scene after them longer than `END_TAIL_SECONDS`), a show whose dark scene
 //! runs into black credits with no subtitles to tell the two apart.
 
@@ -69,6 +80,9 @@ const LONE_LINE_GAP_SECONDS: f64 = 20.0;
 /// translator's credit sits at the same moment in every language's track.
 const SAME_LINE_SECONDS: f64 = 1.0;
 
+/// Black that starts this soon after the song ends continues the same credits.
+const JOIN_SECONDS: f64 = GAP_SECONDS;
+
 /// The most the whole search may take, decoding and reading included.
 const DEADLINE: Duration = Duration::from_secs(15);
 
@@ -92,20 +106,48 @@ struct Cue {
     end: f64,
 }
 
-/// The closing credits of `path`, from their start to the end of the file;
-/// `None` when no run of black frames at the end is long enough. `subtitles`
-/// are external subtitle files of the same video, read for their timing only.
-pub fn credits_find(path: String, subtitles: Vec<String>) -> Result<Option<Span>, String> {
+/// The closing credits of `path`: their song shared with one of `neighbours`
+/// (other episodes of the season, tried in order), a run of black frames at
+/// the end, or both together. They reach the end of the file unless a scene
+/// follows the song; `None` when neither search found them. `subtitles` are
+/// external subtitle files of the same video, read for their timing only.
+pub fn credits_find(path: String, subtitles: Vec<String>, neighbours: Vec<String>) -> Result<Option<Span>, String> {
     crate::thumbs::init();
     let _qos = crate::thumbs::background_qos_scoped();
+    // One epoch for every neighbour: a clear of the caches during the search
+    // revokes all its writes. A neighbour that cannot be read is skipped: the
+    // next one, or the picture, may still answer.
+    let epoch = crate::thumbs::cache_epoch();
+    let song = neighbours.iter().find_map(|n| crate::intro::ending_find(&path, n, epoch).ok().flatten());
+    let (duration, black) = by_picture(&path, &subtitles)?;
+    Ok(combine(song, black, duration))
+}
+
+/// The credits from what each search found, in a file of `duration` seconds.
+fn combine(song: Option<Span>, black: Option<Span>, duration: f64) -> Option<Span> {
+    let Some(song) = song else { return black };
+    // Black right after the song, or the song close enough to the end that
+    // only a logo can follow it: the credits run to the end of the file.
+    let joined = black.is_some_and(|b| b.start - song.end <= JOIN_SECONDS && b.end > song.end);
+    if joined || duration - song.end <= END_TAIL_SECONDS {
+        return Some(Span { start: song.start, end: duration });
+    }
+    // A scene after the song: the credits are the song alone, and black at
+    // the very end after that scene is left to the end screen.
+    Some(song)
+}
+
+/// The file's duration, and the credits the picture shows: the last long run
+/// of black, from its start to the end of the file.
+fn by_picture(path: &str, subtitles: &[String]) -> Result<(f64, Option<Span>), String> {
     let deadline = Instant::now() + DEADLINE;
     // FFmpeg asks the callback while it opens, probes and reads, so the
     // deadline holds wherever the time runs out — a file with holes included.
-    let mut ictx = ffmpeg::format::input_with_interrupt(&path, move || Instant::now() >= deadline)
+    let mut ictx = ffmpeg::format::input_with_interrupt(path, move || Instant::now() >= deadline)
         .map_err(|e| format!("open: {e}"))?;
     let duration = ictx.duration() as f64 / 1_000_000.0;
     if duration < MIN_FILE_SECONDS {
-        return Ok(None);
+        return Ok((duration, None));
     }
     // Every time here is counted from the start of the file, which is where the
     // player counts from: a transport stream's timestamps begin at 900 s, and
@@ -114,17 +156,17 @@ pub fn credits_find(path: String, subtitles: Vec<String>) -> Result<Option<Span>
     let file_start = unsafe { (*ictx.as_ptr()).start_time };
     let origin = if file_start == ffmpeg::ffi::AV_NOPTS_VALUE { 0.0 } else { file_start as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE) };
     let samples = sample_backward(&mut ictx, duration, origin, deadline)?;
-    let Some((start, last_dark)) = run_from_samples(&samples, duration) else { return Ok(None) };
+    let Some((start, last_dark)) = run_from_samples(&samples, duration) else { return Ok((duration, None)) };
     // A subtitle file that could not be read is dialogue nobody checked, so the
     // run is not offered on its silence either.
-    let Some(external) = subtitles.iter().map(|p| external_cues(p)).collect::<Option<Vec<_>>>() else { return Ok(None) };
+    let Some(external) = subtitles.iter().map(|p| external_cues(p)).collect::<Option<Vec<_>>>() else { return Ok((duration, None)) };
     let mut cues: Vec<Cue> = external.into_iter().flatten().collect();
     // Subtitles that could not be read to the end say nothing about whether
     // somebody is still talking, so the run is not offered on their silence.
-    let Some(embedded) = embedded_cues(&mut ictx, start, duration, origin, deadline) else { return Ok(None) };
+    let Some(embedded) = embedded_cues(&mut ictx, start, duration, origin, deadline) else { return Ok((duration, None)) };
     cues.extend(embedded);
-    let Some(start) = after_dialogue(start, last_dark, &cues, &samples) else { return Ok(None) };
-    Ok(Some(Span { start, end: duration }))
+    let Some(start) = after_dialogue(start, last_dark, &cues, &samples) else { return Ok((duration, None)) };
+    Ok((duration, Some(Span { start, end: duration })))
 }
 
 /// Keyframes from the end backward, newest first, until the run of black ends
@@ -594,15 +636,36 @@ mod tests {
         assert_eq!(parse_cues(ass), vec![Cue { start: 3038.99, end: 3041.04 }]);
     }
 
+    /// A season whose credits run over a picture, measured (seconds): the song
+    /// matched in every pair of neighbours, and the picture found black only
+    /// where a distributor's cast list followed it.
+    #[test]
+    fn the_song_and_the_black_after_it_are_one() {
+        let song = |start, end| Some(Span { start, end });
+        // The cast list right after the song: to the end.
+        assert_eq!(combine(song(1327.0, 1416.3), song(1420.0, 1505.6), 1505.6), song(1327.0, 1505.6));
+        // A short black tail the picture does not call credits: the song is
+        // close enough to the end.
+        assert_eq!(combine(song(1315.4, 1401.8), None, 1427.0), song(1315.4, 1427.0));
+        // A scene after the song: the song alone, the black after the scene
+        // left to the end screen.
+        assert_eq!(combine(song(1225.4, 1311.7), None, 1427.3), song(1225.4, 1311.7));
+        assert_eq!(combine(song(1225.4, 1311.7), song(1395.0, 1427.3), 1427.3), song(1225.4, 1311.7));
+        // No song: the picture's answer, as before.
+        assert_eq!(combine(None, song(3047.75, 3109.0), 3109.0), song(3047.75, 3109.0));
+        assert_eq!(combine(None, None, 3109.0), None);
+    }
+
     /// Real files by hand:
-    /// `FP_CREDITS=… [FP_CREDITS_SUBS=…] cargo test credits::tests::real -- --ignored --nocapture`.
+    /// `FP_CREDITS=… [FP_CREDITS_SUBS=…] [FP_CREDITS_NEXT=…] cargo test credits::tests::real -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn real_file() {
         let Ok(path) = std::env::var("FP_CREDITS") else { return };
         let subs: Vec<String> = std::env::var("FP_CREDITS_SUBS").map(|s| vec![s]).unwrap_or_default();
+        let next: Vec<String> = std::env::var("FP_CREDITS_NEXT").map(|s| vec![s]).unwrap_or_default();
         let t = Instant::now();
-        let found = credits_find(path.clone(), subs).expect("credits_find");
+        let found = credits_find(path.clone(), subs, next).expect("credits_find");
         println!("{path}: {found:?} in {:.2} s", t.elapsed().as_secs_f64());
     }
 

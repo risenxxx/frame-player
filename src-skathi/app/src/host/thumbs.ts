@@ -196,10 +196,18 @@ export function introFind(arg: { path: string; neighbour: string }): Promise<{ s
 }
 
 /**
- * An episode's closing credits in `path`, from their start to the end of the file: the last long run
- * of black frames, moved past the last line of dialogue in its subtitles (the embedded ones, and the
- * external files in `subtitles`); `null` when none was found. A whole file on disk only.
+ * An episode's closing credits in `path`: their song, found by the sound it shares with one of
+ * `neighbours` (other episodes of the season, tried in order), and the last long run of black
+ * frames, moved past the last line of dialogue in its subtitles (the embedded ones, and the external
+ * files in `subtitles`). They end where the file does, or earlier when a scene follows the song;
+ * `null` when none was found. Whole files on disk only.
  */
-export function creditsFind(arg: { path: string; subtitles: string[] }): Promise<{ start: number; end: number } | null> {
-  return call('thumbs.creditsFind', () => mpv.creditsFind(String(arg.path ?? ''), (arg.subtitles ?? []).map(String)));
+export function creditsFind(arg: {
+  path: string;
+  subtitles: string[];
+  neighbours: string[];
+}): Promise<{ start: number; end: number } | null> {
+  return call('thumbs.creditsFind', () =>
+    mpv.creditsFind(String(arg.path ?? ''), (arg.subtitles ?? []).map(String), (arg.neighbours ?? []).map(String)),
+  );
 }

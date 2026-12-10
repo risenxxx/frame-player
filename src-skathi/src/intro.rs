@@ -18,7 +18,16 @@
 //! are complete (`torrent_local_path`, which the live session answers piece by piece).
 //!
 //! What it cannot do: a film, an episode with no neighbour, a cold open that
-//! moves the theme, closing credits that change their music each episode.
+//! moves the theme.
+//!
+//! **The ending song the same way** (`ending_find`): the last `TAIL_SECONDS` of
+//! the two episodes instead of the first ten minutes. A series whose credits run
+//! over a picture, under the same song each episode, has nothing for the search
+//! by the picture (`credits.rs`, text on black) to find; measured on a season of
+//! one such series, the song matched in every pair of neighbours, to within a
+//! second of where the picture says it starts and ends, a scene after it
+//! included. Credits that change their music each episode are still left to the
+//! picture.
 //!
 //! **A fingerprint is kept on disk** (`<cache>/intro/<hash>.fp`, ~18 KB, see
 //! [`disk`]): making one reads the first ten minutes of the file, which for a
@@ -45,6 +54,11 @@ const RATE: u32 = 11025;
 /// eight minutes in the series this was measured on; ten covers them and costs
 /// a second.
 const HEAD_SECONDS: f64 = 600.0;
+
+/// How far back from the end an ending song is looked for: the song itself and
+/// a scene after it of up to about four minutes. Measured: an episode whose
+/// song began 3:22 before the end.
+const TAIL_SECONDS: f64 = 360.0;
 
 /// An episode shorter than this is not searched for one: an opening of 20 s
 /// inside a ten-minute short would be a large share of it, and a short's
@@ -101,6 +115,15 @@ impl Piece {
     }
 }
 
+/// Which minutes of an episode a fingerprint is of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Part {
+    /// The first `HEAD_SECONDS`, where the opening is.
+    Head,
+    /// The last `TAIL_SECONDS`, where the ending song is.
+    Tail,
+}
+
 #[derive(Debug, PartialEq)]
 struct Fingerprint {
     items: Vec<u32>,
@@ -108,7 +131,7 @@ struct Fingerprint {
     start: f64,
 }
 
-type Key = (String, u64, Option<SystemTime>);
+type Key = (String, u64, Option<SystemTime>, Part);
 
 fn cache() -> &'static Mutex<HashMap<Key, Arc<Fingerprint>>> {
     static CACHE: std::sync::OnceLock<Mutex<HashMap<Key, Arc<Fingerprint>>>> = std::sync::OnceLock::new();
@@ -118,17 +141,30 @@ fn cache() -> &'static Mutex<HashMap<Key, Arc<Fingerprint>>> {
 /// The opening of `path`, found by comparing it with `neighbour` — another
 /// episode of the same season. `None` when nothing long enough is shared.
 pub fn intro_find(path: String, neighbour: String) -> Result<Option<Span>, String> {
+    // Noted once, when the search is taken: a clear of the caches while either
+    // file is decoded revokes both writes, not only the one under way.
+    shared_find(&path, &neighbour, Part::Head, crate::thumbs::cache_epoch())
+}
+
+/// The ending song of `path`, found by comparing its last minutes with
+/// `neighbour`'s — another episode of the same season. `None` when nothing long
+/// enough is shared. It can end before the file does: a scene after the
+/// credits follows it. `epoch` is the cache's when the whole search was taken
+/// (`thumbs::cache_epoch`), so a clear during it revokes the writes of every
+/// neighbour tried, not only of the one under way.
+pub fn ending_find(path: &str, neighbour: &str, epoch: u64) -> Result<Option<Span>, String> {
+    shared_find(path, neighbour, Part::Tail, epoch)
+}
+
+fn shared_find(path: &str, neighbour: &str, part: Part, epoch: u64) -> Result<Option<Span>, String> {
     if path == neighbour {
         return Ok(None);
     }
     crate::thumbs::init();
     let _qos = crate::thumbs::background_qos_scoped();
     let config = Configuration::preset_test2();
-    // Noted once, when the search is taken: a clear of the caches while either
-    // file is decoded revokes both writes, not only the one under way.
-    let epoch = crate::thumbs::cache_epoch();
-    let a = fingerprint(&path, &config, epoch)?;
-    let b = fingerprint(&neighbour, &config, epoch)?;
+    let a = fingerprint(path, &config, epoch, part)?;
+    let b = fingerprint(neighbour, &config, epoch, part)?;
     let Some(a) = a else { return Ok(None) };
     let Some(b) = b else { return Ok(None) };
     let segments = match_fingerprints(&a.items, &b.items, &config).map_err(|e| format!("match: {e:?}"))?;
@@ -144,7 +180,8 @@ pub fn intro_find(path: String, neighbour: String) -> Result<Option<Span>, Strin
 }
 
 /// The longest piece, grown by its neighbours at the same alignment — or
-/// nothing that passes for an opening.
+/// nothing that passes for an opening (or an ending song: the same bounds hold
+/// for both).
 fn intro_from_pieces(pieces: &[Piece]) -> Option<Span> {
     let longest = pieces
         .iter()
@@ -174,22 +211,22 @@ fn intro_from_pieces(pieces: &[Piece]) -> Option<Span> {
     (MIN_INTRO_SECONDS..=MAX_INTRO_SECONDS).contains(&length).then_some(span)
 }
 
-/// The fingerprint of the first `HEAD_SECONDS` of the file's default audio,
-/// from memory or the disk when the file has not changed. `None` for a file
-/// too short or without sound.
-fn fingerprint(path: &str, config: &Configuration, epoch: u64) -> Result<Option<Arc<Fingerprint>>, String> {
+/// The fingerprint of `part` of the file's default audio, from memory or the
+/// disk when the file has not changed. `None` for a file too short or without
+/// sound.
+fn fingerprint(path: &str, config: &Configuration, epoch: u64, part: Part) -> Result<Option<Arc<Fingerprint>>, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
-    let key = (path.to_string(), meta.len(), meta.modified().ok());
+    let key = (path.to_string(), meta.len(), meta.modified().ok(), part);
     if let Some(hit) = cache().lock().map_err(|e| e.to_string())?.get(&key) {
         return Ok(Some(hit.clone()));
     }
     let stamp = disk::Stamp::of(path, &meta);
-    let file = if crate::thumbs::is_private(path) { None } else { disk::dir().map(|dir| disk::file_in(&dir, &stamp)) };
+    let file = if crate::thumbs::is_private(path) { None } else { disk::dir().map(|dir| disk::file_in(&dir, &stamp, part)) };
     let kept = file.as_deref().and_then(|file| disk::read(file, &stamp));
     let made = match kept {
         Some(kept) => kept,
         None => {
-            let Some(made) = decode(path, config)? else { return Ok(None) };
+            let Some(made) = decode(path, config, part)? else { return Ok(None) };
             if let Some(file) = &file {
                 disk::write(file, &stamp, epoch, &made);
             }
@@ -205,16 +242,22 @@ fn fingerprint(path: &str, config: &Configuration, epoch: u64) -> Result<Option<
     Ok(Some(made))
 }
 
-fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, String> {
+fn decode(path: &str, config: &Configuration, part: Part) -> Result<Option<Fingerprint>, String> {
     // Opening and probing count against the deadline too: FFmpeg asks the
     // callback while it reads, so a file it is fighting is abandoned wherever
     // the time runs out.
     let deadline = std::time::Instant::now() + DEADLINE;
     let mut ictx = ffmpeg::format::input_with_interrupt(path, move || std::time::Instant::now() >= deadline)
         .map_err(|e| format!("open: {e}"))?;
-    if (ictx.duration() as f64 / 1_000_000.0) < MIN_EPISODE_SECONDS {
+    let duration = ictx.duration() as f64 / 1_000_000.0;
+    if duration < MIN_EPISODE_SECONDS {
         return Ok(None);
     }
+    // The stretch of the file decoded, in seconds from its start.
+    let (from, until) = match part {
+        Part::Head => (0.0, HEAD_SECONDS),
+        Part::Tail => ((duration - TAIL_SECONDS).max(0.0), f64::INFINITY),
+    };
     let Some(stream) = ictx.streams().best(ffmpeg::media::Type::Audio) else { return Ok(None) };
     let index = stream.index();
     // The picture's packets are read too, and that is most of the bytes. Setting
@@ -247,6 +290,13 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
     printer.start(RATE, 1).map_err(|e| format!("fingerprint: {e:?}"))?;
     let mut decoded = ffmpeg::frame::Audio::empty();
     let mut mono = ffmpeg::frame::Audio::empty();
+    if from > 0.0 {
+        // To the keyframe at or before it: the fingerprint's `start` is where
+        // decoding really began, so an earlier landing costs only a few seconds
+        // more of sound.
+        let ts = ((from + offset) * 1_000_000.0) as i64;
+        ictx.seek(ts, ..=ts).map_err(|e| format!("seek: {e}"))?;
+    }
     let mut first: Option<f64> = None;
     // Sound decoded so far, in seconds: the clock for frames without a
     // timestamp, so that a stream without any still stops at the limit.
@@ -263,11 +313,11 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
             continue;
         }
         while decoder.receive_frame(&mut decoded).is_ok() {
-            let t = decoded.pts().map_or(heard, |pts| pts as f64 * tb - offset);
+            let t = decoded.pts().map_or(from + heard, |pts| pts as f64 * tb - offset);
             if decoded.rate() > 0 {
                 heard += decoded.samples() as f64 / f64::from(decoded.rate());
             }
-            if t >= HEAD_SECONDS || heard >= HEAD_SECONDS * 2.0 {
+            if t >= until || heard >= (duration.min(until) - from) * 2.0 {
                 break 'packets;
             }
             first.get_or_insert(t.max(0.0));
@@ -295,9 +345,10 @@ fn decode(path: &str, config: &Configuration) -> Result<Option<Fingerprint>, Str
     Ok(Some(Fingerprint { items, start: first.unwrap_or(0.0) }))
 }
 
-/// The fingerprints on disk: one file per source, `<cache>/intro/<hash>.fp`.
+/// The fingerprints on disk: one file per source and part,
+/// `<cache>/intro/<hash>.fp` for the head and `<hash>.end.fp` for the tail.
 ///
-/// The name is a hash of the path alone (`name_for`), so a source has one file,
+/// The name is a hash of the path alone (`name_for`) and the part, so a source has one file of each,
 /// replaced when the source changes, and forgetting it is one removal with
 /// nothing to read. The header repeats the path, the size and the mtime in
 /// full, and an entry is used only when all three still agree — a hash is not
@@ -315,11 +366,11 @@ pub(crate) mod disk {
     use std::path::{Path, PathBuf};
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{Fingerprint, DISK_BUDGET_BYTES};
+    use super::{Fingerprint, Part, DISK_BUDGET_BYTES};
 
     const MAGIC: &[u8; 4] = b"FPIF";
     /// Raised whenever the layout or the fingerprint's own algorithm (its
-    /// configuration, `HEAD_SECONDS`, the decoding) changes, so that what an
+    /// configuration, `HEAD_SECONDS`, `TAIL_SECONDS`, the decoding) changes, so that what an
     /// older build kept is made again rather than matched against.
     const VERSION: u8 = 1;
     const EXT: &str = "fp";
@@ -351,16 +402,22 @@ pub(crate) mod disk {
         Some(dir)
     }
 
-    pub(super) fn file_in(dir: &Path, stamp: &Stamp) -> PathBuf {
-        dir.join(name_for(&stamp.path))
+    pub(super) fn file_in(dir: &Path, stamp: &Stamp, part: Part) -> PathBuf {
+        dir.join(name_for(&stamp.path, part))
     }
 
     /// A hash of the path alone (`thumbs::path_hash`): one file per source,
     /// replaced when the source changes (its header says what it was made
     /// from), and found without reading anything when the source is forgotten —
     /// its temporary files start with the same hash.
-    pub(super) fn name_for(path: &str) -> String {
-        format!("{:016x}.{EXT}", crate::thumbs::path_hash(path))
+    /// The tail's name keeps the head's prefix, so the temporary files of
+    /// both are found by the same hash.
+    pub(super) fn name_for(path: &str, part: Part) -> String {
+        let hash = crate::thumbs::path_hash(path);
+        match part {
+            Part::Head => format!("{hash:016x}.{EXT}"),
+            Part::Tail => format!("{hash:016x}.end.{EXT}"),
+        }
     }
 
     fn fnv(bytes: &[u8]) -> u32 {
@@ -474,12 +531,14 @@ pub(crate) mod disk {
         }
     }
 
-    /// The one kept for `path`: its name depends on the path alone, so this is
-    /// one removal, whether the file is still there or not.
+    /// The ones kept for `path`: their names depend on the path alone, so this
+    /// is a removal per part, whether the file is still there or not.
     pub fn forget(path: &str) {
         // Not `dir()`: a store that was never made has nothing to forget.
         let dir = crate::commands::cache_dir().join("intro");
-        let _ = std::fs::remove_file(dir.join(name_for(path)));
+        for part in [Part::Head, Part::Tail] {
+            let _ = std::fs::remove_file(dir.join(name_for(path, part)));
+        }
         crate::thumbs::remove_tmps(&dir, Some(path));
     }
 
@@ -567,11 +626,16 @@ mod tests {
     #[test]
     fn the_name_is_the_path() {
         let dir = std::path::Path::new("/c/intro");
-        let one = disk::file_in(dir, &stamp("/v/e01.mkv", 1, 1));
-        assert_eq!(one, disk::file_in(dir, &stamp("/v/e01.mkv", 2, 3)));
-        assert_eq!(one, dir.join(disk::name_for("/v/e01.mkv")));
-        assert_ne!(one, disk::file_in(dir, &stamp("/v/e02.mkv", 1, 1)));
-        assert!(disk::name_for("/v/e01.mkv").ends_with(".fp"));
+        let one = disk::file_in(dir, &stamp("/v/e01.mkv", 1, 1), Part::Head);
+        assert_eq!(one, disk::file_in(dir, &stamp("/v/e01.mkv", 2, 3), Part::Head));
+        assert_eq!(one, dir.join(disk::name_for("/v/e01.mkv", Part::Head)));
+        assert_ne!(one, disk::file_in(dir, &stamp("/v/e02.mkv", 1, 1), Part::Head));
+        assert!(disk::name_for("/v/e01.mkv", Part::Head).ends_with(".fp"));
+        // The tail beside it: another file, the same extension and prefix.
+        let tail = disk::name_for("/v/e01.mkv", Part::Tail);
+        assert_ne!(one, dir.join(&tail));
+        assert!(tail.ends_with(".fp"));
+        assert!(tail.starts_with(&disk::name_for("/v/e01.mkv", Part::Head)[..17]));
     }
 
     /// Forgetting a source takes its interrupted writes and no other's; the
@@ -583,7 +647,7 @@ mod tests {
         let mine = crate::thumbs::tmp_name("/v/e01.mkv");
         let other = crate::thumbs::tmp_name("/v/e02.mkv");
         let old = format!("{:016x}.1-0.tmp", crate::thumbs::path_hash("/v/e03.mkv"));
-        let kept = disk::name_for("/v/e01.mkv");
+        let kept = disk::name_for("/v/e01.mkv", Part::Head);
         for name in [&mine, &other, &old, &kept] {
             std::fs::write(dir.join(name), b"x").unwrap();
         }
@@ -643,7 +707,7 @@ mod tests {
         assert_eq!(disk::decode(&disk::encode(&s, &Fingerprint { items: vec![], start: 0.0 }), &s), None);
     }
 
-    /// Two real episodes of one season, by hand:
+    /// Two real episodes of one season, by hand, the opening and the ending song:
     /// `FP_INTRO_A=… FP_INTRO_B=… cargo test intro::tests::real -- --ignored --nocapture`.
     #[test]
     #[ignore]
@@ -652,7 +716,10 @@ mod tests {
         for (x, y) in [(&a, &b), (&b, &a)] {
             let t = std::time::Instant::now();
             let found = intro_find(x.clone(), y.clone()).expect("intro_find");
-            println!("{x}: {found:?} in {:.2} s", t.elapsed().as_secs_f64());
+            println!("{x}: opening {found:?} in {:.2} s", t.elapsed().as_secs_f64());
+            let t = std::time::Instant::now();
+            let found = ending_find(x, y, crate::thumbs::cache_epoch()).expect("ending_find");
+            println!("{x}: ending {found:?} in {:.2} s", t.elapsed().as_secs_f64());
         }
     }
 }

@@ -9,10 +9,13 @@
  *   theme music, so the first minutes of this episode are compared with a
  *   neighbour from the queue (`introFind`, src/intro.rs) and the stretch they
  *   share is the opening.
- * - **The credits, by the picture.** Their music changes from episode to
- *   episode, but they look the same: text on black. The last long run of black
- *   frames is the credits, moved past the last line of dialogue in the
- *   subtitles (`creditsFind`, src/credits.rs).
+ * - **The credits, by their song and by the picture** (`creditsFind`,
+ *   src/credits.rs). A series that keeps its ending song shares it with a
+ *   neighbour as it shares its opening, and that finds credits drawn over a
+ *   picture; they end before the file does when a scene follows them. Credits
+ *   whose music changes each episode still look the same: text on black. The
+ *   last long run of black frames is the credits, moved past the last line of
+ *   dialogue in the subtitles.
  *
  * The answers feed the same button as a chapter would (`endscreen.svelte.ts`).
  * Only whole files on disk are read: a local file, or a torrent's file once
@@ -40,6 +43,10 @@ const INTRO_DELAY_MS = 4000;
 /// The credits later: they are needed only at the end, and by then the
 /// external subtitles they are checked against have been found.
 const CREDITS_DELAY_MS = 30_000;
+
+/// How often a neighbour still downloading is asked whether it has arrived,
+/// when the credits were not found without it.
+const NEIGHBOUR_POLL_MS = 30_000;
 
 export interface FoundSpan {
   /// The source it was found for, as mpv holds it.
@@ -95,6 +102,10 @@ async function wholeOnDisk(path: string): Promise<string | null> {
 const introSearches = latest();
 const creditsSearches = latest();
 
+/// Bumped when a neighbour the credits' search had to leave out has arrived
+/// whole: the search runs again, for the file still open.
+let creditsRetry = $state(0);
+
 async function searchIntro(path: string, candidates: string[]) {
   const run = introSearches.begin();
   // One search, one admission: each `introFind` binds its own writes to the
@@ -116,13 +127,44 @@ async function searchIntro(path: string, candidates: string[]) {
   }
 }
 
-async function searchCredits(path: string, subtitles: string[]) {
+async function searchCredits(path: string, subtitles: string[], candidates: string[]) {
   const run = creditsSearches.begin();
+  // A clear of the caches ends the wait for a neighbour: the search it would
+  // start again could write a fingerprint after the clear (as `searchIntro`).
+  const clears = thumbCacheClears();
   const here = await wholeOnDisk(path);
   if (!here || run.stale) return;
-  const span = await creditsFind({ path: here, subtitles }).catch(() => null);
-  if (run.stale || !span) return;
-  found.credits = { path, start: span.start, end: span.end };
+  // The neighbours whose bytes are all here; the host tries them in order.
+  // One still downloading is never read (holes read as zeros), but waited for.
+  const neighbours: string[] = [];
+  const waiting: string[] = [];
+  for (const candidate of candidates) {
+    const there = await wholeOnDisk(candidate);
+    if (run.stale) return;
+    if (there) neighbours.push(there);
+    else waiting.push(candidate);
+  }
+  if (thumbCacheClears() !== clears) return;
+  const span = await creditsFind({ path: here, subtitles, neighbours }).catch(() => null);
+  if (run.stale) return;
+  if (span) {
+    found.credits = { path, start: span.start, end: span.end };
+    return;
+  }
+  // Nothing without them: try again once one of them has arrived. Ends with
+  // the run — another file, another queue, a retry of its own.
+  while (waiting.length > 0) {
+    await new Promise((resolve) => setTimeout(resolve, NEIGHBOUR_POLL_MS));
+    if (run.stale || thumbCacheClears() !== clears) return;
+    for (const candidate of waiting) {
+      const there = await wholeOnDisk(candidate);
+      if (run.stale || thumbCacheClears() !== clears) return;
+      if (there) {
+        creditsRetry += 1;
+        return;
+      }
+    }
+  }
 }
 
 /// The neighbours an opening is compared with: the next episode first, the
@@ -162,12 +204,17 @@ export function initSkipDetect() {
   $effect(() => {
     const path = player.filePath;
     if (!path || !player.hasFile || player.hasChapters || player.duration <= 0 || !found.whole) return;
+    // The queue, for the song's neighbours, as the opening's search reads it,
+    // and a neighbour that has finished downloading since.
+    void playlist.entries.length;
+    void player.playlistPos;
+    void creditsRetry;
     if (untrack(() => creditsOf(path))) return;
     const timer = setTimeout(() => {
       // The external subtitle files mpv found for it, of every language: the
       // timing of any of them says when somebody is still talking.
       const subtitles = player.subTracks.filter((t) => t.external && t.path).map((t) => t.path as string);
-      void searchCredits(path, subtitles);
+      void searchCredits(path, subtitles, neighbours(path));
     }, CREDITS_DELAY_MS);
     return () => {
       clearTimeout(timer);

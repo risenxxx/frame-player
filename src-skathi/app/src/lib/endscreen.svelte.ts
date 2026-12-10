@@ -68,7 +68,7 @@ function insideSkipped(pos: number): boolean {
   }
   if (endOfFile.skipUsed === FOUND_CREDITS) {
     const found = creditsOf(player.filePath);
-    return !!found && pos >= found.start;
+    return !!found && pos >= found.start && (creditsReachEnd(found.end) || pos < found.end);
   }
   return chapterAt(pos)?.index === endOfFile.skipUsed;
 }
@@ -109,12 +109,37 @@ function foundIntroHint(now: number, used: number): SkipHint | null {
   };
 }
 
-/// The offer over closing credits found by the picture (`skip-detect.svelte.ts`):
-/// the next entry, as a last chapter of credits offers. Without a different
-/// file next there is nothing to propose — the end screen comes on its own.
+/// Found credits this close to the end of the file run to it: the host and mpv
+/// can disagree on a duration by a frame or two.
+const CREDITS_END_SLACK = 1;
+
+function creditsReachEnd(end: number): boolean {
+  return end >= playback.duration - CREDITS_END_SLACK;
+}
+
+/// The offer over closing credits found by their song or the picture
+/// (`skip-detect.svelte.ts`): the next entry, as a last chapter of credits
+/// offers. Without a different file next there is nothing to propose — the end
+/// screen comes on its own. Credits with a scene after them are skipped to that
+/// scene instead, as an opening is.
 function foundCreditsHint(now: number, used: number): SkipHint | null {
   const found = creditsOf(player.filePath);
   if (!found || used === FOUND_CREDITS) return null;
+  if (!creditsReachEnd(found.end)) {
+    const span = Math.min(found.end - found.start, SKIP_MAX_WINDOW);
+    const left = found.start + span - now;
+    if (left <= 0 || left > span) return null;
+    return {
+      kind: 'credits',
+      from: FOUND_CREDITS,
+      start: found.start,
+      chapter: null,
+      to: found.end,
+      entry: null,
+      left: left / span,
+      fade: Math.min(1, left / SKIP_FADE),
+    };
+  }
   const after = neighbour(1);
   if (!after || after.path === player.filePath || after.index === player.playlistPos) return null;
   const span = Math.min(found.end - found.start, SKIP_MAX_WINDOW);
