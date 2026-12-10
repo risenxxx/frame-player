@@ -145,18 +145,20 @@
     <div class="menu-title">{t('osc.delay')}</div>
     <!-- The first page's stepper, on `secondary-sub-delay`: the second
          subtitle is usually another release's file, off by its own amount. -->
-    <div class="delayrow">
-      <button class="speedopt" aria-label="-0.1" onclick={() => nudgeSecondDelay(-DELAY_STEP)}>−</button>
-      <span class="delayval">{formatDelay(secondSub.delay)}</span>
-      <button class="speedopt" aria-label="+0.1" onclick={() => nudgeSecondDelay(DELAY_STEP)}>+</button>
-      <span class="delaysep"></span>
-      <button
-        class="speedopt delayreset"
-        disabled={delayIsZero(secondSub.delay)}
-        onclick={() => setSecondDelay(0)}
-      >
-        {t('osc.delay_reset')}
-      </button>
+    <div class="delaybox">
+      <div class="delayrow">
+        <button class="speedopt" aria-label="-0.1" onclick={() => nudgeSecondDelay(-DELAY_STEP)}>−</button>
+        <span class="delayval">{formatDelay(secondSub.delay)}</span>
+        <button class="speedopt" aria-label="+0.1" onclick={() => nudgeSecondDelay(DELAY_STEP)}>+</button>
+        <span class="delaysep"></span>
+        <button
+          class="speedopt delayreset"
+          disabled={delayIsZero(secondSub.delay)}
+          onclick={() => setSecondDelay(0)}
+        >
+          {t('osc.delay_reset')}
+        </button>
+      </div>
     </div>
     {:else}
     <MenuBack />
@@ -306,21 +308,23 @@
     </div>
     <!-- Stays open on click: a delay is dialled in by repeated nudges while
          watching the result, not chosen once from a list. -->
-    <div class="delayrow">
-      <button class="speedopt" aria-label="-0.1" onclick={() => onNudgeDelay(kind!, -DELAY_STEP)}>−</button>
-      <span class="delayval">{formatDelay(fileDelay(kind!))}</span>
-      <button class="speedopt" aria-label="+0.1" onclick={() => onNudgeDelay(kind!, DELAY_STEP)}>+</button>
-      <span class="delaysep"></span>
-      <!-- Always rendered, only disabled: the menu is anchored by its bottom
-           edge, so a control appearing here would move the −/+ row the moment the
-           delay leaves zero — right under the cursor that is clicking it. -->
-      <button
-        class="speedopt delayreset"
-        disabled={delayIsZero(fileDelay(kind!))}
-        onclick={() => onResetDelay(kind!)}
-      >
-        {t('osc.delay_reset')}
-      </button>
+    <div class="delaybox">
+      <div class="delayrow">
+        <button class="speedopt" aria-label="-0.1" onclick={() => onNudgeDelay(kind!, -DELAY_STEP)}>−</button>
+        <span class="delayval">{formatDelay(fileDelay(kind!))}</span>
+        <button class="speedopt" aria-label="+0.1" onclick={() => onNudgeDelay(kind!, DELAY_STEP)}>+</button>
+        <span class="delaysep"></span>
+        <!-- Always rendered, only disabled: the menu is anchored by its bottom
+             edge, so a control appearing here would move the −/+ row the moment the
+             delay leaves zero — right under the cursor that is clicking it. -->
+        <button
+          class="speedopt delayreset"
+          disabled={delayIsZero(fileDelay(kind!))}
+          onclick={() => onResetDelay(kind!)}
+        >
+          {t('osc.delay_reset')}
+        </button>
+      </div>
     </div>
     {#if kind === 'audio' && output.name}
       <!-- The output device's own lag, kept for that device rather than for
@@ -332,18 +336,20 @@
       >
         {t('osc.device_offset', { device: output.name })}
       </div>
-      <div class="delayrow">
-        <button class="speedopt" aria-label="-0.05" onclick={() => nudgeDeviceOffset(-DEVICE_STEP)}>−</button>
-        <span class="delayval">{formatDelay(output.offset)}</span>
-        <button class="speedopt" aria-label="+0.05" onclick={() => nudgeDeviceOffset(DEVICE_STEP)}>+</button>
-        <span class="delaysep"></span>
-        <button
-          class="speedopt delayreset"
-          disabled={delayIsZero(output.offset)}
-          onclick={() => setDeviceOffset(0)}
-        >
-          {t('osc.delay_reset')}
-        </button>
+      <div class="delaybox">
+        <div class="delayrow">
+          <button class="speedopt" aria-label="-0.05" onclick={() => nudgeDeviceOffset(-DEVICE_STEP)}>−</button>
+          <span class="delayval">{formatDelay(output.offset)}</span>
+          <button class="speedopt" aria-label="+0.05" onclick={() => nudgeDeviceOffset(DEVICE_STEP)}>+</button>
+          <span class="delaysep"></span>
+          <button
+            class="speedopt delayreset"
+            disabled={delayIsZero(output.offset)}
+            onclick={() => setDeviceOffset(0)}
+          >
+            {t('osc.delay_reset')}
+          </button>
+        </div>
       </div>
     {/if}
     {#if kind === 'sub'}
@@ -580,11 +586,20 @@
     }
   }
 
+  /* The row's inset is the padding of a box around it, not a margin of its
+     own: on a page long enough to scroll (the second subtitle's is) the
+     scrollable area ends at the last child's border box, so a bottom margin
+     there was dropped and the stepper sat 6px off the panel's edge
+     against 14px at its sides. A padding is inside the border box and counts
+     wherever the page ends. */
+  .delaybox {
+    padding: 2px 8px 6px;
+  }
+
   .delayrow {
     display: flex;
     align-items: center;
     gap: 2px;
-    margin: 2px 8px 6px;
     /* The shape of `.segmented` (app.css) and of `.speedrow`. */
     padding: 3px;
     background: var(--fill);
@@ -593,8 +608,8 @@
 
   /* The last row of a menu (the audio and the subtitle tracks end in one): as far from the bottom as
      from the sides, 8px and the list's 6. */
-  .delayrow:last-child {
-    margin-bottom: 8px;
+  .delaybox:last-child {
+    padding-bottom: 8px;
   }
 
   .delayval {

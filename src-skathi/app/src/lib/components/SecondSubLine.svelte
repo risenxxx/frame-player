@@ -40,7 +40,8 @@
       windowH,
       chrome.topBarPx,
       bars.reach,
-      !chrome.idle,
+      // Out of the bars' way at once, back only once they have faded.
+      !subShift.faded,
       subShift.enabled,
     ),
   );
