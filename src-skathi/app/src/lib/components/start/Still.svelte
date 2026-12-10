@@ -8,6 +8,7 @@
   import { isNetworkSource } from '$lib/player.svelte';
   import { linkHost, type RecentItem } from '$lib/recents';
   import { parseTorrentUrl } from '$lib/source';
+  import Blurred from '$lib/components/Blurred.svelte';
   import Glyph from './Glyph.svelte';
 
   interface Props {
@@ -18,13 +19,38 @@
 
   const torrent = $derived(parseTorrentUrl(item.path) !== null);
   const done = $derived(item.dur > 0 ? Math.min(100, (item.pos / item.dur) * 100) : 0);
+
+  /// The picture's own shape, once it has loaded. A frame of a film fills the 16:9 box; an upright one
+  /// (a phone's video) stands whole in the middle of it, over a blurred copy of itself, as a torrent's
+  /// upright poster does (TorrentCard); `cover` cut it to a strip as wide as the card. Its width is
+  /// written as a share of the box, so no engine's `contain` is relied on.
+  let natural = $state<{ src: string; w: number; h: number } | null>(null);
+  const shape = $derived(item.poster && natural?.src === item.poster ? natural : null);
+  const upright = $derived(!!shape && shape.w / shape.h < 16 / 9 - 0.05);
+  const uprightShare = $derived(shape ? ((shape.w / shape.h) * 9 * 100) / 16 : 100);
+
+  function measured(e: Event) {
+    const img = e.currentTarget as HTMLImageElement;
+    if (item.poster && img.naturalWidth > 0 && img.naturalHeight > 0) natural = { src: item.poster, w: img.naturalWidth, h: img.naturalHeight };
+  }
 </script>
 
 <span class="still" class:gone={item.missing}>
   {#if item.missing}
     <span class="still-tile"><Glyph name="folder" size={26} /></span>
   {:else if item.poster}
-    <img src={item.poster} alt="" draggable="false" />
+    {#if upright}
+      <!-- Baked, not filtered: a `filter: blur()` is drawn again with every frame. -->
+      <span class="still-wash"><Blurred src={item.poster} /><span class="still-dim"></span></span>
+    {/if}
+    <img
+      src={item.poster}
+      alt=""
+      draggable="false"
+      class:upright
+      style={upright ? `width: ${uprightShare}%; left: ${(100 - uprightShare) / 2}%` : ''}
+      onload={measured}
+    />
   {:else if torrent}
     <span class="still-tile"><Glyph name="film" size={24} /></span>
   {:else if isNetworkSource(item.path)}
@@ -66,6 +92,23 @@
     object-fit: cover;
     transform: scale(1.001);
     transition: transform 280ms cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+
+  /* Whole, at the box's height, its width set from its shape (`uprightShare`). */
+  .still img.upright {
+    position: absolute;
+    top: 0;
+  }
+
+  .still-wash {
+    position: absolute;
+    inset: 0;
+  }
+
+  .still-dim {
+    position: absolute;
+    inset: 0;
+    background: rgb(0 0 0 / 0.28);
   }
 
   :global(.card-open:hover) .still img,
