@@ -871,12 +871,31 @@ describe('a poster read when the history is cleared', () => {
     const clearing = clearHistory();
     // A width change on the start screen, whose cards are still the old ones.
     savedPoster.mockClear();
-    savedPoster.mockImplementationOnce(async () => new ArrayBuffer(64));
     await wantPosters([{ id, width: 512, wide: false }]);
     expect(savedPoster).not.toHaveBeenCalled();
     expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
     cleared();
     await clearing;
+  });
+});
+
+describe('a torrent poster read when a folder is excluded', () => {
+  it('is dropped, as its card does not carry the file the poster was filed under', async () => {
+    const HASH = '78bcf88ca2dca689d8e0ac2551b7a38e9a404773';
+    persistPosition(`http://127.0.0.1:51234/t/${HASH}/0/ep0.mkv`, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    // The download is under the folder; the card's own id and URL are not.
+    await addExcludedFolder();
+    land(new ArrayBuffer(64));
+    await reading;
+    const card = history.recent.find((r) => r.id === id);
+    expect(card).toBeDefined();
+    expect(card?.poster ?? null).toBeNull();
   });
 });
 

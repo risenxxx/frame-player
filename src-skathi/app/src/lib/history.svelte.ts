@@ -1100,6 +1100,12 @@ let linkSwitches = 0;
 /// on disk, so no read is started for them and none is shown (`posterAllowed`).
 const posterDeleting = new Set<string>();
 let clearing = false;
+/// How many folders were excluded, and how many purges are under way (`addExcludedFolder`). A
+/// torrent's saved poster is filed and purged under the file it was downloaded to, which its card
+/// does not carry, so an exclusion drops every read begun before it and shows none while it runs;
+/// the cards ask again when the list is read after it.
+let exclusions = 0;
+let excluding = 0;
 
 function posterInvalidated(id: string) {
   posterRevision.set(id, (posterRevision.get(id) ?? 0) + 1);
@@ -1110,10 +1116,11 @@ interface PosterToken {
   revision: number;
   switches: number;
   clears: number;
+  exclusions: number;
 }
 
 function posterToken(id: string): PosterToken {
-  return { revision: posterRevision.get(id) ?? 0, switches: linkSwitches, clears };
+  return { revision: posterRevision.get(id) ?? 0, switches: linkSwitches, clears, exclusions };
 }
 
 /**
@@ -1128,14 +1135,18 @@ function posterToken(id: string): PosterToken {
  *   nothing at all is shown while it runs (`clearing`): a read begun during it has the new count;
  * - **a saved poster being deleted** (`dropPoster`, its card still listed): `posterDeleting`;
  * - **its source private** — a folder excluded, the history switched off: the list's own test
- *   (`isPrivatePath`, as `loadRecent` asks it), true from the moment either is recorded;
+ *   (`isPrivatePath`, as `loadRecent` asks it), true from the moment either is recorded; and, as
+ *   a torrent card's source is the file it was downloaded to, which the card does not carry, any
+ *   exclusion drops every read begun before it and shows nothing while its purge runs
+ *   (`exclusions`, `excluding`);
  * - **link posters** — off now, or switched since the read began (`linkSwitches`): a frame filed as
  *   the switch went off is on disk until its capture deletes it again (frame-poster.ts), and a
  *   read can find it in between and hold it past a switch back on.
  */
 function posterAllowed(item: RecentItem, token: PosterToken): boolean {
-  if (clearing || posterDeleting.has(item.id)) return false;
+  if (clearing || excluding || posterDeleting.has(item.id)) return false;
   if ((posterRevision.get(item.id) ?? 0) !== token.revision || token.clears !== clears) return false;
+  if (token.exclusions !== exclusions) return false;
   if (isPrivatePath(item.path) || isPrivatePath(item.id)) return false;
   const link = isNetworkSource(item.path) && !parseTorrentUrl(item.path);
   return !link || (linkPostersOn() && token.switches === linkSwitches);
@@ -1175,13 +1186,14 @@ export async function wantPosters(asks: readonly PosterAsk[]) {
     // order): that read's picture is the one to keep, whichever finishes last.
     const superseded = posterDone.get(id) !== mark;
     const live = history.recent.find((r) => r.id === id);
-    if (buf && buf.byteLength > 8 && live && !superseded && posterAllowed(live, token)) {
+    const allowed = !!live && posterAllowed(live, token);
+    if (buf && buf.byteLength > 8 && live && !superseded && allowed) {
       if (live.poster) URL.revokeObjectURL(live.poster);
       live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
     }
-    // Decoded for an entry that has left the list: whatever comes back under
-    // its id starts over.
-    if (!live && !superseded) posterDone.delete(id);
+    // Decoded for an entry that has left the list, or dropped (`posterAllowed`): whatever is asked
+    // under its id next starts over.
+    if (!allowed && !superseded) posterDone.delete(id);
     if (run.stale) return;
   }
 }
@@ -1649,11 +1661,17 @@ export async function addExcludedFolder() {
   if (typeof dir !== 'string') return;
   if (!history.prefs.excluded.includes(dir)) {
     history.prefs.excluded = [...history.prefs.excluded, dir];
+    exclusions++;
     saveHistoryPrefs();
     // Order matters: the folder is in the list before anything is deleted, so a
     // write racing this purge (the position timer fires every ~5 s) is already
     // refused by `isPrivatePath` rather than landing behind it.
-    await purgeFolder(dir);
+    excluding++;
+    try {
+      await purgeFolder(dir);
+    } finally {
+      excluding--;
+    }
     void loadRecent();
   }
 }
