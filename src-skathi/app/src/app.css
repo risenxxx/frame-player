@@ -1072,7 +1072,14 @@ html[data-theme='minimal'] .set-panel {
   gap: 1px;
 }
 
+/* `flex: none`, not the row's `flex: 1`: in a column that basis of 0 makes each
+   option's height a share of the column's. While the column's height is auto
+   that share is just its content, but Skathi lays a cached subtree out inside
+   the box it last measured, and there the options split it evenly — a one-line
+   device stood taller than its text until hovering it rebuilt the subtree, then
+   jumped back. */
 .segmented.vertical .segopt {
+  flex: none;
   min-height: 30px;
   text-align: left;
   white-space: normal;
