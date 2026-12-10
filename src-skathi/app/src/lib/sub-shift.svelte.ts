@@ -36,11 +36,10 @@
  * the viewer picked for the window). mpv has no animation for
  * a property, and driving one from here would be ~15 writes on its core thread
  * per fade; going first reads as the subtitles getting out of the way, which is
- * what they are doing. The way back is the other way round: the line comes
- * down once the bar has faded (`subShift.faded`, at the viewer's fade speed),
- * not as it starts to — coming down at once put it under the bar for the
- * length of the fade, and a line that waits that long is not something anyone
- * sees.
+ * what they are doing. The way back waits a little: a share of the fade
+ * (`RETURN_SHARE`), so the line lands where the bar has nearly gone rather
+ * than under the bar at full strength (at once) or after the whole fade, which
+ * read as a delay of its own (the end of the fade plus mpv's redraw).
  */
 
 import { untrack } from 'svelte';
@@ -50,7 +49,6 @@ import { mpvConfSet } from '$host/mpv';
 
 import { bars } from './bars.svelte';
 import { chrome } from './chrome.svelte';
-import { fadeOffMs } from './chrome-fade';
 import { DEFAULT_SUB_MARGIN_Y, liftCeiling } from './main-line';
 import { player } from './player.svelte';
 
@@ -73,6 +71,12 @@ const SUB_GAP = 8;
 /// mpv's core thread.
 const MIN_STEP = 0.2;
 
+/// How far into the bars' fade out the lines step back, as a share of it.
+/// Measured on screen with a one-line cue: at 0.5 the line lands on glass at
+/// 0.11–0.17 of its strength, at 0.4 at about 0.3, at once at 0.85 (the rule in
+/// docs/rules/tracks-and-subtitles.md).
+const RETURN_SHARE = 0.5;
+
 const ENABLED_KEY = 'frameplayer.subLift';
 
 function loadEnabled(): boolean {
@@ -93,11 +97,10 @@ class SubShift {
   /// Until then its default, which is also what a refusal leaves in place.
   marginY = $state(DEFAULT_SUB_MARGIN_Y);
 
-  /// The bars have gone idle *and finished fading out* (`chrome.fadeMs` after
-  /// `chrome.idle`, the timer `faded.svelte.ts` keeps for the bars themselves). What the lines step back on, for both of them: on
-  /// `chrome.idle` itself the main line came down at the start of the fade and
-  /// sat under the still visible bar for its length. Coming back is instant,
-  /// as the lift is.
+  /// The bars have gone idle and are far enough into their fade out
+  /// (`RETURN_SHARE` of `chrome.fadeMs`) for the lines to step back. What both
+  /// lines step back on: on `chrome.idle` itself the main line came down under
+  /// the bar at full strength. Coming back up is instant, as the lift is.
   faded = $state(false);
 
   /// While the pointer is over the main line or drags it (MainSubLine.svelte):
@@ -227,16 +230,15 @@ function applyEffect() {
 }
 
 function fadedEffect() {
-  // Set a fade after the bars go idle and cleared the moment they come back:
-  // the lines go up at once and come down once nothing is fading over them.
+  // Set partway into the fade after the bars go idle and cleared the moment
+  // they come back: the lines go up at once and come down as the bar goes.
   $effect(() => {
     if (!chrome.idle) {
       subShift.faded = false;
       return;
     }
-    // The viewer's fade speed, and the margin `faded()` adds to it, so the
-    // lines move after the last frame of the fade rather than on it.
-    const done = setTimeout(() => (subShift.faded = true), fadeOffMs(untrack(() => chrome.fadeMs)));
+    // At the viewer's fade speed: the slow fade keeps the bar up for longer.
+    const done = setTimeout(() => (subShift.faded = true), untrack(() => chrome.fadeMs) * RETURN_SHARE);
     return () => clearTimeout(done);
   });
 }

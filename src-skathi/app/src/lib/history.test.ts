@@ -194,6 +194,13 @@ describe('persistPosition', () => {
     expect(positionsLoad()['/f/a.mkv']).toBeUndefined();
   });
 
+  it('forgets a file left in its closing credits', () => {
+    persistPosition('/f/a.mkv', 1200, 1400, undefined, 1290);
+    expect(positionsLoad()['/f/a.mkv']).toBeDefined();
+    persistPosition('/f/a.mkv', 1300, 1400, undefined, 1290); // 93%, but in the credits
+    expect(positionsLoad()['/f/a.mkv']).toBeUndefined();
+  });
+
   it('can record a clip shorter than the flat threshold', () => {
     // The relative half of the floor is not optional: with a flat 15 s a 17 s
     // clip had a two-second window between "not started" and "already
