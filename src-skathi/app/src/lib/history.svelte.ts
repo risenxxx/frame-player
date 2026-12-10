@@ -750,7 +750,10 @@ export const FINISHED_FRACTION = 0.97;
 /// file, or one whose credits are not known (closing-credits.ts).
 function creditsFrom(path: string): number | null {
   if (path !== player.filePath) return null;
-  const chapters = player.chapters.map((c) => ({ time: c.time, credits: skipKind(c) === 'credits' }));
+  // Only this file's chapters: right after a file opens the list is still the
+  // previous one's, whose credits would end this film wherever it resumes.
+  const own = player.chaptersOf === path ? player.chapters : [];
+  const chapters = own.map((c) => ({ time: c.time, credits: skipKind(c) === 'credits' }));
   return closingCreditsStart(chapters, player.duration, creditsOf(path)?.start ?? null);
 }
 
@@ -794,6 +797,18 @@ export function positionKept(
   return watched && !finished && !isSong(path, dur);
 }
 
+/// Who wants to hear that a file was finished as its position was written: the
+/// torrent store's "watched" mark, which otherwise hears it only from its
+/// once-a-second poll — and a pause in the credits followed by closing the
+/// window can fall between two polls, leaving the episode with neither a
+/// position nor the mark. `torrent/poll.svelte.ts` registers itself; it
+/// imports this module, so the call cannot go the other way.
+const finishedHooks: ((path: string) => void)[] = [];
+
+export function onFinished(hook: (path: string) => void) {
+  finishedHooks.push(hook);
+}
+
 export function persistPosition(
   path: string,
   pos: number,
@@ -807,6 +822,7 @@ export function persistPosition(
     const map = positionsLoad();
     const id = sourceId(path);
     const before = Object.keys(map);
+    if (finishedAt(path, pos, dur, credits)) for (const hook of finishedHooks) hook(path);
     if (!positionKept(path, pos, dur, credits)) delete map[id];
     // The title is only overwritten by a real one: mpv reports `media-title` a
     // beat after the file opens, and a null in the meantime must not erase what

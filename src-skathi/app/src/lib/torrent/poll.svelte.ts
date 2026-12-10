@@ -6,7 +6,7 @@
 import { isDemoSource } from '../demo.svelte';
 import { torrentBuffered, torrentPrefetch, torrentStatus } from '$host/torrents';
 
-import { finishedAt } from '../history.svelte';
+import { finishedAt, onFinished } from '../history.svelte';
 import { latest } from '../latest';
 import { player } from '../player.svelte';
 import { parseTorrentUrl } from '../source';
@@ -35,6 +35,14 @@ const BUFFER_POLL_MS = 2000;
 /// `reconcile`), and playing a complete episode of it again does not start it,
 /// so returning has to ask for the next episode again.
 const prefetched = new Set<string>();
+
+// A finish the history heard between two polls (a pause in the credits, then
+// the window closed): the mark is written there too. `markWatched` keeps one
+// entry per name, so hearing it twice is harmless.
+onFinished((path) => {
+  const ref = parseTorrentUrl(path);
+  if (ref) markWatched(ref.infoHash, torrentFileName(ref.infoHash, ref.index));
+});
 
 /**
  * Get the next episode ready while the current one plays.

@@ -31,6 +31,7 @@ export async function loadChapters() {
   // A demo's chapters are made up (demo.svelte.ts); its source has none to read.
   if (demo.on) return;
   const run = chapterReads.begin();
+  const of = player.filePath;
   const list = await readList('chapter-list', async (base, index) => {
     // A chapter without a time is not navigable, and mpv does not produce one —
     // but the read can also fail simply because the file went away underneath.
@@ -42,6 +43,7 @@ export async function loadChapters() {
   }).catch(() => [] as Chapter[]);
   if (run.stale) return;
   player.chapters = list;
+  player.chaptersOf = of;
 }
 
 /// Formatted at the call site rather than stored, so nameless chapters are

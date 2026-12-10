@@ -220,6 +220,10 @@ class Player {
   videoCrop = $state('');
 
   chapters = $state<Chapter[]>([]);
+  /// The file `chapters` was read from. The path changes as a file opens and the
+  /// list a read later, so between the two the list is the previous file's —
+  /// which the history must not take for this one's credits.
+  chaptersOf = $state<string | null>(null);
   /// Index of the chapter being played, or -1 when the file has none.
   chapterIndex = $state(-1);
 
