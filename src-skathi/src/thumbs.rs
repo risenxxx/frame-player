@@ -861,14 +861,17 @@ fn sweep_leftovers() {
 /// they are removed as well: they are unreadable to the current build anyway
 /// and would otherwise be the one place an excluded video could still be found.
 pub fn forget_thumbs_under(folder: String) -> usize {
-    // Saved posters are the same kind of thing kept in a different file, so a
-    // folder excluded from the history must take them with it — one caller,
-    // both stores, or the second one is the leak nobody checks.
-    purge_posters(&folder);
     let mut gate = cache_gate();
     // One rule with forgetting and deleting: a write of a file in the folder
     // already under way is revoked, and commits only if it started after this.
     revoke(&mut gate, &folder);
+    // Saved posters are the same kind of thing kept in a different file, so a
+    // folder excluded from the history must take them with it — one caller,
+    // both stores, or the second one is the leak nobody checks. Under the gate
+    // and after the revocation, as the storyboards below are: a poster's commit
+    // (`file_poster`) either landed before this and is removed here, or comes
+    // after it and is refused — whatever order the page set the private folders in.
+    purge_posters(&folder);
     // The openings' fingerprints are a third (intro.rs `disk`).
     crate::intro::disk::forget_under(&folder);
     let Some(dir) = thumbs_dir() else {
