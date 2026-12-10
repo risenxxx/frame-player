@@ -1133,8 +1133,10 @@ fn luma_of(frame: &Video) -> Option<crop::Luma<'_>> {
 fn fit_even(w: f64, h: f64, max_w: u32, max_h: u32) -> (u32, u32) {
     let (w, h) = (w.max(1.0), h.max(1.0));
     let scale = (f64::from(max_w) / w).min(f64::from(max_h) / h).min(1.0);
-    let out_w = ((w * scale).round().max(2.0) as u32).max(2) & !1;
-    let out_h = ((out_w as f64 * h / w).round().max(2.0) as u32).max(2) & !1;
+    // Rounding either side can step past its bound (720×3840 into 640×360 rounds to 68 wide and so
+    // 362 high), so each is held to its own.
+    let out_w = (((w * scale).round().max(2.0) as u32).min(max_w).max(2)) & !1;
+    let out_h = (((out_w as f64 * h / w).round().max(2.0) as u32).min(max_h).max(2)) & !1;
     (out_w, out_h)
 }
 
@@ -1670,6 +1672,7 @@ mod tests {
         // A 4K frame into the large card's box, a phone's upright one into it, a small file left as it is.
         assert_eq!(fit_even(3840.0, 2160.0, 640, 360), (640, 360));
         assert_eq!(fit_even(1080.0, 1920.0, 640, 360), (202, 358));
+        assert_eq!(fit_even(720.0, 3840.0, 640, 360), (68, 360));
         assert_eq!(fit_even(480.0, 270.0, 640, 360), (480, 270));
         // The storyboard's width alone, as before: only the width is bounded.
         assert_eq!(fit_even(1920.0, 800.0, 320, u32::MAX), (320, 132));

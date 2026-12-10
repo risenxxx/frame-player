@@ -1108,19 +1108,23 @@ export async function wantPosters(asks: readonly PosterAsk[]) {
     if (posterCovers(posterDone.get(id), ask)) continue;
     const item = history.recent.find((r) => r.id === id);
     if (!item || item.missing) continue;
-    posterDone.set(id, { width: ask.width, wide: ask.wide });
+    const mark = { width: ask.width, wide: ask.wide };
+    posterDone.set(id, mark);
     const revision = posterRevision.get(id) ?? 0;
     const buf = await posterOf({ ...item }, ask);
     // Filed from the screen meanwhile: that picture stands (`posterRenewed`).
     const renewed = (posterRevision.get(id) ?? 0) !== revision;
+    // Asked again at another width meanwhile (a later call; the reads are tasks and land in any
+    // order): that read's picture is the one to keep, whichever finishes last.
+    const superseded = posterDone.get(id) !== mark;
     const live = history.recent.find((r) => r.id === id);
-    if (buf && buf.byteLength > 8 && live && !renewed) {
+    if (buf && buf.byteLength > 8 && live && !renewed && !superseded) {
       if (live.poster) URL.revokeObjectURL(live.poster);
       live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
     }
     // Decoded for an entry that has left the list: whatever comes back under
     // its id starts over.
-    if (!live) posterDone.delete(id);
+    if (!live && !superseded) posterDone.delete(id);
     if (run.stale) return;
   }
 }
@@ -1137,7 +1141,9 @@ export async function posterRenewed(id: string) {
   const ask = posterAsked.get(id);
   if (!ask) return;
   const buf = await posterSaved({ id, width: ask.width }).catch(() => null);
-  if (posterRevision.get(id) !== revision) return;
+  // Filed again meanwhile, or asked for by a card since (`wantPosters`, which reads this same file
+  // at that card's width): the later read stands.
+  if (posterRevision.get(id) !== revision || posterDone.has(id)) return;
   const live = history.recent.find((r) => r.id === id);
   if (!buf || buf.byteLength <= 8 || !live) return;
   if (live.poster) URL.revokeObjectURL(live.poster);

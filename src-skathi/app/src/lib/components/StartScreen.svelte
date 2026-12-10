@@ -153,23 +153,27 @@
 
   const reach = $derived(inView(recentX, size));
   /// The pictures of what is on screen, each at the width its card draws it (`posterWidth`): a
-  /// recent card of the rail or of the whole list, or a torrent's picture.
+  /// recent card of the rail or of the grid (the whole list, or a search outside the centred
+  /// layout), or a torrent's picture. An entry shown by two cards has one picture, so it is asked
+  /// once, at the wider of the two.
   const wanted = $derived.by((): PosterAsk[] => {
     const scale = window.devicePixelRatio || 1;
+    const inGrid = home.all || (!!hits && size.layout !== 'center');
     const wide = size.large && !home.all;
-    const card = posterWidth(home.all ? gridCard(size.body, size.columns) : size.card, scale);
+    const card = posterWidth(inGrid ? gridCard(size.body, size.columns) : size.card, scale);
     const picture = posterWidth(TORRENT_PICTURE, scale);
-    return [
-      ...(has.recent && recentsShown
-        ? (hits || home.all ? cards : cards.slice(0, reach)).map((g) => ({ id: g.head.id, width: card, wide }))
-        : []),
-      ...(torrentsShown
-        ? torrents.flatMap((row) => {
-            const id = ofTorrent(history.recent, row.info_hash)?.id;
-            return id ? [{ id, width: picture, wide }] : [];
-          })
-        : []),
-    ];
+    const asks = new Map<string, PosterAsk>();
+    const ask = (id: string, width: number) => {
+      const had = asks.get(id);
+      if (!had || had.width < width) asks.set(id, { id, width, wide });
+    };
+    if (has.recent && recentsShown) for (const g of hits || home.all ? cards : cards.slice(0, reach)) ask(g.head.id, card);
+    if (torrentsShown)
+      for (const row of torrents) {
+        const id = ofTorrent(history.recent, row.info_hash)?.id;
+        if (id) ask(id, picture);
+      }
+    return [...asks.values()];
   });
   const wantedKey = $derived(wanted.map((a) => `${a.id}\t${a.width}\t${a.wide}`).join('\n'));
   $effect(() => {
