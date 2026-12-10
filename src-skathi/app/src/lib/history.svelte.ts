@@ -863,7 +863,10 @@ function dropPoster(id: string) {
   posterDeleting.add(id);
   void forgetPoster({ id })
     .catch(() => {})
-    .finally(() => posterDeleting.delete(id));
+    .finally(() => {
+      posterDeleting.delete(id);
+      retryPosters();
+    });
   for (const hook of posterForgottenHooks) hook(id);
 }
 
@@ -1172,30 +1175,65 @@ function posterCovers(done: { width: number; wide: boolean } | undefined, ask: {
 export async function wantPosters(asks: readonly PosterAsk[]) {
   const run = posterReads.begin();
   for (const ask of asks) {
-    const { id } = ask;
-    posterAsked.set(id, { width: ask.width, wide: ask.wide });
-    if (posterCovers(posterDone.get(id), ask)) continue;
-    const item = history.recent.find((r) => r.id === id);
-    // Nothing that could not be shown is read (`posterAllowed`, asked again when it lands).
-    if (!item || item.missing || !posterAllowed(item, posterToken(id))) continue;
-    const mark = { width: ask.width, wide: ask.wide };
-    posterDone.set(id, mark);
-    const token = posterToken(id);
-    const buf = await posterOf({ ...item }, ask);
-    // Asked again at another width meanwhile (a later call; the reads are tasks and land in any
-    // order): that read's picture is the one to keep, whichever finishes last.
-    const superseded = posterDone.get(id) !== mark;
-    const live = history.recent.find((r) => r.id === id);
-    const allowed = !!live && posterAllowed(live, token);
-    if (buf && buf.byteLength > 8 && live && !superseded && allowed) {
-      if (live.poster) URL.revokeObjectURL(live.poster);
-      live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
-    }
-    // Decoded for an entry that has left the list, or dropped (`posterAllowed`): whatever is asked
-    // under its id next starts over.
-    if (!allowed && !superseded) posterDone.delete(id);
+    posterAsked.set(ask.id, { width: ask.width, wide: ask.wide });
+    if (!(await readPoster(ask))) continue;
     if (run.stale) return;
   }
+}
+
+/// One card's picture (`wantPosters`, `retryPoster`); false when nothing was read.
+async function readPoster(ask: PosterAsk): Promise<boolean> {
+  const { id } = ask;
+  if (posterCovers(posterDone.get(id), ask)) return false;
+  const item = history.recent.find((r) => r.id === id);
+  // Nothing that could not be shown is read (`posterAllowed`, asked again when it lands).
+  if (!item || item.missing || !posterAllowed(item, posterToken(id))) return false;
+  const mark = { width: ask.width, wide: ask.wide };
+  posterDone.set(id, mark);
+  const token = posterToken(id);
+  const buf = await posterOf({ ...item }, ask);
+  // Asked again at another width meanwhile (a later call; the reads are tasks and land in any
+  // order): that read's picture is the one to keep, whichever finishes last.
+  const superseded = posterDone.get(id) !== mark;
+  const live = history.recent.find((r) => r.id === id);
+  const allowed = !!live && posterAllowed(live, token);
+  if (buf && buf.byteLength > 8 && live && !superseded && allowed) {
+    if (live.poster) URL.revokeObjectURL(live.poster);
+    live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
+  }
+  // Decoded for an entry that has left the list, or dropped (`posterAllowed`): whatever is asked
+  // under its id next starts over. A card still listed is asked again now: the list may have
+  // been read, and the screen asked, while this read still held its place.
+  if (!allowed && !superseded) {
+    posterDone.delete(id);
+    if (live) retryPoster(id);
+  }
+  return true;
+}
+
+/// Cards whose read was dropped while a clear, a purge or a deletion was under way: asked again
+/// when it ends (`retryPosters`).
+const posterRetries = new Set<string>();
+
+/**
+ * Ask again for the picture of a card whose read was dropped (`posterAllowed`), at the width it
+ * last asked, if it may have one now. While a clear, an exclusion's purge or its poster's deletion
+ * runs, it waits for that to end instead: a read started then would be dropped again.
+ */
+function retryPoster(id: string) {
+  const ask = posterAsked.get(id);
+  if (!ask) return;
+  if (clearing || excluding || posterDeleting.has(id)) {
+    posterRetries.add(id);
+    return;
+  }
+  void readPoster({ id, ...ask });
+}
+
+function retryPosters() {
+  const ids = [...posterRetries];
+  posterRetries.clear();
+  for (const id of ids) retryPoster(id);
 }
 
 /// A new poster was filed for `id` from the picture on screen (frame-poster.ts):
@@ -1214,7 +1252,11 @@ export async function posterRenewed(id: string) {
   // the later read stands. Filed again, or gone, meanwhile: `posterAllowed`.
   if (posterDone.has(id)) return;
   const live = history.recent.find((r) => r.id === id);
-  if (!buf || buf.byteLength <= 8 || !live || !posterAllowed(live, token)) return;
+  if (!buf || buf.byteLength <= 8 || !live) return;
+  if (!posterAllowed(live, token)) {
+    retryPoster(id);
+    return;
+  }
   if (live.poster) URL.revokeObjectURL(live.poster);
   live.poster = URL.createObjectURL(new Blob([new Uint8Array(buf, 8)], { type: 'image/jpeg' }));
   // A saved poster is as good as a wide decode: it was filed at the widest size.
@@ -1414,6 +1456,7 @@ export async function clearHistory() {
     await clearEverything();
   } finally {
     clearing = false;
+    retryPosters();
   }
   showOsd(t('osd.history_cleared'));
 }
@@ -1671,6 +1714,7 @@ export async function addExcludedFolder() {
       await purgeFolder(dir);
     } finally {
       excluding--;
+      retryPosters();
     }
     void loadRecent();
   }

@@ -897,5 +897,26 @@ describe('a torrent poster read when a folder is excluded', () => {
     expect(card).toBeDefined();
     expect(card?.poster ?? null).toBeNull();
   });
+
+  it('is asked again when it lands after the list was read again', async () => {
+    const HASH = '0123456789abcdef0123456789abcdef01234567';
+    persistPosition(`http://127.0.0.1:51234/t/${HASH}/1/ep1.mkv`, 30, 600);
+    await loadRecent();
+    const id = history.recent[0].id;
+    let land!: (buf: ArrayBuffer) => void;
+    savedPoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((resolve) => (land = resolve)));
+    const reading = wantPosters([{ id, width: 384, wide: false }]);
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'));
+    await addExcludedFolder();
+    // The list is read again and the screen asks while the old read still holds its place.
+    await loadRecent();
+    await wantPosters([{ id, width: 384, wide: false }]);
+    savedPoster.mockClear();
+    savedPoster.mockImplementationOnce(async () => new ArrayBuffer(64));
+    land(new ArrayBuffer(64));
+    await reading;
+    await vi.waitFor(() => expect(history.recent.find((r) => r.id === id)?.poster).toBeTruthy());
+    expect(savedPoster).toHaveBeenCalledTimes(1);
+  });
 });
 
