@@ -29,7 +29,15 @@ use crate::{
 pub struct InflightPiece {
     pub peer: PeerHandle,
     pub started: Instant,
+    /// FramePlayer patch: peers fetching the same piece alongside its owner, from its other end.
+    /// Only a piece a stream is reading next is shared (`try_join_critical`): one peer hands a piece
+    /// over at its own rate, and a stream blocked on a large piece otherwise waits for that one peer
+    /// while the rest of the swarm fetches pieces nobody is reading yet.
+    pub helpers: Vec<PeerHandle>,
 }
+
+/// FramePlayer patch: how many peers may join the owner of a piece a stream is waiting on.
+const MAX_HELPERS: usize = 3;
 
 /// Result of attempting to acquire a piece.
 #[derive(Debug)]
@@ -171,6 +179,7 @@ impl PieceTracker {
             InflightPiece {
                 peer,
                 started: Instant::now(),
+                helpers: Vec::new(),
             },
         );
         AcquireResult::Reserved(piece)
@@ -210,6 +219,7 @@ impl PieceTracker {
         let info = self.inflight.get_mut(&piece)?;
         info.peer = req.peer;
         info.started = Instant::now();
+        info.helpers.retain(|h| *h != req.peer);
 
         Some(AcquireResult::Stolen {
             piece,
@@ -244,13 +254,20 @@ impl PieceTracker {
     /// Moves all pieces owned by the peer from IN_FLIGHT back to QUEUED.
     /// Returns the number of pieces released.
     pub fn release_pieces_owned_by(&mut self, peer: PeerHandle) -> usize {
-        // Collect pieces to release (can't modify while iterating)
-        let pieces_to_release: Vec<_> = self
-            .inflight
-            .iter()
-            .filter(|(_, info)| info.peer == peer)
-            .map(|(p, _)| *p)
-            .collect();
+        // FramePlayer patch: a piece with helpers goes on with one of them as its owner rather than
+        // back to the queue, so what was fetched of it is not thrown away; the peer leaves every
+        // piece it was helping with.
+        let mut pieces_to_release = Vec::new();
+        for (piece, info) in self.inflight.iter_mut() {
+            info.helpers.retain(|h| *h != peer);
+            if info.peer == peer {
+                if info.helpers.is_empty() {
+                    pieces_to_release.push(*piece);
+                } else {
+                    info.peer = info.helpers.remove(0);
+                }
+            }
+        }
 
         let count = pieces_to_release.len();
         for piece in pieces_to_release {
@@ -258,6 +275,46 @@ impl PieceTracker {
             self.chunks.mark_piece_broken_if_not_have(piece);
         }
         count
+    }
+
+    /// FramePlayer patch: join a piece a stream is reading next as one more fetcher of it.
+    ///
+    /// `critical` is what the streams read next (`TorrentStreams::critical_pieces`). The first of
+    /// them that is in flight with another owner, that this peer has, and that has room for a
+    /// helper is shared with this peer, which then fetches its missing chunks from the far end while
+    /// the owner goes on from the start. Chunks from either are accepted (`is_assigned_to`).
+    pub fn try_join_critical(
+        &mut self,
+        peer: PeerHandle,
+        critical: &[ValidPieceIndex],
+        peer_has_piece: impl Fn(ValidPieceIndex) -> bool,
+    ) -> Option<ValidPieceIndex> {
+        for &piece in critical {
+            if self.chunks.is_piece_have(piece) || !peer_has_piece(piece) {
+                continue;
+            }
+            let Some(info) = self.inflight.get_mut(&piece) else {
+                continue;
+            };
+            if info.peer == peer || info.helpers.contains(&peer) || info.helpers.len() >= MAX_HELPERS {
+                continue;
+            }
+            info.helpers.push(peer);
+            return Some(piece);
+        }
+        None
+    }
+
+    /// FramePlayer patch: whether `peer` is still meant to fetch `piece` (its owner or a helper).
+    pub fn is_assigned_to(&self, piece: ValidPieceIndex, peer: PeerHandle) -> bool {
+        self.inflight
+            .get(&piece)
+            .is_some_and(|i| i.peer == peer || i.helpers.contains(&peer))
+    }
+
+    /// FramePlayer patch: whether a chunk has already arrived, from whichever peer.
+    pub fn is_chunk_downloaded(&self, chunk: &librqbit_core::lengths::ChunkInfo) -> bool {
+        self.chunks.is_chunk_downloaded(chunk)
     }
 
     // === QUERIES ===
@@ -371,6 +428,60 @@ mod tests {
 
     fn make_default_file_priorities(file_infos: &FileInfos) -> FilePriorities {
         (0..file_infos.len()).collect()
+    }
+
+    /// FramePlayer patch: reserve piece 0 for `owner` the way a peer would.
+    fn reserve_first(tracker: &mut PieceTracker, owner: PeerHandle) -> ValidPieceIndex {
+        let file_infos = make_test_file_infos(5);
+        let file_priorities = make_default_file_priorities(&file_infos);
+        match tracker.acquire_piece(AcquireRequest {
+            peer: owner,
+            peer_avg_time: None,
+            priority_pieces: std::iter::empty(),
+            file_priorities: &file_priorities,
+            file_infos: &file_infos,
+            peer_has_piece: |_| true,
+            can_steal: |_| true,
+        }) {
+            AcquireResult::Reserved(piece) => piece,
+            other => panic!("expected Reserved, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn helpers_join_a_critical_piece_up_to_the_limit_and_only_once() {
+        let mut tracker = PieceTracker::new(make_test_chunk_tracker(5));
+        let piece = reserve_first(&mut tracker, peer(1));
+        let critical = [piece];
+        // The owner itself does not join its own piece.
+        assert_eq!(tracker.try_join_critical(peer(1), &critical, |_| true), None);
+        // A peer that lacks the piece cannot help.
+        assert_eq!(tracker.try_join_critical(peer(2), &critical, |_| false), None);
+        for id in 2..=4 {
+            assert_eq!(tracker.try_join_critical(peer(id), &critical, |_| true), Some(piece));
+            assert!(tracker.is_assigned_to(piece, peer(id)));
+        }
+        // Joined once, and no more than MAX_HELPERS.
+        assert_eq!(tracker.try_join_critical(peer(2), &critical, |_| true), None);
+        assert_eq!(tracker.try_join_critical(peer(5), &critical, |_| true), None);
+        // A piece that is not in flight is reserved the usual way, not joined.
+        let queued = tracker.chunks().get_lengths().validate_piece_index(1).unwrap();
+        assert_eq!(tracker.try_join_critical(peer(5), &[queued], |_| true), None);
+    }
+
+    #[test]
+    fn a_helper_takes_over_a_piece_whose_owner_dies() {
+        let mut tracker = PieceTracker::new(make_test_chunk_tracker(5));
+        let piece = reserve_first(&mut tracker, peer(1));
+        assert_eq!(tracker.try_join_critical(peer(2), &[piece], |_| true), Some(piece));
+        // Nothing goes back to the queue: the helper is the owner now.
+        assert_eq!(tracker.release_pieces_owned_by(peer(1)), 0);
+        assert!(tracker.is_inflight(piece));
+        assert_eq!(tracker.get_inflight(piece).unwrap().peer, peer(2));
+        assert!(!tracker.is_assigned_to(piece, peer(1)));
+        // And with no helper left, the piece is requeued as before.
+        assert_eq!(tracker.release_pieces_owned_by(peer(2)), 1);
+        assert!(!tracker.is_inflight(piece));
     }
 
     #[test]

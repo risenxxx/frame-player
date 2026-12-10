@@ -101,6 +101,16 @@ impl TorrentStreams {
         Interleave { all: all.into() }
     }
 
+    /// FramePlayer patch: the pieces each stream reads next, the one it is at and the one after: what
+    /// a helper may join (`PieceTracker::try_join_critical`).
+    pub(crate) fn critical_pieces(&self, lengths: &Lengths) -> Vec<ValidPieceIndex> {
+        const CRITICAL_AHEAD: usize = 2;
+        self.streams
+            .iter()
+            .flat_map(|s| s.queue(lengths).take(CRITICAL_AHEAD).collect::<Vec<_>>())
+            .collect()
+    }
+
     pub(crate) fn wake_streams_on_piece_completed(
         &self,
         piece_id: ValidPieceIndex,

@@ -1413,7 +1413,7 @@ impl PeerHandler {
     /// Acquire a piece for this peer: try steal (10x) → reserve → steal (3x).
     ///
     /// Returns the piece index to download, or None if no pieces are available.
-    fn acquire_next_piece(&self) -> crate::Result<Option<ValidPieceIndex>> {
+    fn acquire_next_piece(&self) -> crate::Result<Option<(ValidPieceIndex, bool)>> {
         if self.is_choked() {
             debug!("we are choked, can't acquire piece");
             return Ok(None);
@@ -1421,6 +1421,8 @@ impl PeerHandler {
 
         // Steal info to process after releasing the peer lock
         let mut steal_info: Option<(SocketAddr, ValidPieceIndex)> = None;
+        // FramePlayer patch: what the streams read next, read before the locks are taken.
+        let critical = self.state.streams.critical_pieces(&self.state.lengths);
 
         let result = self
             .state
@@ -1436,6 +1438,14 @@ impl PeerHandler {
                     ..
                 } = &mut **g;
                 let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
+                // FramePlayer patch: a piece a stream is waiting on, fetched by another peer, is
+                // joined first — the stream gets it at the swarm's rate rather than one peer's.
+                if let Some(piece) = pieces.try_join_critical(self.addr, &critical, |p| {
+                    bf.get(p.get() as usize).map(|v| *v) == Some(true)
+                }) {
+                    debug!("joined piece {} a stream is waiting on", piece);
+                    return Ok(Some((piece, true)));
+                }
                 let result = pieces.acquire_piece(AcquireRequest {
                     peer: self.addr,
                     peer_avg_time: self.counters.average_piece_download_time(),
@@ -1453,13 +1463,13 @@ impl PeerHandler {
                 match result {
                     AcquireResult::Reserved(piece) => {
                         trace!("reserved piece {}", piece);
-                        Ok(Some(piece))
+                        Ok(Some((piece, false)))
                     }
                     AcquireResult::Stolen { piece, from_peer } => {
                         debug!("stole piece {} from {}", piece, from_peer);
                         // Store steal info to process after releasing peer lock to avoid deadlock
                         steal_info = Some((from_peer, piece));
-                        Ok(Some(piece))
+                        Ok(Some((piece, false)))
                     }
                     AcquireResult::NoneAvailable => Ok(None),
                 }
@@ -1668,7 +1678,7 @@ impl PeerHandler {
 
             // Acquire a piece using the strategy: try steal (10x) → reserve → steal (3x).
             let new_piece_notify = self.state.new_pieces_notify.notified();
-            let next = match self.acquire_next_piece()? {
+            let (next, joined) = match self.acquire_next_piece()? {
                 Some(next) => next,
                 None => {
                     debug!("no pieces to request");
@@ -1686,7 +1696,13 @@ impl PeerHandler {
                 }
             };
 
-            for chunk in self.state.lengths.iter_chunk_infos(next) {
+            // FramePlayer patch: a helper fetches from the far end of the piece, so it and the owner
+            // meet in the middle rather than racing for the same chunks.
+            let mut chunks: Vec<_> = self.state.lengths.iter_chunk_infos(next).collect();
+            if joined {
+                chunks.reverse();
+            }
+            for chunk in chunks {
                 let request = Request {
                     index: next.get(),
                     begin: chunk.offset,
@@ -1708,6 +1724,20 @@ impl PeerHandler {
                 }
 
                 aframe!(self.wait_for_request_slot()).await;
+
+                // FramePlayer patch: asked just before the request, after the waits: a chunk another
+                // fetcher of this piece delivered meanwhile is skipped, and a piece that is no longer
+                // this peer's to fetch (completed, stolen, released) is left.
+                {
+                    let g = self.state.lock_read("chunk still wanted");
+                    let pieces = g.get_pieces()?;
+                    if !pieces.is_assigned_to(next, self.addr) {
+                        break;
+                    }
+                    if pieces.is_chunk_downloaded(&chunk) {
+                        continue;
+                    }
+                }
 
                 match self
                     .state
@@ -1843,7 +1873,8 @@ impl PeerHandler {
                     .map(|l| l.read());
 
                 match g.get_pieces()?.get_inflight(chunk_info.piece_index) {
-                    Some(inflight) if inflight.peer == addr => {}
+                    // FramePlayer patch: a helper's chunks count as the owner's.
+                    Some(inflight) if inflight.peer == addr || inflight.helpers.contains(&addr) => {}
                     Some(inflight) => {
                         debug!(
                             "in-flight piece {} was stolen by {}, ignoring",

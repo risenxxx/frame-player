@@ -1,7 +1,7 @@
 # Vendored librqbit crates
 
 Copies of three crates from crates.io, carrying changes upstream does not have in
-any release — four of them, since librqbit carries three. Wired in via `[patch.crates-io]` in **both** versions' manifests —
+any release — five of them, since librqbit carries four. Wired in via `[patch.crates-io]` in **both** versions' manifests —
 `../src-tauri/Cargo.toml` (version 1) and `../src-skathi/Cargo.toml` (version 2) — so
 Cargo uses these directories instead of the registry copies — same versions,
 different source. They sit at the repository root, beside `shared/` and `licenses/`,
@@ -84,6 +84,58 @@ beside librqbit's, which is precisely what `folder_for` exists to avoid.
 Unlike the other two entries this is not a fix, so it does not expire: a bump
 means re-adding four lines, and an upstream release that makes `options` public
 (or adds accessors of its own) ends it.
+
+## librqbit 9.0.1 — several peers on the piece a stream is waiting for
+
+`src/piece_tracker.rs`, `src/chunk_tracker.rs`, `src/torrent_state/streaming.rs` and
+`src/torrent_state/live/mod.rs`, about 120 lines, each marked `FramePlayer patch`.
+
+**The problem.** librqbit gives every piece to exactly one peer (`PieceTracker::inflight`), and a
+stream can read a byte only once its whole piece is downloaded and checked. So the time to the
+first frame is one piece at **one peer's** rate, whatever the swarm delivers in total. Meanwhile the
+other peers fetch later pieces that nobody is reading yet. A stalled piece is taken over only from a
+peer 10 times slower than the taker, or 3 times when nothing else is left. Neither happens among
+peers of ordinary, similar speeds.
+
+On a film release from a public tracker this was a 26-second black window. The player's mpv log had
+the stream open at 0.63 s and its first bytes at 26.7 s, while the corner said 6 peers and
+2.0 MB/s and the seek bar already showed data arriving further on. After the bytes came, mpv
+started playback 0.4 s later. A film's pieces are typically 8–16 MiB, so one piece from one
+average peer of six is exactly that wait.
+
+**The change.** A stream's *critical* pieces are the one it is reading and the next
+(`TorrentStreams::critical_pieces`, 2 per stream). When a peer asks for work and one of those is
+already in flight with another peer, it joins it as a helper, if it has the piece and fewer than 3
+helpers are on it (`PieceTracker::try_join_critical`):
+
+- The helper requests the missing chunks **from the end of the piece**, while the owner goes on from
+  the start, so they meet in the middle instead of racing for the same chunks.
+- Both skip a chunk that has already arrived (`ChunkTracker::is_chunk_downloaded`), and stop when
+  the piece is no longer theirs to fetch: completed, stolen or released.
+- A helper's chunks are written like the owner's. The piece's hash check is unchanged, and duplicates
+  near the meeting point are dropped by the existing "previously completed" path.
+- When the owner dies, a helper takes the piece over instead of the piece going back to the queue,
+  so what was fetched of it is kept (`release_pieces_owned_by`).
+
+Everything outside the critical pieces is untouched: reservation, priority windows and stealing work
+as before.
+
+**Checked.** Two new tests in `piece_tracker.rs`: joining up to the limit and only once, and a helper
+taking over from a dead owner. The 11 existing tests there pass unchanged. Measured with an opt-in
+harness on the player's own torrent session and loopback server, against the official Ubuntu
+24.04.3 desktop torrent (50–60 peers, 256 KiB pieces):
+
+- The reader plays at 20 Mbit/s with mpv-like readahead: start with one second in hand, then a seek to
+  the middle.
+- Three alternating pairs: the median start went from 11.7 s to 3.2 s, and the median resume after
+  the seek from 13.3 s to 3.4 s.
+- Played in the first minute: 36 → 48 s from the start, and 35 → 53 s after the seek.
+
+On films' larger pieces the effect on the start should be larger still. That was not measured.
+
+**Expiry.** Upstream has no equivalent at the time of writing. A release that downloads a piece from
+several peers, or that adds time-critical pieces the way libtorrent's `set_piece_deadline` does,
+ends it.
 
 ## librqbit-dht 9.0.1 — tolerate UDP recv errors (Windows)
 
