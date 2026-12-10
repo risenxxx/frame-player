@@ -109,7 +109,15 @@ export function redact(text: string, literals: Literal[] = []): RedactResult {
     const { body, tail } = splitTrailing(m);
     return url(body, ip, count) + tail;
   });
+  // mpv's search for external tracks names each folder it looks in, and the
+  // whole rest of that line is the folder: a last name of several words has no
+  // extension to end at, so the path rule would stop after the first of them.
+  out = out.replace(
+    /(\[find_files\] Loading external files in )\S.*$/gm,
+    (_m, head: string) => (count('path'), `${head}<path>`),
+  );
   out = replacePaths(out, count, knownPaths(literals));
+  out = replaceTrackFolders(out, count);
   out = replaceLiterals(out, literals, count);
   out = out.replace(/\beyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}/g, () => (count('token'), '<token>'));
   out = out.replace(/\bBearer\s+[^\s"',;]+/gi, () => (count('secret'), 'Bearer <secret>'));
@@ -320,6 +328,37 @@ function replacePaths(text: string, count: (k: string) => void, known: RegExp | 
     PATH_START.lastIndex = end;
   }
   return out + text.slice(last);
+}
+
+/// The folders the player always offers mpv, whatever is on the disk.
+const STOCK_TRACK_FOLDERS = new Set(['subs', 'subtitles']);
+
+/**
+ * The folders handed to mpv's search for external tracks (`sub-file-paths`,
+ * `audio-file-paths`), as mpv's log repeats them when the option is set.
+ *
+ * They are names relative to the video's folder — `Old Phone`, `Dub/Studio` —
+ * so nothing about them has the shape of a path, and they are the names of
+ * somebody's own folders all the same (measured: a report whose file was
+ * hidden and whose neighbouring folders were not). The stock names stay: they
+ * are the player's, and say the list was set.
+ */
+function replaceTrackFolders(text: string, count: (k: string) => void): string {
+  return text.replace(
+    /(\b(?:sub|audio)-file-paths(?:\\?"\s*,\s*value)?=)(\\?"?)([^"\n]*?)(?=\\?"|\s+->\s|$)/gm,
+    (m, head: string, quote: string, list: string) => {
+      if (!list.trim()) return m;
+      // `;` on Windows, `:` elsewhere; a relative name holds neither.
+      const kept = list.split(/([;:])/).map((part) => {
+        const name = part.trim();
+        if (!name || name === ';' || name === ':' || name.startsWith('<')) return part;
+        if (STOCK_TRACK_FOLDERS.has(name.toLowerCase())) return part;
+        count('path');
+        return '<path>';
+      });
+      return `${head}${quote}${kept.join('')}`;
+    },
+  );
 }
 
 /**
