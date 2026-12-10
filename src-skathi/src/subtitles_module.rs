@@ -95,10 +95,12 @@ impl SubtitlesModule {
         job(id, async move { opensubtitles::subs_download(file_id(file)?, video_path, language).await });
     }
 
-    /// Deletes a subtitle file this player downloaded; refuses any other kind of file.
+    /// Deletes a subtitle file this player downloaded, if it still is the file downloaded (`sha256`,
+    /// the download's answer); refuses any other kind of file, and answers `changed` for one that is
+    /// no longer it.
     #[task]
-    pub fn subs_delete_file(&self, path: String) -> Result<(), String> {
-        opensubtitles::subs_delete_file(&path)
+    pub fn subs_delete_file(&self, path: String, sha256: String) -> Result<(), String> {
+        opensubtitles::subs_delete_file(&path, &sha256)
     }
 }
 

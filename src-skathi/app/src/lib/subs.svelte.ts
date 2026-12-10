@@ -14,12 +14,22 @@
  * into it: the track menu removes a subtitle, and the page opens the panel.
  */
 
-import { subsAccount, subsDeleteFile, subsDownload, subsLogin, subsLogout, subsSearch } from '$host/subtitle-search';
+import {
+  SUB_CHANGED,
+  subsAccount,
+  subsDeleteFile,
+  subsDownload,
+  subsLogin,
+  subsLogout,
+  subsSearch,
+  type SubHit,
+  type SubsAccount,
+} from '$host/subtitle-search';
 import { tick } from 'svelte';
 import { getProperty } from '$host/mpv';
 
 import { parseEpisode, type EpisodeRef } from '$lib/format';
-import { forgetDownloadedSub, isDownloadedSub, rememberDownloadedSub } from '$lib/history.svelte';
+import { downloadedSubIdentity, forgetDownloadedSub, isPrivatePath, rememberDownloadedSub } from '$lib/history.svelte';
 import { locale, t } from '$lib/i18n.svelte';
 import { languageName, openSubtitlesLanguages, parseLangList } from '$lib/languages';
 import { showOsd } from '$lib/osd.svelte';
@@ -27,34 +37,8 @@ import { attachSecondSub, attachTrack, player, removeSubTrack, type Track } from
 import { subSpeedFactor } from '$lib/sub-speed';
 import { rememberSecondTrack, setSubSpeedHere } from '$lib/tracks.svelte';
 
-export type SubHit = {
-  file_id: number;
-  file_name: string;
-  language: string;
-  release: string;
-  movie: string;
-  year: number | null;
-  parent: string;
-  season: number | null;
-  episode: number | null;
-  downloads: number;
-  hash_match: boolean;
-  hearing_impaired: boolean;
-  from_trusted: boolean;
-  ai_translated: boolean;
-  fps: number | null;
-  uploader: string;
-};
-
-export type SubsAccount = {
-  signed_in: boolean;
-  username: string | null;
-  remembered_password: boolean;
-  allowed_downloads: number | null;
-  remaining_downloads: number | null;
-  level: string | null;
-  keychain_failed: boolean;
-};
+// The answers' shapes are the host's (`host/subtitle-search.ts`); re-exported for the panel.
+export type { SubHit, SubsAccount };
 
 /**
  * Registration. The locale prefix follows the pattern the API documentation
@@ -193,7 +177,7 @@ export async function openSubsAuth() {
 
 export async function loadSubsAccount(refresh: boolean) {
   try {
-    subs.account = await subsAccount<SubsAccount>({ refresh });
+    subs.account = await subsAccount({ refresh });
   } catch (e) {
     console.warn('account state failed:', e);
   }
@@ -204,7 +188,7 @@ export async function subsSignIn() {
   subs.authBusy = true;
   subs.authError = null;
   try {
-    subs.account = await subsLogin<SubsAccount>({
+    subs.account = await subsLogin({
       username: subs.user.trim(),
       password: subs.pass,
       rememberPassword: subs.remember,
@@ -227,7 +211,7 @@ export async function subsSignIn() {
 export async function subsSignOut() {
   subs.authBusy = true;
   try {
-    subs.account = await subsLogout<SubsAccount>();
+    subs.account = await subsLogout();
     subs.pass = '';
   } catch (e) {
     console.warn('sign out failed:', e);
@@ -249,15 +233,20 @@ export async function subsSignOut() {
 export async function removeSubtitle(track: Track) {
   const path = track.path;
   if (!(await removeSubTrack(track))) return;
-  if (path && isDownloadedSub(path)) {
+  // Without the download's identity (a record from before it was kept) the file is only detached:
+  // nothing says it is still the file this player wrote.
+  const identity = path ? downloadedSubIdentity(path) : null;
+  if (path && identity) {
     try {
-      await subsDeleteFile({ path });
+      await subsDeleteFile({ path, sha256: identity });
       forgetDownloadedSub(path);
       showOsd(t('osd.sub_deleted'));
       return;
     } catch (e) {
       // The track is already gone from the session, so this is not a failure of
-      // the action the viewer asked for — only of the cleanup.
+      // the action the viewer asked for — only of the cleanup. A file that changed
+      // since is the viewer's now: no longer recorded as ours.
+      if (e === SUB_CHANGED) forgetDownloadedSub(path);
       console.warn('deleting the subtitle file failed:', e);
     }
   }
@@ -301,7 +290,9 @@ export async function openSubsDialog(slot: 'main' | 'second' = 'main') {
   subs.inputEl?.select();
   // A local file can be searched by hash with nothing typed, so the panel opens
   // with an answer instead of an empty box.
-  if (player.filePath && !player.filePath.includes('://')) void runSubsSearch();
+  // Not for a file under an excluded folder: the host withholds its hash there, so all an automatic
+  // search would send is the prefilled title — the viewer's own search, a press away, still can.
+  if (player.filePath && !player.filePath.includes('://') && !isPrivatePath(player.filePath)) void runSubsSearch();
 }
 
 export async function runSubsSearch() {
@@ -309,13 +300,7 @@ export async function runSubsSearch() {
   subs.busy = true;
   subs.error = null;
   try {
-    const result = await subsSearch<{
-      items: SubHit[];
-      match_kind: 'hash' | 'title';
-      hash_tried: boolean;
-      hash_blocked: boolean;
-      total: number;
-    }>({
+    const result = await subsSearch({
       path: player.filePath ?? null,
       query: subs.query.trim() || null,
       languages: openSubtitlesLanguages(subs.lang),
@@ -340,11 +325,7 @@ export async function downloadSub(hit: SubHit) {
   subs.busyId = hit.file_id;
   subs.error = null;
   try {
-    const result = await subsDownload<{
-      path: string;
-      remaining: number | null;
-      reset: string | null;
-    }>({
+    const result = await subsDownload({
       fileId: hit.file_id,
       videoPath: player.filePath ?? null,
       language: hit.language || 'sub',
@@ -354,7 +335,7 @@ export async function downloadSub(hit: SubHit) {
     // tells it apart from a subtitle the viewer made, and it is what lets
     // removing it delete the file instead of leaving one `sub-auto` brings
     // straight back.
-    rememberDownloadedSub(result.path);
+    rememberDownloadedSub(result.path, result.sha256);
     // Straight through the same path a dropped .srt takes, so it is selected and
     // the track list refreshes without a second mechanism.
     if (subs.slot === 'second') {

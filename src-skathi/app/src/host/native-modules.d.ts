@@ -329,10 +329,10 @@ declare module 'native:subtitles' {
     job: Job,
     query: { path: string | null; query: string | null; languages: string; season: number | null; episode: number | null },
   ): void;
-  /** Answers `{path, remaining, reset}`: where the file landed, and the day's allowance. */
+  /** Answers `{path, remaining, reset, sha256}`: where the file landed, the day's allowance, and the file's SHA-256. */
   export function subsDownload(job: Job, fileId: number, videoPath: string | null, language: string): void;
-  /** Deletes a subtitle file this player downloaded; refuses any other kind of file. */
-  export function subsDeleteFile(path: string): Promise<void>;
+  /** Deletes a subtitle file this player downloaded if its content is still `sha256`; refuses any other kind of file, and one that changed with `changed`. */
+  export function subsDeleteFile(path: string, sha256: string): Promise<void>;
 
   /** A failure: the API's words in `error`, `kind` `quota` for a spent daily allowance (else `other`), `reset` when it renews. */
   export function on(

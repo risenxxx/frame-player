@@ -41,7 +41,7 @@ import { t } from '../i18n.svelte';
 import { latest } from '../latest';
 import { showOsd } from '../osd.svelte';
 import { overlays } from '../overlays.svelte';
-import { beginOpen, hasYtdlp, isNetworkSource, loadFiles, player, positionNow, startPlayer } from '../player.svelte';
+import { beginOpen, ensureYtdlpPath, hasYtdlp, isNetworkSource, loadFiles, player, positionNow, startPlayer } from '../player.svelte';
 import { playlist, queueTorrent } from '../playlist.svelte';
 import { provideRoomRows } from '../report.svelte';
 import { issueSeek, seek, wantExact } from '../seek.svelte';
@@ -673,9 +673,14 @@ async function openContent(ref: ContentRef | null) {
     // at all: said at once, rather than after mpv has tried and failed in
     // silence — the readiness stayed "opening" for that, and the room let the
     // member go as one still loading.
-    if (ref.kind === 'url' && capFor(ref) === 'url' && !hasYtdlp()) {
-      reportOpenFailure(t('sync.needs_ytdlp'));
-      return;
+    // Asked first: before the player's first open nothing has looked for it yet.
+    if (ref.kind === 'url' && capFor(ref) === 'url') {
+      await ensureYtdlpPath();
+      if (run.stale) return;
+      if (!hasYtdlp()) {
+        reportOpenFailure(t('sync.needs_ytdlp'));
+        return;
+      }
     }
     sync.opening = true;
     // The one open that may play (`beginOpen`), claimed before any wait: a

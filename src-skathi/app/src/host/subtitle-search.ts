@@ -13,6 +13,54 @@ import { subtitles } from './native';
 
 type Module = NonNullable<typeof subtitles>;
 
+/** One subtitle found (opensubtitles.rs `SubtitleHit`). */
+export interface SubHit {
+  file_id: number;
+  file_name: string;
+  language: string;
+  release: string;
+  movie: string;
+  year: number | null;
+  parent: string;
+  season: number | null;
+  episode: number | null;
+  downloads: number;
+  hash_match: boolean;
+  hearing_impaired: boolean;
+  from_trusted: boolean;
+  ai_translated: boolean;
+  fps: number | null;
+  uploader: string;
+}
+
+/** The OpenSubtitles account as the host knows it (opensubtitles.rs `AccountInfo`). */
+export interface SubsAccount {
+  signed_in: boolean;
+  username: string | null;
+  remembered_password: boolean;
+  allowed_downloads: number | null;
+  remaining_downloads: number | null;
+  level: string | null;
+  keychain_failed: boolean;
+}
+
+/** A search's answer (opensubtitles.rs `SearchResult`). */
+export interface SubsSearchResult {
+  items: SubHit[];
+  match_kind: 'hash' | 'title';
+  hash_tried: boolean;
+  hash_blocked: boolean;
+  total: number;
+}
+
+/** A download's answer (opensubtitles.rs `DownloadResult`): where it landed, the day's allowance, and the file's SHA-256, which deleting it later checks. */
+export interface SubsDownloaded {
+  path: string;
+  remaining: number | null;
+  reset: string | null;
+  sha256: string;
+}
+
 /** What a failed download is rejected with: the message, and whether it was the day's allowance. */
 export interface SubsFailure {
   /** `quota`: the day's downloads are spent (HTTP 406); `other`: anything else. */
@@ -77,31 +125,38 @@ function job<R>(
 }
 
 /** The account as known here; with `refresh`, its live allowance asked of the server. Null where the host has no module. */
-export function subsAccount<R>(arg: { refresh: boolean }): Promise<R> {
+export function subsAccount(arg: { refresh: boolean }): Promise<SubsAccount | null> {
   return job('subtitleSearch.account', (m, n) => m.subsAccount(n, arg.refresh), null);
 }
-export function subsLogin<R>(arg: { username: string; password: string; rememberPassword: boolean }): Promise<R> {
+export function subsLogin(arg: { username: string; password: string; rememberPassword: boolean }): Promise<SubsAccount> {
   return job('subtitleSearch.login', (m, n) => m.subsLogin(n, arg.username, arg.password, arg.rememberPassword));
 }
-export function subsLogout<R>(): Promise<R> {
+/** The signed-out account; a refusal when the system's store kept the sign-in (signing out again retries). */
+export function subsLogout(): Promise<SubsAccount> {
   return job('subtitleSearch.logout', (m, n) => m.subsLogout(n));
 }
-export function subsSearch<R>(arg: { path: string | null; query: string | null; languages: string; season: number | null; episode: number | null }): Promise<R> {
+export function subsSearch(arg: { path: string | null; query: string | null; languages: string; season: number | null; episode: number | null }): Promise<SubsSearchResult> {
   const query = { path: arg.path, query: arg.query, languages: arg.languages, season: arg.season, episode: arg.episode };
   return job('subtitleSearch.search', (m, n) => m.subsSearch(n, query));
 }
 /** Rejects with `SubsFailure`. */
-export function subsDownload<R>(arg: { fileId: number; videoPath: string | null; language: string }): Promise<R> {
+export function subsDownload(arg: { fileId: number; videoPath: string | null; language: string }): Promise<SubsDownloaded> {
   return job('subtitleSearch.download', (m, n) => m.subsDownload(n, arg.fileId, arg.videoPath, arg.language), ABSENT, (a): SubsFailure => ({
     kind: a.kind === 'quota' ? 'quota' : 'other',
     message: message(a),
     reset: typeof a.reset === 'string' ? a.reset : null,
   }));
 }
-/** Deletes a subtitle file this player downloaded; the host refuses any other kind of file. */
-export function subsDeleteFile(arg: { path: string }): Promise<void> {
+/**
+ * Deletes a subtitle file this player downloaded, if it still is: `sha256` is the download's. The host
+ * refuses any other kind of file, and a file that changed since with `SUB_CHANGED`.
+ */
+export function subsDeleteFile(arg: { path: string; sha256: string }): Promise<void> {
   return call('subtitleSearch.deleteFile', () => {
     if (!subtitles) return Promise.reject(ABSENT);
-    return subtitles.subsDeleteFile(arg.path);
+    return subtitles.subsDeleteFile(arg.path, arg.sha256);
   });
 }
+
+/** What deleting a downloaded subtitle is refused with when the file at its path is no longer the one downloaded. */
+export const SUB_CHANGED = 'changed';

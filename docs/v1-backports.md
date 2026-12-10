@@ -561,3 +561,26 @@ version 1's own comment says the hook runs (measured there).
 **Check before porting.** On Windows, an install and an update from the link
 box with no window flashing; a YouTube link playing afterwards with `PATH`
 untouched, on both systems.
+
+## 19. Subtitle search: what review of version 2's copy found in version 1's code
+
+Each **from source**, in `src-tauri/src/opensubtitles.rs` and the page's
+`subs.svelte.ts` / `history.svelte.ts`, fixed in version 2's copy:
+
+- The panel's automatic search for a file under an excluded folder still sends
+  the prefilled title (the hash is withheld, the title is not).
+- `SESSION_LOADED` is set before the keychain read finishes, so a download at
+  that moment goes out without the token; a renewal in flight can write a token
+  back after a sign-out; a 401 on an old token can clear a newer session.
+- `subs_logout` ignores a failed deletion and says "signed out";
+  `remembered_password` reports the request, not what the keychain took.
+- `writable` probes with a fixed file name that would truncate a file of that
+  name; `free_name` hands back an occupied name after `(99)`, and the write
+  that follows is not exclusive.
+- Removing a downloaded subtitle deletes whatever is at the recorded path,
+  including a corrected copy the viewer saved over it.
+- yt-dlp's first download is not checked against `SHA2-256SUMS`, and is written
+  over the existing copy before it is known to run.
+
+**Check before porting.** Version 2's tests for each (`opensubtitles.rs`,
+`ytdlp.rs`, `history.test.ts`) carried over.

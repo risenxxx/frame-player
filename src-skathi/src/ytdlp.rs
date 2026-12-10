@@ -53,8 +53,29 @@ const ASSET: &str = "yt-dlp.exe";
 #[cfg(not(any(target_os = "macos", windows)))]
 const ASSET: &str = "yt-dlp";
 
+const RELEASE: &str = "https://github.com/yt-dlp/yt-dlp/releases/latest/download";
+
 fn download_url() -> String {
-    format!("https://github.com/yt-dlp/yt-dlp/releases/latest/download/{ASSET}")
+    format!("{RELEASE}/{ASSET}")
+}
+
+/// The checksums yt-dlp publishes with each release, the file its own updater checks against.
+fn sums_url() -> String {
+    format!("{RELEASE}/SHA2-256SUMS")
+}
+
+/// The SHA-256 `SHA2-256SUMS` gives for `asset` (lines of `<hex>  <name>`, a `*` before a binary
+/// name allowed), lower-case.
+fn sum_for(sums: &str, asset: &str) -> Option<String> {
+    sums.lines().find_map(|line| {
+        let (hex, name) = line.trim().split_once(char::is_whitespace)?;
+        let name = name.trim_start().trim_start_matches('*');
+        (name == asset && hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then(|| hex.to_ascii_lowercase())
+    })
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Where our own copy goes: the data folder, because that is the only place we may write to
@@ -197,10 +218,14 @@ impl Drop for Busy {
 
 /// Downloads yt-dlp into the data folder; the version it says it is.
 ///
-/// Only the first copy is fetched here; keeping it current is yt-dlp's own job (`update`), which also
-/// checks what it downloads against the signed checksums of the release. Writing the bytes ourselves
-/// means the file never gets macOS's `com.apple.quarantine`: that is applied by downloading
-/// applications through LaunchServices, not by a plain write.
+/// Only the first copy is fetched here; keeping it current is yt-dlp's own job (`update`). The
+/// download is checked against `SHA2-256SUMS` of the latest release before anything runs it, the
+/// comparison yt-dlp's own updater makes (both are read from "latest": a release published between
+/// the two requests fails the check, and a second try gets a matching pair). It is then written
+/// beside our copy, run there once, and only a copy that runs replaces the one in place; a failure
+/// leaves an existing copy as it was. Writing the bytes ourselves means the file never gets macOS's
+/// `com.apple.quarantine`: that is applied by downloading applications through LaunchServices, not
+/// by a plain write.
 async fn install() -> Result<String, String> {
     let _busy = Busy::take()?;
     let target = managed_path();
@@ -211,6 +236,16 @@ async fn install() -> Result<String, String> {
         .read_timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| e.to_string())?;
+    let sums = client
+        .get(sums_url())
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| e.to_string())?
+        .text()
+        .await
+        .map_err(|e| e.to_string())?;
+    let expected = sum_for(&sums, ASSET).ok_or_else(|| format!("no checksum for {ASSET} in the release"))?;
     let response = client.get(download_url()).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
 
     // Streamed rather than collected in one call, so the button can show a figure: a button that
@@ -229,24 +264,37 @@ async fn install() -> Result<String, String> {
         }
     }
 
-    crate::net_runtime::spawn_blocking(move || {
-        put(&target, &bytes)?;
-        // Proven by running it: a downloaded file of the right size can still be an error page or a
-        // build for the wrong architecture.
-        version_of(&target).ok_or_else(|| {
-            let _ = std::fs::remove_file(&target);
-            "the downloaded file does not run".to_string()
-        })
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    if sha256_hex(&bytes) != expected {
+        return Err("the download does not match the release's checksum".into());
+    }
+
+    crate::net_runtime::spawn_blocking(move || publish(&target, &bytes)).await.map_err(|e| e.to_string())?
+}
+
+/// Puts `bytes` beside `target` under a name of their own, runs that, and moves it over `target`
+/// only once it said its version: a file of the right size can still be a build for the wrong
+/// architecture. On a failure the staged file goes and `target` is left as it was.
+fn publish(target: &Path, bytes: &[u8]) -> Result<String, String> {
+    let staged = target.with_file_name(format!("yt-dlp-staged{}", std::env::consts::EXE_SUFFIX));
+    put(&staged, bytes)?;
+    let Some(version) = version_of(&staged) else {
+        let _ = std::fs::remove_file(&staged);
+        return Err("the downloaded file does not run".to_string());
+    };
+    std::fs::rename(&staged, target).map_err(|e| {
+        let _ = std::fs::remove_file(&staged);
+        e.to_string()
+    })?;
+    Ok(version)
 }
 
 /// Updates our own copy with yt-dlp's own updater; the version after it.
 ///
-/// Deliberately not a download: `-U` fetches the release, checks it against the signed checksums
-/// published with it and replaces the binary in place. Writing that ourselves would mean
-/// reimplementing verification that already exists and is maintained by the people who ship it.
+/// Deliberately not a download: `-U` fetches the release, compares it with the SHA-256 in the
+/// `SHA2-256SUMS` published with it when that file has an entry for it (a release without one is
+/// installed unchecked: the updater only warns), and replaces the binary in place. The version is
+/// then read by running the new copy, as `install` does. Writing that ourselves would mean
+/// reimplementing what the people who ship it maintain.
 async fn update() -> Result<String, String> {
     let _busy = Busy::take()?;
     let path = managed_path();
@@ -358,6 +406,34 @@ mod tests {
             put(&target, b"#!/bin/sh\nexit 1\n").unwrap();
             assert_eq!(version_of(&target), None, "a copy that fails says no version");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_checksum_is_the_releases_line_for_this_asset() {
+        let a = "a".repeat(64);
+        let b = "B".repeat(64);
+        let sums = format!("{a}  yt-dlp\n{b}  yt-dlp_macos\n{}  yt-dlp.exe\nnot a line\n", "c".repeat(64));
+        assert_eq!(sum_for(&sums, "yt-dlp_macos"), Some("b".repeat(64)));
+        assert_eq!(sum_for(&sums, "yt-dlp"), Some(a.clone()));
+        assert_eq!(sum_for(&format!("{a} *yt-dlp_arm64.exe"), "yt-dlp_arm64.exe"), Some(a));
+        assert_eq!(sum_for(&sums, "yt-dlp_linux"), None);
+        assert_eq!(sum_for("short  yt-dlp_macos", "yt-dlp_macos"), None);
+        assert!(sum_for(&sums, ASSET).is_some() || !cfg!(any(target_os = "macos", windows)));
+        assert_eq!(sha256_hex(b"s"), "043a718774c572bd8a25adbeb1bfcd5c0256ae11cecf9f9c3f925d0e52beaf89");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_download_replaces_our_copy_only_once_it_runs() {
+        let dir = std::env::temp_dir().join(format!("fp-ytdlp-publish-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let target = dir.join("bin").join(BIN);
+        assert_eq!(publish(&target, b"#!/bin/sh\necho 2026.01.01\n").unwrap(), "2026.01.01");
+        assert_eq!(publish(&target, b"#!/bin/sh\nexit 3\n"), Err("the downloaded file does not run".into()));
+        assert_eq!(version_of(&target).as_deref(), Some("2026.01.01"), "the copy in place is untouched");
+        assert_eq!(std::fs::read_dir(dir.join("bin")).unwrap().count(), 1, "nothing staged is left");
+        assert_eq!(publish(&target, b"#!/bin/sh\necho 2026.02.01\n").unwrap(), "2026.02.01");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

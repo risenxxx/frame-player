@@ -479,51 +479,76 @@ struct Session {
     base_url: Option<String>,
 }
 
-static SESSION: std::sync::Mutex<Option<Session>> = std::sync::Mutex::new(None);
-static SESSION_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The session as this run knows it. `loaded` turns true once the store was read, so a caller that
+/// comes while the first read runs waits for it on the lock (rather than going out anonymously);
+/// `generation` counts every change of the session, so a renewal or a 401 that began under one
+/// session cannot write over, or clear, the one a sign-in or a sign-out put there since.
+struct SessionState {
+    loaded: bool,
+    session: Option<Session>,
+    generation: u64,
+}
 
-/// The session, from memory or — once per run — from the credential store.
+static STATE: std::sync::Mutex<SessionState> = std::sync::Mutex::new(SessionState { loaded: false, session: None, generation: 0 });
+
+fn state() -> std::sync::MutexGuard<'static, SessionState> {
+    STATE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The session, from memory or — once per run — from the credential store, and the generation it
+/// belongs to.
 ///
-/// Blocking: on macOS a keychain read can put a prompt on screen. Callers run
-/// it on the blocking pool.
-fn session_now() -> Option<Session> {
-    use std::sync::atomic::Ordering;
-    if !SESSION_LOADED.swap(true, Ordering::Relaxed) {
-        let stored = crate::credentials::get(STORE, STORE_SESSION)
+/// Blocking: on macOS a keychain read can put a prompt on screen, and the lock is held across it so
+/// that every other caller waits for the answer. Callers run it on the blocking pool.
+fn session_now() -> (Option<Session>, u64) {
+    let mut st = state();
+    if !st.loaded {
+        st.session = crate::credentials::get(STORE, STORE_SESSION)
             .ok()
             .flatten()
             .and_then(|raw| serde_json::from_str::<Session>(&raw).ok());
-        if stored.is_some() {
-            *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = stored;
-        }
+        st.loaded = true;
     }
-    SESSION.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    (st.session.clone(), st.generation)
 }
 
-/// Returns whether the store took it. A refusal is not fatal — the session
-/// still works until the app quits — but it must be reported rather than
-/// silently turning "stay signed in" into a lie.
-fn remember_session(session: &Session) -> bool {
-    *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = Some(session.clone());
-    SESSION_LOADED.store(true, std::sync::atomic::Ordering::Relaxed);
+/// Keeps `session`, unless it was renewed from generation `from` and the session has changed since
+/// (a sign-out, a sign-in): then nothing is written and the answer is `None`. Otherwise whether the
+/// store took it. A refusal is not fatal — the session still works until the app quits — but it
+/// must be reported rather than silently turning "stay signed in" into a lie.
+fn remember_session(session: &Session, from: Option<u64>) -> Option<bool> {
+    let mut st = state();
+    if from.is_some_and(|g| g != st.generation) {
+        return None;
+    }
+    st.session = Some(session.clone());
+    st.loaded = true;
+    st.generation += 1;
     let Ok(raw) = serde_json::to_string(session) else {
-        return false;
+        return Some(false);
     };
-    crate::credentials::set(STORE, STORE_SESSION, &raw).is_ok()
+    Some(crate::credentials::set(STORE, STORE_SESSION, &raw).is_ok())
 }
 
-fn forget_session() {
-    *SESSION.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    SESSION_LOADED.store(true, std::sync::atomic::Ordering::Relaxed);
-    let _ = crate::credentials::delete(STORE, STORE_SESSION);
+/// Drops the session, in memory and in the store; with `from`, only if it is still the session of
+/// that generation (a 401 on a token a sign-in has replaced since clears nothing).
+fn forget_session(from: Option<u64>) -> Result<(), String> {
+    let mut st = state();
+    if from.is_some_and(|g| g != st.generation) {
+        return Ok(());
+    }
+    st.session = None;
+    st.loaded = true;
+    st.generation += 1;
+    crate::credentials::delete(STORE, STORE_SESSION)
 }
 
 fn stored_password() -> Option<String> {
     crate::credentials::get(STORE, STORE_PASSWORD).ok().flatten()
 }
 
-fn forget_password() {
-    let _ = crate::credentials::delete(STORE, STORE_PASSWORD);
+fn forget_password() -> Result<(), String> {
+    crate::credentials::delete(STORE, STORE_PASSWORD)
 }
 
 /// The host to talk to. VIP accounts are served by their own, and the login
@@ -585,26 +610,30 @@ pub async fn subs_login(username: String, password: String, remember_password: b
         .await?;
     let session = session_from_login(&username, &body).ok_or("no token in the response")?;
 
-    let kept = blocking({
+    // A sign-in replaces whatever session there was: no generation to check.
+    let (kept, password_kept) = blocking({
         let session = session.clone();
         move || {
-            let kept = remember_session(&session);
-            if remember_password {
-                let _ = crate::credentials::set(STORE, STORE_PASSWORD, &password);
+            let kept = remember_session(&session, None).unwrap_or(false);
+            let password_kept = if remember_password {
+                crate::credentials::set(STORE, STORE_PASSWORD, &password).is_ok()
             } else {
-                forget_password();
-            }
-            kept
+                let _ = forget_password();
+                false
+            };
+            (kept, password_kept)
         }
     })
     .await
-    .unwrap_or(false);
+    .unwrap_or((false, false));
 
+    // Said as the store answered: a password it refused is not remembered, and the refusal is the
+    // same `keychain_failed` the token's is. The sign-in itself stands either way.
     let mut info = AccountInfo {
         signed_in: true,
         username: Some(username),
-        remembered_password: remember_password,
-        keychain_failed: !kept,
+        remembered_password: password_kept,
+        keychain_failed: !kept || (remember_password && !password_kept),
         ..Default::default()
     };
     fill_allowance(&mut info, body.get("user"));
@@ -616,31 +645,38 @@ pub async fn subs_login(username: String, password: String, remember_password: b
 /// The local half runs whatever the server says — a token we can no longer use
 /// is exactly what "signed out" means, and leaving it in the store because the
 /// network was down would be the wrong way round.
+///
+/// Both items are deleted whatever happens to the other, and the session is gone from memory at once;
+/// a store that refused either is said as the failure, so the viewer still sees the account and can
+/// sign out again, which retries the deletions.
 pub async fn subs_logout() -> Result<AccountInfo, SubsError> {
-    let session = blocking(session_now).await.unwrap_or(None);
+    let (session, _) = blocking(session_now).await.unwrap_or((None, 0));
     if let (Some(key), Some(session)) = (api_key(), session.as_ref()) {
         let base = base_for(Some(session));
         let _ = post_json(&key, &base, "/logout", Some(&session.token), &serde_json::json!({})).await;
     }
-    let _ = blocking(|| {
-        forget_session();
-        forget_password();
-    })
-    .await;
+    blocking(forget_both).await??;
     Ok(AccountInfo::default())
+}
+
+/// The sign-out's local half: both deletions attempted, the first refusal said.
+fn forget_both() -> Result<(), String> {
+    let session = forget_session(None);
+    let password = forget_password();
+    session.and(password).map_err(|e| format!("the sign-in could not be removed from the system's store: {e}"))
 }
 
 /// The current state, for the panel. With `refresh` it also asks the server for
 /// the live quota — worth doing when the panel opens, and never worth a
 /// download to find out.
 pub async fn subs_account(refresh: bool) -> Result<AccountInfo, SubsError> {
-    let (session, has_password) = blocking(|| {
-        let session = session_now();
+    let (session, generation, has_password) = blocking(|| {
+        let (session, generation) = session_now();
         let has_password = session.is_some() && stored_password().is_some();
-        (session, has_password)
+        (session, generation, has_password)
     })
     .await
-    .unwrap_or((None, false));
+    .unwrap_or((None, 0, false));
 
     let Some(session) = session else {
         return Ok(AccountInfo::default());
@@ -671,11 +707,18 @@ pub async fn subs_account(refresh: bool) -> Result<AccountInfo, SubsError> {
     // endpoint. With a remembered password that is invisible; without one the
     // panel simply shows the signed-out state again.
     if response.status() == reqwest::StatusCode::UNAUTHORIZED {
-        if let Some(renewed) = renew(&key, &session.username).await {
+        if let Some(renewed) = renew(&key, &session.username, generation).await {
             return Ok(renewed);
         }
-        let _ = blocking(forget_session).await;
-        return Ok(AccountInfo::default());
+        let _ = blocking(move || forget_session(Some(generation))).await;
+        // A sign-in made meanwhile is the state now, not the expired one.
+        let (now, _) = blocking(session_now).await.unwrap_or((None, 0));
+        let mut info = AccountInfo::default();
+        if let Some(now) = now {
+            info.signed_in = true;
+            info.username = Some(now.username);
+        }
+        return Ok(info);
     }
     let Ok(body) = response.json::<Value>().await else {
         return Ok(info);
@@ -685,15 +728,16 @@ pub async fn subs_account(refresh: bool) -> Result<AccountInfo, SubsError> {
 }
 
 /// Sign in again with the remembered password, if there is one. Returns `None`
-/// when there is nothing to try, which is the caller's cue to show the
-/// signed-out state.
-async fn renew(key: &str, username: &str) -> Option<AccountInfo> {
+/// when there is nothing to try, or when the session of generation `from` was
+/// replaced or signed out while this ran (nothing is written then), which is
+/// the caller's cue to read the session again.
+async fn renew(key: &str, username: &str, from: u64) -> Option<AccountInfo> {
     let password = blocking(stored_password).await.ok().flatten()?;
     let body = post_json(key, API, "/login", None, &serde_json::json!({ "username": username, "password": password }))
         .await
         .ok()?;
     let session = session_from_login(username, &body)?;
-    let kept = blocking(move || remember_session(&session)).await.unwrap_or(false);
+    let kept = blocking(move || remember_session(&session, Some(from))).await.ok().flatten()?;
     let mut info = AccountInfo {
         signed_in: true,
         username: Some(username.to_string()),
@@ -715,6 +759,9 @@ pub struct DownloadResult {
     remaining: Option<i64>,
     /// Human-readable time until the quota renews, straight from the API.
     reset: Option<String>,
+    /// The file's SHA-256, lower-case hex: what `subs_delete_file` checks the
+    /// file at `path` against, so a file the viewer put there since is not ours.
+    sha256: String,
 }
 
 /// Fetch one subtitle file and put it next to the video.
@@ -740,7 +787,7 @@ pub async fn subs_download(file_id: i64, video_path: Option<String>, language: S
     // Signed in, the download is charged to the account and its larger quota;
     // signed out it goes against the anonymous per-IP allowance. Both work,
     // which is why there is no check here for being signed in.
-    let session = blocking(session_now).await.unwrap_or(None);
+    let (session, generation) = blocking(session_now).await.unwrap_or((None, 0));
     let request = serde_json::json!({ "file_id": file_id });
     let attempt = post_json(&key, &base_for(session.as_ref()), "/download", session.as_ref().map(|s| s.token.as_str()), &request)
         .await;
@@ -752,12 +799,11 @@ pub async fn subs_download(file_id: i64, video_path: Option<String>, language: S
         // a lecture about tokens.
         Err(e) if e.status == 401 && session.is_some() => {
             let username = session.as_ref().map(|s| s.username.clone()).unwrap_or_default();
-            let token = if renew(&key, &username).await.is_some() {
-                blocking(session_now).await.unwrap_or(None)
-            } else {
-                let _ = blocking(forget_session).await;
-                None
-            };
+            if renew(&key, &username, generation).await.is_none() {
+                let _ = blocking(move || forget_session(Some(generation))).await;
+            }
+            // The renewed session, a newer one a sign-in put there meanwhile, or none.
+            let (token, _) = blocking(session_now).await.unwrap_or((None, 0));
             post_json(&key, &base_for(token.as_ref()), "/download", token.as_ref().map(|s| s.token.as_str()), &request)
                 .await?
         }
@@ -783,18 +829,19 @@ pub async fn subs_download(file_id: i64, video_path: Option<String>, language: S
         .unwrap_or("srt")
         .to_lowercase();
     let cache = crate::commands::cache_dir().join("subtitles");
-    let target = blocking(move || -> Result<PathBuf, String> {
-        let target = destination(video_path.as_deref(), &language, &extension, &remote_name, &cache)?;
-        std::fs::write(&target, &bytes).map_err(|e| e.to_string())?;
-        Ok(target)
-    })
-    .await??;
+    let sha256 = sha256_hex(&bytes);
+    let target = blocking(move || save(video_path.as_deref(), &language, &extension, &remote_name, &cache, &bytes)).await??;
 
     Ok(DownloadResult {
         path: target.to_string_lossy().to_string(),
         remaining: ticket.get("remaining").and_then(|v| v.as_i64()),
         reset: ticket.get("reset_time").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        sha256,
     })
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    ring::digest::digest(&ring::digest::SHA256, bytes).as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// Extensions this call will delete. Not a formality: the path comes from
@@ -802,12 +849,16 @@ pub async fn subs_download(file_id: i64, video_path: Option<String>, language: S
 /// remove the video itself by getting one argument wrong.
 const SUBTITLE_EXTENSIONS: [&str; 8] = ["srt", "ass", "ssa", "sub", "vtt", "idx", "sup", "smi"];
 
-/// Delete a subtitle file this player downloaded.
+/// Delete a subtitle file this player downloaded, if it is still the file it
+/// downloaded: `sha256` is the download's (`DownloadResult`).
 ///
 /// Only ever called for a path the page recorded as ours (see
 /// `frameplayer.subs`), because a subtitle the viewer made or corrected is not
-/// ours to remove. The extension check is the second lock on the same door.
-pub fn subs_delete_file(path: &str) -> Result<(), String> {
+/// ours to remove. The extension check is the second lock on the same door, and
+/// the content the third: a file the viewer put at that path since (a corrected
+/// copy saved over it, another download moved there) answers `changed` and is
+/// left where it is; the page then only detaches the track.
+pub fn subs_delete_file(path: &str, sha256: &str) -> Result<(), String> {
     let file = Path::new(path);
     let ok = file
         .extension()
@@ -817,19 +868,32 @@ pub fn subs_delete_file(path: &str) -> Result<(), String> {
     if !ok {
         return Err("not a subtitle file".into());
     }
+    let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+    if !sha256.eq_ignore_ascii_case(&sha256_hex(&bytes)) {
+        return Err(CHANGED.into());
+    }
     std::fs::remove_file(file).map_err(|e| e.to_string())
 }
 
-/// Where the subtitle goes: beside the video if that folder takes it, `cache`
-/// otherwise. Never over an existing file — a subtitle already sitting there
-/// may be one the viewer made or corrected.
-fn destination(video: Option<&str>, language: &str, extension: &str, remote_name: &str, cache: &Path) -> Result<PathBuf, String> {
+/// What `subs_delete_file` answers for a file that is no longer the one downloaded.
+pub const CHANGED: &str = "changed";
+
+/// Writes the subtitle beside the video if that folder takes it, into `cache`
+/// otherwise, and answers where. Every name is created exclusively, so nothing
+/// is ever written over — a subtitle already sitting there may be one the viewer
+/// made or corrected — and a name taken between the look and the write is simply
+/// the next one. Creating the file is the test of the folder, too: a folder can
+/// be listable and still refuse a file (a read-only mount, a share without write
+/// permission), and the metadata does not always say so.
+fn save(video: Option<&str>, language: &str, extension: &str, remote_name: &str, cache: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let local = video.filter(|p| !p.contains("://")).map(Path::new);
     if let Some(video) = local {
         if let (Some(dir), Some(stem)) = (video.parent(), video.file_stem()) {
-            if writable(dir) {
+            if !dir.as_os_str().is_empty() {
                 let base = format!("{}.{}", stem.to_string_lossy(), language);
-                return Ok(free_name(dir, &base, extension));
+                if let Ok(path) = write_new(dir, &base, extension, bytes) {
+                    return Ok(path);
+                }
             }
         }
     }
@@ -838,38 +902,29 @@ fn destination(video: Option<&str>, language: &str, extension: &str, remote_name
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "subtitle".into());
-    Ok(free_name(cache, &base, extension))
+    write_new(cache, &base, extension, bytes).map_err(|e| e.to_string())
 }
 
-/// Probing by writing is the only honest test: a directory can be listable and
-/// still refuse a file (a read-only mount, a share without write permission),
-/// and the metadata does not always say so.
-fn writable(dir: &Path) -> bool {
-    if dir.as_os_str().is_empty() {
-        return false;
-    }
-    let probe = dir.join(".frameplayer-write-test");
-    match std::fs::write(&probe, b"") {
-        Ok(()) => {
-            let _ = std::fs::remove_file(&probe);
-            true
-        }
-        Err(_) => false,
-    }
-}
-
-fn free_name(dir: &Path, base: &str, extension: &str) -> PathBuf {
-    let first = dir.join(format!("{base}.{extension}"));
-    if !first.exists() {
-        return first;
-    }
-    for n in 2..100 {
-        let candidate = dir.join(format!("{base} ({n}).{extension}"));
-        if !candidate.exists() {
-            return candidate;
+/// `bytes` in a file of `dir` that did not exist: `base.ext`, then `base (2).ext` up to `(99)`.
+fn write_new(dir: &Path, base: &str, extension: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+    for n in 1..100 {
+        let name = if n == 1 { format!("{base}.{extension}") } else { format!("{base} ({n}).{extension}") };
+        let path = dir.join(name);
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(bytes) {
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
+                return Ok(path);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
         }
     }
-    first
+    Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "no free name for the subtitle"))
 }
 
 #[cfg(test)]
@@ -991,21 +1046,91 @@ mod tests {
         assert_eq!((info.allowed_downloads, info.remaining_downloads, info.level.as_deref()), (Some(20), Some(12), Some("Sub leecher")));
     }
 
+
+    /// The tests below share the one session state of the process, so they run as one.
     #[test]
-    fn the_session_is_kept_in_the_store_and_forgotten_with_the_password() {
-        let session = Session { username: "me".into(), token: "tok".into(), base_url: None };
-        assert!(remember_session(&session));
+    fn the_session_is_loaded_once_kept_and_never_brought_back_by_a_stale_renewal() {
+        let session = |token: &str| Session { username: "me".into(), token: token.into(), base_url: None };
+        // A run reads the store once, and a caller during that read waits for it.
+        crate::credentials::set(STORE, STORE_SESSION, &serde_json::to_string(&session("stored")).unwrap()).unwrap();
+        *state() = SessionState { loaded: false, session: None, generation: 0 };
+        let readers: Vec<_> = (0..4).map(|_| std::thread::spawn(session_now)).collect();
+        for r in readers {
+            assert_eq!(r.join().unwrap().0, Some(session("stored")));
+        }
+
+        // A renewal begun under one generation writes nothing after a sign-out.
+        let (_, from) = session_now();
         crate::credentials::set(STORE, STORE_PASSWORD, "secret").unwrap();
-        // A fresh run reads it back from the store.
-        *SESSION.lock().unwrap() = None;
-        SESSION_LOADED.store(false, std::sync::atomic::Ordering::Relaxed);
-        assert_eq!(session_now(), Some(session));
-        assert_eq!(stored_password().as_deref(), Some("secret"));
-        forget_session();
-        forget_password();
-        assert_eq!(session_now(), None);
-        assert_eq!(stored_password(), None);
+        forget_both().unwrap();
+        assert_eq!(remember_session(&session("renewed"), Some(from)), None);
+        assert_eq!(session_now().0, None);
         assert_eq!(crate::credentials::get(STORE, STORE_SESSION).unwrap(), None);
+        assert_eq!(stored_password(), None);
+
+        // A sign-in always wins; a 401 on the session before it clears nothing.
+        let (_, before) = session_now();
+        assert_eq!(remember_session(&session("new"), None), Some(true));
+        forget_session(Some(before)).unwrap();
+        assert_eq!(session_now().0, Some(session("new")));
+        // A renewal of the current generation is kept.
+        let (_, now) = session_now();
+        assert_eq!(remember_session(&session("renewed"), Some(now)), Some(true));
+        assert_eq!(session_now().0, Some(session("renewed")));
+        forget_session(None).unwrap();
+        assert_eq!(session_now().0, None);
+    }
+
+    #[test]
+    fn a_subtitle_goes_beside_the_video_and_never_over_a_file() {
+        let dir = temp("dest");
+        let cache = dir.join("cache");
+        let video = dir.join("Show.S01E03.mkv");
+        let video = video.to_str();
+        let first = save(video, "en", "srt", "remote.srt", &cache, b"one").unwrap();
+        assert_eq!(first, dir.join("Show.S01E03.en.srt"));
+        let second = save(video, "en", "srt", "remote.srt", &cache, b"two").unwrap();
+        assert_eq!(second, dir.join("Show.S01E03.en (2).srt"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"one", "the first file is untouched");
+        // Every name taken: the cache, never a file written over.
+        for n in 3..100 {
+            std::fs::write(dir.join(format!("Show.S01E03.en ({n}).srt")), "x").unwrap();
+        }
+        assert_eq!(save(video, "en", "srt", "remote.srt", &cache, b"three").unwrap(), cache.join("remote.srt"));
+        assert_eq!(std::fs::read(&first).unwrap(), b"one");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with('.')).count(), 0, "no probe left behind");
+        // A link has no folder of its own: the cache, under the remote name.
+        assert_eq!(save(Some("https://a.example/v.mp4"), "en", "ass", "Remote Name.ass", &cache, b"a").unwrap(), cache.join("Remote Name.ass"));
+        assert_eq!(save(None, "en", "srt", "", &cache, b"b").unwrap(), cache.join("subtitle.srt"));
+        // And a cache with every name taken is an error, not an overwrite.
+        for n in 2..100 {
+            std::fs::write(cache.join(format!("subtitle ({n}).srt")), "x").unwrap();
+        }
+        assert!(save(None, "en", "srt", "", &cache, b"c").is_err());
+        assert_eq!(std::fs::read(cache.join("subtitle.srt")).unwrap(), b"b");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_the_subtitle_file_downloaded_is_deleted() {
+        let dir = temp("delete");
+        let video = dir.join("film.mkv");
+        let sub = dir.join("film.en.SRT");
+        std::fs::write(&video, "v").unwrap();
+        std::fs::write(&sub, "s").unwrap();
+        let ours = sha256_hex(b"s");
+        assert_eq!(ours, "043a718774c572bd8a25adbeb1bfcd5c0256ae11cecf9f9c3f925d0e52beaf89");
+        assert_eq!(subs_delete_file(&video.to_string_lossy(), &sha256_hex(b"v")), Err("not a subtitle file".into()));
+        assert!(video.exists());
+        // The viewer saved a corrected copy over it: not ours any more.
+        std::fs::write(&sub, "corrected").unwrap();
+        assert_eq!(subs_delete_file(&sub.to_string_lossy(), &ours), Err(CHANGED.into()));
+        assert!(sub.exists());
+        std::fs::write(&sub, "s").unwrap();
+        subs_delete_file(&sub.to_string_lossy(), &ours.to_uppercase()).unwrap();
+        assert!(!sub.exists());
+        assert!(subs_delete_file(&sub.to_string_lossy(), &ours).is_err(), "a file that is gone is said");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1023,37 +1148,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
-    #[test]
-    fn a_subtitle_goes_beside_the_video_and_never_over_a_file() {
-        let dir = temp("dest");
-        let cache = dir.join("cache");
-        let video = dir.join("Show.S01E03.mkv");
-        let video = video.to_str();
-        let first = destination(video, "en", "srt", "remote.srt", &cache).unwrap();
-        assert_eq!(first, dir.join("Show.S01E03.en.srt"));
-        std::fs::write(&first, "mine").unwrap();
-        assert_eq!(destination(video, "en", "srt", "remote.srt", &cache).unwrap(), dir.join("Show.S01E03.en (2).srt"));
-        assert!(!dir.join(".frameplayer-write-test").exists(), "the probe is taken away");
-        // A link has no folder of its own: the cache, under the remote name.
-        assert_eq!(destination(Some("https://a.example/v.mp4"), "en", "ass", "Remote Name.ass", &cache).unwrap(), cache.join("Remote Name.ass"));
-        assert_eq!(destination(None, "en", "srt", "", &cache).unwrap(), cache.join("subtitle.srt"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
-    #[test]
-    fn only_a_subtitle_file_is_deleted() {
-        let dir = temp("delete");
-        let video = dir.join("film.mkv");
-        let sub = dir.join("film.en.SRT");
-        std::fs::write(&video, "v").unwrap();
-        std::fs::write(&sub, "s").unwrap();
-        assert_eq!(subs_delete_file(&video.to_string_lossy()), Err("not a subtitle file".into()));
-        assert!(video.exists());
-        subs_delete_file(&sub.to_string_lossy()).unwrap();
-        assert!(!sub.exists());
-        assert!(subs_delete_file(&sub.to_string_lossy()).is_err(), "a file that is gone is said");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     #[test]
     fn the_user_agent_names_the_player_and_a_version() {

@@ -15,8 +15,9 @@ const module = new Proxy(
       handlers[event] = handler;
       return () => {};
     },
-    subsDeleteFile: (path: string) => {
+    subsDeleteFile: (path: string, sha256: string) => {
       if (!path.endsWith('.srt')) return Promise.reject(new Error('not a subtitle file'));
+      if (sha256 !== 'ours') return Promise.reject(new Error('changed'));
       deleted.push(path);
       return Promise.resolve();
     },
@@ -90,8 +91,9 @@ describe('a subtitle search call', () => {
     const ok = host.subsDownload({ fileId: 42, videoPath: '/films/a.mkv', language: 'en' });
     await tick();
     expect(last()).toMatchObject({ name: 'subsDownload', args: [42, '/films/a.mkv', 'en'] });
-    done({ id: last().job, ok: true, value: { path: '/films/a.en.srt', remaining: 4, reset: null } });
-    await expect(ok).resolves.toEqual({ path: '/films/a.en.srt', remaining: 4, reset: null });
+    const downloaded = { path: '/films/a.en.srt', remaining: 4, reset: null, sha256: 'ab'.repeat(32) };
+    done({ id: last().job, ok: true, value: downloaded });
+    await expect(ok).resolves.toEqual(downloaded);
 
     const spent = host.subsDownload({ fileId: 43, videoPath: null, language: 'en' });
     await tick();
@@ -112,18 +114,21 @@ describe('a subtitle search call', () => {
     done({ id: last().job, ok: true, value: null });
   });
 
-  it('deletes a subtitle file at once, and the refusal of another file is its message', async () => {
-    await host.subsDeleteFile({ path: '/films/a.en.srt' });
+  it('deletes a subtitle file at once if it is still the one downloaded, and a refusal is its message', async () => {
+    await expect(host.subsDeleteFile({ path: '/films/a.en.srt', sha256: 'theirs' })).rejects.toBe(host.SUB_CHANGED);
+    expect(deleted).toEqual([]);
+    await host.subsDeleteFile({ path: '/films/a.en.srt', sha256: 'ours' });
     expect(deleted).toEqual(['/films/a.en.srt']);
-    await expect(host.subsDeleteFile({ path: '/films/a.mkv' })).rejects.toBe('not a subtitle file');
+    await expect(host.subsDeleteFile({ path: '/films/a.mkv', sha256: 'ours' })).rejects.toBe('not a subtitle file');
   });
 
   it('drops an answer nobody waits for', async () => {
     done({ id: -1, ok: true, value: 'stray' });
     const search = host.subsSearch({ path: null, query: 'x', languages: '', season: null, episode: null });
     await tick();
-    done({ id: last().job, ok: true, value: { items: [] } });
-    await expect(search).resolves.toEqual({ items: [] });
+    const empty = { items: [], match_kind: 'title', hash_tried: false, hash_blocked: false, total: 0 };
+    done({ id: last().job, ok: true, value: empty });
+    await expect(search).resolves.toEqual(empty);
   });
 });
 
@@ -134,7 +139,7 @@ describe('a host without the module', () => {
     await expect(host.subsSearch({ path: null, query: 'x', languages: '', season: null, episode: null })).rejects.toBe('no subtitle search in this host');
     await expect(host.subsLogin({ username: 'a', password: 'b', rememberPassword: false })).rejects.toBe('no subtitle search in this host');
     await expect(host.subsDownload({ fileId: 1, videoPath: null, language: 'en' })).rejects.toBe('no subtitle search in this host');
-    await expect(host.subsDeleteFile({ path: '/a.srt' })).rejects.toBe('no subtitle search in this host');
+    await expect(host.subsDeleteFile({ path: '/a.srt', sha256: 'ours' })).rejects.toBe('no subtitle search in this host');
     expect(started).toEqual([]);
   });
 });

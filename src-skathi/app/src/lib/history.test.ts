@@ -39,6 +39,8 @@ import {
   addExcludedFolder,
   clearHistory,
   clearRecent,
+  downloadedSubIdentity,
+  forgetDownloadedSub,
   forgetRecent,
   forgetRecents,
   forgetUndo,
@@ -48,6 +50,7 @@ import {
   purgeTorrentHistory,
   persistPosition,
   positionsLoad,
+  rememberDownloadedSub,
   rememberTitle,
   relocateRecent,
   rememberTrack,
@@ -62,6 +65,28 @@ const POSITIONS = 'frameplayer.positions';
 beforeEach(() => {
   localStorage.clear();
   history.prefs = { enabled: true, excluded: [] };
+});
+
+describe('a downloaded subtitle', () => {
+  it('is recorded with its hash, which is what deleting it is checked against', () => {
+    rememberDownloadedSub('/films/a.en.srt', 'aa');
+    rememberDownloadedSub('/films/b.en.srt', 'bb');
+    expect(downloadedSubIdentity('/films/a.en.srt')).toBe('aa');
+    expect(downloadedSubIdentity('/films/c.en.srt')).toBeNull();
+    forgetDownloadedSub('/films/a.en.srt');
+    expect(downloadedSubIdentity('/films/a.en.srt')).toBeNull();
+    expect(downloadedSubIdentity('/films/b.en.srt')).toBe('bb');
+  });
+
+  it('is not recorded under an excluded folder, and a bare list of paths has no hash', () => {
+    history.prefs = { enabled: true, excluded: ['/private'] };
+    rememberDownloadedSub('/private/a.en.srt', 'aa');
+    expect(downloadedSubIdentity('/private/a.en.srt')).toBeNull();
+    localStorage.setItem('frameplayer.subs', JSON.stringify(['/films/old.en.srt']));
+    expect(downloadedSubIdentity('/films/old.en.srt')).toBeNull();
+    rememberDownloadedSub('/films/new.en.srt', 'nn');
+    expect(JSON.parse(localStorage.getItem('frameplayer.subs')!)).toEqual({ '/films/new.en.srt': 'nn', '/films/old.en.srt': null });
+  });
 });
 
 describe('isPrivatePath', () => {
@@ -367,7 +392,7 @@ describe('purging', () => {
     localStorage.setItem(STORES.tracks, JSON.stringify({ [path]: { ts: 1 } }));
     localStorage.setItem(STORES.folderTracks, JSON.stringify({ [folder]: { ts: 1 } }));
     localStorage.setItem(STORES.titles, JSON.stringify({ [path]: 'A Film' }));
-    localStorage.setItem(STORES.subs, JSON.stringify([`${path}.ru.srt`]));
+    localStorage.setItem(STORES.subs, JSON.stringify({ [`${path}.ru.srt`]: 'ab'.repeat(32) }));
     localStorage.setItem(STORES.resume, JSON.stringify({ path, pos: 60 }));
     // Not about this file, and that is the point: a magnet names a season as
     // plainly as a position names a film, and it holds which episodes were

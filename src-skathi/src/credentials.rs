@@ -11,9 +11,23 @@
 //! build gets one whenever its signature changes). Callers run it on the blocking pool, never on the
 //! page's thread. A test build keeps the items in memory and touches neither store.
 
-/// The service an item is filed under: the app's identifier and what it is for.
+/// The service an item is filed under: the app's identifier and what it is for. A run with a data
+/// folder of its own (`FPUI_DATA_DIR`: a test run, an isolated development run) files its items
+/// under a service of its own as well, named after that folder, so it never reads or replaces the
+/// installed player's sign-in.
 fn service(of: &str) -> String {
-    format!("{}.{of}", crate::commands::APP_ID)
+    service_for(of, std::env::var_os("FPUI_DATA_DIR").as_deref())
+}
+
+fn service_for(of: &str, data_dir: Option<&std::ffi::OsStr>) -> String {
+    match data_dir {
+        Some(dir) => {
+            // FNV-1a: the same folder gives the same service from one build to the next.
+            let hash = dir.as_encoded_bytes().iter().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+            format!("{}.{of}.run-{hash:016x}", crate::commands::APP_ID)
+        }
+        None => format!("{}.{of}", crate::commands::APP_ID),
+    }
 }
 
 /// The secret filed under `service` / `account`, or `None` where there is none.
@@ -175,7 +189,11 @@ mod tests {
 
     #[test]
     fn an_item_is_kept_replaced_and_removed_under_the_apps_own_service() {
-        assert_eq!(service("opensubtitles"), "app.frameplayer2.opensubtitles");
+        assert_eq!(service_for("opensubtitles", None), "app.frameplayer2.opensubtitles");
+        let run = service_for("opensubtitles", Some(std::ffi::OsStr::new("/runs/a/data")));
+        assert!(run.starts_with("app.frameplayer2.opensubtitles.run-") && run.len() == "app.frameplayer2.opensubtitles.run-".len() + 16);
+        assert_eq!(run, service_for("opensubtitles", Some(std::ffi::OsStr::new("/runs/a/data"))));
+        assert_ne!(run, service_for("opensubtitles", Some(std::ffi::OsStr::new("/runs/b/data"))));
         assert_eq!(get("credentials-test", "a").unwrap(), None);
         set("credentials-test", "a", "one").unwrap();
         set("credentials-test", "a", "two").unwrap();

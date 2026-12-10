@@ -35,7 +35,7 @@ import { applyNormalize, applySdrColor, loadNormalize, loadSdrColor, setUserConf
 import { applyProperty, OBSERVED, resyncState, type ObservedName } from './mirrors';
 import { player } from './state.svelte';
 import { attachTrack, loadTracks } from './tracks';
-import { applyYtdlpPath, refreshYtdlp } from './ytdlp.svelte';
+import { ensureYtdlpPath } from './ytdlp.svelte';
 
 export type PlayerHooks = {
   /// Runs for every observed property, after the mirror has been updated —
@@ -188,7 +188,7 @@ async function createPlayer(): Promise<boolean> {
   // expensive way when this call still ran `yt-dlp --version` (11 s a go).
   // The hook reads `ytdl_path` when it runs, not when it loads, so applying the
   // path a moment later is in time for any link a human could open.
-  void refreshYtdlp().then(applyYtdlpPath);
+  void ensureYtdlpPath();
 
   const initialOptions: Record<string, string | number | boolean> = {
     'vo': 'gpu-next',
@@ -531,6 +531,13 @@ export async function loadFiles(paths: string[], claim?: Attempt): Promise<boole
   if (player.hasFile) await beforeClose();
   await hooks.beforeLoad?.(videos[0]);
   if (mine.stale) return false;
+  // A link may be a web page's, which only yt-dlp opens: its path reaches mpv
+  // first. Started with mpv's creation, so this is a wait only for a link opened
+  // at once (the command line, a link at start); a local file never waits.
+  if (videos.some((v) => /^https?:\/\//i.test(v))) {
+    await ensureYtdlpPath();
+    if (mine.stale) return false;
+  }
   pendingAttach = [
     ...subs.map((path) => ({ kind: 'sub' as const, path })),
     ...audios.map((path) => ({ kind: 'audio' as const, path })),
