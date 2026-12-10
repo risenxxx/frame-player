@@ -28,7 +28,7 @@ import {
 import { tick } from 'svelte';
 import { getProperty } from '$host/mpv';
 
-import { parseEpisode, type EpisodeRef } from '$lib/format';
+import { displayName, parseEpisode, type EpisodeRef } from '$lib/format';
 import { downloadedSubIdentity, forgetDownloadedSub, isPrivatePath, rememberDownloadedSub } from '$lib/history.svelte';
 import { locale, t } from '$lib/i18n.svelte';
 import { languageName, openSubtitlesLanguages, parseLangList } from '$lib/languages';
@@ -175,9 +175,15 @@ export async function openSubsAuth() {
   requestAnimationFrame(revealSubsAuth);
 }
 
+/// Bumped when a sign-in or a sign-out starts: an account read begun before it answers for the
+/// session that was, and is dropped rather than shown over the new one.
+let accountEpoch = 0;
+
 export async function loadSubsAccount(refresh: boolean) {
+  const mine = accountEpoch;
   try {
-    subs.account = await subsAccount({ refresh });
+    const account = await subsAccount({ refresh });
+    if (mine === accountEpoch) subs.account = account;
   } catch (e) {
     console.warn('account state failed:', e);
   }
@@ -185,6 +191,7 @@ export async function loadSubsAccount(refresh: boolean) {
 
 export async function subsSignIn() {
   if (subs.authBusy || !subs.user.trim() || !subs.pass) return;
+  accountEpoch++;
   subs.authBusy = true;
   subs.authError = null;
   try {
@@ -209,12 +216,16 @@ export async function subsSignIn() {
 }
 
 export async function subsSignOut() {
+  accountEpoch++;
   subs.authBusy = true;
+  subs.authError = null;
   try {
     subs.account = await subsLogout();
     subs.pass = '';
   } catch (e) {
+    // The store kept the sign-in: the account stays on screen, and so does the way to retry.
     console.warn('sign out failed:', e);
+    subs.authError = t('subs.sign_out_failed');
   } finally {
     subs.authBusy = false;
   }
@@ -253,7 +264,24 @@ export async function removeSubtitle(track: Track) {
   showOsd(t('osd.sub_removed'));
 }
 
+/// Bumped by every opening of the dialog: a search or a download begun for the dialog before
+/// answers for it — its file, its slot — and is not shown in, or attached through, this one.
+let dialogEpoch = 0;
+
+/// Whether a search or download begun in dialog `epoch` for `path` no longer belongs on screen.
+const staleFor = (epoch: number, path: string | null) => epoch !== dialogEpoch || (player.filePath ?? null) !== path;
+
 export async function openSubsDialog(slot: 'main' | 'second' = 'main') {
+  const epoch = ++dialogEpoch;
+  // The file this dialog is for, and its title, read together before any wait: the prefilled
+  // query, the privacy check and the automatic search all answer for this one file. mpv's
+  // `media-title` only when it was reported for this path — until then it can still be the last
+  // file's — and the file's own name otherwise.
+  const path = player.filePath ?? null;
+  const own = player.mediaTitleOf === path ? player.ownTitle : null;
+  const title = path ? (own ?? displayName(path, !/^[a-z][a-z0-9+.-]*:\/\//i.test(path.trim()))) : '';
+  // A search still running for the last dialog no longer holds this one's back.
+  subs.busy = false;
   subs.slot = slot;
   subs.fpsOffer = null;
   subs.error = null;
@@ -275,8 +303,8 @@ export async function openSubsDialog(slot: 'main' | 'second' = 'main') {
   // wanted: the numbers reach the right work (a title alone finds the 1973 film
   // rather than the 2024 series), and the title without them is a far better
   // query than the whole file name.
-  subs.episode = player.filePath ? parseEpisode(player.filePath) : null;
-  subs.query = subs.episode?.title || (player.hasFile ? player.displayTitle : '');
+  subs.episode = path ? parseEpisode(path) : null;
+  subs.query = subs.episode?.title || title;
   subs.videoFps = player.hasFile
     ? await getProperty('container-fps', 'double').catch(() => null)
     : null;
@@ -292,42 +320,51 @@ export async function openSubsDialog(slot: 'main' | 'second' = 'main') {
   // with an answer instead of an empty box.
   // Not for a file under an excluded folder: the host withholds its hash there, so all an automatic
   // search would send is the prefilled title — the viewer's own search, a press away, still can.
-  if (player.filePath && !player.filePath.includes('://') && !isPrivatePath(player.filePath)) void runSubsSearch();
+  // Nor once another file (or another opening of the dialog) has taken over during the waits above:
+  // the query is this file's, and the search would go out under the next one's name.
+  if (!path || path.includes('://') || isPrivatePath(path) || staleFor(epoch, path)) return;
+  void runSubsSearch();
 }
 
 export async function runSubsSearch() {
   if (subs.busy) return;
+  const epoch = dialogEpoch;
+  const path = player.filePath ?? null;
   subs.busy = true;
   subs.error = null;
   try {
     const result = await subsSearch({
-      path: player.filePath ?? null,
+      path,
       query: subs.query.trim() || null,
       languages: openSubtitlesLanguages(subs.lang),
       season: subs.episode?.season ?? null,
       episode: subs.episode?.episode ?? null,
     });
+    if (staleFor(epoch, path)) return;
     subs.hits = result.items;
     subs.matchKind = result.match_kind;
     subs.hashTried = result.hash_tried;
     subs.hashBlocked = result.hash_blocked;
   } catch (e) {
     console.warn('subtitle search failed:', e);
+    if (staleFor(epoch, path)) return;
     subs.hits = null;
     subs.error = String(e).includes('no API key') ? t('subs.no_key') : t('subs.failed');
   } finally {
-    subs.busy = false;
+    if (epoch === dialogEpoch) subs.busy = false;
   }
 }
 
 export async function downloadSub(hit: SubHit) {
   if (subs.busyId !== null) return;
+  const epoch = dialogEpoch;
+  const path = player.filePath ?? null;
   subs.busyId = hit.file_id;
   subs.error = null;
   try {
     const result = await subsDownload({
       fileId: hit.file_id,
-      videoPath: player.filePath ?? null,
+      videoPath: path,
       language: hit.language || 'sub',
     });
     subs.quota = { remaining: result.remaining, reset: result.reset };
@@ -336,6 +373,9 @@ export async function downloadSub(hit: SubHit) {
     // removing it delete the file instead of leaving one `sub-auto` brings
     // straight back.
     rememberDownloadedSub(result.path, result.sha256);
+    // Fetched for a file, or a dialog, that is no longer the one open: it stays where it was
+    // saved (beside its own video, where `sub-auto` finds it), but is not attached to this one.
+    if (staleFor(epoch, path)) return;
     // Straight through the same path a dropped .srt takes, so it is selected and
     // the track list refreshes without a second mechanism.
     if (subs.slot === 'second') {
@@ -352,6 +392,7 @@ export async function downloadSub(hit: SubHit) {
     if (!subs.fpsOffer) subs.open = false;
   } catch (e) {
     console.warn('subtitle download failed:', e);
+    if (staleFor(epoch, path)) return;
     // A spent quota is a state with a way out, not a breakage: measured, the API
     // answers HTTP 406 with the time it renews. Anonymous callers get 5 a day
     // per IP, so this is the wall a regular viewer hits — and signing in is what
@@ -369,7 +410,7 @@ export async function downloadSub(hit: SubHit) {
       });
     }
   } finally {
-    subs.busyId = null;
+    if (epoch === dialogEpoch) subs.busyId = null;
   }
 }
 

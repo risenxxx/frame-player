@@ -441,6 +441,12 @@ describe('purging', () => {
     expect(leftovers()).toEqual([]);
   });
 
+  it('purges a bare list of subtitle paths by path, not by index', async () => {
+    localStorage.setItem(STORES.subs, JSON.stringify(['/Private/a.en.srt', '/Films/b.en.srt']));
+    await addExcludedFolder();
+    expect(JSON.parse(localStorage.getItem(STORES.subs)!)).toEqual({ '/Films/b.en.srt': null });
+  });
+
   it('leaves a neighbouring folder with a similar name alone', async () => {
     localStorage.setItem(
       STORES.titles,

@@ -439,6 +439,7 @@ export const en = {
   'subs.no_account': 'No account?',
   'subs.register': 'Register at OpenSubtitles',
   'subs.sign_in_failed': 'Could not sign in: {reason}',
+  'subs.sign_out_failed': 'The keychain would not let go of the sign-in. Sign out again to retry.',
   'subs.signed_in': 'Signed in as {name}',
   'subs.username': 'Username or e-mail',
   'subs.password': 'Password',

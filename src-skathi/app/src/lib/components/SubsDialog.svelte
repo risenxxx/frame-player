@@ -202,6 +202,9 @@
       {#if subs.account.keychain_failed}
         <div class="setting-hint">{t('subs.keychain_failed')}</div>
       {/if}
+      {#if subs.authError}
+        <div class="link-error">{subs.authError}</div>
+      {/if}
     {:else if subs.authOpen}
       <div class="subs-auth" bind:this={subs.authEl}>
         <input

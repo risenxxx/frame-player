@@ -1334,6 +1334,25 @@ function mapStore(
   };
 }
 
+/// The downloaded subtitles' map, with a bare list of paths (version 1's shape) written back as the
+/// map first: read as a map, a list is keyed by its indices, and no folder holds "0".
+function downloadedSubsStore(): IdentifiedStore {
+  const map = mapStore(DOWNLOADED_SUBS_KEY);
+  return {
+    key: DOWNLOADED_SUBS_KEY,
+    purge(matches) {
+      try {
+        if (Array.isArray(jsonAt(DOWNLOADED_SUBS_KEY, '{}'))) {
+          localStorage.setItem(DOWNLOADED_SUBS_KEY, JSON.stringify(downloadedSubs()));
+        }
+      } catch {
+        // localStorage unavailable: nothing stored to purge either
+      }
+      return map.purge(matches);
+    },
+  };
+}
+
 /// One object about one video, which is dropped whole or not at all.
 function singleStore(key: string, field: string): IdentifiedStore {
   return {
@@ -1383,7 +1402,7 @@ const IDENTIFIED_STORES: IdentifiedStore[] = [
   // `torrent:<hash>/` prefix the torrent purge asks about.
   mapStore(FOLDER_TRACKS_KEY),
   mapStore(TITLES_KEY),
-  mapStore(DOWNLOADED_SUBS_KEY),
+  downloadedSubsStore(),
   // The snapshot restores itself after an update, unasked — a video the viewer
   // has excluded must not be what comes back.
   singleStore(RESUME_KEY, 'path'),

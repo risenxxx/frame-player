@@ -395,6 +395,7 @@ export const zh = {
   'subs.no_account': '没有账号？',
   'subs.register': '在 OpenSubtitles 注册',
   'subs.sign_in_failed': '无法登录：{reason}',
+  'subs.sign_out_failed': '无法从系统凭据存储中移除登录状态，请再次退出登录。',
   'subs.signed_in': '已登录：{name}',
   'subs.username': '用户名或电子邮箱',
   'subs.password': '密码',

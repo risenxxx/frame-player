@@ -50,15 +50,17 @@ fn user_agent() -> String {
     format!("FramePlayer v{}", option_env!("FP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION")))
 }
 
-/// One client for every conversation with the API and its download links.
+/// One client for every conversation with the API and its download links. HTTPS only, redirects
+/// included: the requests carry the key and the account's token, and the answers are files mpv opens.
 fn http() -> &'static reqwest::Client {
     static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
     CLIENT.get_or_init(|| {
         reqwest::Client::builder()
             .user_agent(user_agent())
             .timeout(TIMEOUT)
+            .https_only(true)
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new())
+            .unwrap_or_else(|_| reqwest::Client::builder().https_only(true).build().unwrap_or_default())
     })
 }
 
@@ -543,8 +545,24 @@ fn forget_session(from: Option<u64>) -> Result<(), String> {
     crate::credentials::delete(STORE, STORE_SESSION)
 }
 
-fn stored_password() -> Option<String> {
-    crate::credentials::get(STORE, STORE_PASSWORD).ok().flatten()
+/// The remembered password, kept together with the account it is for: one left behind by an
+/// earlier account (a sign-in interrupted between its two writes, a deletion the store refused) is
+/// never sent with another account's name.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct StoredPassword {
+    username: String,
+    password: String,
+}
+
+fn stored_password(username: &str) -> Option<String> {
+    let raw = crate::credentials::get(STORE, STORE_PASSWORD).ok().flatten()?;
+    let stored = serde_json::from_str::<StoredPassword>(&raw).ok()?;
+    (stored.username == username).then_some(stored.password)
+}
+
+fn keep_password(username: &str, password: &str) -> bool {
+    let stored = StoredPassword { username: username.to_string(), password: password.to_string() };
+    serde_json::to_string(&stored).is_ok_and(|raw| crate::credentials::set(STORE, STORE_PASSWORD, &raw).is_ok())
 }
 
 fn forget_password() -> Result<(), String> {
@@ -557,12 +575,10 @@ fn base_for(session: Option<&Session>) -> String {
     session
         .and_then(|s| s.base_url.clone())
         .map(|host| {
-            let host = host.trim_end_matches('/').to_string();
-            if host.starts_with("http") {
-                format!("{host}/api/v1")
-            } else {
-                format!("https://{host}/api/v1")
-            }
+            // Always HTTPS: the token goes to this host. An `http://` it was given is asked over HTTPS.
+            let host = host.trim_end_matches('/');
+            let host = host.strip_prefix("https://").or_else(|| host.strip_prefix("http://")).unwrap_or(host);
+            format!("https://{host}/api/v1")
         })
         .unwrap_or_else(|| API.to_string())
 }
@@ -611,29 +627,35 @@ pub async fn subs_login(username: String, password: String, remember_password: b
     let session = session_from_login(&username, &body).ok_or("no token in the response")?;
 
     // A sign-in replaces whatever session there was: no generation to check.
-    let (kept, password_kept) = blocking({
+    let (kept, password_kept, password_failed) = blocking({
         let session = session.clone();
+        let username = username.clone();
         move || {
             let kept = remember_session(&session, None).unwrap_or(false);
-            let password_kept = if remember_password {
-                crate::credentials::set(STORE, STORE_PASSWORD, &password).is_ok()
+            let (password_kept, password_failed) = if remember_password {
+                let ok = keep_password(&username, &password);
+                (ok, !ok)
             } else {
-                let _ = forget_password();
-                false
+                match forget_password() {
+                    Ok(()) => (false, false),
+                    // Refused: what stays is said as it is — remembered when it is this account's.
+                    Err(_) => (stored_password(&username).is_some(), true),
+                }
             };
-            (kept, password_kept)
+            (kept, password_kept, password_failed)
         }
     })
     .await
-    .unwrap_or((false, false));
+    .unwrap_or((false, false, true));
 
-    // Said as the store answered: a password it refused is not remembered, and the refusal is the
-    // same `keychain_failed` the token's is. The sign-in itself stands either way.
+    // Said as the store answered: a password it refused to keep is not remembered, one it refused
+    // to forget is, and either refusal is the same `keychain_failed` the token's is. The sign-in
+    // itself stands either way.
     let mut info = AccountInfo {
         signed_in: true,
         username: Some(username),
         remembered_password: password_kept,
-        keychain_failed: !kept || (remember_password && !password_kept),
+        keychain_failed: !kept || password_failed,
         ..Default::default()
     };
     fill_allowance(&mut info, body.get("user"));
@@ -672,7 +694,7 @@ fn forget_both() -> Result<(), String> {
 pub async fn subs_account(refresh: bool) -> Result<AccountInfo, SubsError> {
     let (session, generation, has_password) = blocking(|| {
         let (session, generation) = session_now();
-        let has_password = session.is_some() && stored_password().is_some();
+        let has_password = session.as_ref().is_some_and(|s| stored_password(&s.username).is_some());
         (session, generation, has_password)
     })
     .await
@@ -732,7 +754,13 @@ pub async fn subs_account(refresh: bool) -> Result<AccountInfo, SubsError> {
 /// replaced or signed out while this ran (nothing is written then), which is
 /// the caller's cue to read the session again.
 async fn renew(key: &str, username: &str, from: u64) -> Option<AccountInfo> {
-    let password = blocking(stored_password).await.ok().flatten()?;
+    let password = blocking({
+        let username = username.to_string();
+        move || stored_password(&username)
+    })
+    .await
+    .ok()
+    .flatten()?;
     let body = post_json(key, API, "/login", None, &serde_json::json!({ "username": username, "password": password }))
         .await
         .ok()?;
@@ -768,7 +796,7 @@ pub struct DownloadResult {
 ///
 /// Two steps, and the first is the one that is quota'd: `POST /download` does
 /// not return the file, it returns a **short-lived link** to it. The file then
-/// comes over plain HTTP with no key at all.
+/// comes with a plain GET and no key at all — over HTTPS only, as everything here.
 ///
 /// It is saved as `<video name>.<language>.<ext>` in the video's own folder,
 /// which is what makes it stick: mpv's `sub-auto=fuzzy` picks up anything whose
@@ -811,6 +839,9 @@ pub async fn subs_download(file_id: i64, video_path: Option<String>, language: S
     };
 
     let link = ticket.get("link").and_then(|v| v.as_str()).ok_or("no download link in the response")?;
+    if !reqwest::Url::parse(link).is_ok_and(|url| url.scheme() == "https") {
+        return Err("the download link is not HTTPS".into());
+    }
     let remote_name = ticket.get("file_name").and_then(|v| v.as_str()).unwrap_or("subtitle.srt").to_string();
 
     let bytes = http()
@@ -823,11 +854,8 @@ pub async fn subs_download(file_id: i64, video_path: Option<String>, language: S
         .await
         .map_err(|e| e.to_string())?;
 
-    let extension = Path::new(&remote_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("srt")
-        .to_lowercase();
+    let extension = download_extension(&remote_name);
+    let language = name_part(&language, "sub");
     let cache = crate::commands::cache_dir().join("subtitles");
     let sha256 = sha256_hex(&bytes);
     let target = blocking(move || save(video_path.as_deref(), &language, &extension, &remote_name, &cache, &bytes)).await??;
@@ -838,6 +866,32 @@ pub async fn subs_download(file_id: i64, video_path: Option<String>, language: S
         reset: ticket.get("reset_time").and_then(|v| v.as_str()).map(|s| s.to_string()),
         sha256,
     })
+}
+
+/// The extension the saved file gets: the remote name's when it is a text subtitle format mpv
+/// reads, `srt` (what the API converts to by default) otherwise — never one the system would open as
+/// something else.
+fn download_extension(remote_name: &str) -> String {
+    const TEXT: [&str; 6] = ["srt", "ass", "ssa", "vtt", "sub", "smi"];
+    Path::new(remote_name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .filter(|e| TEXT.contains(&e.as_str()))
+        .unwrap_or_else(|| "srt".to_string())
+}
+
+/// `text` (the provider's, never trusted as a path) as one piece of a file name: separators, the
+/// characters Windows refuses and control characters become `_`, outer dots and spaces go, at most
+/// 64 characters; `fallback` when nothing is left.
+fn name_part(text: &str, fallback: &str) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|c| if c.is_control() || "/\\:*?\"<>|".contains(c) { '_' } else { c })
+        .take(64)
+        .collect();
+    let trimmed = cleaned.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    if trimmed.is_empty() { fallback.to_string() } else { trimmed.to_string() }
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
@@ -900,7 +954,7 @@ fn save(video: Option<&str>, language: &str, extension: &str, remote_name: &str,
     std::fs::create_dir_all(cache).map_err(|e| e.to_string())?;
     let base = Path::new(remote_name)
         .file_stem()
-        .map(|s| s.to_string_lossy().to_string())
+        .map(|s| name_part(&s.to_string_lossy(), "subtitle"))
         .unwrap_or_else(|| "subtitle".into());
     write_new(cache, &base, extension, bytes).map_err(|e| e.to_string())
 }
@@ -910,6 +964,10 @@ fn write_new(dir: &Path, base: &str, extension: &str, bytes: &[u8]) -> std::io::
     use std::io::Write;
     for n in 1..100 {
         let name = if n == 1 { format!("{base}.{extension}") } else { format!("{base} ({n}).{extension}") };
+        // Exactly one name inside `dir`, whatever the parts were: nothing is written anywhere else.
+        if !matches!(Path::new(&name).components().collect::<Vec<_>>()[..], [std::path::Component::Normal(_)]) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file name"));
+        }
         let path = dir.join(name);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
@@ -1033,6 +1091,7 @@ mod tests {
         assert_eq!(base_for(Some(&session(None))), API);
         assert_eq!(base_for(Some(&session(Some("vip-api.example/")))), "https://vip-api.example/api/v1");
         assert_eq!(base_for(Some(&session(Some("https://vip-api.example")))), "https://vip-api.example/api/v1");
+        assert_eq!(base_for(Some(&session(Some("http://vip-api.example")))), "https://vip-api.example/api/v1");
     }
 
     #[test]
@@ -1061,12 +1120,14 @@ mod tests {
 
         // A renewal begun under one generation writes nothing after a sign-out.
         let (_, from) = session_now();
-        crate::credentials::set(STORE, STORE_PASSWORD, "secret").unwrap();
+        assert!(keep_password("me", "secret"));
+        assert_eq!(stored_password("me").as_deref(), Some("secret"));
+        assert_eq!(stored_password("someone else"), None, "a password is only ever its own account's");
         forget_both().unwrap();
         assert_eq!(remember_session(&session("renewed"), Some(from)), None);
         assert_eq!(session_now().0, None);
         assert_eq!(crate::credentials::get(STORE, STORE_SESSION).unwrap(), None);
-        assert_eq!(stored_password(), None);
+        assert_eq!(stored_password("me"), None);
 
         // A sign-in always wins; a 401 on the session before it clears nothing.
         let (_, before) = session_now();
@@ -1108,6 +1169,31 @@ mod tests {
         }
         assert!(save(None, "en", "srt", "", &cache, b"c").is_err());
         assert_eq!(std::fs::read(cache.join("subtitle.srt")).unwrap(), b"b");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_providers_names_stay_one_file_name_with_a_subtitle_extension() {
+        assert_eq!(name_part("en", "sub"), "en");
+        assert_eq!(name_part("pt-BR", "sub"), "pt-BR");
+        assert_eq!(name_part("../../x", "sub"), "_.._x");
+        assert_eq!(name_part("..\\evil", "sub"), "_evil");
+        assert_eq!(name_part("..", "sub"), "sub");
+        assert_eq!(name_part("C:a", "sub"), "C_a");
+        assert_eq!(download_extension("a.SRT"), "srt");
+        assert_eq!(download_extension("a.ass"), "ass");
+        assert_eq!(download_extension("a.exe"), "srt");
+        assert_eq!(download_extension("a.command"), "srt");
+        assert_eq!(download_extension("a"), "srt");
+
+        let dir = temp("confined");
+        let video = dir.join("film.mkv");
+        let cache = dir.join("cache");
+        let lang = name_part("/../../escape", "sub");
+        let saved = save(video.to_str(), &lang, "srt", "x.srt", &cache, b"s").unwrap();
+        assert_eq!(saved.parent(), Some(dir.as_path()));
+        assert!(write_new(&dir, "a/b", "srt", b"s").is_err(), "a name with a separator is refused");
+        assert!(!dir.join("a").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

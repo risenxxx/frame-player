@@ -228,7 +228,12 @@ impl Drop for Busy {
 /// by a plain write.
 async fn install() -> Result<String, String> {
     let _busy = Busy::take()?;
-    let target = managed_path();
+    download(managed_path()).await
+}
+
+/// `install`'s work, under a `Busy` its caller holds: fetched, checked against the release's
+/// checksum and published over `target` — nothing of what is already there is run.
+async fn download(target: PathBuf) -> Result<String, String> {
     let client = reqwest::Client::builder()
         .user_agent(format!("FramePlayer/{}", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(15))
@@ -295,22 +300,35 @@ fn publish(target: &Path, bytes: &[u8]) -> Result<String, String> {
 /// installed unchecked: the updater only warns), and replaces the binary in place. The version is
 /// then read by running the new copy, as `install` does. Writing that ourselves would mean
 /// reimplementing what the people who ship it maintain.
+///
+/// A copy that does not run afterwards — broken by the update, or before it, so that `-U` could
+/// not start — is replaced the way `install` puts the first one there: a fresh download checked
+/// against the release's checksum, which never runs the broken binary.
 async fn update() -> Result<String, String> {
     let _busy = Busy::take()?;
     let path = managed_path();
     if !path.is_file() {
         return Err("not our copy".to_string());
     }
-    crate::net_runtime::spawn_blocking(move || {
-        let out = command(&path).arg("-U").output().map_err(|e| e.to_string())?;
-        if !out.status.success() {
-            let err = String::from_utf8_lossy(&out.stderr);
-            return Err(err.lines().last().unwrap_or("update failed").to_string());
+    let ran = path.clone();
+    let after = crate::net_runtime::spawn_blocking(move || {
+        let failure = match command(&ran).arg("-U").output() {
+            Ok(out) if out.status.success() => None,
+            Ok(out) => Some(String::from_utf8_lossy(&out.stderr).lines().last().unwrap_or("update failed").to_string()),
+            Err(e) => Some(e.to_string()),
+        };
+        match (version_of(&ran), failure) {
+            (Some(version), None) => Ok(Some(version)),
+            (Some(_), Some(failure)) => Err(failure),
+            (None, _) => Ok(None),
         }
-        version_of(&path).ok_or_else(|| "yt-dlp stopped running after the update".to_string())
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    match after {
+        Some(version) => Ok(version),
+        None => download(path).await,
+    }
 }
 
 /// Run `work` on the network runtime and answer the page's call `id` with the `done` event.

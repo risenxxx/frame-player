@@ -581,6 +581,18 @@ Each **from source**, in `src-tauri/src/opensubtitles.rs` and the page's
   including a corrected copy the viewer saved over it.
 - yt-dlp's first download is not checked against `SHA2-256SUMS`, and is written
   over the existing copy before it is known to run.
+- The provider's language field goes into the file name unfiltered (`../`
+  included), and the remote name's extension is kept whatever it is.
+- Requests are not held to HTTPS: a VIP `base_url` given as `http://` gets the
+  token over HTTP, and the download link's scheme is not checked.
+- The remembered password is not tied to its account: a sign-in with "remember"
+  off ignores a failed deletion, and a renewal can send an earlier account's
+  password with the current name.
+- A search, a download or an account refresh that answers after the dialog was
+  reopened for another file, or after a sign-out, lands in the new state; the
+  automatic search checks the privacy of whatever file is open by then; a failed
+  sign-out is only logged.
+- A managed yt-dlp that no longer runs can only be "updated" by running it.
 
 **Check before porting.** Version 2's tests for each (`opensubtitles.rs`,
 `ytdlp.rs`, `history.test.ts`) carried over.
