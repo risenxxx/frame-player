@@ -842,6 +842,9 @@ fn sweep_leftovers() {
         if let Some(dir) = thumbs_dir() {
             remove_tmps(&dir, None);
         }
+        if let Some(dir) = posters_dir() {
+            remove_tmps(&dir, None);
+        }
         crate::intro::disk::sweep_leftovers();
     });
 }
@@ -1678,6 +1681,34 @@ mod tests {
         assert_eq!(fit_even(1920.0, 800.0, 320, u32::MAX), (320, 132));
     }
 
+    /// A poster from the screen is put in place by a rename once it is let in, never written in place
+    /// first: refused (its folder forgotten since the write began), nothing is left under either name.
+    #[test]
+    fn a_frame_poster_is_in_place_only_once_let_in() {
+        use super::{cache_epoch, cache_gate, file_poster, revoke};
+        let dir = std::env::temp_dir().join(format!("fp-poster-commit-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("poster.fpp");
+        let listing = || -> Vec<String> {
+            let mut names: Vec<String> =
+                std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            names.sort();
+            names
+        };
+        let root = format!("/fp-test-{}-poster-commit", std::process::id());
+        let source = format!("{root}/film.mkv");
+        // Refused: its folder forgotten after the write began.
+        let epoch = cache_epoch();
+        revoke(&mut cache_gate(), &root);
+        assert!(!file_poster(&file, &source, epoch, b"refused").unwrap());
+        assert!(listing().is_empty(), "{:?}", listing());
+        // Let in: only the poster's own name, with the bytes written.
+        assert!(file_poster(&file, &source, cache_epoch(), b"kept").unwrap());
+        assert_eq!(listing(), vec!["poster.fpp".to_string()]);
+        assert_eq!(std::fs::read(&file).unwrap(), b"kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A saved poster is scaled down to the card that asks, and handed over untouched when it fits.
     #[test]
     fn a_saved_poster_is_fitted_to_the_card() {
@@ -2354,6 +2385,8 @@ pub fn poster_from_frame(id: String, source: String) -> Result<bool, String> {
 }
 
 fn save_frame_poster(id: &str, source: &str, frame: &[u8]) -> Result<bool, String> {
+    // Noted before anything is made: a purge or a clear after this refuses the commit.
+    let epoch = cache_epoch();
     // History off is private wholesale, which `is_private` answers for a URL too.
     if is_private(source) {
         return Ok(false);
@@ -2381,19 +2414,31 @@ fn save_frame_poster(id: &str, source: &str, frame: &[u8]) -> Result<bool, Strin
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
         .encode(rgb, out_w, out_h, image::ExtendedColorType::Rgb8)
         .map_err(|e| format!("jpeg: {e}"))?;
-    if let Err(e) = std::fs::write(&file, poster_bytes(source, &jpeg)) {
-        // A write cut short leaves a partial file that the next read would take for a poster.
-        let _ = std::fs::remove_file(&file);
-        return Err(e.to_string());
-    }
-    // Asked again after the write: a folder excluded while the frame was being scaled has had its
-    // posters purged already (the page sets the roots, then purges), and the purge may have run
-    // before this file existed. Either the purge saw the file, or this sees the exclusion.
-    if is_private(source) {
-        let _ = std::fs::remove_file(&file);
+    if !file_poster(&file, source, epoch, &poster_bytes(source, &jpeg))? {
         return Ok(false);
     }
     eprintln!("[poster] {id}: saved from the frame on screen");
+    Ok(true)
+}
+
+/// Puts a poster in place at `file` the way the storyboards are (`commit_cache_write`): written
+/// under a temporary name beside it, then renamed under the gate the purges hold, and only if its
+/// source is still not private and nothing covering it was cleared or forgotten since `epoch`.
+/// **A saved read never sees a poster that was not let in**: written in place and deleted when the
+/// second check refused it, the file was there in between for any read of it (`poster_saved`).
+/// False when refused; the temporary file goes either way (one an interrupted run left is swept
+/// at start, `sweep_leftovers`).
+fn file_poster(file: &Path, source: &str, epoch: u64, bytes: &[u8]) -> Result<bool, String> {
+    let dir = file.parent().ok_or("no poster folder")?;
+    let tmp = dir.join(tmp_name(source));
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if !commit_cache_write(source, epoch, || std::fs::rename(&tmp, file).is_ok()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Ok(false);
+    }
     Ok(true)
 }
 
