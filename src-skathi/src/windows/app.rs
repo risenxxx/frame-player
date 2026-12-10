@@ -742,12 +742,13 @@ impl MpvModule {
         intro::intro_find(path, neighbour).map(|s| serde_json::to_value(s).unwrap_or(Value::Null))
     }
 
-    /// The closing credits of `path`, by the picture (a run of black at the end) and the timing of
-    /// its subtitles, the external files among them in `subtitles`; `null` when none was found. A
-    /// whole file on disk only.
+    /// The closing credits of `path`: by their song shared with one of `neighbours` (other
+    /// episodes, tried in order), and by the picture (a run of black at the end) with the timing of
+    /// its subtitles, the external files among them in `subtitles`; `null` when none was found.
+    /// They end before the file does when a scene follows the song. Whole files on disk only.
     #[task]
-    pub fn credits_find(&self, path: String, subtitles: Vec<String>) -> Result<Value, String> {
-        credits::credits_find(path, subtitles).map(|s| serde_json::to_value(s).unwrap_or(Value::Null))
+    pub fn credits_find(&self, path: String, subtitles: Vec<String>, neighbours: Vec<String>) -> Result<Value, String> {
+        credits::credits_find(path, subtitles, neighbours).map(|s| serde_json::to_value(s).unwrap_or(Value::Null))
     }
 
     #[task]
