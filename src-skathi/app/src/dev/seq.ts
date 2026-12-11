@@ -1088,6 +1088,13 @@ export function installSeq(): void {
               );
             });
           }
+          // audiolog: the audio screen and the queue as they stand: whether the screen is up, its cover's
+          // size as the page decoded it (0x0 for none), the tags, and the queue's file names in order.
+          else if (act === 'audiolog') void Promise.all([import('$lib/audio-screen.svelte'), import('$lib/playlist.svelte')]).then(([a, q]) => {
+            const img = document.querySelector('.audio-screen img') as HTMLImageElement | null;
+            const s = a.audioScreen;
+            console.log(`[glass] audio on ${s.on} cover ${img?.naturalWidth ?? 0}x${img?.naturalHeight ?? 0} artist ${s.tags.artist ?? '-'} album ${s.tags.album ?? '-'} queue ${q.playlist.entries.map((e) => e.path.split('/').pop()).join(',') || '-'}`);
+          });
           // calls: every command the page has sent to the host so far, with how many times (for comparing two runs).
           else if (act === 'calls') console.log(`[glass] calls ${JSON.stringify(Object.fromEntries(Object.entries(calls).sort(([a], [b]) => a.localeCompare(b))))}`);
           // ctime: how long each function held the page's thread since the last `ctime` (count, sum and

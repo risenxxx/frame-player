@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, child, commands, credits, frame_step, fullscreen, intro, live_resize, mpv, now_playing, pinch, quit, subtitle_fonts, sys, thumbs, velo, vk};
+use crate::{accent, audio_meta, child, commands, credits, frame_step, fullscreen, intro, live_resize, mpv, now_playing, pinch, quit, subtitle_fonts, sys, thumbs, velo, vk};
 
 /// The memory levers measured as the final combination (`FPUI_LEAN=1`, the default with the
 /// `lean` feature). Each one stays overridable by its own variable.
@@ -467,7 +467,7 @@ impl MpvModule {
         }));
     }
 
-    /// now_playing.rs `now_playing_set`, without the cover.
+    /// now_playing.rs `now_playing_set`; the cover of `artwork` is read off this thread and joins the listing when it is.
     pub fn now_playing_set(&self, info: Value) -> Result<(), String> {
         let info: now_playing::NowPlaying = serde_json::from_value(info).map_err(|e| e.to_string())?;
         now_playing::set(info);
@@ -730,6 +730,25 @@ impl MpvModule {
     #[task]
     pub fn container_titles(&self, paths: Vec<String>) -> Vec<Option<String>> {
         thumbs::container_titles(paths)
+    }
+
+    /// audio_meta.rs: the cover of an audio file, the picture inside it or one beside it, as the
+    /// JPEG or PNG it was stored as; empty when it has none.
+    #[task]
+    pub fn cover_art(&self, path: String) -> Result<Vec<u8>, String> {
+        Ok(audio_meta::cover_bytes(&path).unwrap_or_default())
+    }
+
+    /// `[disc, track]` per file, in the order given; `null` where the tags do not say.
+    #[task]
+    pub fn audio_track_numbers(&self, paths: Vec<String>) -> Vec<Option<(u32, u32)>> {
+        audio_meta::track_numbers(&paths)
+    }
+
+    /// Seconds per file, in the order given; `null` where it cannot be told.
+    #[task]
+    pub fn audio_durations(&self, paths: Vec<String>) -> Vec<Option<f64>> {
+        audio_meta::durations(&paths)
     }
 
     /// The system open panel; empty when cancelled.

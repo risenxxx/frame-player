@@ -1107,8 +1107,6 @@ export const en = {
     'Read it before you send it: the replacement works by patterns and by the names the player knows, and an unusual name can slip past it.',
   'report.partial':
     'The logs of the player itself and of mpv are not here: this version does not collect them yet. The rest is: the version, the system, the settings, the file’s details and the interface log.',
-  'report.issue_body_paste':
-    '**Version:** {version}\n**System:** {os}\n\n**What happened:**\n\n\n**How to reproduce:**\n\n\n**Report:** paste the copied report here.',
   'report.refresh': 'Collect again',
   'report.copy': 'Copy',
   'report.save': 'Save to a file…',

@@ -45,6 +45,15 @@ export type ResizeDirection = 'North' | 'NorthEast' | 'East' | 'SouthEast' | 'So
 export const ProgressBarStatus = { None: 'none', Normal: 'normal', Paused: 'paused' } as const;
 export type ProgressBarStatus = (typeof ProgressBarStatus)[keyof typeof ProgressBarStatus];
 
+/** The page's progress (0..100) as Skathi takes it (0..1); a state without one stays without. */
+function progressForSkathi(state: { status?: ProgressBarStatus; progress?: number }): {
+  status?: ProgressBarStatus;
+  progress?: number;
+} {
+  if (state.progress === undefined) return state;
+  return { ...state, progress: Math.min(1, Math.max(0, state.progress / 100)) };
+}
+
 const physical = (r: { width: number; height: number }) =>
   new PhysicalSize(Math.round(r.width * appWindow.scaleFactor), Math.round(r.height * appWindow.scaleFactor));
 const physicalAt = (r: { x: number; y: number }) =>
@@ -263,15 +272,13 @@ export const mainWindow = {
       setLimit('min', v && v.width && v.height ? { width: v.width, height: v.height } : null);
     }),
   /**
-   * Feature `taskbarProgress`. Skathi's window has the method since the pin 1b22a3a3 (argon-chat/skathi#188), behind the
-   * Cargo feature `badge` of the `skathi` crate, which this host is built without: the call throws `NotSupportedError`
-   * where it threw a `TypeError` before, and the page's caller ignores either (bridge.svelte.ts).
-   * TODO(skathi-api): to adopt it, the host needs `badge` (README, "Skathi's own APIs") and `progress` here is 0..100
-   * where Skathi's is 0..1.
+   * Progress on the taskbar button (and, were it called on a Mac, a bar across the Dock icon): Skathi's
+   * `appWindow.setProgressBar`, behind the Cargo feature `badge` of the `skathi` crate. `progress` is the page's
+   * 0..100; Skathi's is 0..1 and anything above 1 is a full bar.
    */
   setProgressBar: (state: { status?: ProgressBarStatus; progress?: number }) =>
     call('window.setProgressBar', () => {
-      appWindow.setProgressBar(state);
+      appWindow.setProgressBar(progressForSkathi(state));
     }),
   onResized: (handler: (size: PhysicalSize) => void) => resized.on(handler),
   onMoved: (handler: (position: PhysicalPosition) => void) => moved.on(handler),

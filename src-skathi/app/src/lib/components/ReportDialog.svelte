@@ -8,7 +8,6 @@
   /// and an optional email, to the player's own intake and shows the id that
   /// comes back; an idea carries no report. The GitHub row sends none of it:
   /// it opens a new issue with the version and the OS and asks for the report.
-  /// Saving is offered only where the host can write the file.
   ///
   /// The verbose switch serves a sequence: turn it on, close this, reproduce
   /// the problem, open this again. "Open folder" shows the log files
@@ -17,8 +16,7 @@
   /// fit the bottom row.
   /// Opening the dialog *is* collecting, so the second visit has the detail.
   import { openUrl, revealItemInDir } from '$host/app';
-  import { save } from '$host/dialogs';
-  import { canSaveReport, diagSave } from '$host/diagnostics';
+  import { saveText } from '$host/dialogs';
 
   import Dialog from '$lib/components/Dialog.svelte';
   import Glyph from '$lib/components/start/Glyph.svelte';
@@ -102,15 +100,16 @@
 
   async function saveFile() {
     if (!report) return;
-    const path = await save({
-      defaultPath: reportFileName(),
-      filters: [{ name: t('report.file_kind'), extensions: ['txt'] }],
-    }).catch(() => null);
-    if (!path) return;
+    // The panel opens only inside the click, so nothing is awaited before it.
+    const round = draft.round;
     try {
-      const round = draft.round;
-      await diagSave({ path, text: report.text });
-      const name = path.split(/[\\/]/).pop() ?? path;
+      const name = await saveText({
+        suggestedName: reportFileName(),
+        kind: t('report.file_kind'),
+        extension: 'txt',
+        text: report.text,
+      });
+      if (!name) return;
       if (round === draft.round) draft.savedAs = name;
       showOsd(t('report.saved'), { sub: name });
     } catch (e) {
@@ -373,11 +372,9 @@
       <button class="btn-outline" disabled={!report || busy} onclick={() => void copy()}>
         {t('report.copy')}
       </button>
-      {#if canSaveReport}
-        <button class="btn-outline" disabled={!report || busy} onclick={() => void saveFile()}>
-          {t('report.save')}
-        </button>
-      {/if}
+      <button class="btn-outline" disabled={!report || busy} onclick={() => void saveFile()}>
+        {t('report.save')}
+      </button>
     {/if}
     <button class="primary" disabled={!canSend} onclick={() => void send()}>
       {t(sending ? 'report.sending' : draft.sendError && draft.sendError !== 'too_many' ? 'report.send_again' : 'report.send')}

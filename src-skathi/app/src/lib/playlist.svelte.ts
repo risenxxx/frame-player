@@ -362,7 +362,7 @@ async function folderOfKind(openedPath: string, audio: boolean): Promise<string[
 async function inQueueOrder(found: string[], audio: boolean): Promise<string[]> {
   if (found.length < 2) return found;
   return audio
-    ? albumOrder(found, await audioTrackNumbers<TrackNumber[]>({ paths: found }).catch(() => []), baseName)
+    ? albumOrder(found, await audioTrackNumbers({ paths: found }).catch(() => []), baseName)
     : [...found].sort((a, b) => naturalOrder.compare(baseName(a), baseName(b)));
 }
 

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, commands, credits, frame_step, intro, mpv, shell, subtitle_fonts, sys, thumbs, velo};
+use crate::{accent, audio_meta, commands, credits, frame_step, intro, mpv, shell, subtitle_fonts, sys, thumbs, velo};
 
 struct MpvModule {
     core: Arc<mpv::Core>,
@@ -756,6 +756,25 @@ impl MpvModule {
     #[task]
     pub fn container_titles(&self, paths: Vec<String>) -> Vec<Option<String>> {
         thumbs::container_titles(paths)
+    }
+
+    /// audio_meta.rs: the cover of an audio file, the picture inside it or one beside it, as the
+    /// JPEG or PNG it was stored as; empty when it has none.
+    #[task]
+    pub fn cover_art(&self, path: String) -> Result<Vec<u8>, String> {
+        Ok(audio_meta::cover_bytes(&path).unwrap_or_default())
+    }
+
+    /// `[disc, track]` per file, in the order given; `null` where the tags do not say.
+    #[task]
+    pub fn audio_track_numbers(&self, paths: Vec<String>) -> Vec<Option<(u32, u32)>> {
+        audio_meta::track_numbers(&paths)
+    }
+
+    /// Seconds per file, in the order given; `null` where it cannot be told.
+    #[task]
+    pub fn audio_durations(&self, paths: Vec<String>) -> Vec<Option<f64>> {
+        audio_meta::durations(&paths)
     }
 
     /// The system's file dialog; empty when cancelled.
