@@ -2,7 +2,7 @@
 // the menu's actions.
 import { call, count } from './calls';
 import { signal } from './events';
-import { app, appLaunch, appShell, hostCall, optional, runtime } from './native';
+import { app, appLaunch, appShell, hostCall, mpv, optional, runtime } from './native';
 import { IS_WINDOWS } from './platform';
 import { notYet } from './unavailable';
 
@@ -97,8 +97,11 @@ export function launchUrls(): Promise<string[] | null> {
 export function registerLinkScheme(): Promise<void> {
   return call('app.registerLinkScheme', () => {
     if (!IS_WINDOWS || !appLaunch) return;
-    const copy = optional.portableState?.();
-    if (!copy?.installed || copy.portable) return;
+    // The host's own answer for "laid out as a release" (the payload beside the executable), which
+    // is what gives a copy its single instance too; `portableState().installed` only means "not
+    // portable" and is true of a development build.
+    const copy = mpv.diagBuild();
+    if (!copy.installed || copy.portable) return;
     appLaunch.registerProtocol(LINK_SCHEME);
   });
 }
