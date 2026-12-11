@@ -167,16 +167,17 @@ fn folder_cover(file: &Path) -> Option<Vec<u8>> {
             if name.starts_with('.') {
                 return None;
             }
+            // Before the choice, not after it: an oversized `cover.jpg` then gives way to
+            // the `folder.jpg` beside it instead of ending the lookup.
+            if e.metadata().map(|m| m.len() > COVER_MAX_BYTES).unwrap_or(true) {
+                return None;
+            }
             Some((path, name))
         })
         .collect();
     images.sort();
     let chosen = pick_cover(&images.iter().map(|(_, n)| n.as_str()).collect::<Vec<_>>(), &stem)?;
-    let path = &images[chosen].0;
-    if std::fs::metadata(path).ok()?.len() > COVER_MAX_BYTES {
-        return None;
-    }
-    std::fs::read(path).ok()
+    std::fs::read(&images[chosen].0).ok()
 }
 
 /// Which of the folder's pictures (lower-cased stems, sorted) is the cover.

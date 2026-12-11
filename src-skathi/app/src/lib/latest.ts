@@ -49,7 +49,17 @@ export interface Latest {
   begin(): Attempt;
 }
 
-export function latest(): Latest {
+/** A family that can also be looked at from outside. */
+export interface Watched extends Latest {
+  /**
+   * A look at the family without joining it: stale once any attempt begins
+   * after this, and no attempt is made stale by it. For a wait whose outcome
+   * decides whether to begin at all.
+   */
+  watch(): Attempt;
+}
+
+export function latest(): Watched {
   let newest = 0;
   return {
     begin(): Attempt {
@@ -60,6 +70,14 @@ export function latest(): Latest {
       return {
         get stale() {
           return mine !== newest;
+        },
+      };
+    },
+    watch(): Attempt {
+      const seen = newest;
+      return {
+        get stale() {
+          return seen !== newest;
         },
       };
     },
