@@ -216,14 +216,22 @@ export function rememberTitle(src: string, title: string) {
  * Only when nothing is known already, and never for a local file: this is a
  * request that tells someone what is being watched, so it goes only to the site
  * already serving the video and only when there is something to gain.
+ *
+ * `standIn` says which names are not titles at all (the caller knows the file
+ * name mpv puts in a title's place): a remembered one is passed over, and the
+ * site is asked instead.
  */
-export async function resolveTitle(src: string): Promise<string | null> {
+export async function resolveTitle(
+  src: string,
+  standIn: (title: string) => boolean = () => false,
+): Promise<string | null> {
   if (!isNetworkSource(src) || isPrivatePath(src)) return null;
   const known = titleFor(src);
-  if (known) return known;
+  if (known && !standIn(known)) return known;
   const title = await oembedTitle<string | null>({ url: src }).catch(() => null);
-  if (title) rememberTitle(src, title);
-  return title ?? null;
+  if (!title || standIn(title)) return null;
+  rememberTitle(src, title);
+  return title;
 }
 
 // ---- Subtitles we downloaded ----------------------------------------------

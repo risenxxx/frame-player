@@ -668,15 +668,16 @@ export function resolveTitleIfMissing() {
     // replace — so the lookup never ran. And only a title that arrived for
     // this file: the mirror can still hold the previous one's.
     if (player.filePath !== src || (player.mediaTitleOf === src && player.ownTitle)) return;
-    void resolveTitle(src).then((title) => {
-      // Earlier builds remembered mpv's stand-in (the file name) as a link's
-      // title; one of those, read back, is still not a title. Compared without
-      // the query, because it may be the name of the same link with another
-      // tracking query (`sourceId` counts them as one) — and without anything
-      // more: a real title may begin with the file's name.
-      if (!title || player.filePath !== src) return;
-      if (player.filename && withoutQuery(title) === withoutQuery(player.filename)) return;
-      opening.resolvedTitle = title;
+    // Earlier builds remembered mpv's stand-in (the file name) as a link's
+    // title; one of those, read back, is not a title and must not end the
+    // lookup either. Compared without the query, because it may be the name of
+    // the same link with another tracking query (`sourceId` counts them as
+    // one) — and without anything more: a real title may begin with the
+    // file's name.
+    const name = player.filename;
+    const standIn = (title: string) => !!name && withoutQuery(title) === withoutQuery(name);
+    void resolveTitle(src, standIn).then((title) => {
+      if (title && player.filePath === src) opening.resolvedTitle = title;
     });
   }, TITLE_LOOKUP_DELAY);
 }
