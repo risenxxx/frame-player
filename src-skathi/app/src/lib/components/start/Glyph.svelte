@@ -41,8 +41,8 @@
     refresh: 'M19.5 12a7.5 7.5 0 1 1-2.3-5.4M19.5 4.2v4.2h-4.2',
     info: 'M3.5 12a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0M12 11v5M12 7.8v.1',
     check: 'M4.5 12.5l5 5 10-11',
-    spark: 'M10 4l1.6 4.9 4.9 1.6-4.9 1.6L10 17l-1.6-4.9L3.5 10.5l4.9-1.6zM17.5 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z',
     play: '',
+    heart: '',
     dots: '',
   } as const;
   export type GlyphName = keyof typeof PATHS;
@@ -55,6 +55,9 @@
 <svg class="glyph" data-glyph={name} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
   {#if name === 'play'}
     <path d="M7.5 4.5v15l12-7.5z" fill="currentColor" />
+  {:else if name === 'heart'}
+    <!-- Filled, and red by its own rule: the one colour in the home screen's quiet row. -->
+    <path d="M12 20.7s-7.6-4.6-9.4-9.5C1.4 7.9 3.6 4.4 7.1 4.4c2 0 3.6 1.1 4.9 2.9 1.3-1.8 2.9-2.9 4.9-2.9 3.5 0 5.7 3.5 4.5 6.8-1.8 4.9-9.4 9.5-9.4 9.5z" fill="#f43f5e" />
   {:else if name === 'dots'}
     <path d="M3.2 12a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0M10.2 12a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0M17.2 12a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0-3.6 0" fill="currentColor" />
   {:else}

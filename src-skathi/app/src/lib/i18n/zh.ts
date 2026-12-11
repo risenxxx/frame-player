@@ -935,7 +935,8 @@ export const zh = {
   'set.import_v1': '从 Frame Player 1 导入',
   'set.import_v1_hint': '导入旧版本的观看历史、音轨选择、快捷键和设置；此处已有的内容保持不变。正在播放的内容会先关闭。',
   'set.import_v1_open': '导入…',
-  'start.onboarding': '重新运行向导',
+  'start.support': '支持我们',
+  'start.support_tip': '在网站上查看支持这个项目的方式',
   // The window's and the title bar's name while onboarding is up, in place of a file's.
   'onb.window_title': 'Frame Player 2 初始设置',
   'onb.look_title': '外观',
@@ -1045,6 +1046,8 @@ export const zh = {
   'set.about_beta': '测试版',
   'set.about_site_tip': '打开 Frame Player 官网',
   'set.about_github_tip': '在 GitHub 上查看源代码和反馈问题',
+  'set.about_support': '支持我们',
+  'set.about_support_tip': '在网站上查看支持这个项目的方式',
   'lic.title': '许可证',
   'set.update_auto': '自动下载更新',
   'set.update_auto_hint': '新版本在后台下载，完成后标题栏会提示重启以完成更新。若直接退出，播放器关闭时会自动安装。按流量计费的网络下不会自动下载。',

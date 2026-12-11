@@ -3,7 +3,9 @@
   /// centred or at the left. Over the name is the announcement's place, kept whether there is one or
   /// not, so that the name never moves for it.
   import { APP_NAME } from '$lib/app-name';
-  import { t } from '$lib/i18n.svelte';
+  import { openUrl } from '$host/app';
+  import { locale, t } from '$lib/i18n.svelte';
+  import { supportUrl } from '$lib/links';
   import { withKey } from '$lib/keys.svelte';
   import Glyph from './Glyph.svelte';
   import NewsBadge from './NewsBadge.svelte';
@@ -23,11 +25,18 @@
     onOpenCatalog: (() => void) | null;
     onOpenRoom: () => void;
     onOpenSettings: () => void;
-    /// A beta's way back into onboarding (StartScreen decides), or null: then not drawn.
-    onOnboarding?: (() => void) | null;
   }
 
-  let { left = false, size, low, first, news, onOpenFile, onOpenLink, onOpenCatalog, onOpenRoom, onOpenSettings, onOnboarding = null }: Props = $props();
+  let { left = false, size, low, first, news, onOpenFile, onOpenLink, onOpenCatalog, onOpenRoom, onOpenSettings }: Props = $props();
+
+  const support = $derived(supportUrl(locale()));
+
+  /// A link, because it goes somewhere — but a click on an anchor would navigate the page itself, so it is
+  /// handed to the system browser.
+  function openSupport(e: MouseEvent) {
+    e.preventDefault();
+    void openUrl(support).catch(() => {});
+  }
 </script>
 
 <div class="name-block {size}" class:left class:low>
@@ -56,11 +65,9 @@
     <button class="name-link" onclick={onOpenSettings}>
       <Glyph name="gear" size={15} /><span>{t('set.title')}</span>
     </button>
-    {#if onOnboarding}
-      <button class="name-link onb-again" data-tip={t('start.onboarding')} data-tip-below aria-label={t('start.onboarding')} onclick={onOnboarding}>
-        <Glyph name="spark" size={15} />
-      </button>
-    {/if}
+    <a class="name-link" href={support} data-tip={t('start.support_tip')} data-tip-below aria-label={t('start.support_tip')} onclick={openSupport}>
+      <Glyph name="heart" size={15} /><span>{t('start.support')}</span>
+    </a>
   </div>
   {#if first}
     <p class="name-private">{t('start.empty_private')}</p>
@@ -243,6 +250,7 @@
     color: var(--fg2);
     font-size: 13.5px;
     line-height: 20px;
+    text-decoration: none;
     white-space: nowrap;
     cursor: pointer;
   }
