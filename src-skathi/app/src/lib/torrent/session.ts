@@ -10,6 +10,7 @@ import { t } from '../i18n.svelte';
 import { latest, type Attempt } from '../latest';
 import { startPlayer } from '../player/session';
 import { askAboutVpn, effectiveRoute, torrentPrefs } from './prefs.svelte';
+import { forgettingDone } from './forgetting';
 import { type TorrentInfo, torrent } from './state.svelte';
 
 /**
@@ -39,19 +40,15 @@ export async function addTorrent(
   torrent.resolving = true;
   torrent.resolvingSince = Date.now();
   try {
-    // One object rather than a field per preference: Rust compares it whole to
-    // decide whether the live session can be reused, and a value left out here
-    // would be a session quietly running with the previous one.
-    const info = await torrentAdd<TorrentInfo>({
-      source,
-      prefs: {
-        seeding: torrentPrefs.seeding,
-        portForward: torrentPrefs.portForward,
-        proxy: torrentPrefs.proxy,
-        encryption: torrentPrefs.encryption,
-        route: effectiveRoute(),
-      },
-    });
+    // After `resolving` is up, so a Tracks cleanup checked from now on holds back, and one already
+    // under way is finished before this add can find the torrent it is removing.
+    await forgettingDone();
+    // The open this is a step of, let go of while it waited (`abandonOpening`): no session work for
+    // it, as before the wait. Only the claim says so: a newer resolve (`run.stale`) decides who
+    // publishes, not whether a record-only add (`updateTorrent`) still has to reach the host.
+    if (opts.claim?.stale) throw new Error('superseded');
+    const info = await torrentAdd<TorrentInfo>({ source, prefs: sessionPrefs() });
+    opens.push(info.info_hash.toLowerCase());
     // Only the newest resolve is the torrent the page follows. One overtaken
     // by a newer resolve (or let go of) is its caller's to use or drop:
     // written here it replaced the newer one under a film already loading.
@@ -66,6 +63,37 @@ export async function addTorrent(
 }
 
 const resolves = latest();
+
+/// Every torrent this page added to be opened, in order, for the run: hashes only, never stored.
+const opens: string[] = [];
+
+/**
+ * A mark in the opens: `has(hash)` says whether the page added that torrent to open it at any moment
+ * after the mark, even if it has been closed again since. The catalog's Tracks look takes one when
+ * it starts, so that a release the viewer watched during the look is never removed after it
+ * (`probe.svelte.ts`).
+ */
+export function openedSince(): { has(hash: string): boolean } {
+  const from = opens.length;
+  return { has: (hash) => opens.indexOf(hash.toLowerCase(), from) >= 0 };
+}
+
+/**
+ * What every add hands the session. One object rather than a field per
+ * preference: Rust compares it whole to decide whether the live session can be
+ * reused, and a value left out would be a session quietly running with the
+ * previous one. Shared by `addTorrent` and the catalog's tracks probe
+ * (`probe.svelte.ts`), so the two can never build two sessions.
+ */
+export function sessionPrefs() {
+  return {
+    seeding: torrentPrefs.seeding,
+    portForward: torrentPrefs.portForward,
+    proxy: torrentPrefs.proxy,
+    encryption: torrentPrefs.encryption,
+    route: effectiveRoute(),
+  };
+}
 
 /**
  * Stop waiting for a resolve the viewer walked away from.

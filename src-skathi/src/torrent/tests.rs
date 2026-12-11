@@ -828,6 +828,7 @@ fn torrent_folder_is_the_one_on_disk_or_not_known() {
         state: state.clone(),
         root: root.clone(),
         roots: vec![root.clone(), old.clone(), state.clone()],
+        unreachable: false,
     };
 
     // Nothing on disk yet: not known, which the page reads as private. A torrent

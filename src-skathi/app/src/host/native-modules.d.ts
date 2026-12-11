@@ -274,6 +274,8 @@ declare module 'native:torrents' {
   export function torrentFolder(job: Job, infoHash: string): void;
   export function torrentOfflineFile(job: Job, infoHash: string, index: number): void;
   export function torrentPrefetch(job: Job, infoHash: string, index: number): void;
+  /** Answers `Tracks` (torrent/tracks.rs) for the file at `url`, one of the player's own stream URLs. */
+  export function torrentProbe(job: Job, url: string): void;
   export function torrentRelease(job: Job, infoHash: string): void;
   export function torrentKeep(infoHashes: string[], playing: string, file: number): void;
   export function torrentRelocate(job: Job, oldHash: string, newHash: string): void;

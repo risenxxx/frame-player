@@ -569,6 +569,7 @@ mod tests {
             state: state.clone(),
             root: library.clone(),
             roots: vec![library.clone(), state.clone()],
+            unreachable: false,
         };
         let service = Arc::new(TorrentService::default());
 
@@ -659,6 +660,7 @@ mod tests {
             state: base.join("cache"),
             root: base.clone(),
             roots: vec![base.clone()],
+            unreachable: false,
         };
         std::fs::create_dir_all(&dirs.state).unwrap();
         let refused = crate::net_runtime::block_on(service.forget_files(

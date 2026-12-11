@@ -1,6 +1,6 @@
 //! Where the data lives: the roots, the hash-named folders, the metadata cache.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -37,6 +37,10 @@ pub struct Dirs {
     pub state: PathBuf,
     pub root: PathBuf,
     pub roots: Vec<PathBuf>,
+    /// A recorded root that is not a directory now (an unplugged drive, a folder moved away):
+    /// left out of `roots`, so a search of `roots` finding nothing is not proof of nothing
+    /// (`search_is_complete`).
+    pub unreachable: bool,
 }
 
 /// The chosen root, recorded beside the state rather than in localStorage.
@@ -65,6 +69,7 @@ impl Dirs {
             state: dir.clone(),
             root: dir.clone(),
             roots: vec![dir],
+            unreachable: false,
         }
     }
 
@@ -94,16 +99,23 @@ impl Dirs {
             .map(PathBuf::from)
             .unwrap_or_else(|| state.clone());
 
-        // `state` last and always: it is the one root that cannot go missing,
-        // and the one where a legacy folder can still be found.
-        let mut roots = vec![root.clone()];
-        roots.extend(record.seen.iter().map(PathBuf::from));
-        roots.push(state.clone());
-        roots.dedup_by(|a, b| a == b);
-        let mut seen = std::collections::HashSet::new();
-        roots.retain(|r| seen.insert(r.clone()) && r.is_dir());
+        let (roots, unreachable) = Self::present_roots(&root, &record.seen, &state);
+        Ok(Self { state, root, roots, unreachable })
+    }
 
-        Ok(Self { state, root, roots })
+    /// The roots to search, in order, and whether a recorded one was left out for not being a
+    /// directory now. `state` last and always: it is the one root that cannot go missing, and the
+    /// one where a legacy folder can still be found.
+    fn present_roots(root: &Path, seen: &[String], state: &Path) -> (Vec<PathBuf>, bool) {
+        let mut roots = vec![root.to_path_buf()];
+        roots.extend(seen.iter().map(PathBuf::from));
+        roots.push(state.to_path_buf());
+        let mut unique = std::collections::HashSet::new();
+        roots.retain(|r| unique.insert(r.clone()));
+        let before = roots.len();
+        roots.retain(|r| r.is_dir());
+        let unreachable = roots.len() != before;
+        (roots, unreachable)
     }
 
     /// Record a new root, keeping the previous one in `seen` so its data stays
@@ -365,6 +377,19 @@ pub(super) fn folder_for(dirs: &Dirs, hash: &str, name: Option<&str>) -> PathBuf
     find_folder(&dirs.roots, hash).unwrap_or_else(|| dirs.root.join(folder_name(hash, name)))
 }
 
+/// Whether a search of the download roots for a torrent's folder is complete: every root recorded
+/// is there (`Dirs::unreachable`) and can be read now. Only then does finding nothing mean there is
+/// nothing; an unplugged or sleeping drive may hold an older folder of the same torrent.
+pub(super) fn search_is_complete(dirs: &Dirs) -> bool {
+    !dirs.unreachable && dirs.roots.iter().all(|dir| std::fs::read_dir(dir).is_ok())
+}
+
+/// Whether `path` is known not to exist: asked, and answered "not found". Any other error (no
+/// permission, a drive coming back) is a doubt, where `Path::exists` would say "absent".
+pub(super) fn surely_absent(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+}
+
 /// The existing folder for an info hash, found by reading the directory.
 ///
 /// A scan rather than a lookup, and cheap enough: a torrent cache holds a
@@ -383,6 +408,61 @@ pub(super) fn find_folder(roots: &[PathBuf], hash: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A root that is recorded but gone, or that cannot be read, makes a missing folder a doubt.
+    #[test]
+    fn an_incomplete_search_is_a_doubt() {
+        let base = std::env::temp_dir().join(format!("fp-roots-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let mut dirs = Dirs::single(base.clone());
+        assert!(search_is_complete(&dirs));
+        dirs.unreachable = true;
+        assert!(!search_is_complete(&dirs));
+        dirs.unreachable = false;
+        dirs.roots.push(base.join("unplugged"));
+        assert!(!search_is_complete(&dirs));
+        assert!(surely_absent(&base.join("nothing-here")));
+        assert!(!surely_absent(&base));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A recorded root that is not a directory any more is dropped from the search and said to be.
+    #[test]
+    fn a_root_gone_from_disk_is_dropped_and_said() {
+        let base = std::env::temp_dir().join(format!("fp-load-{}", std::process::id()));
+        let (root, state) = (base.join("chosen"), base.join("state"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&state).unwrap();
+        let gone = base.join("unplugged").to_string_lossy().into_owned();
+
+        let (roots, unreachable) = Dirs::present_roots(&root, std::slice::from_ref(&gone), &state);
+        assert_eq!(roots, vec![root.clone(), state.clone()]);
+        assert!(unreachable);
+
+        let (roots, unreachable) = Dirs::present_roots(&root, &[], &state);
+        assert_eq!(roots, vec![root, state]);
+        assert!(!unreachable);
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// An error other than "not found" (here no permission to look) is not absence.
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_cannot_be_looked_at_is_not_absent() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("fp-locked-{}", std::process::id()));
+        let locked = base.join("locked");
+        std::fs::create_dir_all(locked.join("folder")).unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let denied = std::fs::symlink_metadata(locked.join("folder")).is_err();
+        let absent = surely_absent(&locked.join("folder"));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
+        // Root may look through a locked directory; then there is no error to test.
+        if denied {
+            assert!(!absent);
+        }
+    }
 
     /// Which directory names count as ours. The folder is the info hash (see
     /// `add`), and this is also what `torrent_forget` validates against, so it

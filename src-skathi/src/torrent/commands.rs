@@ -18,6 +18,13 @@ pub fn service() -> &'static Arc<TorrentService> {
     SERVICE.get_or_init(|| Arc::new(TorrentService::default()))
 }
 
+/// The loopback stream server's port, or `None` while it is not running: the one port a torrent
+/// file's URL may name (`tracks::probe_tracks`).
+pub async fn stream_port() -> Option<u16> {
+    let port = service().inner.lock().await.port;
+    (port != 0).then_some(port)
+}
+
 pub async fn torrent_add(
     source: String,
     prefs: SessionPrefs,

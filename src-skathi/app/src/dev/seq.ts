@@ -863,7 +863,9 @@ export function installSeq(): void {
                 `trending=${c.trending.length} query=${JSON.stringify(c.query)} results=${c.results.length} ` +
                 `grid=${grid.slice(0, 4).map((i) => `${i.kind}:${i.id}:${JSON.stringify(i.title)}(${i.year ?? '-'})${i.poster ? '+poster' : ''}`).join(' ')} poster0=${m.posterUrl(grid[0]?.poster ?? null) ?? '-'} ` +
                 `picked=${p ? `${p.kind}:${p.id}:${JSON.stringify(p.title)}/${JSON.stringify(p.original_title)} seasons=[${p.seasons.join(' ')}] runtime=${p.runtime ?? '-'} genres=${JSON.stringify(p.genres)} overview=${p.overview.length}ch` : '-'} ` +
-                `releasePhase=${c.releasePhase} releases=${c.releases.length}`,
+                `releasePhase=${c.releasePhase} releases=${c.releases.length} ` +
+                // The rows' "Tracks", in list order: phase, and the audio count or the sentence.
+                `tracks=${c.sortedReleases.map((r, i) => [i, c.tracks[m.releaseKey(r)]] as const).filter(([, v]) => v).map(([i, v]) => `${i}:${v!.phase}${v!.phase === 'ready' ? `(audio ${v!.result.audio.length}, subs ${v!.result.subtitles.length})` : v!.phase === 'failed' ? `(${v!.error})` : ''}`).join(' ') || '-'}`,
             );
           });
           else if (act.startsWith('link:')) void import('$lib/open.svelte').then((m) => m.submitLink(act.slice(5)));

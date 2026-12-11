@@ -89,3 +89,5 @@ export {
 } from './torrent/disk';
 export { findSupersededTorrent, looksLikeSameRelease, updateTorrent } from './torrent/replace';
 export { readFeed, resolveFeedItem } from './torrent/feeds';
+export { type ProbeResult, ProbeError, probeTorrentTracks, probes } from './torrent/probe.svelte';
+export { type ProbedTrack, pictureParts, trackParts } from './torrent/tracks';

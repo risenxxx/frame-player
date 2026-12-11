@@ -148,6 +148,7 @@
     upscale,
   } from '$lib/upscale.svelte';
   import {
+    probes,
     torrent,
     torrentResume,
     trackTorrentPlayback,
@@ -197,10 +198,12 @@
   // reports completion every second from then on. What else holds a torrent
   // open is handed in the same way, being the opener's state: the picker's,
   // and the one a load is being made of until it opens or fails
-  // (`keepTorrents`).
+  // (`keepTorrents`), and a release the catalog is reading the tracks of, for
+  // the length of the read (`probes`).
   trackTorrentPlayback(maybeStartThumbs, () => [
     opening.pick?.info_hash,
     opening.busy ? parseTorrentUrl(opening.attempting)?.infoHash : null,
+    ...probes.holding,
   ]);
 
   // The window shell's standing effects — the cursor hide, the macOS traffic

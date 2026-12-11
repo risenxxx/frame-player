@@ -56,11 +56,13 @@ mod http;
 mod session;
 mod status;
 mod storage;
+mod tracks;
 #[cfg(test)]
 mod tests;
 
 pub use commands::*;
 pub(crate) use dirs::cache_metadata;
+pub use tracks::probe_tracks;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize};
@@ -102,6 +104,10 @@ pub struct TorrentInfo {
     /// and on a network where the DHT is filtered that is the difference
     /// between resolving in a second and not resolving at all.
     pub trackers: Vec<String>,
+    /// The folder this add created: it was not on disk a moment before, and every download root
+    /// could be searched for it. The one folder a caller that only looked at a release
+    /// (`lib/torrent/probe.svelte.ts`) may delete, and only by this path. `None` whenever in doubt.
+    pub created: Option<String>,
 }
 
 /// A torrent's data as it exists **on disk**, which is deliberately a separate
