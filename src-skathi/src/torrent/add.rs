@@ -9,7 +9,7 @@ use std::time::Duration;
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, ManagedTorrent};
 
 use super::announce::announce_peers;
-use super::dirs::{folder_for, folder_name, meta_path, roots_readable, Dirs};
+use super::dirs::{folder_for, folder_name, meta_path, search_is_complete, surely_absent, Dirs};
 use super::http::stream_url;
 use super::session::SessionPrefs;
 use super::status::file_complete;
@@ -198,12 +198,13 @@ impl TorrentService {
         // Asked before librqbit creates it: the folder this add is about to put on disk, if it is
         // one. Only that folder may be removed again by a caller that merely looked at the torrent
         // (the catalog's Tracks button), so every doubt answers `None`, the side that deletes
-        // nothing: a source with no hash has no folder to ask about, and a root that cannot be read
-        // (an old download folder on a drive still waking up) may hold this torrent's data, which
-        // `folder_for` then failed to find.
+        // nothing: a source with no hash has no folder to ask about, a root that is recorded but
+        // gone or cannot be read (an old download folder on a drive still waking up) may hold this
+        // torrent's data, which `folder_for` then failed to find, and a path whose metadata could
+        // not be read is not known to be absent.
         let created = folder
             .as_ref()
-            .filter(|f| !f.exists() && roots_readable(&dirs.roots))
+            .filter(|f| surely_absent(f) && search_is_complete(dirs))
             .map(|f| f.to_string_lossy().into_owned());
 
         let opts = |initial_peers: Option<Vec<SocketAddr>>| AddTorrentOptions {

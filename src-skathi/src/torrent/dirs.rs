@@ -1,6 +1,6 @@
 //! Where the data lives: the roots, the hash-named folders, the metadata cache.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
@@ -37,6 +37,10 @@ pub struct Dirs {
     pub state: PathBuf,
     pub root: PathBuf,
     pub roots: Vec<PathBuf>,
+    /// A recorded root that is not a directory now (an unplugged drive, a folder moved away):
+    /// left out of `roots`, so a search of `roots` finding nothing is not proof of nothing
+    /// (`search_is_complete`).
+    pub unreachable: bool,
 }
 
 /// The chosen root, recorded beside the state rather than in localStorage.
@@ -65,6 +69,7 @@ impl Dirs {
             state: dir.clone(),
             root: dir.clone(),
             roots: vec![dir],
+            unreachable: false,
         }
     }
 
@@ -101,9 +106,12 @@ impl Dirs {
         roots.push(state.clone());
         roots.dedup_by(|a, b| a == b);
         let mut seen = std::collections::HashSet::new();
-        roots.retain(|r| seen.insert(r.clone()) && r.is_dir());
+        roots.retain(|r| seen.insert(r.clone()));
+        let before = roots.len();
+        roots.retain(|r| r.is_dir());
+        let unreachable = roots.len() != before;
 
-        Ok(Self { state, root, roots })
+        Ok(Self { state, root, roots, unreachable })
     }
 
     /// Record a new root, keeping the previous one in `seen` so its data stays
@@ -365,11 +373,17 @@ pub(super) fn folder_for(dirs: &Dirs, hash: &str, name: Option<&str>) -> PathBuf
     find_folder(&dirs.roots, hash).unwrap_or_else(|| dirs.root.join(folder_name(hash, name)))
 }
 
-/// Whether every download root can be read now, so that `find_folder` finding nothing means there
-/// is nothing. The current root is created when the session resolves its directories, so only a
-/// root that went away (an unplugged or sleeping drive) answers no.
-pub(super) fn roots_readable(roots: &[PathBuf]) -> bool {
-    roots.iter().all(|dir| std::fs::read_dir(dir).is_ok())
+/// Whether a search of the download roots for a torrent's folder is complete: every root recorded
+/// is there (`Dirs::unreachable`) and can be read now. Only then does finding nothing mean there is
+/// nothing; an unplugged or sleeping drive may hold an older folder of the same torrent.
+pub(super) fn search_is_complete(dirs: &Dirs) -> bool {
+    !dirs.unreachable && dirs.roots.iter().all(|dir| std::fs::read_dir(dir).is_ok())
+}
+
+/// Whether `path` is known not to exist: asked, and answered "not found". Any other error (no
+/// permission, a drive coming back) is a doubt, where `Path::exists` would say "absent".
+pub(super) fn surely_absent(path: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(path), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
 }
 
 /// The existing folder for an info hash, found by reading the directory.
@@ -391,13 +405,20 @@ pub(super) fn find_folder(roots: &[PathBuf], hash: &str) -> Option<PathBuf> {
 mod tests {
     use super::*;
 
-    /// A root that cannot be read makes a missing folder a doubt rather than a fact.
+    /// A root that is recorded but gone, or that cannot be read, makes a missing folder a doubt.
     #[test]
-    fn an_unreadable_root_is_a_doubt() {
+    fn an_incomplete_search_is_a_doubt() {
         let base = std::env::temp_dir().join(format!("fp-roots-{}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
-        assert!(roots_readable(std::slice::from_ref(&base)));
-        assert!(!roots_readable(&[base.clone(), base.join("unplugged")]));
+        let mut dirs = Dirs::single(base.clone());
+        assert!(search_is_complete(&dirs));
+        dirs.unreachable = true;
+        assert!(!search_is_complete(&dirs));
+        dirs.unreachable = false;
+        dirs.roots.push(base.join("unplugged"));
+        assert!(!search_is_complete(&dirs));
+        assert!(surely_absent(&base.join("nothing-here")));
+        assert!(!surely_absent(&base));
         std::fs::remove_dir_all(&base).unwrap();
     }
 
