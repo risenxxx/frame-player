@@ -195,6 +195,11 @@ impl TorrentService {
         let folder = hinted_hash
             .as_ref()
             .map(|h| folder_for(dirs, h, meta_name.as_deref()));
+        // Asked before librqbit creates it: whether this add is the one that put the torrent on
+        // disk. Only such a torrent may be removed again by a caller that merely looked at it
+        // (the catalog's Tracks button). A source with no hash has no folder to ask about, and
+        // answers "not fresh", which is the side that deletes nothing.
+        let fresh = folder.as_ref().is_some_and(|f| !f.exists());
 
         let opts = |initial_peers: Option<Vec<SocketAddr>>| AddTorrentOptions {
             paused: true,
@@ -337,6 +342,7 @@ impl TorrentService {
             name,
             files,
             trackers,
+            fresh,
         })
     }
 

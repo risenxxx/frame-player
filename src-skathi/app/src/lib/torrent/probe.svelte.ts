@@ -18,10 +18,15 @@
  *
  * **A release that was only looked at leaves nothing behind.** The start screen lists the torrents
  * on disk, and the head this reads is written to the release's folder — so a look put the release
- * among the viewer's torrents as if it had been watched. Once the read is over, a release that was
- * not on disk before the look, and that nothing has opened since, is removed the way the start
- * screen's delete removes one (`torrentForget`: out of the session, then the folder). One that was
- * already there is the viewer's and stays.
+ * among the viewer's torrents as if it had been watched. Once the read is over, a release whose
+ * folder *this add created* (`TorrentInfo.fresh`, decided by the host before librqbit writes
+ * anything) and that nothing has opened since the look began is removed the way the start screen's
+ * delete removes one (`torrentForget`: out of the session, then the folder). Everything else stays:
+ * a release already on disk, one the viewer opened meanwhile even if they closed it again, and any
+ * case this cannot tell — deleting is the one mistake here that costs the viewer something.
+ *
+ * **One look at a time.** Each read is a live torrent with its own peers and an FFmpeg open; and the
+ * VPN question must be answered before the next look decides its route. Clicks queue.
  */
 
 import { tick } from 'svelte';
@@ -34,7 +39,7 @@ import { parseTorrentUrl } from '../source';
 import { type TorrentOnDisk, withDeadline } from './disk';
 import { torrentSubtitles, torrentVideos } from './files';
 import { askAboutVpn } from './prefs.svelte';
-import { sessionPrefs } from './session';
+import { openedSince, sessionPrefs } from './session';
 import { type TorrentInfo, torrent } from './state.svelte';
 import { mainVideo, type TrackProbe } from './tracks';
 
@@ -71,24 +76,53 @@ export class ProbeError extends Error {
  * torrent could not be added for (`resolve_timeout`, a route the session cannot honour), `read` with
  * `no_video`, `timeout` (the swarm did not hand the head over) or the host's own word.
  */
-export async function probeTorrentTracks(source: string): Promise<ProbeResult> {
+export function probeTorrentTracks(source: string): Promise<ProbeResult> {
+  const known = cached(source);
+  if (known) return Promise.resolve(known);
+  const run = queue.then(() => probe(source));
+  queue = run.catch(() => undefined);
+  return run;
+}
+
+/// The looks, one after another: see "One look at a time" above.
+let queue: Promise<unknown> = Promise.resolve();
+
+/// By the source a row opens with, for a release looked at again before its hash is known.
+const bySource = new Map<string, string>();
+
+/// What is known of `source` without joining anything: its hash from an earlier look, or the one
+/// a magnet carries in its `xt`.
+function cached(source: string): ProbeResult | undefined {
+  const hash = bySource.get(source) ?? magnetHash(source);
+  return hash ? results.get(hash) : undefined;
+}
+
+function magnetHash(source: string): string | null {
+  const m = /[?&]xt=urn:btih:([0-9a-f]{40})(?:&|$)/i.exec(source);
+  return m ? m[1].toLowerCase() : null;
+}
+
+async function probe(source: string): Promise<ProbeResult> {
+  const known = cached(source);
+  if (known) return known;
   await askAboutVpn();
-  const before = await onDisk();
+  const since = openedSince();
   let info: TorrentInfo;
   try {
     info = await torrentAdd<TorrentInfo>({ source, prefs: sessionPrefs() });
   } catch (e) {
     throw new ProbeError('add', String(e instanceof Error ? e.message : e));
   }
-  const hash = info.info_hash;
+  const hash = info.info_hash.toLowerCase();
+  bySource.set(source, hash);
   try {
-    const known = results.get(hash);
-    if (known) return known;
+    const again = results.get(hash);
+    if (again) return again;
     const video = mainVideo(torrentVideos(info));
     if (!video) throw new ProbeError('read', 'no_video');
     return await read(info, video);
   } finally {
-    if (!before.has(hash.toLowerCase())) void leaveNothing(hash);
+    if (info.fresh === true) void leaveNothing(hash, since);
   }
 }
 
@@ -105,7 +139,7 @@ async function read(info: TorrentInfo, video: { url: string; path: string }): Pr
       fileName: baseName(video.path),
       subtitleFiles: torrentSubtitles(info, video.path).length,
     };
-    results.set(hash, result);
+    results.set(hash.toLowerCase(), result);
     return result;
   } catch (e) {
     const reason = String(e instanceof Error ? e.message : e);
@@ -117,29 +151,47 @@ async function read(info: TorrentInfo, video: { url: string; path: string }): Pr
   }
 }
 
-/// The info hashes with a folder on disk, lower-cased (an older layout may spell them upper-case).
-async function onDisk(): Promise<Set<string>> {
-  const rows = await torrentList<TorrentOnDisk[]>().catch(() => [] as TorrentOnDisk[]);
-  return new Set(rows.flatMap((r) => (r.info_hash ? [r.info_hash.toLowerCase()] : [])));
-}
-
 /// Whether the viewer has gone on to the release itself: mpv plays one of its files, it is the
-/// torrent the page follows (a "Watch" resolved it, the file picker is up), or an open is resolving
-/// a torrent it cannot yet name — which may be this one, so nothing is removed under it.
-function opened(hash: string): boolean {
-  const h = hash.toLowerCase();
+/// torrent the page follows (a "Watch" resolved it, the file picker is up), the page opened it at any
+/// moment since the look began (`since`, even if it has been closed again), or an open is resolving
+/// a torrent it cannot yet name — which may be this one.
+function opened(hash: string, since: OpenedSince): boolean {
   const playing = player.filePath ? parseTorrentUrl(player.filePath) : null;
-  return playing?.infoHash.toLowerCase() === h || torrent.info?.info_hash.toLowerCase() === h || torrent.resolving;
+  return (
+    playing?.infoHash.toLowerCase() === hash ||
+    torrent.info?.info_hash.toLowerCase() === hash ||
+    since.has(hash) ||
+    torrent.resolving
+  );
 }
 
-/// Remove a looked-at release that was not on disk before the look, unless something holds it now.
-async function leaveNothing(hash: string) {
-  const h = hash.toLowerCase();
-  if (probes.holding.some((x) => x.toLowerCase() === h) || opened(hash)) return;
-  const rows = await torrentList<TorrentOnDisk[]>().catch(() => [] as TorrentOnDisk[]);
-  const row = rows.find((r) => r.info_hash?.toLowerCase() === h);
+type OpenedSince = ReturnType<typeof openedSince>;
+
+const held = (hash: string) => probes.holding.some((x) => x.toLowerCase() === hash);
+
+/// How long a cleanup waits for an unrelated open to settle before it asks again, and how often.
+const RETRY_MS = 2_000;
+const RETRIES = 90;
+
+/// Remove a looked-at release whose folder the look created, unless something holds it now. An open
+/// resolving an unnamed torrent defers the answer rather than deciding it: asked again once it has
+/// settled, so a look is not left on disk because something else happened to be opening.
+export async function leaveNothing(hash: string, since: OpenedSince, retries = RETRIES): Promise<void> {
+  if (held(hash)) return;
+  if (opened(hash, since)) {
+    if (!torrent.resolving || retries <= 0) return;
+    await new Promise((r) => setTimeout(r, RETRY_MS));
+    return leaveNothing(hash, since, retries - 1);
+  }
+  let rows: TorrentOnDisk[];
+  try {
+    rows = await torrentList<TorrentOnDisk[]>();
+  } catch {
+    return;
+  }
+  const row = rows.find((r) => r.info_hash?.toLowerCase() === hash);
   // Asked again after the wait: a "Watch" may have come in while the list was read.
-  if (!row || probes.holding.some((x) => x.toLowerCase() === h) || opened(hash)) return;
+  if (!row || held(hash) || opened(hash, since)) return;
   await withDeadline(torrentForget<number>({ path: row.path })).catch((e) =>
     console.warn('[catalog] a looked-at release could not be removed:', e),
   );

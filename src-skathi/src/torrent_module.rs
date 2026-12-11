@@ -148,7 +148,10 @@ impl TorrentModule {
     /// the loopback server: the catalog's "Tracks" (`torrent/tracks.rs`). The page holds the torrent
     /// while this runs, so the reads are served; it waits on the swarm, hence a job.
     pub fn torrent_probe(&self, id: f64, url: String) {
-        job(id, async move { blocking(move || torrent::probe_tracks(&url)).await });
+        job(id, async move {
+            let port = torrent::stream_port().await.ok_or("not a torrent stream")?;
+            blocking(move || torrent::probe_tracks(&url, port)).await
+        });
     }
 
     pub fn torrent_prefetch(&self, id: f64, info_hash: String, file: f64) {

@@ -26,6 +26,9 @@ export interface TorrentInfo {
   /// Only ever used to build a magnet for somebody *else* to open — see
   /// `magnetFor`.
   trackers: string[];
+  /// Whether this add created the torrent's folder (it was not on disk before). Only the
+  /// catalog's Tracks look reads it: it removes a release afterwards only when this says so.
+  fresh?: boolean;
 }
 
 export interface TorrentStatus {

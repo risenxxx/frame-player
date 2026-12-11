@@ -1,0 +1,133 @@
+/**
+ * The catalog's Tracks look removes a release afterwards only when its own add created the folder
+ * and nothing opened it meanwhile; it answers a release it has read before without joining anything.
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('$host/torrents', async (orig) => ({
+  ...(await orig<typeof import('$host/torrents')>()),
+  torrentAdd: vi.fn(),
+  torrentProbe: vi.fn(),
+  torrentList: vi.fn(),
+  torrentForget: vi.fn(async () => 0),
+}));
+vi.mock('./prefs.svelte', async (orig) => ({
+  ...(await orig<typeof import('./prefs.svelte')>()),
+  askAboutVpn: vi.fn(async () => undefined),
+}));
+vi.mock('../player.svelte', async (orig) => ({
+  ...(await orig<typeof import('../player.svelte')>()),
+  player: { filePath: null },
+}));
+
+import { torrentAdd, torrentForget, torrentList, torrentProbe } from '$host/torrents';
+
+import { probeTorrentTracks } from './probe.svelte';
+import { openedSince } from './session';
+import { type TorrentInfo, torrent } from './state.svelte';
+
+let n = 0;
+/// A fresh hash per test: the module's cache lives for the run.
+const nextHash = () => (++n).toString(16).padStart(40, '0');
+const magnet = (hash: string) => `magnet:?xt=urn:btih:${hash}&dn=x`;
+const info = (hash: string, fresh: boolean): TorrentInfo => ({
+  info_hash: hash,
+  name: 'x',
+  files: [{ index: 0, path: 'Film.mkv', size: 10, url: `http://127.0.0.1:1/t/${hash}/0/Film.mkv` }],
+  trackers: [],
+  fresh,
+});
+const tracks = { video: null, audio: [], subtitles: [] };
+/// The cleanup runs after the answer, unawaited: let it finish.
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+beforeEach(() => {
+  vi.mocked(torrentAdd).mockReset();
+  vi.mocked(torrentProbe).mockReset().mockResolvedValue(tracks);
+  vi.mocked(torrentList).mockReset();
+  vi.mocked(torrentForget).mockClear();
+  torrent.info = null;
+  torrent.resolving = false;
+});
+
+describe('probeTorrentTracks', () => {
+  it('removes a release whose folder the look created', async () => {
+    const h = nextHash();
+    vi.mocked(torrentAdd).mockResolvedValue(info(h, true));
+    vi.mocked(torrentList).mockResolvedValue([{ info_hash: h, path: `/t/${h}` }]);
+    await probeTorrentTracks(magnet(h));
+    await settle();
+    expect(torrentForget).toHaveBeenCalledWith({ path: `/t/${h}` });
+  });
+
+  it('never removes a release that was on disk before the look', async () => {
+    const h = nextHash();
+    vi.mocked(torrentAdd).mockResolvedValue(info(h, false));
+    vi.mocked(torrentList).mockResolvedValue([{ info_hash: h, path: `/t/${h}` }]);
+    await probeTorrentTracks(magnet(h));
+    await settle();
+    expect(torrentForget).not.toHaveBeenCalled();
+  });
+
+  it('removes nothing when the disk cannot be listed', async () => {
+    const h = nextHash();
+    vi.mocked(torrentAdd).mockResolvedValue(info(h, true));
+    vi.mocked(torrentList).mockRejectedValue(new Error('drive asleep'));
+    await probeTorrentTracks(magnet(h));
+    await settle();
+    expect(torrentForget).not.toHaveBeenCalled();
+  });
+
+  it('keeps a release the viewer opened during the look, even after closing it', async () => {
+    const h = nextHash();
+    vi.mocked(torrentAdd).mockResolvedValue(info(h, true));
+    vi.mocked(torrentList).mockResolvedValue([{ info_hash: h, path: `/t/${h}` }]);
+    const { addTorrent } = await import('./session');
+    vi.mocked(torrentProbe).mockImplementation(async () => {
+      // "Watch" on the same release while the head is read, then back out of it.
+      await addTorrent(magnet(h), { player: false });
+      torrent.info = null;
+      return tracks;
+    });
+    await probeTorrentTracks(magnet(h));
+    await settle();
+    expect(torrentForget).not.toHaveBeenCalled();
+  });
+
+  it('answers a release read before without adding it again', async () => {
+    const h = nextHash();
+    vi.mocked(torrentAdd).mockResolvedValue(info(h, false));
+    await probeTorrentTracks(magnet(h));
+    expect(await probeTorrentTracks(magnet(h))).toMatchObject({ fileName: 'Film.mkv' });
+    expect(torrentAdd).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads one release at a time', async () => {
+    const [a, b] = [nextHash(), nextHash()];
+    vi.mocked(torrentAdd).mockImplementation(async ({ source }) => info(source.includes(a) ? a : b, false));
+    let reading = 0;
+    let most = 0;
+    vi.mocked(torrentProbe).mockImplementation(async () => {
+      most = Math.max(most, ++reading);
+      await settle();
+      reading--;
+      return tracks;
+    });
+    await Promise.all([probeTorrentTracks(magnet(a)), probeTorrentTracks(magnet(b))]);
+    expect(most).toBe(1);
+  });
+});
+
+describe('openedSince', () => {
+  it('sees only the opens after its mark', async () => {
+    const [a, b] = [nextHash(), nextHash()];
+    const { addTorrent } = await import('./session');
+    vi.mocked(torrentAdd).mockResolvedValueOnce(info(a, false));
+    await addTorrent(magnet(a), { player: false });
+    const mark = openedSince();
+    vi.mocked(torrentAdd).mockResolvedValueOnce(info(b, false));
+    await addTorrent(magnet(b), { player: false });
+    expect(mark.has(a)).toBe(false);
+    expect(mark.has(b.toUpperCase())).toBe(true);
+  });
+});

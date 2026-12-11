@@ -40,6 +40,7 @@ export async function addTorrent(
   torrent.resolvingSince = Date.now();
   try {
     const info = await torrentAdd<TorrentInfo>({ source, prefs: sessionPrefs() });
+    opens.push(info.info_hash.toLowerCase());
     // Only the newest resolve is the torrent the page follows. One overtaken
     // by a newer resolve (or let go of) is its caller's to use or drop:
     // written here it replaced the newer one under a film already loading.
@@ -54,6 +55,20 @@ export async function addTorrent(
 }
 
 const resolves = latest();
+
+/// Every torrent this page added to be opened, in order, for the run: hashes only, never stored.
+const opens: string[] = [];
+
+/**
+ * A mark in the opens: `has(hash)` says whether the page added that torrent to open it at any moment
+ * after the mark, even if it has been closed again since. The catalog's Tracks look takes one when
+ * it starts, so that a release the viewer watched during the look is never removed after it
+ * (`probe.svelte.ts`).
+ */
+export function openedSince(): { has(hash: string): boolean } {
+  const from = opens.length;
+  return { has: (hash) => opens.indexOf(hash.toLowerCase(), from) >= 0 };
+}
 
 /**
  * What every add hands the session. One object rather than a field per

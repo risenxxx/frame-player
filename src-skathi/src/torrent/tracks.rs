@@ -55,26 +55,78 @@ pub struct Tracks {
     pub subtitles: Vec<Track>,
 }
 
-/// Only a file of a torrent this player serves itself: the page names the URL, and this must not
-/// become a way to have FFmpeg fetch an arbitrary address.
-fn is_stream_url(url: &str) -> bool {
+/// Only a file of a torrent this player serves itself, on the port its server listens on now: the
+/// page names the URL, and this must not become a way to have FFmpeg fetch another address — not
+/// even another service on this machine.
+fn is_stream_url(url: &str, port: u16) -> bool {
     url.strip_prefix("http://127.0.0.1:")
         .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(port, path)| !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) && path.starts_with("t/"))
+        .is_some_and(|(p, path)| p.parse::<u16>().ok() == Some(port) && !p.starts_with('0') && path.starts_with("t/"))
 }
 
-/// The streams of the torrent file at `url` (a `TorrentFile.url`). Blocking; minutes at worst are
-/// cut to `DEADLINE`.
-pub fn probe_tracks(url: &str) -> Result<Tracks, String> {
-    if !is_stream_url(url) {
+/// What FFmpeg may use to read the file. **The URL is ours; what the file says is the release's.**
+/// A "video" that is really a playlist (HLS, DASH, concat) would have FFmpeg open the addresses it
+/// lists, straight from this machine, past the torrent session's proxy and route, on a click that
+/// was only a look. So the protocols are the loopback server's own and the demuxers are the
+/// containers a release's video comes in; anything else fails as unreadable.
+const PROTOCOLS: &str = "http,tcp";
+const FORMATS: &str = "matroska,webm,mov,mp4,m4a,3gp,3g2,mj2,avi,mpegts,mpeg,flv,asf,ogg";
+
+/// The streams of the torrent file at `url` (a `TorrentFile.url`), served by the stream server on
+/// `port`. Blocking; minutes at worst are cut to `DEADLINE`.
+pub fn probe_tracks(url: &str, port: u16) -> Result<Tracks, String> {
+    if !is_stream_url(url, port) {
         return Err("not a torrent stream".into());
     }
     crate::thumbs::init();
     let deadline = Instant::now() + DEADLINE;
-    let ictx = ffmpeg::format::input_with_interrupt(url, move || Instant::now() >= deadline).map_err(|e| {
+    let ictx = open(url, deadline).map_err(|e| {
         if Instant::now() >= deadline { "timeout".to_string() } else { format!("unreadable: {e}") }
     })?;
     Ok(describe(&ictx))
+}
+
+/// `avformat_open_input` + `avformat_find_stream_info` with both an interrupt callback and options,
+/// which ffmpeg-the-third offers only one at a time (`input_with_interrupt`, `input_with_dictionary`).
+fn open(url: &str, deadline: Instant) -> Result<ffmpeg::format::context::Input, ffmpeg::Error> {
+    use ffmpeg::ffi;
+    use std::ffi::{c_int, c_void, CString};
+
+    unsafe extern "C" fn past(opaque: *mut c_void) -> c_int {
+        // SAFETY: `opaque` is the `Instant` below, which outlives the context's use of it: the
+        // callback is cleared before `open` returns.
+        c_int::from(Instant::now() >= unsafe { *(opaque as *const Instant) })
+    }
+
+    let path = CString::new(url).map_err(|_| ffmpeg::Error::InvalidData)?;
+    let mut options: ffmpeg::Dictionary = [("protocol_whitelist", PROTOCOLS), ("format_whitelist", FORMATS)].into_iter().collect();
+    let deadline = Box::new(deadline);
+    // SAFETY: the plain FFmpeg open sequence; every failure path frees what it allocated, and the
+    // callback's `opaque` is reset before the box holding it is dropped.
+    unsafe {
+        let mut ps = ffi::avformat_alloc_context();
+        if ps.is_null() {
+            return Err(ffmpeg::Error::Unknown);
+        }
+        (*ps).interrupt_callback = ffi::AVIOInterruptCB {
+            callback: Some(past),
+            opaque: &*deadline as *const Instant as *mut c_void,
+        };
+        // What FFmpeg did not take stays in `options`, freed with it.
+        let opened = ffi::avformat_open_input(&mut ps, path.as_ptr(), std::ptr::null(), options.as_mut_ptr());
+        if opened < 0 {
+            // `avformat_open_input` frees the context on failure.
+            return Err(ffmpeg::Error::from(opened));
+        }
+        let found = ffi::avformat_find_stream_info(ps, std::ptr::null_mut());
+        // The deadline box goes with this function; nothing may call back into it afterwards.
+        (*ps).interrupt_callback = ffi::AVIOInterruptCB { callback: None, opaque: std::ptr::null_mut() };
+        if found < 0 {
+            ffi::avformat_close_input(&mut ps);
+            return Err(ffmpeg::Error::from(found));
+        }
+        Ok(ffmpeg::format::context::Input::wrap(ps))
+    }
 }
 
 fn describe(ictx: &ffmpeg::format::context::Input) -> Tracks {
@@ -135,12 +187,15 @@ mod unit {
 
     #[test]
     fn only_the_players_own_stream_urls() {
-        assert!(is_stream_url("http://127.0.0.1:53211/t/0123abcd/0/Film.mkv"));
-        assert!(!is_stream_url("http://127.0.0.1:53211/other/0/Film.mkv"));
-        assert!(!is_stream_url("http://127.0.0.1:/t/x/0/a.mkv"));
-        assert!(!is_stream_url("http://127.0.0.1:80x/t/x/0/a.mkv"));
-        assert!(!is_stream_url("http://example.com:8080/t/x/0/a.mkv"));
-        assert!(!is_stream_url("https://127.0.0.1:53211/t/x/0/a.mkv"));
-        assert!(!is_stream_url("file:///etc/passwd"));
+        let port = 53211;
+        assert!(is_stream_url("http://127.0.0.1:53211/t/0123abcd/0/Film.mkv", port));
+        assert!(!is_stream_url("http://127.0.0.1:53212/t/0123abcd/0/Film.mkv", port));
+        assert!(!is_stream_url("http://127.0.0.1:053211/t/0123abcd/0/Film.mkv", port));
+        assert!(!is_stream_url("http://127.0.0.1:53211/other/0/Film.mkv", port));
+        assert!(!is_stream_url("http://127.0.0.1:/t/x/0/a.mkv", port));
+        assert!(!is_stream_url("http://127.0.0.1:80x/t/x/0/a.mkv", port));
+        assert!(!is_stream_url("http://example.com:53211/t/x/0/a.mkv", port));
+        assert!(!is_stream_url("https://127.0.0.1:53211/t/x/0/a.mkv", port));
+        assert!(!is_stream_url("file:///etc/passwd", port));
     }
 }

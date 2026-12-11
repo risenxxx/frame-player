@@ -623,6 +623,7 @@ export function setCatalogEnabled(on: boolean) {
 export async function openCatalog() {
   catalog.open = true;
   catalog.picked = null;
+  catalog.tracks = {};
   catalog.releases = [];
   catalog.releasePhase = 'idle';
 
@@ -731,6 +732,7 @@ export async function runSearch() {
 export async function pickTitle(item: CatalogItem) {
   const run = searches.begin();
   catalog.picked = { ...item, seasons: [], runtime: null, genres: [] };
+  catalog.tracks = {};
   catalog.releases = [];
   catalog.releasePhase = 'loading';
   try {
@@ -990,20 +992,34 @@ export async function toggleReleaseTracks(release: Release) {
   const now = catalog.tracks[key];
   if (now?.phase === 'loading') return;
   if (now?.phase === 'ready') {
+    folded.set(key, now.result);
     delete catalog.tracks[key];
     return;
   }
+  // Unfolding what was already read: no source to fetch, no question, no swarm.
+  const kept = folded.get(key);
+  if (kept) {
+    catalog.tracks[key] = { phase: 'ready', result: kept };
+    return;
+  }
   catalog.tracks[key] = { phase: 'loading' };
-  // The title the row belongs to: closed or swapped meanwhile, the answer has no row to go to.
-  const title = catalog.picked;
+  // The title the row belongs to, by identity rather than by object (`pickTitle` replaces the
+  // object when the details arrive): closed or swapped meanwhile, the answer has no row to go to,
+  // and the row's state was cleared with it.
+  const title = titleKey(catalog.picked);
   let shown: ReleaseTracks;
   try {
     shown = { phase: 'ready', result: await probeTorrentTracks(await releaseSource(release)) };
   } catch (e) {
     shown = { phase: 'failed', error: tracksFailure(e) };
   }
-  if (catalog.picked === title && catalog.tracks[key]) catalog.tracks[key] = shown;
+  if (titleKey(catalog.picked) === title && catalog.tracks[key]?.phase === 'loading') catalog.tracks[key] = shown;
 }
+
+/// Answers folded away, by `releaseKey`, for the run: a third click shows them again at once.
+const folded = new Map<string, ProbeResult>();
+
+const titleKey = (picked: CatalogDetails | null) => (picked ? `${picked.kind}:${picked.id}` : null);
 
 /// Why a release's tracks could not be read, as the row says it.
 function tracksFailure(e: unknown): string {
