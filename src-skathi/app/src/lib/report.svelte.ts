@@ -21,7 +21,7 @@
 
 import { getVersion } from '$host/app';
 import { feedbackSend } from '$host/catalog';
-import { debugLogSet, debugLogState, canSaveReport, diagCollect, type HostReport, type LogState } from '$host/diagnostics';
+import { debugLogSet, debugLogState, diagCollect, type HostReport, type LogState } from '$host/diagnostics';
 import { getProperty } from '$host/mpv';
 
 import { output } from './audio-output.svelte';
@@ -354,7 +354,7 @@ export async function buildReport(): Promise<Report> {
 /// carries the version and the OS and asks for the saved file to be attached.
 export function issueUrl(report: Report): string {
   const title = t('report.issue_title', { version: report.version });
-  const body = t(canSaveReport ? 'report.issue_body' : 'report.issue_body_paste', { version: report.version, os: report.os });
+  const body = t('report.issue_body', { version: report.version, os: report.os });
   return `${REPO_URL}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
 }
 

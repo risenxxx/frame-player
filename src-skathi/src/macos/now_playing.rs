@@ -1,6 +1,6 @@
 //! Copied from the player's src-tauri/src/now_playing.rs (main d6ea334) with Tauri taken out: commands
 //! reach the page as `native:mpv`'s `remote` event, which the stub re-emits as `frameplayer://remote`.
-//! No cover art: the player reads it with FFmpeg (`audio_meta::cover_bytes`), which this prototype lacks.
+//! The cover is read on a thread of its own (`set`), since a module's call runs on the main thread.
 #![allow(dead_code)]
 
 //! The player as the system's current media application on macOS: what Control
@@ -74,7 +74,7 @@ const HANDLER_SUCCESS: isize = 0;
 
 /// What the frontend knows about what is playing. `playing` false means there
 /// is nothing: the listing is taken down rather than shown stopped.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct NowPlaying {
     pub playing: bool,
@@ -344,8 +344,39 @@ pub fn start(emit: Emit) {
     INSTALLED.call_once(|| install(emit));
 }
 
-/// `now_playing_set`: what is playing, or that nothing is. On the main thread, as above; the
-/// artwork path is ignored (no cover reader here).
+/// The last report, for the cover that arrives after it: the listing is written whole each time,
+/// so a cover joins it with the facts that are current then, not the ones it was asked with.
+#[cfg(target_os = "macos")]
+static LATEST: std::sync::Mutex<Option<NowPlaying>> = std::sync::Mutex::new(None);
+
+/// `now_playing_set`: what is playing, or that nothing is. On the main thread, as above, so the
+/// listing is written at once and a cover not read yet for `artwork` is read on a thread of its own
+/// (a file and maybe its folder: not for the thread that draws). It comes back to the main thread
+/// and joins the listing only if that file is still the one reported.
 pub fn set(info: NowPlaying) {
-    apply(&info, None);
+    #[cfg(target_os = "macos")]
+    {
+        let read = info.artwork.as_ref().and_then(|path| {
+            let mut last = ARTWORK_FOR.lock().unwrap_or_else(|e| e.into_inner());
+            (last.as_deref() != Some(path.as_str())).then(|| {
+                *last = Some(path.clone());
+                path.clone()
+            })
+        });
+        *LATEST.lock().unwrap_or_else(|e| e.into_inner()) = Some(info.clone());
+        apply(&info, None);
+        if let Some(path) = read {
+            std::thread::spawn(move || {
+                let bytes = crate::audio_meta::cover_bytes(&path);
+                crate::sys::on_main(std::time::Duration::from_secs(2), move || {
+                    let latest = LATEST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    if let Some(info) = latest.filter(|i| i.artwork.as_deref() == Some(path.as_str())) {
+                        apply(&info, Some((path, bytes)));
+                    }
+                });
+            });
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = info;
 }

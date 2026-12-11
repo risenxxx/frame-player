@@ -2,7 +2,7 @@
 import { call } from './calls';
 import { signal } from './events';
 import { mpv } from './native';
-import { notYet } from './unavailable';
+import { arrayBuffer } from './thumbs';
 
 /**
  * Files that arrived while the player runs. macOS: the host adds them to its own list (Finder, Open
@@ -79,19 +79,19 @@ export function thirdPartyNotices(): Promise<string> {
   return call('files.thirdPartyNotices', () => mpv.thirdPartyNotices());
 }
 
-/** Feature `audioFiles`. */
-export function audioDurations<R>(_arg: { paths: string[] }): Promise<R> {
-  return notYet('audioFiles', 'files.audioDurations', []);
+/** How long each audio file runs, in seconds, in the order asked; `null` where it cannot be told. */
+export function audioDurations(arg: { paths: string[] }): Promise<(number | null)[]> {
+  return call('files.audioDurations', () => mpv.audioDurations(arg.paths ?? []));
 }
 
-/** Feature `audioFiles`. */
-export function audioTrackNumbers<R>(_arg: { paths: string[] }): Promise<R> {
-  return notYet('audioFiles', 'files.audioTrackNumbers', []);
+/** `[disc, track]` of each audio file from its tags, in the order asked; `null` where they do not say. */
+export function audioTrackNumbers(arg: { paths: string[] }): Promise<([number, number] | null)[]> {
+  return call('files.audioTrackNumbers', () => mpv.audioTrackNumbers(arg.paths ?? []));
 }
 
-/** Feature `coverArt`. */
-export function coverArt<R>(_arg: { path: string }): Promise<R> {
-  return notYet('coverArt', 'files.coverArt');
+/** An audio file's cover (the picture inside it, or one beside it) as the file it was stored as; empty when it has none. */
+export function coverArt(arg: { path: string }): Promise<ArrayBuffer> {
+  return call('files.coverArt', () => mpv.coverArt(String(arg.path ?? '')).then(arrayBuffer));
 }
 
 /** A local file's hash and size, for watching together; refuses a private file and one under 128 KiB. */

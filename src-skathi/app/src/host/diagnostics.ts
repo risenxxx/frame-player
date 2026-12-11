@@ -3,7 +3,6 @@ import { os } from 'skathi:os';
 
 import { call } from './calls';
 import { cast, mpv } from './native';
-import { FEATURES, notYet } from './unavailable';
 
 export interface LogState {
   verbose: boolean;
@@ -78,12 +77,4 @@ export function diagCollect(): Promise<HostReport> {
       logFile,
     };
   });
-}
-
-/** Whether a report can be written to a file: it needs the save panel and the host's writing. */
-export const canSaveReport = !('report' in FEATURES) && !('saveDialog' in FEATURES);
-
-/** Feature `report`: the report written to a file. */
-export function diagSave<R = void>(_arg: { path: string; text: string }): Promise<R> {
-  return notYet('report', 'diagnostics.save');
 }
