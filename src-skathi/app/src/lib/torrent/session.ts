@@ -43,8 +43,10 @@ export async function addTorrent(
     // After `resolving` is up, so a Tracks cleanup checked from now on holds back, and one already
     // under way is finished before this add can find the torrent it is removing.
     await forgettingDone();
-    // Let go of while it waited (`abandonOpening`): no session work for it, as before the wait.
-    if (opts.claim?.stale || run.stale) throw new Error('superseded');
+    // The open this is a step of, let go of while it waited (`abandonOpening`): no session work for
+    // it, as before the wait. Only the claim says so: a newer resolve (`run.stale`) decides who
+    // publishes, not whether a record-only add (`updateTorrent`) still has to reach the host.
+    if (opts.claim?.stale) throw new Error('superseded');
     const info = await torrentAdd<TorrentInfo>({ source, prefs: sessionPrefs() });
     opens.push(info.info_hash.toLowerCase());
     // Only the newest resolve is the torrent the page follows. One overtaken

@@ -194,14 +194,34 @@ describe('leaveNothing', () => {
     vi.mocked(torrentForget).mockImplementationOnce(() => new Promise((r) => (finish = () => r(0))));
     const cleanup = leaveNothing(h, `/t/${h}`, openedSince());
     await vi.waitFor(() => expect(torrentForget).toHaveBeenCalled());
-    const { addTorrent, forgetResolve } = await import('./session');
-    const watch = addTorrent(magnet(h), { player: false });
+    const { addTorrent } = await import('./session');
+    const { latest } = await import('../latest');
+    const opens = latest();
+    const watch = addTorrent(magnet(h), { player: false, claim: opens.begin() });
     await settle();
-    forgetResolve();
+    opens.begin();
     finish();
     await cleanup;
     await expect(watch).rejects.toThrow('superseded');
     expect(torrentAdd).not.toHaveBeenCalled();
+  });
+
+  it('still lets a record-only add reach the host when a newer resolve starts during the wait', async () => {
+    const [h, other] = [nextHash(), nextHash()];
+    vi.mocked(torrentList).mockResolvedValue([{ info_hash: h, path: `/t/${h}` }]);
+    let finish!: () => void;
+    vi.mocked(torrentForget).mockImplementationOnce(() => new Promise((r) => (finish = () => r(0))));
+    vi.mocked(torrentAdd).mockImplementation(async ({ source }) => info(source.includes(h) ? h : other, false));
+    const cleanup = leaveNothing(h, `/t/${h}`, openedSince());
+    await vi.waitFor(() => expect(torrentForget).toHaveBeenCalled());
+    const { addTorrent } = await import('./session');
+    const update = addTorrent(magnet(h), { player: false });
+    await settle();
+    const newer = addTorrent(magnet(other), { player: false });
+    finish();
+    await cleanup;
+    await expect(update).resolves.toMatchObject({ info_hash: h });
+    await newer;
   });
 });
 
