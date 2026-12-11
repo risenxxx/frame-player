@@ -32,7 +32,10 @@ export function initUpNext() {
     // By the queue's own order, not the playhead: the position of a file is written once more as
     // the queue moves on, when the playhead is already on the next one.
     const entries = playlist.entries;
-    const at = entries.findIndex((e) => samePath(e.path, path));
+    // The exact string first: a URL's path is case-sensitive, and `samePath` (for a local file's two
+    // spellings) is not.
+    let at = entries.findIndex((e) => e.path === path);
+    if (at < 0 && !isNetworkSource(path)) at = entries.findIndex((e) => samePath(e.path, path));
     const next = at < 0 ? undefined : entries[at + 1];
     if (!next || isMusic(path) || isMusic(next.path)) return;
     // Another open is under way: the queue read may be the one it replaces, of either kind.
