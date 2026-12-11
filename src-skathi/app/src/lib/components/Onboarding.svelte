@@ -63,6 +63,8 @@
 
   import { IS_MAC } from '$lib/platform';
   import HabitsChoices from '$lib/components/HabitsChoices.svelte';
+  import ImportChoices from '$lib/components/ImportChoices.svelte';
+  import { importV1 } from '$lib/import-v1.svelte';
   import { DEMO_FRAME } from '$lib/demo-frame';
   import { hint, type ActionId } from '$lib/keys.svelte';
   import LookChoices from '$lib/components/LookChoices.svelte';
@@ -86,6 +88,8 @@
     makeRoom,
     offersDefaultApp,
     onboarding,
+    importReady,
+    nextStep,
     prevStep,
     primaryStep,
     scrubDemo,
@@ -438,7 +442,7 @@
   {#if step === 'look'}
     <LookChoices tight onTouch={touched} />
   {:else if step === 'import'}
-    <p class="onb-sub">{t('onb.import_sub')}</p>
+    <ImportChoices />
   {:else if step === 'habits'}
     <HabitsChoices />
   {:else if step === 'done'}
@@ -616,8 +620,11 @@
         </ol>
       {/if}
       <span class="onb-side end">
-        <button class="onb-btn primary" onclick={() => void primaryStep()}>
-          {t(onboarding.last ? 'onb.done' : 'onb.next')}
+        {#if importReady()}
+          <button class="onb-btn quiet" onclick={nextStep}>{t('onb.import_later')}</button>
+        {/if}
+        <button class="onb-btn primary" disabled={importV1.busy || (onboarding.step === 'import' && importV1.reading)} onclick={() => void primaryStep()}>
+          {t(importV1.busy ? 'onb.import_busy' : importReady() ? 'onb.import_go' : onboarding.last ? 'onb.done' : 'onb.next')}
         </button>
       </span>
     </footer>
@@ -768,13 +775,6 @@
     line-height: 26px;
     font-weight: 600;
     letter-spacing: var(--tight1);
-  }
-
-  .onb-sub {
-    margin: 0;
-    font-size: 13px;
-    line-height: 18px;
-    color: var(--fg3);
   }
 
   /* The language, small: most viewers have the right one already. */

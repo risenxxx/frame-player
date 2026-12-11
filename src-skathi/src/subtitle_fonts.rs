@@ -19,7 +19,7 @@ use serde::Serialize;
 
 
 const FONT_EXTENSIONS: &[&str] = &["otc", "otf", "ttc", "ttf"];
-const MAX_FONT_BYTES: u64 = 100 * 1024 * 1024;
+pub const MAX_FONT_BYTES: u64 = 100 * 1024 * 1024;
 const FONT_DIR: &str = "subtitle-fonts";
 
 /// The errors the settings sheet tells apart; anything else is shown as a
@@ -175,6 +175,9 @@ fn file_families(path: &Path) -> Vec<String> {
 
 // ---- Import, list, remove ---------------------------------------------------
 
+/// What a font is called while it is being copied: not a name the list or `has_font` takes for a font.
+const PARTIAL_SUFFIX: &str = ".part";
+
 fn cleanup_partial_file(path: &Path, failure: String) -> String {
     match fs::remove_file(path) {
         Ok(()) => failure,
@@ -210,32 +213,38 @@ fn copy_font(source: &Path, destination: &Path) -> Result<SubtitleFont, String> 
     fs::create_dir_all(destination)
         .map_err(|e| format!("cannot create custom font directory: {e}"))?;
     let target = destination.join(&name);
-    let mut output = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-    {
-        Ok(output) => output,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(ERR_EXISTS.to_string()),
-        Err(e) => return Err(format!("cannot install custom font: {e}")),
-    };
-    match io::copy(&mut input.take(MAX_FONT_BYTES + 1), &mut output) {
-        Ok(copied) if copied == size => {}
-        Ok(_) => {
-            drop(output);
-            return Err(cleanup_partial_file(
-                &target,
-                "font file changed while being copied".to_string(),
-            ));
-        }
-        Err(error) => {
-            drop(output);
-            return Err(cleanup_partial_file(
-                &target,
-                format!("cannot copy selected font: {error}"),
-            ));
-        }
+    if target.is_file() {
+        return Err(ERR_EXISTS.to_string());
     }
+    // Something else of that name (a folder): not a font that is here already.
+    if target.exists() {
+        return Err(format!("cannot install custom font: {} is in the way", target.display()));
+    }
+    // Written under another name and given its own only when whole: a copy that failed, and whose
+    // remains could not be removed, must not be taken for an installed font at the next try.
+    // A name of this copy's own: two of the same font at once do not write into one file.
+    static COPIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let copy = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let partial = destination.join(format!("{}-{copy}{PARTIAL_SUFFIX}", std::process::id()));
+    let mut output = OpenOptions::new().write(true).create_new(true).open(&partial).map_err(|e| format!("cannot install custom font: {e}"))?;
+    let copied = io::copy(&mut input.take(MAX_FONT_BYTES + 1), &mut output).and_then(|n| output.sync_all().map(|()| n));
+    drop(output);
+    match copied {
+        Ok(copied) if copied == size => {}
+        Ok(_) => return Err(cleanup_partial_file(&partial, "font file changed while being copied".to_string())),
+        Err(error) => return Err(cleanup_partial_file(&partial, format!("cannot copy selected font: {error}"))),
+    }
+    // A link fails where a rename would replace: a font of this name that appeared meanwhile stays.
+    let published = match fs::hard_link(&partial, &target) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(ERR_EXISTS.to_string()),
+        // A volume without links.
+        Err(_) if target.exists() => Err(ERR_EXISTS.to_string()),
+        Err(_) => fs::rename(&partial, &target).map_err(|e| format!("cannot install custom font: {e}")),
+    };
+    // Gone already when it was renamed.
+    let _ = fs::remove_file(&partial);
+    published?;
     Ok(SubtitleFont { name, families })
 }
 
@@ -291,6 +300,18 @@ pub fn subtitle_fonts_dir() -> Result<String, String> {
 pub fn subtitle_fonts_list() -> Result<serde_json::Value, String> {
     let fonts = list_fonts(&font_dir()?)?;
     serde_json::to_value(fonts).map_err(|e| e.to_string())
+}
+
+/// Whether a font of this file name is installed already: what `subtitle_font_add` answers
+/// `font_exists` for.
+pub fn has_font(name: &str) -> bool {
+    crate::commands::data_dir().join(FONT_DIR).join(name).is_file()
+}
+
+/// Whether an error of `subtitle_font_add` is about the file offered (already here, not a font,
+/// too large) rather than about writing it.
+pub fn refused_the_file(error: &str) -> bool {
+    [ERR_EXISTS, ERR_INVALID, ERR_SIZE].contains(&error)
 }
 
 pub fn subtitle_font_add(path: &str) -> Result<serde_json::Value, String> {

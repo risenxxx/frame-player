@@ -20,7 +20,9 @@ const BROKEN: readonly MessageKey[] = ['sync.lead', 'set.conf_foot', 'look.hint'
 /// screen): none may leave a word alone after a break.
 const SHORT: readonly MessageKey[] = [
   ...BROKEN,
-  'onb.import_sub',
+  'onb.import_privacy',
+  'onb.import_one_way',
+  'onb.import_torrents_stay',
   'onb.habits_history_note',
   'onb.done_drop',
   'onb.done_keys',

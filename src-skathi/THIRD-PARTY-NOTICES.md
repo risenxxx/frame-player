@@ -66,7 +66,7 @@ under the application's own license.
 
 - [Native components](#native-components) (48)
 - [Windows](#windows)
-- [Rust crates](#rust-crates) (697)
+- [Rust crates](#rust-crates) (704)
 - [JavaScript packages](#javascript-packages) (2)
 - [Source of the MPL-2.0 components](#source-of-the-mpl-20-components)
 - [License texts](#license-texts)
@@ -290,6 +290,7 @@ lists every change and why it was made.
 | cpubits | 0.1.1 | MIT OR Apache-2.0 |
 | cpufeatures | 0.2.17 | MIT OR Apache-2.0 |
 | cpufeatures | 0.3.1 | MIT OR Apache-2.0 |
+| crc32c (Windows only) | 0.6.9 | MIT OR Apache-2.0 |
 | crc32fast | 1.5.5 | MIT OR Apache-2.0 |
 | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 |
 | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 |
@@ -332,6 +333,7 @@ lists every change and why it was made.
 | equator | 0.4.2 | MIT |
 | equator-macro | 0.4.2 | MIT |
 | equivalent | 1.0.3 | Apache-2.0 OR MIT |
+| errno (Windows only) | 0.2.8 | MIT/Apache-2.0 |
 | errno (macOS only) | 0.3.15 | MIT OR Apache-2.0 |
 | etagere | 0.2.15 | MIT/Apache-2.0 |
 | euclid | 0.22.14 | MIT OR Apache-2.0 |
@@ -359,6 +361,7 @@ lists every change and why it was made.
 | foreign-types-shared (macOS only) | 0.3.1 | MIT/Apache-2.0 |
 | form_urlencoded | 1.2.3 | MIT OR Apache-2.0 |
 | fs_extra | 1.3.0 | MIT |
+| fs2 (Windows only) | 0.4.3 | MIT/Apache-2.0 |
 | funty | 2.0.0 | MIT |
 | futures | 0.3.34 | MIT OR Apache-2.0 |
 | futures-channel | 0.3.34 | MIT OR Apache-2.0 |
@@ -425,6 +428,7 @@ lists every change and why it was made.
 | indexmap | 1.9.3 | Apache-2.0 OR MIT |
 | indexmap | 2.14.2 | Apache-2.0 OR MIT |
 | inout | 0.2.6 | MIT OR Apache-2.0 |
+| integer-encoding (Windows only) | 3.0.4 | MIT |
 | intervaltree | 0.2.7 | MIT |
 | inventory | 0.3.25 | MIT OR Apache-2.0 |
 | ipnet | 2.12.2 | MIT OR Apache-2.0 |
@@ -603,6 +607,7 @@ lists every change and why it was made.
 | rand | 0.10.4 | MIT OR Apache-2.0 |
 | rand | 0.8.8 | MIT OR Apache-2.0 |
 | rand | 0.9.5 | MIT OR Apache-2.0 |
+| rand_chacha | 0.3.1 | MIT OR Apache-2.0 |
 | rand_chacha | 0.9.0 | MIT OR Apache-2.0 |
 | rand_core | 0.10.1 | MIT OR Apache-2.0 |
 | rand_core | 0.6.4 | MIT OR Apache-2.0 |
@@ -644,6 +649,7 @@ lists every change and why it was made.
 | rustls-webpki | 0.103.17 | ISC |
 | rustversion | 1.0.23 | MIT OR Apache-2.0 |
 | rusty-chromaprint | 0.3.0 | MIT |
+| rusty-leveldb (Windows only) | 4.0.2 | MIT |
 | rustybuzz | 0.20.1 | MIT |
 | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 |
 | same-file | 1.0.6 | Unlicense/MIT |
@@ -720,6 +726,7 @@ lists every change and why it was made.
 | slotmap | 1.1.1 | Zlib |
 | smallvec | 1.16.6 | MIT OR Apache-2.0 |
 | smol_str | 0.3.7 | MIT OR Apache-2.0 |
+| snap (Windows only) | 1.1.2 | BSD-3-Clause |
 | socket-pktinfo | 0.4.2 | MIT |
 | socket2 | 0.6.5 | MIT OR Apache-2.0 |
 | spin | 0.10.1 | MIT |

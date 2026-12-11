@@ -14,7 +14,6 @@ import { count } from './calls';
 export type Status = 'missing' | 'partial' | 'never';
 
 export const FEATURES = {
-  importV1: { status: 'missing', what: "version 1's data found on this computer and copied over (onboarding's import step)" },
   frameStep: { status: 'partial', what: "the frame-step engine (the FFmpeg sidecar), which version 1 no longer starts either; the GOP probe that lets mpv decode backward is ported" },
   audioOutput: { status: 'missing', what: 'the default audio device and its changes' },
   webTitles: { status: 'missing', what: 'the title of a web video, for the history' },

@@ -84,7 +84,8 @@
     /// Raises the issue report, a layer above this sheet like the notices.
     onReport: () => void;
     /// Starts onboarding again: the page closes this sheet and what is playing.
-    onOnboarding: () => void;
+    /// The setup over the player; with `import`, its import step alone.
+    onOnboarding: (only?: 'import') => void;
     /// The section to open on, when the viewer was sent here for one setting.
     initialTab?: string | null;
   }
@@ -518,9 +519,9 @@
           </div>
         {/if}
       {:else if section === 'general'}
-        <GeneralTab />
+        <GeneralTab onImport={() => onOnboarding('import')} />
       {:else if section === 'look'}
-        <LookTab {onOnboarding} />
+        <LookTab onOnboarding={() => onOnboarding()} />
       {:else if section === 'torrents'}
         <TorrentsTab
           {onToggleSeeding}

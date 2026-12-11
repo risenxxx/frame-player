@@ -8,6 +8,8 @@
 // `@skathi-native/runtime` used to do that on the way; `skathi:app`, where it takes the window from
 // now, is the objects alone.
 import { mount } from '@skathi-native/runtime/svelte';
+// An import from version 1 that waits for this start, merged into the stores before any module reads one.
+import './shell/import-first';
 import './shell/start';
 import { load } from './routes/+layout';
 import Root from './shell/Root.svelte';

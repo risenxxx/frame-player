@@ -18,3 +18,7 @@ src-skathi/**/*.sh      text eol=lf
 
 # mpv's patches: `git apply` and `patch` take a CRLF context line for a different line.
 src-skathi/patches/*.diff text eol=lf
+
+# The LevelDB store the import's reader is tested against: its `CURRENT` is one line naming the
+# manifest, and a CRLF checkout made that name end in `\r` (no such file, on Windows only).
+src-skathi/src/import-fixture/leveldb/** -text

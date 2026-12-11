@@ -510,7 +510,17 @@ function refreshV2() {
       if (seen.has(id)) continue;
       seen.add(id);
       for (const d of nodes.get(id)?.deps ?? []) {
-        if (d.dep_kinds.some((k) => k.kind === null || k.kind === 'build')) stack.push(d.pkg);
+        // `--filter-platform` drops a dependency that is not this platform's, but not one that is
+        // also a test dependency everywhere: that one stays listed, with the other platform's
+        // `target` on its runtime kind. The simple forms are read here; anything else counts.
+        const here = (t) =>
+          t === null ||
+          (/^cfg\((windows|target_os = "windows")\)$/.test(t)
+            ? !target.includes('apple')
+            : /^cfg\((unix|target_os = "macos")\)$/.test(t)
+              ? target.includes('apple')
+              : true);
+        if (d.dep_kinds.some((k) => (k.kind === null || k.kind === 'build') && here(k.target))) stack.push(d.pkg);
       }
     }
     seen.delete(meta.resolve.root);

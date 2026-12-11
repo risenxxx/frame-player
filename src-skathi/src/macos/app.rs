@@ -145,6 +145,19 @@ impl MpvModule {
         Ok(())
     }
 
+    /// The player quits and starts again (`relaunch.rs`): the end of an import from version 1. With
+    /// an update downloaded, the quit applies it and Velopack's updater is what starts the player.
+    pub fn restart(&self) -> Result<(), String> {
+        // The test scripts' download-only run keeps its package, as at a quit (`update.rs`).
+        let download_only = std::env::var("FPUI_UPDATE_APPLY").is_ok_and(|v| v == "0");
+        let updating = !download_only && velo::not_updatable().is_none() && crate::update::apply(&|e| velo::log(e)).is_ok();
+        if !updating {
+            crate::relaunch::start_after_exit()?;
+        }
+        velo::close_for_update();
+        Ok(())
+    }
+
     // ---- The player's small commands (commands.rs), under their Tauri names in camelCase.
 
     #[task]
@@ -844,6 +857,7 @@ pub fn main() {
         .module("catalog", crate::catalog_module::CatalogModule)
         .module("subtitles", crate::subtitles_module::SubtitlesModule)
         .module("ytdlp", crate::ytdlp::YtdlpModule)
+        .module("importv1", crate::import_v1::ImportModule)
         .module("torrents", crate::torrent_module::TorrentModule);
     // The child route: the main window's backdrop pinned by the embedder (FPUI_PIN=0: the
     // payload's), the display heard from Skathi, mpv's layer under <sk-layer name="video">.

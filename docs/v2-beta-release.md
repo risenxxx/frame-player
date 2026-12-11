@@ -938,7 +938,53 @@ dictionaries):
 
 ## Migration
 
+### Where it stands (2026-12-11)
+
+Built, as onboarding's import step and Settings → General → "Import from Frame Player 1":
+
+- **Found**: the installed copy on both systems; on Windows also a portable copy, by the magnet
+  candidacy's command or a folder the viewer chooses. The version is not read, so the screen says
+  "Frame Player 1". Whether a source holds anything is found by reading it.
+- **Running**: macOS by bundle identifier; Windows by the store's `LOCK`, which the web view keeps
+  open (an open that shares nothing fails), so it is the store that is asked and not a process list.
+- **Read**: the web view's store from a copy that is deleted afterwards. macOS through the system's
+  `libsqlite3`; Windows through `rusty-leveldb`, tested against a store Chromium itself wrote
+  (`src-skathi/src/import-fixture/`) and **not yet against a WebView2 profile of a real version 1**.
+- **Merged**: by the rules under "Merging two sources", with these differences. V2-3's settings file
+  does not exist yet, so everything goes into the page's `localStorage`, and "still the default" is
+  decided per key against a table of this player's defaults (`RULES`, `lib/import-v1/merge.ts`), and
+  per field for a setting that is an object: a `seek.short` changed here does not keep version 1's
+  `seek.long` out.
+  The merge runs at the next start, before the page reads its stores, and the import step restarts
+  the player for it (`src-skathi/src/relaunch.rs`: Skathi's `app.restart` is not an embedder's, so the
+  host starts itself again and the new process waits for the old one to end). Tombstones are a time per forgotten video, filed under a hash of its identity,
+  and the time of the last clear (`frameplayer.forgotten`).
+- **Files**: subtitle fonts, mpv.conf's active lines this player's file does not set (as options
+  written into version 2's own file, not as a copied file), less the options about version 1's own window and
+  folders (`wid`, `vo`, `gpu-api`, `gpu-context`, `log-file`, and `include` and `input-conf`, which
+  pull in another file) and those that run something, listen or write a file of the configuration's
+  choosing (`script`, `scripts`, `script-opts`, `input-commands`, `input-ipc-server`, the links'
+  program, `o`, `stream-record`, and the filter chains `vf`, `af` and `lavfi-complex`, whose
+  filters can be told to write a file — so a filter set in version 1 is set again here), and
+  mpv's own records of what is played (`save-watch-history`, `watch-history-path`,
+  `watch-later-dir`) and `use-filedir-conf`, and any line that is not an option's plain name (`--name`, or a list action such as
+  `sub-file-paths-append`, which mpv refuses at its start together with every other option): a copy the viewer
+  pointed at is somebody's folder, the viewer's own OpenSubtitles key.
+
+Not taken, against "What migrates": the window's geometry and `remember`; `thumbs` (the exact
+preview's default changed sides, and version 1 stored its default); `tv-devices`; `handler`.
+
+Not built: **the torrents** (the remembered list and the move, "Torrents" below; the screen says
+they stay in version 1), the OpenSubtitles sign-in (the viewer signs in again on both systems),
+version 1's version number on the screen, the watch for version 1 starting during a move (nothing
+is moved yet).
+
 ### Version 2 reads version 1's data itself
+
+From here to "Privacy" is the plan as it was written before the import was built. It is kept for
+its reasoning and its sources; where it and "Where it stands" differ (how a copy is found, the
+order of the checks around a read, what is and is not moved), "Where it stands" and the code it
+names are what runs.
 
 Decision 2. There is no export from version 1. The importer reads:
 
@@ -958,15 +1004,18 @@ Decision 2. There is no export from version 1. The importer reads:
   `MANIFEST` and table files from different moments [doc:
   https://github.com/google/leveldb/blob/main/doc/impl.md#files].
 - So the importer first confirms version 1 is not running (bundle ID among
-  running applications on macOS; on Windows, no `frameplayer.exe` running from a
-  detected installation or portable folder [inferred]). It then copies the
+  running applications on macOS; on Windows the plan was "no `frameplayer.exe`
+  running from a detected installation or portable folder" [inferred], and what
+  was built asks the store itself: its `LOCK` file, which a running copy holds). It then copies the
   store's whole directory (the SQLite file **with** any `-wal`/`-shm` beside it,
   or the whole LevelDB folder) into version 2's own scratch space
   (`<v2 data>/import/<timestamp>/`), and confirms that version 1 did not start
   during the copy. Only after that does it open the copy, and only the copy. A
   LevelDB copy must also pass a consistency check: `CURRENT` names a `MANIFEST`
   that is present, and every table that manifest lists is present. If the check
-  fails, the importer takes the copy again. Files are copied, never opened in
+  fails, the importer takes the copy again. (That check and the second copy were the plan; as
+  built the copy is taken once and opened, and a copy that cannot be read is an error the screen
+  shows, with the import still there to ask again.) Files are copied, never opened in
   place.
 - While version 1 is running, the screen says so and waits ("Quit Frame Player
   to import"). It never ends version 1. Nothing is imported from a live store.
@@ -1008,8 +1057,9 @@ checkbox, all checked by default:
 - Downloaded torrents: N (size), expandable to one row per torrent, plus
   "Remove them from the old version's folder", **on by default**
   (see "Torrents").
-- OpenSubtitles account. On Windows it is imported. On macOS the line reads
-  "you will be asked to sign in again" (see the table).
+- OpenSubtitles account. The plan was to import it on Windows; as built it is
+  not moved on either system, and the viewer signs in again (see "Where it
+  stands").
 
 If version 1 is running, the whole import waits: "Quit Frame Player to
 import", with a live state that turns into the Import button once the process

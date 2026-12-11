@@ -40,6 +40,18 @@ export function revealItemInDir(path: string): Promise<void> {
   return call('app.revealItemInDir', () => appShell.showItemInFolder(String(path ?? '')));
 }
 
+/**
+ * The player quits and starts again: the host's own (`relaunch.rs`), since Skathi's `app.restart`
+ * refuses in an embedded host. What the page must have on disk before the next start is written
+ * before this is called; a host without the call refuses.
+ */
+export function restartApp(): Promise<void> {
+  return call('app.restart', () => {
+    if (!optional.restart) throw 'this host cannot restart';
+    optional.restart();
+  });
+}
+
 /** The scheme of a link to the player itself; version 1's `frameplayer://` is never declared by this one. */
 const LINK_SCHEME = 'frameplayer2';
 

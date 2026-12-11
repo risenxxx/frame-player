@@ -49,11 +49,13 @@ mod color;
 mod credits;
 mod crop;
 mod hdr_choice;
+mod import_v1;
 mod intro;
 mod power;
 mod preview_link;
 mod preview_release;
 mod preview_verdict;
+mod relaunch;
 mod render_watch;
 
 #[cfg(target_os = "macos")]
@@ -155,5 +157,9 @@ mod velo;
 compile_error!("version 2 runs on macOS and Windows only");
 
 fn main() {
+    // A restart of the player waits here for the process that started it (relaunch.rs).
+    relaunch::wait_if_asked();
+    // What an import's read left when the player ended under it (import_v1.rs).
+    std::thread::spawn(import_v1::sweep_leftovers);
     app::main()
 }

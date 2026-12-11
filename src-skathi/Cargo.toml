@@ -96,6 +96,11 @@ skathi = { version = "0.12", default-features = false, features = ["native-dx12"
 windows-numerics = "0.3"
 # The file types' registration (src/windows/shell.rs); the version Skathi already builds.
 windows-registry = "0.100"
+# Version 1's stored values (src/import_v1.rs): WebView2 keeps the page's localStorage in a LevelDB,
+# read from a copy. Pure Rust, with Snappy; `fs` is files (without it the crate keeps a store in
+# memory). The same line under [dev-dependencies] is for the tests, which read a store Chromium wrote
+# (src/import-fixture/) on a Mac too.
+rusty-leveldb = { version = "4", default-features = false, features = ["fs"] }
 # `Win32_System_IO` + `Win32_System_Ioctl`: FSCTL_SET_SPARSE for the torrent storage (NTFS gives no
 # sparse file unless asked) and FSCTL_QUERY_ALLOCATED_RANGES for what such a file holds (torrent/storage.rs).
 # `Win32_NetworkManagement_*` + `Win32_Networking_WinSock`: the adapter list
@@ -159,6 +164,10 @@ devtools = ["skathi/types"]
 rtshaders = ["skathi/runtime-shaders"]
 # The macOS memory levers measured as the final combination: FPUI_LEAN on unless FPUI_LEAN=0.
 lean = []
+
+[dev-dependencies]
+# The LevelDB reader's tests on every system (see the Windows dependencies).
+rusty-leveldb = { version = "4", default-features = false, features = ["fs"] }
 
 [build-dependencies]
 cc = "1"

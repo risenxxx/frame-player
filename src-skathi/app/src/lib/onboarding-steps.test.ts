@@ -51,7 +51,7 @@ describe("the panel's keys", () => {
 
 describe('the import from version 1', () => {
   it('is not offered by a host that cannot do it', async () => {
-    expect(await findVersion1()).toBeNull();
+    expect(await findVersion1()).toEqual([]);
   });
 });
 
