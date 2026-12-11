@@ -1023,7 +1023,8 @@ export const ru = {
   'set.import_v1': 'Перенос из Frame Player 1',
   'set.import_v1_hint': 'Переносит историю просмотров, выбор дорожек, горячие клавиши и настройки старой версии; то, что уже есть здесь, остаётся. То, что сейчас играет, сначала закроется.',
   'set.import_v1_open': 'Перенести…',
-  'start.onboarding': 'Пройти настройку заново',
+  'start.support': 'Поддержать',
+  'start.support_tip': 'Способы поддержать проект на сайте',
   // The window's and the title bar's name while onboarding is up, in place of a file's.
   'onb.window_title': 'Настройка Frame Player 2',
   'onb.look_title': 'Внешний вид',
@@ -1146,6 +1147,8 @@ export const ru = {
   'set.about_beta': 'Бета',
   'set.about_site_tip': 'Открыть сайт Frame Player',
   'set.about_github_tip': 'Исходный код и обсуждения на GitHub',
+  'set.about_support': 'Поддержать',
+  'set.about_support_tip': 'Способы поддержать проект на сайте',
   'lic.title': 'Лицензии',
   'set.update_auto': 'Загружать обновления автоматически',
   'set.update_auto_hint':

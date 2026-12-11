@@ -1006,7 +1006,8 @@ export const en = {
   'set.import_v1': 'Import from Frame Player 1',
   'set.import_v1_hint': 'Brings over the watch history, track choices, hotkeys and settings of the old version; what is already here stays. Whatever is playing is closed first.',
   'set.import_v1_open': 'Import…',
-  'start.onboarding': 'Run setup again',
+  'start.support': 'Support',
+  'start.support_tip': 'Ways to support the project, on the website',
   // The window's and the title bar's name while onboarding is up, in place of a file's.
   'onb.window_title': 'Frame Player 2 Setup',
   'onb.look_title': 'Appearance',
@@ -1123,6 +1124,8 @@ export const en = {
   'set.about_beta': 'Beta',
   'set.about_site_tip': 'Open the Frame Player website',
   'set.about_github_tip': 'Source code and issues on GitHub',
+  'set.about_support': 'Support',
+  'set.about_support_tip': 'Ways to support the project, on the website',
   'lic.title': 'Licenses',
   'set.update_auto': 'Download updates automatically',
   'set.update_auto_hint':
