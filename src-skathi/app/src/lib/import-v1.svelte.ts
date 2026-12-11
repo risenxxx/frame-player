@@ -25,8 +25,8 @@ class ImportV1 {
   /** Version 1's remembered torrents, which stay with it. */
   torrents = $state(0);
   busy = $state(false);
-  /** The store could not be read, or the import could not be kept. */
-  failed = $state(false);
+  /** The store could not be read (`read`), or its files could not be copied or the import kept (`copy`). */
+  failed = $state<false | 'read' | 'copy'>(false);
   /** Kept for the next start, and the player could not restart by itself. */
   kept = $state(false);
 
@@ -93,7 +93,7 @@ async function take(source: Version1 | null, again = false) {
       if (e === 'running') importV1.source = { ...source, running: true };
       else {
         console.warn('import: version 1 was not read:', e);
-        importV1.failed = true;
+        importV1.failed = 'read';
         return;
       }
     }
@@ -156,7 +156,7 @@ export async function runImport(): Promise<'restarting' | 'kept' | 'nothing'> {
     } catch (e) {
       console.warn('import: files not copied:', e);
       importV1.busy = false;
-      importV1.failed = true;
+      importV1.failed = 'copy';
       return 'nothing';
     }
   }
@@ -165,7 +165,7 @@ export async function runImport(): Promise<'restarting' | 'kept' | 'nothing'> {
   } catch (e) {
     console.warn('import: could not be kept for the next start:', e);
     importV1.busy = false;
-    importV1.failed = true;
+    importV1.failed = 'copy';
     return 'nothing';
   }
   unwatchVersion1();

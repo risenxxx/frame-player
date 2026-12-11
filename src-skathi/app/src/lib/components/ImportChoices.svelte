@@ -36,7 +36,7 @@
     {:else if importV1.kept}
       <p class="im-wait" role="status">{t('onb.import_kept')}</p>
     {:else if importV1.failed}
-      <p class="im-wait" role="status">{t('onb.import_failed')}</p>
+      <p class="im-wait" role="status">{t(importV1.failed === 'copy' ? 'onb.import_copy_failed' : 'onb.import_failed')}</p>
     {:else if !importV1.offered.length}
       <p class="im-line">{t('onb.import_nothing_new')}</p>
       {#if importV1.torrents}

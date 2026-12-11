@@ -539,19 +539,22 @@ fn files_summary(source: &Source) -> Value {
 }
 
 fn copy_files(source: &Source, fonts: bool, options: bool, api_key: bool) -> Value {
-    let mut copied_fonts = 0;
-    if fonts {
-        for font in fonts_of(source) {
-            // A font already here, or a file that is not one, is not a failure of the import.
-            match crate::subtitle_fonts::subtitle_font_add(&font.to_string_lossy()) {
-                Ok(_) => copied_fonts += 1,
-                Err(e) => eprintln!("[import] font {:?} not copied: {e}", font.file_name().unwrap_or_default()),
-            }
-        }
-    }
     // What could not be written here, as against what was passed over on purpose: the page does
     // not go on with those, and asking again writes only what is still missing.
     let mut failed = 0;
+    let mut copied_fonts = 0;
+    if fonts {
+        for font in fonts_of(source) {
+            match crate::subtitle_fonts::subtitle_font_add(&font.to_string_lossy()) {
+                Ok(_) => copied_fonts += 1,
+                Err(e) => {
+                    // A font already here, or a file that is not one, is not a failure of the import.
+                    failed += usize::from(!crate::subtitle_fonts::refused_the_file(&e));
+                    eprintln!("[import] font {:?} not copied: {e}", font.file_name().unwrap_or_default());
+                }
+            }
+        }
+    }
     let mut copied_options = 0;
     if options {
         for (key, value) in conf_to_take(&their_conf(source), &our_conf_keys()) {

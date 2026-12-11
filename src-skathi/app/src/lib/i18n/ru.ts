@@ -1019,6 +1019,7 @@ export const ru = {
   'onb.import_not_a_copy': 'В этой папке нет портативной копии Frame Player.',
   'onb.import_running': 'Закройте Frame Player, чтобы перенести данные.',
   'onb.import_failed': 'Не удалось прочитать данные Frame Player 1.',
+  'onb.import_copy_failed': 'Не удалось скопировать всё из Frame Player 1. Импорт не завершён.',
   'onb.import_kept': 'Сохранено. Появится при следующем запуске Frame Player.',
   'onb.import_nothing_new': 'Всё, что переносится из Frame Player 1, уже здесь.',
   'onb.import_history': 'История просмотров: {n}',

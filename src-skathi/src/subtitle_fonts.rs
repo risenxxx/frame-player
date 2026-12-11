@@ -293,6 +293,12 @@ pub fn subtitle_fonts_list() -> Result<serde_json::Value, String> {
     serde_json::to_value(fonts).map_err(|e| e.to_string())
 }
 
+/// Whether an error of `subtitle_font_add` is about the file offered (already here, not a font,
+/// too large) rather than about writing it.
+pub fn refused_the_file(error: &str) -> bool {
+    [ERR_EXISTS, ERR_INVALID, ERR_SIZE].contains(&error)
+}
+
 pub fn subtitle_font_add(path: &str) -> Result<serde_json::Value, String> {
     let font = copy_font(Path::new(path), &font_dir()?)?;
     serde_json::to_value(font).map_err(|e| e.to_string())
