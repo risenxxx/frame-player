@@ -81,6 +81,7 @@ import {
   syncMenuChecks,
 } from './window-prefs.svelte';
 import { markZoomLuaLoaded, reclampPan } from './zoom.svelte';
+import { loadAnnouncements } from './announce.svelte';
 
 /// Everything that has to be torn down with the page.
 const unlisteners: Array<() => void> = [];
@@ -226,6 +227,9 @@ export async function boot() {
   // then grew a rail and a torrent list under them a moment later — a reflow
   // on every launch, and the one moment where the player has nothing else to
   // do but be ready.
+  // The announcement's badge belongs to that first frame too: the verified copy on disk, no request
+  // (the request waits for `initAnnounce`'s schedule).
+  await loadAnnouncements(onboard);
   if (startScreen.showEmpty) await Promise.all([loadRecent(), refreshTorrents()]);
   loadWindowPrefs();
   await restoreGeometry();

@@ -97,6 +97,7 @@ export const ROWS: readonly RowDef[] = [
     ['set.default_app_audio', ['set.default_app_audio_hint'], 'mac'],
     ['set.handler', ['set.handler_hint'], 'handler'],
   ]),
+  ...card('general', 'sec.news', [['set.news', ['set.news_hint']]]),
   ...card('general', 'sec.import_v1', [['set.import_v1', ['set.import_v1_hint', 'set.import_v1_open'], 'onboarding']]),
 
   ...card('look', 'sec.onboarding', [['set.onboarding_again', ['set.onboarding_again_hint'], 'onboarding']]),

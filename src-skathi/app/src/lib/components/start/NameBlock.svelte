@@ -16,7 +16,7 @@
     low: boolean;
     /// Nothing was watched yet: says what to do, and where the history is kept.
     first: boolean;
-    news?: { tag?: string; text: string; onclick: () => void };
+    news?: { tag?: string; text: string; quiet?: boolean; onclick: () => void };
     onOpenFile: () => void;
     onOpenLink: () => void;
     /// Null while the catalog is switched off — see StartScreen's props.

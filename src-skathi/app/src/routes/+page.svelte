@@ -40,6 +40,9 @@
   import FeedPickDialog from '$lib/components/FeedPickDialog.svelte';
   import TorrentUpdateDialog from '$lib/components/TorrentUpdateDialog.svelte';
   import VpnRouteDialog from '$lib/components/VpnRouteDialog.svelte';
+  import AnnounceToast from '$lib/components/announce/Toast.svelte';
+  import { announce, initAnnounce, openPost, titlebarEntry } from '$lib/announce.svelte';
+  import { localise } from '$lib/announce/feed';
   import {
     initSync,
     sync,
@@ -123,7 +126,7 @@
   } from '$lib/start-screen.svelte';
   import { initWindowTitle, title } from '$lib/title.svelte';
   import { installUpdate, offered, updater } from '$lib/updater.svelte';
-  import { t } from '$lib/i18n.svelte';
+  import { locale, t } from '$lib/i18n.svelte';
   import { osdPlate } from '$lib/osd.svelte';
   import { initNowPlaying } from '$lib/now-playing.svelte';
   import { audioScreen, initAudioScreen } from '$lib/audio-screen.svelte';
@@ -210,6 +213,9 @@
   // lights, and the title bar's side measurement. Started from here rather than
   // left at the module's top level: see the note on `initChrome`.
   initChrome();
+  // The announcement feed: its requests while "News and invitations" is on, the start screen's
+  // snapshot of it, and the notification that shows itself.
+  initAnnounce();
   // The control bar, off the page once it has faded out — see `faded`.
   const oscGone = faded(() => chrome.idle || chrome.oscAway);
   // Now Playing on macOS: what Control Center shows, and where the AirPods'
@@ -299,6 +305,22 @@
 
   // The seekbar and the taskbar follow the TV while casting — see bridge.svelte.ts.
   initCastFollow();
+
+  /// The announcement's title-bar button (announce.svelte.ts): the film's title comes first, so with
+  /// a film open it is the mark alone.
+  const newsButton = $derived.by(() => {
+    const entry = titlebarEntry();
+    if (!entry) return null;
+    const lang = locale();
+    return {
+      label: localise(entry.label, lang),
+      tag: entry.tag ? localise(entry.tag, lang) : null,
+      tip: localise(entry.short, lang),
+      accent: entry.show.titlebar?.emphasis === 'accent',
+      folded: !startScreen.showEmpty,
+      onclick: () => openPost(entry),
+    };
+  });
 </script>
 
 <main
@@ -457,11 +479,16 @@
     onOpenRoom={() => (overlays.room = true)}
     roomOpen={overlays.room}
     onChipHover={(over) => (chrome.chipHover = over)}
+    news={newsButton}
   />
 
   <ResizeEdges />
 
   <Dialogs />
+
+  {#if announce.toast && startScreen.showEmpty && !chrome.fullscreen && !mini.on}
+    <AnnounceToast shown={announce.toast} />
+  {/if}
 
   <!-- A tip of a window of the page's own is drawn in that window (`tips.host`). -->
   {#if tips.tooltip && !tips.host}

@@ -19,6 +19,7 @@ import { FULLSCREEN_TAKES_SETTINGS, playerMinimized, restorePlayer } from '$host
 import { cast, declineConversion } from './cast.svelte';
 import { diag } from './cast-diagnosis.svelte';
 import { whatsNew } from './whats-new.svelte';
+import { closePost, surfaces } from './announce/shown.svelte';
 import { catalog, closeCatalog, closeTitle } from './catalog.svelte';
 import { chrome, exitFullscreen } from './chrome.svelte';
 import { dismissEnd, dropAutoSkip, endOfFile } from './endscreen.svelte';
@@ -312,7 +313,11 @@ export function closeTopmost() {
     if (!overlays.settingsOnKeys) closeSettings();
     return;
   }
-  // Painted under the sheets above (`Dialogs.svelte` draws it first), so it closes after them.
+  // Painted under the sheets above (`Dialogs.svelte` draws them first), so they close after them.
+  if (surfaces.post) {
+    closePost();
+    return;
+  }
   if (whatsNew.open) {
     whatsNew.open = false;
     return;

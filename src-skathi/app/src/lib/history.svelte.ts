@@ -9,6 +9,10 @@
  */
 
 import { isDemoSource } from './demo.svelte';
+import { isAnnouncementSource } from './announce/played';
+
+/// Nobody's film: the demo, or a video an announcement played. Neither its place nor its title is kept.
+const notKept = (path: string | null | undefined) => isDemoSource(path) || isAnnouncementSource(path);
 import { pathsExist, setPrivatePaths } from '$host/files';
 import { oembedTitle } from '$host/system';
 import {
@@ -191,7 +195,7 @@ export function titleFor(src: string): string | null {
 }
 
 export function rememberTitle(src: string, title: string) {
-  if (!title.trim() || isPrivatePath(src) || isDemoSource(src)) return;
+  if (!title.trim() || isPrivatePath(src) || notKept(src)) return;
   try {
     const map = titlesLoad();
     const id = sourceId(src);
@@ -688,7 +692,7 @@ export function setPinned(items: readonly RecentItem[], on: boolean) {
     const map = pinsLoad();
     for (const item of items) {
       if (!on) delete map[item.id];
-      else if (!isPrivatePath(item.path) && !isDemoSource(item.path)) {
+      else if (!isPrivatePath(item.path) && !notKept(item.path)) {
         map[item.id] = { ts: item.ts, dur: item.dur, title: item.title ?? undefined, src: item.path };
       }
     }
@@ -827,7 +831,7 @@ export function persistPosition(
   credits: number | null = creditsFrom(path),
 ) {
   // A demo is nobody's file: neither its place nor its made-up title is kept.
-  if (isPrivatePath(path) || isDemoSource(path)) return;
+  if (isPrivatePath(path) || notKept(path)) return;
   try {
     const map = positionsLoad();
     const id = sourceId(path);
@@ -902,7 +906,7 @@ let lastPosSaveTs = 0;
 
 /** Updates lastKnownPos on every call, writes to the store at most every 5 s. */
 export function maybeRecordPosition(force = false) {
-  if (!player.filePath || player.duration <= 0 || isDemoSource(player.filePath)) return;
+  if (!player.filePath || player.duration <= 0 || notKept(player.filePath)) return;
   lastKnownPos = {
     path: player.filePath,
     pos: player.timePos,
@@ -949,7 +953,7 @@ export function flushPosition() {
 export function saveResumeSnapshot() {
   // A private file must not survive the restart: the snapshot sits in
   // localStorage in plain text and restores itself, unasked.
-  if (player.filePath && !isPrivatePath(player.filePath) && !isDemoSource(player.filePath)) {
+  if (player.filePath && !isPrivatePath(player.filePath) && !notKept(player.filePath)) {
     localStorage.setItem(
       RESUME_KEY,
       JSON.stringify({ path: player.filePath, pos: player.timePos, paused: player.paused }),

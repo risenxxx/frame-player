@@ -72,6 +72,10 @@
     /// control: a button that fades out under a resting cursor cannot be
     /// pressed.
     onChipHover: (over: boolean) => void;
+    /// The announcement's button (announce.svelte.ts), beside the update button; null: none.
+    /// `folded`: the mark alone, the film's title comes first. `accent`: the feed's emphasis,
+    /// answered with a filled button in the accent; otherwise a neutral fill.
+    news?: { label: string; tag: string | null; tip: string; accent: boolean; folded: boolean; onclick: () => void } | null;
   }
 
   let {
@@ -98,6 +102,7 @@
     onToggleFullscreen,
     onExitFullscreen,
     onBarHover,
+    news = null,
     onOpenRoom,
     roomOpen,
     onChipHover,
@@ -222,6 +227,23 @@
       class:slide-prep-prev={titleSlide === 'prep-prev'}>{barTitleText}</span>
   </div>
   <div class="chrome" bind:this={chromeEl}>
+  {#if news}
+    <button
+      class="newsbtn"
+      class:accent={news.accent}
+      class:folded={news.folded}
+      data-tip={news.folded ? `${news.label}: ${news.tip}` : news.tip}
+      data-tip-below
+      aria-label={news.label}
+      onclick={news.onclick}
+    >
+      <AppMark class="newsbtn-mark" />
+      {#if !news.folded}
+        <span>{news.label}</span>
+        {#if news.tag}<span class="newsbtn-tag">{news.tag}</span>{/if}
+      {/if}
+    </button>
+  {/if}
   {#if updateAvail}
     <button
       class="updbtn"
@@ -932,6 +954,53 @@
     background-repeat: no-repeat;
     background-size: var(--pct, 0%) 100%;
     transition: background-size 0.25s linear;
+  }
+
+  /* The announcement: a near-opaque fill, so it reads over a bright frame. Neutral unless the feed
+     asks for the accent; the update button keeps the accent's fill to itself either way. */
+  .newsbtn {
+    align-self: center;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    margin-right: 8px;
+    padding: 3px 10px 3px 6px;
+    border: 1px solid var(--line-hi);
+    border-radius: 999px;
+    background: rgba(var(--sheet-rgb), 0.92);
+    color: var(--fg);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .newsbtn.accent {
+    border-color: rgba(var(--accent-hi-rgb), 0.55);
+  }
+
+  .newsbtn.folded {
+    padding: 3px 6px;
+  }
+
+  .newsbtn:hover {
+    background: rgba(var(--sheet-rgb), 1);
+    border-color: var(--fg3);
+  }
+
+  .newsbtn :global(.newsbtn-mark) {
+    flex: none;
+    width: 16px;
+    height: 16px;
+  }
+
+  .newsbtn-tag {
+    padding: 0 7px;
+    border-radius: 999px;
+    background: rgba(var(--accent-hi-rgb), 0.2);
+    color: var(--accent-text);
+    font-size: 11px;
+    line-height: 17px;
   }
 
   .updbtn {
