@@ -16,7 +16,7 @@ executable, so you may replace any of them with your own build. On Windows see
 and libplacebo, whose changes are listed next, and the build files of FFmpeg,
 nv-codec-headers, libvpl and shaderc on Windows, also listed. The "Source" link
 for each goes to the project that publishes it. In Frame Player's repository,
-<https://github.com/risenxxx/frame-player>, `scripts/build-macos-libs.sh --v2`
+<https://github.com/frameplayer/frame-player>, `scripts/build-macos-libs.sh --v2`
 fetches and builds the macOS set and records the exact versions, checksums and
 configure flags, and `src-skathi/scripts/build-windows-libs.ps1` builds the
 Windows set from the sources `src-skathi/patches/windows-libmpv.txt` and
@@ -10569,7 +10569,7 @@ version. It is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the license below for details.
 
-Source code: <https://github.com/risenxxx/frame-player>
+Source code: <https://github.com/frameplayer/frame-player>
 
 ```
                     GNU GENERAL PUBLIC LICENSE

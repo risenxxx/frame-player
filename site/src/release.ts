@@ -30,7 +30,7 @@ import { resolve } from 'node:path'
  * stale. The version then comes from the application's own manifest, so the
  * page never invents a number.
  */
-const GITHUB = 'https://github.com/risenxxx/frame-player'
+const GITHUB = 'https://github.com/frameplayer/frame-player'
 /** Where a download falls back to: always correct, never stale. */
 export const RELEASES_PAGE = `${GITHUB}/releases/latest`
 

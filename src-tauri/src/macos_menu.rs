@@ -32,7 +32,7 @@ pub const MENU_EVENT: &str = "frameplayer://menu";
 
 /// Where the About panel points. Mirrors `src/lib/links.ts`.
 const SITE_URL: &str = "https://frameplayer.app";
-const REPO_URL: &str = "https://github.com/risenxxx/frame-player";
+const REPO_URL: &str = "https://github.com/frameplayer/frame-player";
 
 /// The language the menu was last built in, for the About panel, which is
 /// assembled when it is opened rather than when the menu is.

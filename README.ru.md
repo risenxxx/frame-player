@@ -10,14 +10,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/risenxxx/frame-player/releases/latest"><img src="https://img.shields.io/github/v/release/risenxxx/frame-player?label=release&color=6366f1" alt="Последний релиз"></a>
+  <a href="https://github.com/frameplayer/frame-player/releases/latest"><img src="https://img.shields.io/github/v/release/frameplayer/frame-player?label=release&color=6366f1" alt="Последний релиз"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-6366f1" alt="Windows и macOS">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/risenxxx/frame-player?color=6366f1" alt="Лицензия: GPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/frameplayer/frame-player?color=6366f1" alt="Лицензия: GPL-3.0"></a>
 </p>
 
 <p align="center">
   <a href="https://frameplayer.app"><b>Сайт</b></a> ·
-  <a href="https://github.com/risenxxx/frame-player/releases/latest"><b>Скачать</b></a> ·
+  <a href="https://github.com/frameplayer/frame-player/releases/latest"><b>Скачать</b></a> ·
   <a href="https://frameplayer.app/updates">Что нового</a>
 </p>
 
@@ -127,7 +127,7 @@ Google Cast и DLNA, а на Mac ещё и AirPlay через системный
 ## Установка
 
 Обе платформы собирает и публикует CI при каждом повышении версии — файлы берите
-из [последнего релиза](https://github.com/risenxxx/frame-player/releases/latest):
+из [последнего релиза](https://github.com/frameplayer/frame-player/releases/latest):
 
 | Платформа | Файл | Требования |
 |---|---|---|
@@ -172,7 +172,7 @@ SmartScreen оценивает *репутацию* файла не меньше
 ### macOS
 
 Скачайте `FramePlayer_<version>_aarch64.dmg` из
-[последнего релиза](https://github.com/risenxxx/frame-player/releases/latest),
+[последнего релиза](https://github.com/frameplayer/frame-player/releases/latest),
 откройте его и перетащите **Frame Player** в *Программы*.
 
 Или через [Homebrew](https://brew.sh):

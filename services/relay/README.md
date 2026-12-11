@@ -15,7 +15,7 @@ go test -race frameplayer/relay/...
 
 ## Run your own with Docker
 
-The image is `ghcr.io/risenxxx/frameplayer-relay` — public, amd64 and arm64,
+The image is `ghcr.io/frameplayer/frameplayer-relay` — public, amd64 and arm64,
 about 8 MB. `latest` is the newest build; every build is also tagged
 `sha-<commit>`, for pinning a version or going back to one. It is rebuilt only
 when this directory changes (`.github/workflows/relay-image.yml`), not with
@@ -35,7 +35,7 @@ Ports 80 and 443 must be open.
 ```bash
 mkdir frameplayer-relay && cd frameplayer-relay
 curl -fsSLo compose.yml \
-  https://raw.githubusercontent.com/risenxxx/frame-player/main/services/relay/compose.caddy.yml
+  https://raw.githubusercontent.com/frameplayer/frame-player/main/services/relay/compose.caddy.yml
 echo "RELAY_DOMAIN=relay.example.com" > .env
 docker compose up -d
 ```
