@@ -262,7 +262,10 @@ function onPlayerProperty(name: ObservedName) {
     case 'media-title':
       // Free: yt-dlp resolved it, mpv passed it on. Recording it here is what
       // keeps the recent-links list readable without asking anyone anything.
-      if (player.mediaTitle && player.filePath) rememberTitle(player.filePath, player.mediaTitle);
+      // Only a title: with none of its own mpv answers the file name here, and
+      // remembered, that name came back from `resolveTitle` as if the site had
+      // said it.
+      if (player.ownTitle && player.filePath) rememberTitle(player.filePath, player.ownTitle);
       break;
     case 'path':
       // The net under `raiseCurtain`: a file that reached mpv by a way that
