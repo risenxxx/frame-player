@@ -160,16 +160,26 @@ export async function checkForUpdate() {
   if (s) await downloadQuietly(s);
 }
 
+/// The check under way, shared by whoever asks meanwhile: a press during the check at launch gets
+/// that check's own answer of the feed, not a later state of the host's (a download that failed after
+/// it is a `failed` too).
+let inFlight: Promise<UpdateState | null> | null = null;
+
 /// One check of the feed, shown; null when the host could not be asked.
-async function check(): Promise<UpdateState | null> {
-  try {
-    const s = await updateCheck();
-    take(s);
-    return s;
-  } catch (e) {
-    console.warn('update check failed:', e);
-    return null;
-  }
+function check(): Promise<UpdateState | null> {
+  inFlight ??= (async () => {
+    try {
+      const s = await updateCheck();
+      take(s);
+      return s;
+    } catch (e) {
+      console.warn('update check failed:', e);
+      return null;
+    } finally {
+      inFlight = null;
+    }
+  })();
+  return inFlight;
 }
 
 /**
@@ -193,8 +203,8 @@ export async function checkNow() {
 /// How long a press waits for a check already under way (the one at launch) to end.
 const CHECK_WAIT_MS = 30_000;
 
-/// The host answers a check asked during another with `checking` and reads the feed once: the press
-/// waits for that read to end, so that the row does not say "latest" before the feed has been read.
+/// Should the host still answer `checking` (a check it began otherwise), the press waits for that read
+/// to end, so that the row does not say "latest" before the feed has been read.
 async function waitChecked(s: UpdateState | null): Promise<UpdateState | null> {
   const until = Date.now() + CHECK_WAIT_MS;
   while (s?.phase === 'checking' && Date.now() < until) {

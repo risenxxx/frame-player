@@ -11,15 +11,16 @@
 
 import { extensionOf, samePath } from './format';
 import { onFinished, rememberUpNext } from './history.svelte';
-import { AUDIO_EXTENSIONS, isAudioPath } from './player.svelte';
+import { AUDIO_EXTENSIONS, isAudioPath, isNetworkSource } from './player.svelte';
 import { playlist, queueFromFolder } from './playlist.svelte';
 import { nextWorthOffering } from './recents';
 import { sourceId } from './source';
 
 /// Music, a local file or a link to one: `isAudioPath` answers no for every network source, and
-/// a link names its kind in its path, before the query.
+/// a link names its kind in its path, before the query. A local name keeps its `#` and `?`.
 function isMusic(path: string): boolean {
-  return isAudioPath(path) || AUDIO_EXTENSIONS.includes(extensionOf(path.split(/[?#]/)[0]));
+  if (!isNetworkSource(path)) return isAudioPath(path);
+  return AUDIO_EXTENSIONS.includes(extensionOf(path.split(/[?#]/)[0]));
 }
 
 let started = false;

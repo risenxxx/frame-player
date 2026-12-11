@@ -122,7 +122,13 @@ export async function updateTorrent(
 function migratePositions(oldHash: string, info: TorrentInfo): number {
   if (!history.prefs.enabled) return 0;
   const prefix = `torrent:${oldHash.toLowerCase()}/`;
-  const byName = new Map(info.files.map((f) => [baseName(f.path).toLowerCase(), f]));
+  // A name two files share (`season1/01.mkv`, `season2/01.mkv`) says neither: the stream URL a record
+  // carries ends in the name alone, so such a record is not moved rather than moved onto the wrong one.
+  const byName = new Map<string, (typeof info.files)[number] | null>();
+  for (const f of info.files) {
+    const name = baseName(f.path).toLowerCase();
+    byName.set(name, byName.has(name) ? null : f);
+  }
   const rekey = (map: Record<string, { src?: string }>): number => {
     let moved = 0;
     for (const [id, rec] of Object.entries(map)) {
