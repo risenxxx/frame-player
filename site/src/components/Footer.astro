@@ -41,7 +41,7 @@ const author = html('<a href="https://risen.dev" target="_blank">Risen</a>')
     <nav class="links" aria-label={s.footer.elsewhere}>
       <a href="https://github.com/frameplayer/frame-player"><T s={s.footer.source} /></a>
       <a href={href('/updates')}><T s={s.footer.updates} /></a>
-      <a href={href('/support')}><T s={s.footer.support} /></a>
+      <a href={href('/support')} data-rybbit-event="support" data-rybbit-prop-place="footer"><T s={s.footer.support} /></a>
       <a href="https://github.com/frameplayer/frame-player/tree/main/docs"><T s={s.footer.docs} /></a>
       <a href="https://github.com/frameplayer/frame-player/blob/main/LICENSE"><T s={s.footer.licence} /></a>
     </nav>

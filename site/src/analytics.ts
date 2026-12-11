@@ -15,7 +15,7 @@
  * `final`), `brew_copy`, `donate` with the service's `method` (`github`,
  * `patreon`, `tribute`, `cloudtips`, `crypto`) and its `place` on the support
  * page (`main`, `app` for Tribute's Telegram mini app, `alt`), and `support`
- * for the hero's line leading to that page (`place`: `hero`). The download
+ * for the links leading to that page (`place`: `hero`, `footer`). The download
  * links are on this domain, so the script's own outbound count never sees
  * them, and a button's captured text is a different one in every language.
  * The goals and funnels in Rybbit match these names: renaming one here empties
