@@ -15,7 +15,7 @@ import {
   type Manifest,
 } from './update-source.ts'
 
-const RELEASE = 'https://github.com/risenxxx/frame-player/releases/download/v1.53.1'
+const RELEASE = 'https://github.com/frameplayer/frame-player/releases/download/v1.53.1'
 const BUCKET = 'https://updates.example'
 
 test('a listed country gets GitHub, any other the bucket', () => {
@@ -41,6 +41,10 @@ test('a release URL names its file; anything else names none', () => {
   assert.equal(releaseFileName(`${BUCKET}/FramePlayer_1.53.1_x64-setup.exe`), null)
   assert.equal(releaseFileName(`${RELEASE}/sub/FramePlayer.exe`), null)
   assert.equal(releaseFileName(`${RELEASE}/..`), null)
+  assert.equal(
+    releaseFileName('https://github.com/risenxxx/frame-player/releases/download/v1.53.1/FramePlayer_1.53.1_x64.zip'),
+    'FramePlayer_1.53.1_x64.zip',
+  )
   assert.equal(releaseFileName('https://github.com/someone-else/frame-player/releases/download/v1/a.exe'), null)
 })
 

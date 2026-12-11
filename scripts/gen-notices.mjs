@@ -297,7 +297,7 @@ function render() {
     w(`**Modifications to ${p.name}.** ${p.name} is built from its upstream release with the`);
     w('changes below applied, in this order. They are published as patches in the');
     w('`patches/` directory of Frame Player\'s repository,');
-    w('<https://github.com/risenxxx/frame-player>, and the build script applies every');
+    w('<https://github.com/frameplayer/frame-player>, and the build script applies every');
     w(`patch found there. ${p.patches.applies}`);
     w();
     // In the order the build applies them: the shell's sort of the same names.
@@ -454,7 +454,7 @@ function render() {
   w('WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A');
   w('PARTICULAR PURPOSE. See the license below for details.');
   w();
-  w('Source code: <https://github.com/risenxxx/frame-player>');
+  w('Source code: <https://github.com/frameplayer/frame-player>');
   w();
   w('```');
   // Read from LICENSE rather than restated, so the two cannot disagree: editing

@@ -10,15 +10,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/risenxxx/frame-player/releases/latest"><img src="https://img.shields.io/github/v/release/risenxxx/frame-player?label=release&color=6366f1" alt="最新版本"></a>
+  <a href="https://github.com/frameplayer/frame-player/releases/latest"><img src="https://img.shields.io/github/v/release/frameplayer/frame-player?label=release&color=6366f1" alt="最新版本"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-6366f1" alt="Windows 和 macOS">
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/risenxxx/frame-player?color=6366f1" alt="许可证：GPL-3.0"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/frameplayer/frame-player?color=6366f1" alt="许可证：GPL-3.0"></a>
   <a href="https://github.com/sponsors/risenxxx"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-6366f1?logo=githubsponsors&logoColor=white" alt="在 GitHub 上赞助"></a>
 </p>
 
 <p align="center">
   <a href="https://frameplayer.app"><b>官网</b></a> ·
-  <a href="https://github.com/risenxxx/frame-player/releases/latest"><b>下载</b></a> ·
+  <a href="https://github.com/frameplayer/frame-player/releases/latest"><b>下载</b></a> ·
   <a href="https://frameplayer.app/updates">更新日志</a> ·
   <a href="https://github.com/sponsors/risenxxx">♥ 赞助</a>
 </p>
@@ -78,7 +78,7 @@ HTML。正因如此，它才能是一个真正的界面，而不是 OSC 脚本�
 
 ## 安装
 
-两个平台的安装包都会在每次版本号提升时由 CI 构建并发布，请从[最新版本](https://github.com/risenxxx/frame-player/releases/latest)获取：
+两个平台的安装包都会在每次版本号提升时由 CI 构建并发布，请从[最新版本](https://github.com/frameplayer/frame-player/releases/latest)获取：
 
 | 平台 | 文件 | 要求 |
 |---|---|---|
@@ -104,7 +104,7 @@ SmartScreen 看重文件的*信誉*，程度不亚于签名；而新版本就是
 
 ### macOS
 
-从[最新版本](https://github.com/risenxxx/frame-player/releases/latest)下载 `FramePlayer_<version>_aarch64.dmg`，打开后把 **Frame Player** 拖到*应用程序*文件夹。
+从[最新版本](https://github.com/frameplayer/frame-player/releases/latest)下载 `FramePlayer_<version>_aarch64.dmg`，打开后把 **Frame Player** 拖到*应用程序*文件夹。
 
 也可以改用 [Homebrew](https://brew.sh)：
 

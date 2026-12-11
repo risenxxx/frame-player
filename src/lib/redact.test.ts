@@ -75,8 +75,8 @@ describe('URLs', () => {
     expect(r('GET https://api.opensubtitles.com/api/v1/subtitles?query=secret+film failed')).toBe(
       'GET https://api.opensubtitles.com/<path>?<query> failed',
     );
-    expect(r('see https://github.com/risenxxx/frame-player/issues/new.')).toBe(
-      'see https://github.com/risenxxx/frame-player/issues/new.',
+    expect(r('see https://github.com/frameplayer/frame-player/issues/new.')).toBe(
+      'see https://github.com/frameplayer/frame-player/issues/new.',
     );
   });
 

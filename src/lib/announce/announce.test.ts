@@ -105,7 +105,7 @@ describe('reading entries', () => {
 describe('hosts', () => {
   it('opens only the allowed pages, over https', () => {
     expect(linkAllowed('https://frameplayer.app/blog/frame-player-2')).toBe(true);
-    expect(linkAllowed('https://github.com/risenxxx/frame-player')).toBe(true);
+    expect(linkAllowed('https://github.com/frameplayer/frame-player')).toBe(true);
     expect(linkAllowed('http://frameplayer.app/')).toBe(false);
     expect(linkAllowed('https://frameplayer.app.example/')).toBe(false);
     expect(linkAllowed('https://user@frameplayer.app/')).toBe(false);

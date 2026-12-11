@@ -11,7 +11,7 @@
 # a second proxy would fight the first one for ports 80 and 443.
 services:
   relay:
-    image: ghcr.io/risenxxx/frameplayer-relay:latest
+    image: ghcr.io/frameplayer/frameplayer-relay:latest
     restart: unless-stopped
     # No `ports:` — only Caddy reaches it, over the compose network.
     environment:

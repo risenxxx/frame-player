@@ -4,4 +4,4 @@
  * `macos_menu.rs`, which cannot import this.
  */
 export const SITE_URL = 'https://frameplayer.app';
-export const REPO_URL = 'https://github.com/risenxxx/frame-player';
+export const REPO_URL = 'https://github.com/frameplayer/frame-player';
