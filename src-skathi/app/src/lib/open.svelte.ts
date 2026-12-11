@@ -40,7 +40,7 @@ import {
   type RecentItem,
 } from './history.svelte';
 import { stallReadout } from './buffering-readout';
-import { baseName, displayName } from './format';
+import { baseName } from './format';
 import { t } from './i18n.svelte';
 import { latest, type Attempt, type Latest } from './latest';
 import { showOsd } from './osd.svelte';
@@ -656,6 +656,8 @@ function overtaken(run: Attempt, got: { info_hash: string } | null | undefined):
  * Guarded on `filePath` at both ends, because a second and a half is long enough
  * for the viewer to have opened something else.
  */
+const withoutQuery = (name: string) => name.split(/[?#]/)[0];
+
 export function resolveTitleIfMissing() {
   opening.resolvedTitle = null;
   const src = player.filePath;
@@ -668,11 +670,12 @@ export function resolveTitleIfMissing() {
     if (player.filePath !== src || (player.mediaTitleOf === src && player.ownTitle)) return;
     void resolveTitle(src).then((title) => {
       // Earlier builds remembered mpv's stand-in (the file name) as a link's
-      // title; one of those, read back, is still not a title. Compared tidied,
-      // because it may be the name of the same link with another tracking query
-      // (`sourceId` counts them as one), which only the tidying drops.
+      // title; one of those, read back, is still not a title. Compared without
+      // the query, because it may be the name of the same link with another
+      // tracking query (`sourceId` counts them as one) — and without anything
+      // more: a real title may begin with the file's name.
       if (!title || player.filePath !== src) return;
-      if (player.filename && displayName(title) === displayName(player.filename)) return;
+      if (player.filename && withoutQuery(title) === withoutQuery(player.filename)) return;
       opening.resolvedTitle = title;
     });
   }, TITLE_LOOKUP_DELAY);
