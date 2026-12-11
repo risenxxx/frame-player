@@ -554,9 +554,10 @@ export function runAction(id: ActionId) {
 /// than becoming a second play/pause. Contextual in the same way Escape is,
 /// and reserved for the same reason.
 function takeOffer(e: KeyboardEvent) {
-  // A focused button already answers to Enter by itself; acting here too
-  // would fire two things at once.
-  if (e.repeat || document.activeElement instanceof HTMLButtonElement) return;
+  // A focused button or link already answers to Enter by itself; acting here
+  // too would fire two things at once — and cancel the link's own activation.
+  const focused = document.activeElement;
+  if (e.repeat || focused instanceof HTMLButtonElement || focused instanceof HTMLAnchorElement) return;
   if (endOfFile.hint) {
     e.preventDefault();
     takeSkip();
