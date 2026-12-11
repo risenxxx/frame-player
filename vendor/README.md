@@ -88,7 +88,7 @@ means re-adding four lines, and an upstream release that makes `options` public
 ## librqbit 9.0.1 — several peers on the piece a stream is waiting for
 
 `src/piece_tracker.rs`, `src/chunk_tracker.rs`, `src/torrent_state/streaming.rs` and
-`src/torrent_state/live/mod.rs`, about 120 lines, each marked `FramePlayer patch`.
+`src/torrent_state/live/mod.rs` (and the test `src/tests/e2e_stream_shared.rs`), each change marked `FramePlayer patch`.
 
 **The problem.** librqbit gives every piece to exactly one peer (`PieceTracker::inflight`), and a
 stream can read a byte only once its whole piece is downloaded and checked. So the time to the
@@ -108,30 +108,65 @@ average peer of six is exactly that wait.
 already in flight with another peer, it joins it as a helper, if it has the piece and fewer than 3
 helpers are on it (`PieceTracker::try_join_critical`):
 
-- The helper requests the missing chunks **from the end of the piece**, while the owner goes on from
-  the start, so they meet in the middle instead of racing for the same chunks.
-- Both skip a chunk that has already arrived (`ChunkTracker::is_chunk_downloaded`), and stop when
-  the piece is no longer theirs to fetch: completed, stolen or released.
-- A helper's chunks are written like the owner's. The piece's hash check is unchanged, and duplicates
-  near the meeting point are dropped by the existing "previously completed" path.
+- The helper goes through the piece **from its end**, while the owner goes on from the start.
+- Every request for a chunk is recorded with who made it and when (`Claims`), and the fetchers
+  of a piece share it out by one rule (`PieceTracker::chunk_turn`): a chunk nobody has asked for is
+  anybody's; once every chunk has been asked for, each one still missing may be asked for by **one**
+  more fetcher, so the last chunks — the ones a stream waits on — race between two peers; beyond
+  that a chunk is asked for again only after its request has gone unanswered for 1.5 s
+  (`STALE_CLAIM`). So the owner and its helpers split the piece instead of each fetching it whole.
+  A peer that loses the piece (stolen, or gone) has its requests forgotten with it. A fetcher that
+  moved on comes back to a critical piece when it has a chunk to ask for there
+  (`try_join_critical`), which is what finishes a piece whose other fetcher stalled. A piece nobody
+  shares is requested whole, as before.
+- A fetcher skips a chunk that has already arrived, and leaves a piece that is no longer its to
+  fetch: completed, stolen or released. That is asked before the waits for a request slot and for
+  the rate limit, so a skipped chunk costs neither, and again after them.
+- A helper's chunks are written like the owner's, except that a chunk that has already arrived is
+  not written again. The hash check waits for every write admitted before the piece left inflight
+  (`wait_for_piece_writers`, a `try_write` loop — a blocking `write()` can deadlock against the
+  state lock), so the bytes it checks are the bytes a stream reads after HAVE.
+- A shared piece that fails its hash check disconnects nobody: the peer that sent its last chunk is
+  not necessarily the one that sent a bad one. It is requeued for one peer to fetch alone
+  (`mark_shared_piece_hash_failed`), so a second failure names its peer as before.
 - When the owner dies, a helper takes the piece over instead of the piece going back to the queue,
   so what was fetched of it is kept (`release_pieces_owned_by`).
 
 Everything outside the critical pieces is untouched: reservation, priority windows and stealing work
 as before.
 
-**Checked.** Two new tests in `piece_tracker.rs`: joining up to the limit and only once, and a helper
-taking over from a dead owner. The 11 existing tests there pass unchanged. Measured with an opt-in
-harness on the player's own torrent session and loopback server, against the official Ubuntu
-24.04.3 desktop torrent (50–60 peers, 256 KiB pieces):
+**Checked.** Tests in `piece_tracker.rs` for joining (up to the limit, once), a helper taking over
+from a dead owner, the sharing rule (`Claims`: split, the end-of-piece race between two and no
+more, a stale request asked again, a lost peer's requests forgotten) and the retry of a shared
+piece that failed its hash; the existing ones pass unchanged. `live/mod.rs` tests that the hash
+check waits for an admitted write and that the wait blocks no new writer. Two end-to-end tests
+(`tests/e2e_stream_shared.rs`) stream a file from four local seeders, one with 4 MiB pieces and one
+where two seeders send a bad chunk in twenty, and require the exact bytes. The second needed its own
+peer ids: `TestPeerMetadata::as_peer_id` overwrites its `test` marker with random bytes, so the
+fault injection the upstream e2e tests rely on never fires.
 
-- The reader plays at 20 Mbit/s with mpv-like readahead: start with one second in hand, then a seek to
-  the middle.
-- Three alternating pairs: the median start went from 11.7 s to 3.2 s, and the median resume after
-  the seek from 13.3 s to 3.4 s.
-- Played in the first minute: 36 → 48 s from the start, and 35 → 53 s after the seek.
+The four-seeder test also counts what was fetched beyond the file: nothing without this patch,
+about 190% with helpers that each fetch the whole piece (its first version), 12–20% with `Claims`.
 
-On films' larger pieces the effect on the start should be larger still. That was not measured.
+Measured with `stream_bench` (an opt-in test in `src-skathi/src/torrent/tests.rs`) on the player's
+own torrent session and loopback server, against the official Ubuntu 24.04.3 desktop torrent
+(256 KiB pieces) on a connection that fetched it at about 35 MB/s. The reader plays at 20 Mbit/s
+with mpv-like readahead: start with one second in hand, a minute, then a seek to the middle and a
+minute more. Builds alternated, medians of 8 runs without the patch and with its first version
+(helpers fetch the whole piece), 4 with the version here:
+
+| | without | first version | this version |
+|---|---|---|---|
+| Start | 4.2 s | 2.9 s | 2.6 s |
+| Resume after the seek | 6.6 s | 2.3 s | 3.4 s |
+| Played in the minute after the seek | 49.6 s | 56.7 s | 54.5 s |
+| Fetched and not part of a checked piece | 4.5% | 3.8% | 2.2% |
+
+The spread between runs is wide (a resume of 2.0–4.7 s here, 1.4–4.3 s for the first version), so
+the two patched versions are not told apart on time; on pieces this small every fetcher asks for
+the whole piece at once, and they differ only in how many race its chunks (two here, up to four).
+On a film's 8–16 MiB pieces they differ more: there the first version's helpers fetched the same
+chunks as one another. Films' pieces were not measured against a real swarm.
 
 **Expiry.** Upstream has no equivalent at the time of writing. A release that downloads a piece from
 several peers, or that adds time-critical pieces the way libtorrent's `set_piece_deadline` does,

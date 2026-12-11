@@ -11,11 +11,13 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use buffers::ByteBuf;
 use librqbit_core::lengths::ValidPieceIndex;
+use parking_lot::Mutex;
 use peer_binary_protocol::Piece;
 
 use crate::{
@@ -34,10 +36,121 @@ pub struct InflightPiece {
     /// over at its own rate, and a stream blocked on a large piece otherwise waits for that one peer
     /// while the rest of the swarm fetches pieces nobody is reading yet.
     pub helpers: Vec<PeerHandle>,
+    /// FramePlayer patch: whether a helper ever joined, so the piece's chunks may have come from
+    /// more than one peer and a failed hash check cannot name the one that sent a bad chunk.
+    pub shared: bool,
+    /// FramePlayer patch: who has asked for each chunk, and when (`Claims`). Behind its own lock
+    /// so that the state's read lock is enough to record a request; shared with clones, and
+    /// dropped with the in-flight entry.
+    pub claimed: Arc<Mutex<Claims>>,
+}
+
+/// FramePlayer patch: how long a request for a chunk of a piece may go unanswered before another
+/// fetcher of the piece asks for it again. Short against the wait it ends — a stream held on one
+/// slow peer — and long enough that a peer working through its request window is not doubled.
+pub(crate) const STALE_CLAIM: Duration = Duration::from_millis(1500);
+
+/// FramePlayer patch: the requests made for the chunks of one piece in flight, which decide who
+/// asks for what when several peers fetch it (`PieceTracker::chunk_turn`):
+///
+/// - a chunk nobody has asked for is anybody's;
+/// - once every chunk of the piece has been asked for — the end of the piece, where a stream
+///   waits on whichever chunk is slowest — each chunk still missing may be asked for by one more
+///   fetcher, so the last chunks race between two peers rather than wait on one;
+/// - beyond that, a chunk is asked for again only when its last request has gone unanswered for
+///   `STALE_CLAIM`.
+///
+/// So the owner and its helpers split a shared piece instead of each fetching it whole, and a
+/// chunk is fetched at most twice unless a fetcher is slow. A peer's requests stop counting when
+/// it loses the piece (stolen, or the peer gone), since its requests go with it.
+#[derive(Debug, Default)]
+pub struct Claims {
+    slots: Vec<Option<Claim>>,
+    /// How many chunks the piece has, and how many of them have been asked for.
+    len: usize,
+    claimed: usize,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Claim {
+    by: PeerHandle,
+    at: Instant,
+    /// The second fetcher of an end-of-piece chunk.
+    also: Option<PeerHandle>,
+}
+
+impl Claims {
+    fn new(len: usize) -> Self {
+        Self { slots: vec![None; len], len, claimed: 0 }
+    }
+
+    fn end_of_piece(&self) -> bool {
+        self.claimed >= self.len
+    }
+
+    /// Whether `peer` may ask for chunk `index` now.
+    fn lets(&self, index: usize, peer: PeerHandle) -> bool {
+        match self.slots.get(index).copied().flatten() {
+            None => true,
+            Some(c) if c.by == peer || c.also == Some(peer) => false,
+            Some(c) => {
+                (c.also.is_none() && self.end_of_piece()) || c.at.elapsed() >= STALE_CLAIM
+            }
+        }
+    }
+
+    /// Record that `peer` asked for chunk `index` (which `lets` allowed).
+    fn take(&mut self, index: usize, peer: PeerHandle) {
+        if self.slots.len() <= index {
+            self.slots.resize(index + 1, None);
+            self.len = self.len.max(index + 1);
+        }
+        let now = Instant::now();
+        let slot = &mut self.slots[index];
+        match slot {
+            None => {
+                *slot = Some(Claim { by: peer, at: now, also: None });
+                self.claimed += 1;
+            }
+            Some(c) if c.at.elapsed() >= STALE_CLAIM => *c = Claim { by: peer, at: now, also: None },
+            Some(c) => c.also = Some(peer),
+        }
+    }
+
+    /// `peer`'s requests are gone with it (the piece stolen from it, or the peer dead).
+    fn forget(&mut self, peer: PeerHandle) {
+        for slot in self.slots.iter_mut() {
+            let Some(c) = slot else { continue };
+            if c.also == Some(peer) {
+                c.also = None;
+            }
+            if c.by == peer {
+                match c.also.take() {
+                    Some(other) => c.by = other,
+                    None => {
+                        *slot = None;
+                        self.claimed -= 1;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// FramePlayer patch: how many peers may join the owner of a piece a stream is waiting on.
 const MAX_HELPERS: usize = 3;
+
+/// FramePlayer patch: what a fetcher of a piece does with one of its chunks (`chunk_turn`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChunkTurn {
+    /// The piece is no longer this peer's to fetch: completed, stolen or released.
+    Leave,
+    /// The chunk has arrived, this peer has asked for it, or another fetcher asked for it less
+    /// than `STALE_CLAIM` ago.
+    Skip,
+    /// Ask for it.
+    Request,
+}
 
 /// Result of attempting to acquire a piece.
 #[derive(Debug)]
@@ -87,6 +200,9 @@ where
 pub struct PieceTracker {
     chunks: ChunkTracker,
     inflight: HashMap<ValidPieceIndex, InflightPiece>,
+    /// FramePlayer patch: pieces whose last attempt failed its hash check while shared; until one
+    /// passes, each is fetched by one peer (`mark_shared_piece_hash_failed`).
+    solo: HashSet<ValidPieceIndex>,
 }
 
 impl PieceTracker {
@@ -97,6 +213,7 @@ impl PieceTracker {
         Self {
             chunks,
             inflight: HashMap::new(),
+            solo: HashSet::new(),
         }
     }
 
@@ -180,6 +297,10 @@ impl PieceTracker {
                 peer,
                 started: Instant::now(),
                 helpers: Vec::new(),
+                shared: false,
+                claimed: Arc::new(Mutex::new(Claims::new(
+                    self.chunks.get_lengths().iter_chunk_infos(piece).count(),
+                ))),
             },
         );
         AcquireResult::Reserved(piece)
@@ -220,6 +341,8 @@ impl PieceTracker {
         info.peer = req.peer;
         info.started = Instant::now();
         info.helpers.retain(|h| *h != req.peer);
+        // FramePlayer patch: the old owner's requests are cancelled (`on_steal`).
+        info.claimed.lock().forget(old_peer);
 
         Some(AcquireResult::Stolen {
             piece,
@@ -241,7 +364,24 @@ impl PieceTracker {
 
     /// Mark piece as downloaded after successful hash verification.
     pub fn mark_piece_hash_ok(&mut self, piece: ValidPieceIndex) {
+        // FramePlayer patch: a piece that is had needs no rule about who may fetch it.
+        self.solo.remove(&piece);
         self.chunks.mark_piece_downloaded(piece);
+    }
+
+    /// FramePlayer patch: a piece fetched by several peers failed its hash check. It is requeued
+    /// like any failed piece, and its next attempt is left to one peer (`try_join_critical` skips
+    /// it): with one fetcher a failure names its peer again, so a peer sending bad data is still
+    /// found and dropped rather than spoiling the same piece over and over as a helper.
+    pub fn mark_shared_piece_hash_failed(&mut self, piece: ValidPieceIndex) {
+        self.solo.insert(piece);
+        self.chunks.mark_piece_broken_if_not_have(piece);
+    }
+
+    /// FramePlayer patch: whether a helper ever joined the piece in flight. Asked just before
+    /// `take_inflight`, under the same lock.
+    pub fn is_shared(&self, piece: ValidPieceIndex) -> bool {
+        self.inflight.get(&piece).is_some_and(|i| i.shared)
     }
 
     /// Mark piece as failed after hash verification failure - requeues the piece.
@@ -260,6 +400,7 @@ impl PieceTracker {
         let mut pieces_to_release = Vec::new();
         for (piece, info) in self.inflight.iter_mut() {
             info.helpers.retain(|h| *h != peer);
+            info.claimed.lock().forget(peer);
             if info.peer == peer {
                 if info.helpers.is_empty() {
                     pieces_to_release.push(*piece);
@@ -280,41 +421,101 @@ impl PieceTracker {
     /// FramePlayer patch: join a piece a stream is reading next as one more fetcher of it.
     ///
     /// `critical` is what the streams read next (`TorrentStreams::critical_pieces`). The first of
-    /// them that is in flight with another owner, that this peer has, and that has room for a
-    /// helper is shared with this peer, which then fetches its missing chunks from the far end while
-    /// the owner goes on from the start. Chunks from either are accepted (`is_assigned_to`).
+    /// them that is in flight with another owner, that this peer has, that has room for a helper
+    /// and whose last attempt did not fail while shared (`mark_shared_piece_hash_failed`) is shared
+    /// with this peer, which then fetches its chunks from the far end while the owner goes on from
+    /// the start. Chunks from either are accepted (`is_assigned_to`).
+    ///
+    /// A peer already fetching a critical piece comes back to it here when the piece has a chunk
+    /// it could ask for now (`has_chunk_for`): one nobody asked for, or one another fetcher has
+    /// left unanswered for `STALE_CLAIM`. That is what finishes a piece whose other fetcher
+    /// stalled, since each fetcher goes through the piece once and then moves on.
+    ///
+    /// Returns the piece and whether to go through it from its far end (anyone but its owner).
     pub fn try_join_critical(
         &mut self,
         peer: PeerHandle,
         critical: &[ValidPieceIndex],
         peer_has_piece: impl Fn(ValidPieceIndex) -> bool,
-    ) -> Option<ValidPieceIndex> {
+    ) -> Option<(ValidPieceIndex, bool)> {
         for &piece in critical {
-            if self.chunks.is_piece_have(piece) || !peer_has_piece(piece) {
+            if self.chunks.is_piece_have(piece)
+                || self.solo.contains(&piece)
+                || !peer_has_piece(piece)
+            {
                 continue;
             }
-            let Some(info) = self.inflight.get_mut(&piece) else {
+            let Some(info) = self.inflight.get(&piece) else {
                 continue;
             };
-            if info.peer == peer || info.helpers.contains(&peer) || info.helpers.len() >= MAX_HELPERS {
+            if info.peer == peer || info.helpers.contains(&peer) {
+                if self.has_chunk_for(piece, info, peer) {
+                    return Some((piece, info.peer != peer));
+                }
                 continue;
             }
+            if info.helpers.len() >= MAX_HELPERS {
+                continue;
+            }
+            let info = self.inflight.get_mut(&piece)?;
             info.helpers.push(peer);
-            return Some(piece);
+            info.shared = true;
+            return Some((piece, true));
         }
         None
     }
 
+    /// FramePlayer patch: whether `chunk_turn` would let `peer` ask for some chunk of `piece`.
+    fn has_chunk_for(&self, piece: ValidPieceIndex, info: &InflightPiece, peer: PeerHandle) -> bool {
+        let claimed = info.claimed.lock();
+        self.chunks.get_lengths().iter_chunk_infos(piece).any(|chunk| {
+            !self.chunks.is_chunk_downloaded(&chunk) && claimed.lets(chunk.chunk_index as usize, peer)
+        })
+    }
+
     /// FramePlayer patch: whether `peer` is still meant to fetch `piece` (its owner or a helper).
+    #[cfg(test)]
     pub fn is_assigned_to(&self, piece: ValidPieceIndex, peer: PeerHandle) -> bool {
         self.inflight
             .get(&piece)
             .is_some_and(|i| i.peer == peer || i.helpers.contains(&peer))
     }
 
-    /// FramePlayer patch: whether a chunk has already arrived, from whichever peer.
-    pub fn is_chunk_downloaded(&self, chunk: &librqbit_core::lengths::ChunkInfo) -> bool {
-        self.chunks.is_chunk_downloaded(chunk)
+    /// FramePlayer patch: what `peer`, fetching `piece`, does with `chunk` — asked once before the
+    /// waits for a request slot and the rate limit (so a chunk that will be skipped costs neither),
+    /// and again after them with `claim`, which records the request.
+    ///
+    /// Who asks for what is `Claims`'s rule: the owner and its helpers split a shared piece, its
+    /// last chunks race between two of them, and a slow fetcher's chunks are asked for again after
+    /// `STALE_CLAIM`. A piece nobody shares is requested whole, as before. What a fetcher skips
+    /// here is not lost: `try_join_critical` brings a fetcher back for it while the piece is
+    /// critical, and stealing (which hands the piece to a new owner) does after that, as for any
+    /// piece.
+    pub fn chunk_turn(
+        &self,
+        piece: ValidPieceIndex,
+        peer: PeerHandle,
+        chunk: &librqbit_core::lengths::ChunkInfo,
+        claim: bool,
+    ) -> ChunkTurn {
+        let Some(info) = self.inflight.get(&piece) else {
+            return ChunkTurn::Leave;
+        };
+        if info.peer != peer && !info.helpers.contains(&peer) {
+            return ChunkTurn::Leave;
+        }
+        if self.chunks.is_chunk_downloaded(chunk) {
+            return ChunkTurn::Skip;
+        }
+        let index = chunk.chunk_index as usize;
+        let mut claimed = info.claimed.lock();
+        if !claimed.lets(index, peer) {
+            return ChunkTurn::Skip;
+        }
+        if claim {
+            claimed.take(index, peer);
+        }
+        ChunkTurn::Request
     }
 
     // === QUERIES ===
@@ -386,8 +587,12 @@ mod tests {
     /// Create a simple ChunkTracker for testing.
     /// Creates a torrent with the specified number of pieces, all selected.
     fn make_test_chunk_tracker(num_pieces: u32) -> ChunkTracker {
+        make_chunk_tracker_with(16384, num_pieces) // 16KB pieces
+    }
+
+    /// FramePlayer patch: the same, with pieces of several chunks.
+    fn make_chunk_tracker_with(piece_length: u32, num_pieces: u32) -> ChunkTracker {
         // Create a simple single-file torrent
-        let piece_length = 16384u32; // 16KB pieces
         let total_length = piece_length as u64 * num_pieces as u64;
 
         let lengths = Lengths::new(total_length, piece_length).unwrap();
@@ -448,22 +653,40 @@ mod tests {
         }
     }
 
+    /// FramePlayer patch: claim every chunk of `piece` for `peer`, as its pass through it would.
+    fn claim_all(tracker: &PieceTracker, piece: ValidPieceIndex, peer: PeerHandle) {
+        for chunk in tracker.chunks().get_lengths().iter_chunk_infos(piece) {
+            tracker.chunk_turn(piece, peer, &chunk, true);
+        }
+    }
+
+    /// FramePlayer patch: make every claim on `piece` look `age` old.
+    fn age_claims(tracker: &PieceTracker, piece: ValidPieceIndex, age: Duration) {
+        let info = tracker.get_inflight(piece).unwrap();
+        for c in info.claimed.lock().slots.iter_mut().flatten() {
+            c.at = Instant::now().checked_sub(age).unwrap();
+        }
+    }
+
     #[test]
     fn helpers_join_a_critical_piece_up_to_the_limit_and_only_once() {
         let mut tracker = PieceTracker::new(make_test_chunk_tracker(5));
         let piece = reserve_first(&mut tracker, peer(1));
+        claim_all(&tracker, piece, peer(1));
         let critical = [piece];
         // The owner itself does not join its own piece.
         assert_eq!(tracker.try_join_critical(peer(1), &critical, |_| true), None);
         // A peer that lacks the piece cannot help.
         assert_eq!(tracker.try_join_critical(peer(2), &critical, |_| false), None);
         for id in 2..=4 {
-            assert_eq!(tracker.try_join_critical(peer(id), &critical, |_| true), Some(piece));
+            assert_eq!(tracker.try_join_critical(peer(id), &critical, |_| true), Some((piece, true)));
             assert!(tracker.is_assigned_to(piece, peer(id)));
         }
-        // Joined once, and no more than MAX_HELPERS.
-        assert_eq!(tracker.try_join_critical(peer(2), &critical, |_| true), None);
+        // No more than MAX_HELPERS, and a helper asking again is not added twice (it may come back
+        // to the piece, `the_last_chunks_of_a_piece_race_between_two_fetchers_and_no_more`).
         assert_eq!(tracker.try_join_critical(peer(5), &critical, |_| true), None);
+        tracker.try_join_critical(peer(2), &critical, |_| true);
+        assert_eq!(tracker.get_inflight(piece).unwrap().helpers, vec![peer(2), peer(3), peer(4)]);
         // A piece that is not in flight is reserved the usual way, not joined.
         let queued = tracker.chunks().get_lengths().validate_piece_index(1).unwrap();
         assert_eq!(tracker.try_join_critical(peer(5), &[queued], |_| true), None);
@@ -473,7 +696,7 @@ mod tests {
     fn a_helper_takes_over_a_piece_whose_owner_dies() {
         let mut tracker = PieceTracker::new(make_test_chunk_tracker(5));
         let piece = reserve_first(&mut tracker, peer(1));
-        assert_eq!(tracker.try_join_critical(peer(2), &[piece], |_| true), Some(piece));
+        assert_eq!(tracker.try_join_critical(peer(2), &[piece], |_| true), Some((piece, true)));
         // Nothing goes back to the queue: the helper is the owner now.
         assert_eq!(tracker.release_pieces_owned_by(peer(1)), 0);
         assert!(tracker.is_inflight(piece));
@@ -482,6 +705,139 @@ mod tests {
         // And with no helper left, the piece is requeued as before.
         assert_eq!(tracker.release_pieces_owned_by(peer(2)), 1);
         assert!(!tracker.is_inflight(piece));
+    }
+
+    /// FramePlayer patch: a piece of four chunks reserved for `owner`, and its chunks.
+    fn four_chunk_piece(
+        owner: PeerHandle,
+    ) -> (PieceTracker, ValidPieceIndex, Vec<librqbit_core::lengths::ChunkInfo>) {
+        let mut tracker = PieceTracker::new(make_chunk_tracker_with(4 * 16384, 2));
+        let piece = tracker.chunks().get_lengths().validate_piece_index(0).unwrap();
+        tracker.reserve_piece(piece, owner);
+        let chunks = tracker.chunks().get_lengths().iter_chunk_infos(piece).collect();
+        (tracker, piece, chunks)
+    }
+
+    fn arrive(tracker: &mut PieceTracker, chunk: &librqbit_core::lengths::ChunkInfo) {
+        let data = vec![0u8; chunk.size as usize];
+        tracker.mark_chunk_downloaded(&Piece::from_data(chunk.piece_index.get(), chunk.offset, &data));
+    }
+
+    #[test]
+    fn fetchers_of_a_shared_piece_split_its_chunks() {
+        let (owner, helper) = (peer(1), peer(2));
+        let (mut tracker, piece, chunks) = four_chunk_piece(owner);
+        assert_eq!(tracker.try_join_critical(helper, &[piece], |_| true), Some((piece, true)));
+
+        // The owner asks for chunk 0; the helper, from the far end, for chunk 3.
+        assert_eq!(tracker.chunk_turn(piece, owner, &chunks[0], true), ChunkTurn::Request);
+        assert_eq!(tracker.chunk_turn(piece, helper, &chunks[3], true), ChunkTurn::Request);
+        // Neither asks for what the other has just asked for, nor again for its own.
+        assert_eq!(tracker.chunk_turn(piece, owner, &chunks[3], false), ChunkTurn::Skip);
+        assert_eq!(tracker.chunk_turn(piece, helper, &chunks[0], false), ChunkTurn::Skip);
+        assert_eq!(tracker.chunk_turn(piece, owner, &chunks[0], false), ChunkTurn::Skip);
+        // The check before the waits records nothing: the chunk is still free for either...
+        assert_eq!(tracker.chunk_turn(piece, owner, &chunks[1], false), ChunkTurn::Request);
+        assert_eq!(tracker.chunk_turn(piece, helper, &chunks[1], true), ChunkTurn::Request);
+        // ...so the owner, back from its waits, finds the helper took it meanwhile.
+        assert_eq!(tracker.chunk_turn(piece, owner, &chunks[1], true), ChunkTurn::Skip);
+        // An arrived chunk is skipped by everyone.
+        arrive(&mut tracker, &chunks[3]);
+        assert_eq!(tracker.chunk_turn(piece, helper, &chunks[3], false), ChunkTurn::Skip);
+    }
+
+    #[test]
+    fn the_last_chunks_of_a_piece_race_between_two_fetchers_and_no_more() {
+        let (owner, h1, h2, h3) = (peer(1), peer(2), peer(3), peer(4));
+        let (mut tracker, piece, chunks) = four_chunk_piece(owner);
+        for h in [h1, h2, h3] {
+            assert_eq!(tracker.try_join_critical(h, &[piece], |_| true), Some((piece, true)));
+        }
+        // The owner has asked for the first half: the helper does not ask for it again...
+        for chunk in &chunks[..2] {
+            assert_eq!(tracker.chunk_turn(piece, owner, chunk, true), ChunkTurn::Request);
+        }
+        assert_eq!(tracker.chunk_turn(piece, h1, &chunks[0], false), ChunkTurn::Skip);
+        // ...but comes back for the half nobody has, and takes it.
+        assert_eq!(tracker.try_join_critical(h1, &[piece], |_| true), Some((piece, true)));
+        for chunk in chunks[2..].iter().rev() {
+            assert_eq!(tracker.chunk_turn(piece, h1, chunk, true), ChunkTurn::Request);
+        }
+        // Every chunk asked for: the end of the piece. One more fetcher may race each chunk...
+        assert_eq!(tracker.chunk_turn(piece, h2, &chunks[0], true), ChunkTurn::Request);
+        assert_eq!(tracker.chunk_turn(piece, owner, &chunks[3], true), ChunkTurn::Request);
+        // ...and only one: a third waits until the chunk goes unanswered for STALE_CLAIM.
+        assert_eq!(tracker.chunk_turn(piece, h3, &chunks[0], false), ChunkTurn::Skip);
+        assert_eq!(tracker.chunk_turn(piece, h1, &chunks[0], false), ChunkTurn::Skip);
+        age_claims(&tracker, piece, STALE_CLAIM);
+        assert_eq!(tracker.chunk_turn(piece, h3, &chunks[0], true), ChunkTurn::Request);
+        // A fetcher never asks twice for its own chunk, stale or not.
+        assert_eq!(tracker.chunk_turn(piece, h1, &chunks[2], false), ChunkTurn::Skip);
+        // An arrived chunk is nobody's to ask for.
+        arrive(&mut tracker, &chunks[1]);
+        assert_eq!(tracker.chunk_turn(piece, h2, &chunks[1], false), ChunkTurn::Skip);
+    }
+
+    #[test]
+    fn a_peer_that_loses_the_piece_leaves_its_chunks_to_the_others() {
+        let (owner, helper) = (peer(1), peer(2));
+        let (mut tracker, piece, chunks) = four_chunk_piece(owner);
+        assert_eq!(tracker.try_join_critical(helper, &[piece], |_| true), Some((piece, true)));
+        claim_all(&tracker, piece, owner);
+        assert_eq!(tracker.chunk_turn(piece, helper, &chunks[0], true), ChunkTurn::Request);
+        // The owner dies: the helper owns the piece, and the owner's requests — gone with it —
+        // no longer keep anybody off its chunks, nor count towards the end of the piece.
+        assert_eq!(tracker.release_pieces_owned_by(owner), 0);
+        assert_eq!(tracker.get_inflight(piece).unwrap().peer, helper);
+        assert_eq!(tracker.chunk_turn(piece, helper, &chunks[0], false), ChunkTurn::Skip);
+        for chunk in &chunks[1..] {
+            assert_eq!(tracker.chunk_turn(piece, helper, chunk, true), ChunkTurn::Request);
+        }
+        assert!(tracker.get_inflight(piece).unwrap().claimed.lock().end_of_piece());
+    }
+
+    #[test]
+    fn a_piece_nobody_shares_is_requested_whole() {
+        let owner = peer(1);
+        let (tracker, piece, chunks) = four_chunk_piece(owner);
+        for chunk in &chunks {
+            assert_eq!(tracker.chunk_turn(piece, owner, chunk, false), ChunkTurn::Request);
+            assert_eq!(tracker.chunk_turn(piece, owner, chunk, true), ChunkTurn::Request);
+        }
+        assert!(!tracker.is_shared(piece));
+    }
+
+    #[test]
+    fn a_fetcher_leaves_a_piece_that_is_no_longer_its_own() {
+        let (owner, helper, stranger) = (peer(1), peer(2), peer(3));
+        let (mut tracker, piece, chunks) = four_chunk_piece(owner);
+        assert_eq!(tracker.chunk_turn(piece, stranger, &chunks[0], false), ChunkTurn::Leave);
+        assert_eq!(tracker.try_join_critical(helper, &[piece], |_| true), Some((piece, true)));
+        // Completed: out of inflight for both.
+        tracker.take_inflight(piece);
+        assert_eq!(tracker.chunk_turn(piece, owner, &chunks[1], false), ChunkTurn::Leave);
+        assert_eq!(tracker.chunk_turn(piece, helper, &chunks[2], false), ChunkTurn::Leave);
+    }
+
+    #[test]
+    fn a_shared_piece_that_fails_its_hash_is_fetched_alone_until_it_passes() {
+        let (owner, helper) = (peer(1), peer(2));
+        let (mut tracker, piece, _) = four_chunk_piece(owner);
+        assert_eq!(tracker.try_join_critical(helper, &[piece], |_| true), Some((piece, true)));
+        assert!(tracker.is_shared(piece));
+        tracker.take_inflight(piece);
+        tracker.mark_shared_piece_hash_failed(piece);
+        assert!(!tracker.chunks().is_piece_have(piece));
+
+        // The next attempt is one peer's: nobody may join it, and the claims start over.
+        tracker.reserve_piece(piece, owner);
+        assert!(!tracker.is_shared(piece));
+        assert_eq!(tracker.try_join_critical(helper, &[piece], |_| true), None);
+
+        // Once it checks out, the rule is gone with it.
+        tracker.take_inflight(piece);
+        tracker.mark_piece_hash_ok(piece);
+        assert!(tracker.solo.is_empty());
     }
 
     #[test]
