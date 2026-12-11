@@ -48,14 +48,15 @@ export function stashPending(kind: string, theirs: Stored, groups: ReadonlySet<G
  * what waits too, which would otherwise keep the path until the next start. `forgotten` says which
  * videos (one that was removed, a folder that was excluded); with none, the whole history was cleared.
  */
-export function forgetInPending(forgotten?: (id: string) => boolean) {
+export function forgetInPending(forgotten?: (id: string) => boolean, only?: string) {
   try {
     const pending = JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') as Partial<Pending> | null;
     if (!pending || typeof pending.entries !== 'object' || !pending.entries) return;
     for (const [name, rule] of Object.entries(RULES)) {
       const perVideo = rule.kind === 'stamped' || ((rule.kind === 'map' || rule.kind === 'list') && rule.watched);
       const key = PREFIX + name;
-      if (!perVideo || typeof pending.entries[key] !== 'string') continue;
+      // `only`: one store (a recent link removed is not its video forgotten).
+      if (!perVideo || (only && name !== only) || typeof pending.entries[key] !== 'string') continue;
       if (!forgotten) {
         delete pending.entries[key];
         continue;

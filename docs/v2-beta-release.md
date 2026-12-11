@@ -966,7 +966,9 @@ Built, as onboarding's import step and Settings → General → "Import from Fra
   choosing (`script`, `scripts`, `script-opts`, `input-commands`, `input-ipc-server`, the links'
   program, `o`, `stream-record`, and the filter chains `vf`, `af` and `lavfi-complex`, whose
   filters can be told to write a file — so a filter set in version 1 is set again here), and
-  any line that is not an option's name: a copy the viewer
+  mpv's own records of what is played (`save-watch-history`, `watch-history-path`,
+  `watch-later-dir`) and `use-filedir-conf`, and any line that is not an option's plain name (`--name`, or a list action such as
+  `sub-file-paths-append`, which mpv refuses at its start together with every other option): a copy the viewer
   pointed at is somebody's folder, the viewer's own OpenSubtitles key.
 
 Not taken, against "What migrates": the window's geometry and `remember`; `thumbs` (the exact

@@ -505,7 +505,7 @@ const MPV_CONF_SKIPPED: [&str; 7] = ["wid", "vo", "gpu-api", "gpu-context", "log
 /// (`vf=lavfi=[…metadata=…:file=…]`), and an output driver that is a file. A copy of version 1 the viewer pointed at is somebody's folder, and
 /// bringing its settings over must not be a way to run its code here. Checked without the list
 /// suffix (`scripts-append`).
-const MPV_CONF_RUNS: [&str; 21] = [
+const MPV_CONF_RUNS: [&str; 26] = [
     "script",
     "scripts",
     "load-scripts",
@@ -527,6 +527,13 @@ const MPV_CONF_RUNS: [&str; 21] = [
     "ao",
     "ao-pcm-file",
     "vo-image-outdir",
+    // A record of what is played that is not this player's history and does not ask its switch,
+    // and a configuration read from beside whatever film is opened.
+    "save-watch-history",
+    "watch-history-path",
+    "watch-later-dir",
+    "watch-later-directory",
+    "use-filedir-conf",
 ];
 const LIST_SUFFIXES: [&str; 7] = ["-append", "-add", "-pre", "-set", "-clr", "-remove", "-toggle"];
 
@@ -540,7 +547,10 @@ fn conf_key_taken(key: &str) -> bool {
     // would not be found in the lists below, and one refused option costs the viewer every other.
     let named = key.starts_with(|c: char| c.is_ascii_alphanumeric()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     let base = conf_base(key);
-    named && !MPV_CONF_SKIPPED.contains(&base) && !MPV_CONF_RUNS.contains(&base)
+    // A list action (`sub-file-paths-append`) is not an option mpv takes at its start, where this
+    // player hands it the file's lines: refused there ("option not found", measured), it costs the
+    // viewer every other option too.
+    named && base == key && !MPV_CONF_SKIPPED.contains(&base) && !MPV_CONF_RUNS.contains(&base)
 }
 
 fn fonts_of(source: &Source) -> Vec<PathBuf> {
@@ -887,12 +897,12 @@ mod tests {
     }
 
     #[test]
-    fn mpv_conf_leaves_an_option_set_here_alone_whatever_the_list_action() {
+    fn mpv_conf_brings_no_list_action_and_leaves_an_option_set_here_alone() {
+        // Set here with a list action: version 1's plain line does not replace it.
         let ours = ["sub-file-paths-add".to_string()];
-        assert_eq!(
-            conf_to_take("sub-file-paths-clr=\naudio-file-paths-add=sound\n", &ours),
-            vec![("audio-file-paths-add".to_string(), "sound".to_string())]
-        );
+        assert_eq!(conf_to_take("sub-file-paths=subs\naudio-file-paths=sound\n", &ours), vec![("audio-file-paths".to_string(), "sound".to_string())]);
+        // A list action of version 1's is not a line mpv takes at its start.
+        assert_eq!(conf_to_take("sub-file-paths-append=subs\naudio-file-paths-add=sound\nvolume-max=150\n", &[]), vec![("volume-max".to_string(), "150".to_string())]);
     }
 
     #[cfg(target_os = "macos")]
@@ -949,6 +959,10 @@ af=lavfi=[ametadata=mode=print:file=/elsewhere/out.txt]
 lavfi-complex=[vid1]metadata=mode=print:file=/elsewhere/out.txt[vo]
 ao=pcm
 ao-pcm-file=/elsewhere/out.wav
+save-watch-history=yes
+watch-history-path=/elsewhere/history.jsonl
+watch-later-dir=/elsewhere/later
+use-filedir-conf=yes
 volume-max=150
 ";
         assert_eq!(conf_to_take(theirs, &[]), vec![("volume-max".to_string(), "150".to_string())]);

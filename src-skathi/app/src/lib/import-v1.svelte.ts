@@ -131,7 +131,10 @@ async function take(source: Version1 | null, again = false) {
  * that is running (its store is read once it quits), or one with anything this player has not got.
  */
 export async function lookForVersion1(): Promise<boolean> {
+  const asked = selection;
   const found = await findVersion1().catch(() => []);
+  // Another copy was taken while the copies were looked for (a folder chosen): it stands.
+  if (asked !== selection) return importV1.waiting || importV1.offered.length > 0;
   // The installed copy first; one with nothing to bring (a profile a portable run left empty) gives
   // way to the next.
   const order = [...found.filter((s) => s.kind === 'installed'), ...found.filter((s) => s.kind !== 'installed')];
