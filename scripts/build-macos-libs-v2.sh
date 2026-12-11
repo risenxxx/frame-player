@@ -177,12 +177,15 @@ unpack() {
 }
 
 # step NAME STAMP — true when NAME still has to be built; the stamp carries the
-# pin, so a version bump rebuilds just that component.
+# pin, so a version bump rebuilds just that component. The old stamp goes before
+# the rebuild starts: a build interrupted after installing over the old files
+# must not leave a stamp that lets another checkout take them for its own.
 step() {
   if [ -f "$prefix/.done-$1" ] && [ "$(cat "$prefix/.done-$1")" = "$2" ]; then
     echo "==> $1 ($2): built"
     return 1
   fi
+  rm -f "$prefix/.done-$1"
   echo "==> $1 ($2)"
 }
 done_step() { echo "$2" > "$prefix/.done-$1"; }
