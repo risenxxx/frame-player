@@ -17,6 +17,7 @@
 
 mod airplay;
 mod airplay_hls;
+mod announce;
 mod audio_meta;
 mod cast;
 mod cast_module;

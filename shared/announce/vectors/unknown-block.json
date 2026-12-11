@@ -1,0 +1,119 @@
+{
+  "format": 1,
+  "serial": 44,
+  "entries": [
+    {
+      "id": "with-poll",
+      "priority": 10,
+      "for": {
+        "player": [
+          "v1"
+        ],
+        "platform": [
+          "macos",
+          "windows"
+        ],
+        "minVersion": "1.52.0",
+        "from": "2026-12-10T09:00:00Z",
+        "until": "2027-03-01T00:00:00Z",
+        "rollout": 100,
+        "notIfInstalled": "frameplayer2"
+      },
+      "show": {
+        "titlebar": {
+          "emphasis": "accent"
+        },
+        "start": {
+          "emphasis": "accent"
+        },
+        "auto": {
+          "as": "notification",
+          "when": "launch",
+          "delay": 4,
+          "autoClose": 15,
+          "times": 1
+        }
+      },
+      "label": {
+        "en": "Frame Player 2",
+        "ru": "Frame Player 2",
+        "zh": "Frame Player 2"
+      },
+      "tag": {
+        "en": "Beta",
+        "ru": "Бета",
+        "zh": "测试版"
+      },
+      "short": {
+        "en": "Frame Player 2 is ready to try",
+        "ru": "Frame Player 2 можно попробовать",
+        "zh": "Frame Player 2 现可试用"
+      },
+      "post": {
+        "layout": "media-top",
+        "title": {
+          "en": "Frame Player 2",
+          "ru": "Frame Player 2",
+          "zh": "Frame Player 2"
+        },
+        "blocks": [
+          {
+            "type": "text",
+            "md": {
+              "en": "A new interface with **no web page inside**: it opens faster and takes less memory. [Read more](https://frameplayer.app/blog/frame-player-2).",
+              "ru": "Новый интерфейс **без веб-страницы внутри**: открывается быстрее и занимает меньше памяти. [Подробнее](https://frameplayer.app/ru/blog/frame-player-2).",
+              "zh": "全新界面，**内部不再有网页**：启动更快，占用内存更少。[了解详情](https://frameplayer.app/zh/blog/frame-player-2)。"
+            }
+          },
+          {
+            "type": "poll",
+            "question": {
+              "en": "Which?",
+              "ru": "Какой?",
+              "zh": "哪个？"
+            },
+            "options": [
+              "a",
+              "b"
+            ]
+          },
+          {
+            "type": "list",
+            "items": {
+              "en": [
+                "Installs beside this version and changes nothing in it",
+                "History, settings and hotkeys are copied on first start"
+              ],
+              "ru": [
+                "Ставится рядом с этой версией и ничего в ней не меняет",
+                "История, настройки и горячие клавиши копируются при первом запуске"
+              ],
+              "zh": [
+                "与当前版本并存安装，不会改动当前版本",
+                "首次启动时会复制观看记录、设置和快捷键"
+              ]
+            }
+          }
+        ],
+        "actions": [
+          {
+            "kind": "open",
+            "label": {
+              "en": "Download Frame Player 2",
+              "ru": "Скачать Frame Player 2",
+              "zh": "下载 Frame Player 2"
+            },
+            "url": {
+              "en": "https://frameplayer.app/blog/frame-player-2",
+              "ru": "https://frameplayer.app/ru/blog/frame-player-2",
+              "zh": "https://frameplayer.app/zh/blog/frame-player-2"
+            }
+          },
+          {
+            "kind": "dismiss"
+          }
+        ]
+      }
+    }
+  ]
+}

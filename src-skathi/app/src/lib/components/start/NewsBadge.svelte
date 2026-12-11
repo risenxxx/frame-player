@@ -1,17 +1,19 @@
 <script lang="ts">
   import AppMark from '../AppMark.svelte';
-  /// An announcement over the name: a word for what it is, a line, and what a click shows. There is
-  /// no feed behind it yet, so the start screen renders none and keeps its place (`NameBlock`).
+  /// An announcement over the name: a word for what it is, a line, and what a click shows — "What's
+  /// new" after an update, or an entry of the announcement feed. With neither the start screen
+  /// renders none and keeps its place (`NameBlock`). `quiet`: the feed asked for no accent.
   interface Props {
     tag?: string;
     text: string;
+    quiet?: boolean;
     onclick: () => void;
   }
 
-  let { tag, text, onclick }: Props = $props();
+  let { tag, text, quiet = false, onclick }: Props = $props();
 </script>
 
-<button class="news" {onclick}>
+<button class="news" class:quiet {onclick}>
   {#if tag}
     <span class="news-tag">{tag}</span>
   {:else}
@@ -37,6 +39,10 @@
     font-size: 13px;
     line-height: 20px;
     cursor: pointer;
+  }
+
+  .news.quiet {
+    border-color: var(--line-hi);
   }
 
   .news:hover {

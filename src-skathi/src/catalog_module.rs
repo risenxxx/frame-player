@@ -8,6 +8,9 @@
 //! pair into a promise. Everything here is a request to somebody else's server (the release search
 //! waits up to 45 s on an aggregator), so there is nothing to answer without waiting.
 //!
+//! The announcement feed is here too (`announce.rs`): a signed file on the update host, read and
+//! verified by the host, and the media its entries name — requests to a server like the rest.
+//!
 //! The answers are version 1's commands' results, field for field, and an error is the same short
 //! string (`indexer_key`, `indexer_unreachable`, …) the page's code tells apart.
 use std::future::Future;
@@ -161,6 +164,24 @@ impl CatalogModule {
     /// `{info_hash, name}` with the metadata cached where adding the torrent looks first.
     pub fn catalog_torrent(&self, id: f64, url: String) {
         job(id, catalog::catalog_torrent(url));
+    }
+
+    /// The announcement feed's verified copy on disk, without a request: `{serial, base, entries,
+    /// devOrigin, refused}` with the entries for this player. `version` is the payload's.
+    pub fn announce_cached(&self, id: f64, version: String) {
+        job(id, crate::announce::cached(version));
+    }
+
+    /// The announcement feed read from the host, verified and kept; the same answer. The page calls
+    /// it only while "News and invitations" is on.
+    pub fn announce_fetch(&self, id: f64, version: String) {
+        job(id, crate::announce::fetch_now(version));
+    }
+
+    /// An image, a poster or a subtitle file an entry names, from the allowed hosts only and checked
+    /// against `sha256` when given: base64 of its bytes.
+    pub fn announce_media(&self, id: f64, url: String, sha256: Option<String>) {
+        job(id, crate::announce::media(url, sha256));
     }
 
     /// A problem report or a feature request, sent to the player's own intake (`feedback.rs`):

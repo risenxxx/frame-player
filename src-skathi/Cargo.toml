@@ -38,6 +38,8 @@ log = "0.4"
 # The update feed's signature (src/update.rs): ed25519 from ring, and the feed fetched with the HTTP
 # client Velopack itself uses. Both are in the lock already (tokio-rustls, velopack).
 ring = "0.17"
+# The announcement feed's signature file and the media handed to the page (announce.rs).
+base64 = "0.22"
 semver = "1"
 ureq = "3"
 # Casting (src/cast, src/dlna, src/lan_sweep.rs): the crates version 1's casting uses, at its

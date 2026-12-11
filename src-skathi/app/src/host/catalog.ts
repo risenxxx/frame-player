@@ -122,6 +122,33 @@ export function catalogTorrent<R>(arg: { url: string }): Promise<R> {
 }
 
 /**
+ * The announcement feed (`announce.rs`, in `native:catalog` with the other requests to a server):
+ * `{serial, base, entries, devOrigin, refused}`, the entries for this player out of a verified feed.
+ * `version` is the payload's, which the host's own crate does not know. A host without the module
+ * answers null: nothing is drawn.
+ */
+export interface Announcements {
+  serial: number;
+  base: string;
+  entries: unknown[];
+  devOrigin: string | null;
+  refused?: boolean;
+}
+/** The verified copy on disk, without a request. */
+export function announceCached(arg: { version: string }): Promise<Announcements | null> {
+  return job('announce.cached', (m, n) => m.announceCached(n, arg.version));
+}
+/** The feed read from the host; called only while "News and invitations" is on. */
+export function announceFetch(arg: { version: string }): Promise<Announcements | null> {
+  return job('announce.fetch', (m, n) => m.announceFetch(n, arg.version));
+}
+/** An image, a poster or a subtitle file an entry names: its bytes, checked by the host. */
+export async function announceMedia(arg: { url: string; sha256: string | null }): Promise<Uint8Array> {
+  const b64 = await job<string>('announce.media', (m, n) => m.announceMedia(n, arg.url, arg.sha256), ABSENT);
+  return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+}
+
+/**
  * A problem report or a feature request, sent to the player's own intake (`feedback.rs`, in
  * `native:catalog` because that is the module whose calls are requests to a server). `body` is the
  * JSON the dialog built from what the viewer read; the answer is the short id they can quote, and an

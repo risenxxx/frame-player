@@ -29,10 +29,12 @@
   } from '$lib/history.svelte';
   import { CAPTION, GAP, HOME_TABS, TORRENT_GAP, TORRENT_H, TORRENT_PICTURE, TORRENT_W, gridCard, homeSize, inView, posterWidth, railLength, tabIn, torrentGrid, type HomeTab } from '$lib/home-layout';
   import { endSearch, home, resetHome, setHomeTab } from '$lib/home.svelte';
-  import { t } from '$lib/i18n.svelte';
+  import { locale, t } from '$lib/i18n.svelte';
   import { showOsd } from '$lib/osd.svelte';
   import { onboardingOffered, startOnboarding } from '$lib/onboarding.svelte';
   import { whatsNewBadge } from '$lib/whats-new.svelte';
+  import { openPost, startEntry } from '$lib/announce.svelte';
+  import { localise } from '$lib/announce/feed';
   import { IS_MAC } from '$lib/platform';
   import { answers, groupRecents, groupTitle, homeOrder, ofTorrent, pinnedFirst, searchGroups, searchWords, type RecentGroup } from '$lib/recents';
   import { canReveal, revealSource } from '$lib/reveal';
@@ -304,6 +306,20 @@
     if (seen > 0) list.unshift({ glyph: 'check', name: t('start.torrent_delete_watched', { count: seen }), act: () => onDeleteWatched(row) });
     openMenu(row.folder, at, keyboard, list, t('start.torrent_delete_what'));
   }
+
+  /// The announcement feed's badge (announce.svelte.ts), when "What's new" has nothing to say: that
+  /// one is this copy's own and goes once its notes are opened.
+  function feedBadge() {
+    const entry = startEntry();
+    if (!entry) return undefined;
+    const lang = locale();
+    return {
+      tag: entry.tag ? localise(entry.tag, lang) : undefined,
+      text: localise(entry.short, lang),
+      quiet: entry.show.start?.emphasis === 'quiet',
+      onclick: () => openPost(entry),
+    };
+  }
 </script>
 
 <svelte:window
@@ -314,7 +330,7 @@
 />
 
 {#snippet nameBlock(left: boolean)}
-  <NameBlock {left} size={size.size} low={size.low} {first} news={whatsNewBadge()} {onOpenFile} {onOpenLink} {onOpenCatalog} {onOpenRoom} {onOpenSettings} onOnboarding={beta && onboardingOffered() ? () => void startOnboarding() : null} />
+  <NameBlock {left} size={size.size} low={size.low} {first} news={whatsNewBadge() ?? feedBadge()} {onOpenFile} {onOpenLink} {onOpenCatalog} {onOpenRoom} {onOpenSettings} onOnboarding={beta && onboardingOffered() ? () => void startOnboarding() : null} />
 {/snippet}
 
 {#snippet offNote()}

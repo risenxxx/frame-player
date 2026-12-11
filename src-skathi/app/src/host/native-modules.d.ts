@@ -319,6 +319,12 @@ declare module 'native:catalog' {
   export function catalogFindUpdate(job: Job, query: ReleaseQuery, known: { url: string | null; hash: string; name: string | null; quality: number | null }): void;
   /** Answers `{magnet, info_hash, name}`: the redirect's magnet, or the `.torrent`'s hash and name (cached). */
   export function catalogTorrent(job: Job, url: string): void;
+  /** The announcement feed's verified copy on disk, no request: `{serial, base, entries, devOrigin, refused}` (announce.rs). */
+  export function announceCached(job: Job, version: string): void;
+  /** The announcement feed read from the host, verified and kept: the same answer. */
+  export function announceFetch(job: Job, version: string): void;
+  /** An announcement's image, poster or subtitle file, allowed hosts only, checked against `sha256`: base64 of the bytes. */
+  export function announceMedia(job: Job, url: string, sha256: string | null): void;
 
   export function on(event: 'done', handler: (answer: { id: number; ok: boolean; value?: unknown; error?: string }) => void): () => void;
 }

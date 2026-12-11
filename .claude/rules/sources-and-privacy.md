@@ -26,6 +26,11 @@ paths:
   - "src-skathi/app/src/lib/components/ReportDialog.svelte"
   - "src-skathi/app/src/lib/components/StartScreen.svelte"
   - "src-skathi/app/src/lib/components/start/**"
+  - "src-skathi/src/announce.rs"
+  - "src-skathi/app/src/lib/announce.svelte.ts"
+  - "src-skathi/app/src/lib/announce/**"
+  - "src-skathi/app/src/lib/components/announce/**"
+  - "shared/announce/**"
 ---
 
 # sources-and-privacy — the short form
@@ -62,9 +67,11 @@ Each line is the rule; the chapter it links to is the whole of it.
 - **Watch history & privacy**: a file enters the history only once playback passes `min(15 s, 5 % of duration)` and leaves it again past 97 % (v2: or in the closing credits, `finishedAt`) — the relative half of that floor is not optional, a flat 15 s made anything shorter than … → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
 - **The installation count is one request in the life of an installation, carrying the platform and nothing else.** `install_count.rs` runs before the main window, because an installation older than the counter is in the site's starting number and knows itself by the `mpv.conf` the frontend writes on every first start. → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
 - **Sending the playing file to the trash acts only on a local file, only to the trash, and only after mpv has let go of it.** Unbound by default; refused for streams, torrents, casting and rooms out loud; `playlist-remove current` → wait for `path` to move → `trash_file` → `forgetRecent`; nothing falls back to a permanent delete (Windows refuses non-fixed drives, where the shell would). → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
+- **The announcement feed is one signed file read with nothing that identifies the installation, and the switch turns off the request, not the drawing.** Same host and headers as the update check, at start and every 6 h, only while *News and invitations* is on; targeting (rollout draw, v2 installed, version, dates) is decided here and never sent. Not a tenth enforcement point because nothing about a file is in it — an identifier, a "shown" ping or an impression count would make it one. → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
 
 ## Version 2 only
 
 - **The pins are a store like the others, in a key of their own.** `frameplayer.pins` (`src-skathi/app/src/lib/history.svelte.ts`) names what was watched as plainly as a position does: it is in `IDENTIFIED_STORES`, nothing private is written to it, `loadRecent` drops what has become private by its id and by how it is opened, and clearing the "continue watching" list clears it too. The positions' format is version 1's and stays: version 1's data is imported into it, so anything new goes into a new key (`frameplayer.home` is the screen's own preference and is about no video).
 - **"Send" in the issue report posts exactly what the dialog shows, and only when pressed.** The viewer's words, an optional email and, for a problem, the redacted report — an idea carries none — go as one body built by `feedbackBody` (`report-text.ts`) to `frameplayer.app/api/feedback` (`src-skathi/src/feedback.rs`: gzip, post, nothing added, nothing retried later); the intake (`site/feedback/`) keeps it privately and answers with an id the dialog shows. A second path by which the report leaves the machine, under the same ninth enforcement point: the redaction stays the page's last step over the assembled text, and nothing about the playing file is added on the way. → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)
 - **A removal is done at once and can be taken back from memory.** Each store's `purge` returns what puts its entries back; nothing is kept on disk for it, it never overwrites what was written since, and excluding a folder, switching the history off or clearing it forgets it (`forgetUndo`). "Locate" (`relocateRecent`) files a moved file's records under its new path, and its missing neighbours' when they are there too, and changes nothing when the new place is one nothing may be recorded about.
+- **Version 2 reads the feed as `player: "v2"`.** `src-skathi/src/announce.rs` behind `native:catalog`, the page's `announce.svelte.ts`; the payload's version is passed in, an invitation to install Frame Player 2 is never shown in it, and a video in a post plays in the player (a file) or the browser (YouTube), never in the page. → [sources-and-privacy](../../docs/rules/sources-and-privacy.md)

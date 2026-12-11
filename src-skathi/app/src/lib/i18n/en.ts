@@ -490,6 +490,15 @@ export const en = {
   'whatsnew.title': 'What’s new in {version}',
   'whatsnew.none': 'This version came without a list of changes. The whole list is on its release page.',
   'whatsnew.full': 'Full changelog',
+  'sec.news': 'News and invitations',
+  'set.news': 'News and invitations',
+  'set.news_hint':
+    'A few times a day the player reads a short signed list of announcements from updates.frameplayer.app: new versions and invitations to try them. No identifiers, nothing about you is sent. Off means no request at all.',
+  'ann.more': 'Learn more',
+  'ann.not_now': 'Not now',
+  'ann.close': 'Close',
+  'ann.region': 'Announcement',
+  'ann.play': 'Play the video',
 
   'step.badge': 'Frame step',
 
