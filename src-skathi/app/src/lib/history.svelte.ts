@@ -1332,7 +1332,7 @@ export function forgetRecent(path: string) {
   dropRecent((r) => r.id === id);
   // So that a later import from version 1 does not bring it back; taken back with the removal.
   noteForgotten(id);
-  forgetInPending(id);
+  forgetInPending((other) => other === id);
   return () => {
     restore();
     unnoteForgotten(id);
@@ -1679,6 +1679,7 @@ function purgeStores(matches: (id: string) => boolean): () => void {
 async function purgeFolder(dir: string) {
   forgetUndo();
   purgeStores((id) => pathUnder(id, dir));
+  forgetInPending((id) => pathUnder(id, dir));
   await forgetThumbsUnder({ folder: dir }).catch((e) => {
     console.warn('purging cached thumbnails failed:', e);
   });

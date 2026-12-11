@@ -303,6 +303,24 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
     if (prefFields) taken.history = prefFields;
   }
   const roots = strings(prefs.excluded);
+  /**
+   * A folder version 1 excluded is excluded here from now on, and what this player had recorded
+   * under it goes, as it does when the viewer excludes a folder here. Answers whether anything went.
+   */
+  const purge = (target: Json): boolean => {
+    let gone = false;
+    for (const id of Object.keys(target)) {
+      if (!added.some((root) => pathUnder(id, root))) continue;
+      delete target[id];
+      gone = true;
+    }
+    return gone;
+  };
+  /** A store that brought nothing is still written when something went from it. */
+  const settle = (name: string, value: Json, n: number, gone: boolean) => {
+    if (n > 0) put(name, value, n);
+    else if (gone) writes[PREFIX + name] = JSON.stringify(value);
+  };
   const historyOn = prefs.enabled !== false && theirPrefs.enabled !== false;
   const forgotten = parseForgotten(ours(FORGOTTEN_KEY));
   /**
@@ -360,9 +378,10 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
           target[id] = entry;
           came.push(id);
         }
+        const gone = purge(target);
         // Counted after the limit: an entry older than everything kept here has not come.
         const kept = rule.limit ? newest(target, rule.limit) : target;
-        put(name, kept, came.filter((id) => id in kept).length);
+        settle(name, kept, came.filter((id) => id in kept).length, gone);
         break;
       }
       case 'map': {
@@ -378,7 +397,7 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
           target[id] = entry;
           n++;
         }
-        put(name, target, n);
+        settle(name, target, n, rule.watched && purge(target));
         break;
       }
       case 'list': {
@@ -389,6 +408,15 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
         put(name, [...target, ...fresh.slice(0, room)], Math.min(fresh.length, room));
         break;
       }
+    }
+  }
+  // The stores nothing came into are purged too: an excluded folder travels with any group.
+  if (added.length) {
+    for (const [name, rule] of Object.entries(RULES)) {
+      const key = PREFIX + name;
+      if (key in writes || !(rule.kind === 'stamped' || (rule.kind === 'map' && rule.watched))) continue;
+      const target = object(ours(key));
+      if (target && purge(target)) writes[key] = JSON.stringify(target);
     }
   }
   return { writes, taken };

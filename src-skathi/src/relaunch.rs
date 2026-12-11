@@ -14,7 +14,10 @@ use std::time::Duration;
 
 /// The process to wait for, in the environment of the one started by `start_after_exit`.
 const AFTER_EXIT: &str = "FP_AFTER_EXIT";
-/// A quit that stalls ends by itself after 10 s (`velo::close_for_update`); past this the start goes on.
+/// On macOS a quit that stalls ends by itself after 10 s (`velo::close_for_update`); on Windows it
+/// has no such end. Past this the start goes on: with the old process still there, a single
+/// instance hands this start to it and the player stays closed, which leaves the import for
+/// whichever start comes next.
 const WAIT: Duration = Duration::from_secs(15);
 
 /// Start this executable again, to run once this process has ended. The caller then quits.

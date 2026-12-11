@@ -45,7 +45,7 @@ import { DEMO_FRAME } from './demo-frame';
 import { locale, t } from './i18n.svelte';
 import { importV1, lookForVersion1, runImport, unwatchVersion1 } from './import-v1.svelte';
 import { onboardingHeight } from './onboarding-size';
-import { moveStep, stepsFor, type OnboardingStep } from './onboarding-steps';
+import { moveStep, stepsFor, type OnboardingStep, ALL_STEPS } from './onboarding-steps';
 import { canSetDefault, defaultApp, makeDefault } from './default-app.svelte';
 import { overlays } from './overlays.svelte';
 import { loadChapters, player, resyncState, startPlayer } from './player.svelte';
@@ -131,7 +131,8 @@ export function onboardingOffered(): boolean {
  */
 export function onboardingDue(hasFile: boolean): boolean {
   if (hasFile || !onboardingOffered()) return false;
-  return onboarding.always || !isDone();
+  // A set-up that an import restarted in the middle goes on, done before or not.
+  return onboarding.always || !isDone() || resumeWaits();
 }
 
 /// The mirrors a demo answers for (see `holdsMirror`), and the band a torrent
@@ -463,6 +464,14 @@ export function offersDefaultApp(): boolean {
 }
 
 /// The step an import's restart comes back to, read once.
+function resumeWaits(): boolean {
+  try {
+    return (ALL_STEPS as readonly string[]).includes(localStorage.getItem(RESUME_KEY) ?? '');
+  } catch {
+    return false;
+  }
+}
+
 function takeResume(): string | null {
   try {
     const step = localStorage.getItem(RESUME_KEY);

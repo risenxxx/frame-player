@@ -107,6 +107,18 @@ describe('the history', () => {
     expect(read(after, 'subs')).toEqual({ '/Films/a.ru.srt': null });
   });
 
+  it('takes what this player had under a folder version 1 excluded, as excluding it here would', () => {
+    const ours = {
+      [k('positions')]: json({ '/Private/a.mkv': { pos: 1, dur: 2, ts: 3 }, '/Films/c.mkv': { pos: 1, dur: 2, ts: 3 } }),
+      [k('titles')]: json({ '/Private/a.mkv': 'A', '/Films/c.mkv': 'C' }),
+    };
+    const { result, after } = into(ours, { [k('history')]: json({ excluded: ['/Private'] }) });
+    expect(Object.keys(read(after, 'positions'))).toEqual(['/Films/c.mkv']);
+    expect(Object.keys(read(after, 'titles'))).toEqual(['/Films/c.mkv']);
+    // Nothing was brought: a promise kept is not counted.
+    expect(result.taken).toEqual({});
+  });
+
   it('is filtered by a folder excluded here too', () => {
     const { after } = into({ [k('history')]: json({ enabled: true, excluded: ['/Films'] }) }, theirs);
     expect(Object.keys(read(after, 'positions'))).toEqual(['torrent:abc/0']);

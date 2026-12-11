@@ -604,7 +604,8 @@
     "name": "crc32c",
     "version": "0.6.9",
     "license": "MIT OR Apache-2.0",
-    "repository": "https://github.com/zowens/crc32c"
+    "repository": "https://github.com/zowens/crc32c",
+    "platforms": "Windows"
   },
   {
     "name": "crc32fast",
@@ -866,7 +867,8 @@
     "name": "errno",
     "version": "0.2.8",
     "license": "MIT/Apache-2.0",
-    "repository": "https://github.com/lambda-fairy/rust-errno"
+    "repository": "https://github.com/lambda-fairy/rust-errno",
+    "platforms": "Windows"
   },
   {
     "name": "errno",
@@ -1039,7 +1041,8 @@
     "name": "fs2",
     "version": "0.4.3",
     "license": "MIT/Apache-2.0",
-    "repository": "https://github.com/danburkert/fs2-rs"
+    "repository": "https://github.com/danburkert/fs2-rs",
+    "platforms": "Windows"
   },
   {
     "name": "funty",
@@ -1444,7 +1447,8 @@
     "name": "integer-encoding",
     "version": "3.0.4",
     "license": "MIT",
-    "repository": "https://github.com/dermesser/integer-encoding-rs"
+    "repository": "https://github.com/dermesser/integer-encoding-rs",
+    "platforms": "Windows"
   },
   {
     "name": "intervaltree",
@@ -2813,7 +2817,8 @@
     "name": "rusty-leveldb",
     "version": "4.0.2",
     "license": "MIT",
-    "repository": "https://github.com/dermesser/leveldb-rs"
+    "repository": "https://github.com/dermesser/leveldb-rs",
+    "platforms": "Windows"
   },
   {
     "name": "rustybuzz",
@@ -3283,7 +3288,8 @@
     "name": "snap",
     "version": "1.1.2",
     "license": "BSD-3-Clause",
-    "repository": "https://github.com/BurntSushi/rust-snappy"
+    "repository": "https://github.com/BurntSushi/rust-snappy",
+    "platforms": "Windows"
   },
   {
     "name": "socket-pktinfo",

@@ -54,7 +54,7 @@ describe('an import kept for the next start', () => {
       'frameplayer.titles': '{"/Films/a.mkv":"A","/Films/c.mkv":"C"}',
     };
     stashPending('installed', watched, new Set<Group>(GROUPS), here);
-    forgetInPending('/Films/a.mkv');
+    forgetInPending((id) => id === '/Films/a.mkv');
     const one = localStorage.getItem('frameplayer.importPending') ?? '';
     expect(one).not.toContain('a.mkv');
     expect(one).toContain('c.mkv');

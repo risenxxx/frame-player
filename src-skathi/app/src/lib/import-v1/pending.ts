@@ -45,10 +45,10 @@ export function stashPending(kind: string, theirs: Stored, groups: ReadonlySet<G
 
 /**
  * The viewer forgot something while an import waits (a restart that did not happen): it goes from
- * what waits too, which would otherwise keep the path until the next start. With no `id`, the whole
- * history was cleared.
+ * what waits too, which would otherwise keep the path until the next start. `forgotten` says which
+ * videos (one that was removed, a folder that was excluded); with none, the whole history was cleared.
  */
-export function forgetInPending(id?: string) {
+export function forgetInPending(forgotten?: (id: string) => boolean) {
   try {
     const pending = JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') as Partial<Pending> | null;
     if (!pending || typeof pending.entries !== 'object' || !pending.entries) return;
@@ -56,15 +56,14 @@ export function forgetInPending(id?: string) {
       const perVideo = rule.kind === 'stamped' || ((rule.kind === 'map' || rule.kind === 'list') && rule.watched);
       const key = PREFIX + name;
       if (!perVideo || typeof pending.entries[key] !== 'string') continue;
-      if (id === undefined) {
+      if (!forgotten) {
         delete pending.entries[key];
         continue;
       }
       const value: unknown = JSON.parse(pending.entries[key]);
-      if (Array.isArray(value)) pending.entries[key] = JSON.stringify(value.filter((item) => item !== id));
+      if (Array.isArray(value)) pending.entries[key] = JSON.stringify(value.filter((item) => typeof item !== 'string' || !forgotten(item)));
       else if (value && typeof value === 'object') {
-        delete (value as Record<string, unknown>)[id];
-        pending.entries[key] = JSON.stringify(value);
+        pending.entries[key] = JSON.stringify(Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([item]) => !forgotten(item))));
       }
     }
     localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
