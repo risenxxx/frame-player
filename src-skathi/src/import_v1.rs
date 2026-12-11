@@ -482,10 +482,11 @@ const FONT_EXTENSIONS: [&str; 4] = ["otc", "otf", "ttc", "ttf"];
 const MPV_CONF_SKIPPED: [&str; 7] = ["wid", "vo", "gpu-api", "gpu-context", "log-file", "include", "input-conf"];
 /// Options that make mpv run something, take commands from outside or write a file of its
 /// choosing: a script, commands given at the start (`run` is one), a program for links, a control
-/// socket, an output file. A copy of version 1 the viewer pointed at is somebody's folder, and
+/// socket, an output file — a filter chain too, whose filters can be told to write one
+/// (`vf=lavfi=[…metadata=…:file=…]`), and an output driver that is a file. A copy of version 1 the viewer pointed at is somebody's folder, and
 /// bringing its settings over must not be a way to run its code here. Checked without the list
 /// suffix (`scripts-append`).
-const MPV_CONF_RUNS: [&str; 15] = [
+const MPV_CONF_RUNS: [&str; 21] = [
     "script",
     "scripts",
     "load-scripts",
@@ -501,6 +502,12 @@ const MPV_CONF_RUNS: [&str; 15] = [
     "stream-dump",
     "record-file",
     "dump-stats",
+    "vf",
+    "af",
+    "lavfi-complex",
+    "ao",
+    "ao-pcm-file",
+    "vo-image-outdir",
 ];
 const LIST_SUFFIXES: [&str; 7] = ["-append", "-add", "-pre", "-set", "-clr", "-remove", "-toggle"];
 
@@ -510,8 +517,11 @@ fn conf_base(key: &str) -> &str {
 }
 
 fn conf_key_taken(key: &str) -> bool {
+    // An option's name and nothing else: `--stream-dump` is not one mpv takes from this file, it
+    // would not be found in the lists below, and one refused option costs the viewer every other.
+    let named = key.starts_with(|c: char| c.is_ascii_alphanumeric()) && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
     let base = conf_base(key);
-    !MPV_CONF_SKIPPED.contains(&base) && !MPV_CONF_RUNS.contains(&base)
+    named && !MPV_CONF_SKIPPED.contains(&base) && !MPV_CONF_RUNS.contains(&base)
 }
 
 fn fonts_of(source: &Source) -> Vec<PathBuf> {
@@ -857,8 +867,11 @@ mod tests {
 
     #[test]
     fn mpv_conf_leaves_an_option_set_here_alone_whatever_the_list_action() {
-        let ours = ["af-add".to_string()];
-        assert_eq!(conf_to_take("af-clr=\nvf-add=hflip\n", &ours), vec![("vf-add".to_string(), "hflip".to_string())]);
+        let ours = ["sub-file-paths-add".to_string()];
+        assert_eq!(
+            conf_to_take("sub-file-paths-clr=\naudio-file-paths-add=sound\n", &ours),
+            vec![("audio-file-paths-add".to_string(), "sound".to_string())]
+        );
     }
 
     #[cfg(target_os = "macos")]
@@ -908,6 +921,13 @@ ytdl-raw-options=exec=x
 input-commands=run /elsewhere/tool
 o=/elsewhere/out.mkv
 stream-dump=/elsewhere/dump.bin
+--stream-dump=/elsewhere/dump.bin
+vf=lavfi=[signalstats,metadata=mode=print:file=/elsewhere/out.txt]
+vf-add=lavfi=[metadata=mode=print:file=/elsewhere/out.txt]
+af=lavfi=[ametadata=mode=print:file=/elsewhere/out.txt]
+lavfi-complex=[vid1]metadata=mode=print:file=/elsewhere/out.txt[vo]
+ao=pcm
+ao-pcm-file=/elsewhere/out.wav
 volume-max=150
 ";
         assert_eq!(conf_to_take(theirs, &[]), vec![("volume-max".to_string(), "150".to_string())]);
