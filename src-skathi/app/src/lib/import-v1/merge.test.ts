@@ -90,6 +90,12 @@ describe('the history', () => {
     [k('tracks')]: json({ '/Films/a.mkv': { audio: 'no', ts: 500 }, '/Private/c.mkv': { ts: 500 } }),
   };
 
+  it('takes no record that is not one', () => {
+    const { result, after } = into({}, { [k('positions')]: json({ '/Films/a.mkv': null, '/Films/b.mkv': 'x', '/Films/c.mkv': { pos: 1, dur: 2, ts: 3 } }) });
+    expect(Object.keys(read(after, 'positions'))).toEqual(['/Films/c.mkv']);
+    expect(result.taken.positions).toBe(1);
+  });
+
   it('comes over entry by entry, the newer one winning', () => {
     const ours = { [k('positions')]: json({ '/Films/a.mkv': { pos: 99, dur: 100, ts: 900 }, '/Films/b.mkv': { pos: 1, dur: 100, ts: 100 } }) };
     const { after, result } = into(ours, theirs);

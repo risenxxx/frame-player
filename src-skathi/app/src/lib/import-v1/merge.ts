@@ -379,6 +379,8 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
         const target = object(mine) ?? {};
         const came: string[] = [];
         for (const [id, entry] of Object.entries(source)) {
+          // A record of a video is an object: anything else would be read as one at the next start.
+          if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
           const ts = stamp(entry);
           if (!mayCome(id, ts)) continue;
           // An entry without a time is taken only where there is none.

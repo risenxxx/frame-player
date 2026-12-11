@@ -37,14 +37,18 @@
       <p class="im-wait" role="status">{t('onb.import_reading')}</p>
     {:else if importV1.kept}
       <p class="im-wait" role="status">{t('onb.import_kept')}</p>
-    {:else if importV1.failed}
-      <p class="im-wait" role="status">{t(importV1.failed === 'copy' ? 'onb.import_copy_failed' : 'onb.import_failed')}</p>
+    {:else if importV1.failed === 'read'}
+      <p class="im-wait" role="status">{t('onb.import_failed')}</p>
     {:else if !importV1.offered.length}
       <p class="im-line">{t('onb.import_nothing_new')}</p>
       {#if importV1.torrents}
         <p class="im-note">{t('onb.import_torrents_stay', { n: importV1.torrents })}</p>
       {/if}
     {:else}
+      {#if importV1.failed === 'copy'}
+        <!-- The switches stay: what could not be copied can be left out and the rest brought. -->
+        <p class="im-wait" role="status">{t('onb.import_copy_failed')}</p>
+      {/if}
       <div class="im-switches">
         {#each importV1.offered as pick (pick)}
           <div class="im-switch">

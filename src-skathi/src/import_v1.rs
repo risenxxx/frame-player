@@ -146,6 +146,12 @@ fn command_executable(command: &str) -> Option<&str> {
 }
 
 fn sources() -> Vec<Source> {
+    // A run with a data folder of its own (`FPUI_DATA_DIR`: a test, a measurement) does not look at
+    // the viewer's version 1 unless it asks to (`FPUI_IMPORT_V1=1`); a folder shown by hand is still read.
+    let asked = std::env::var("FPUI_IMPORT_V1").ok();
+    if asked.as_deref() == Some("0") || (std::env::var_os("FPUI_DATA_DIR").is_some() && asked.as_deref() != Some("1")) {
+        return Vec::new();
+    }
     #[allow(unused_mut)]
     let mut found: Vec<Source> = installed().into_iter().collect();
     #[cfg(windows)]

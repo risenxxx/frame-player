@@ -399,7 +399,9 @@ impl MpvModule {
     /// The player quits and starts again (`relaunch.rs`): the end of an import from version 1. With
     /// an update downloaded, the quit applies it and Velopack's updater is what starts the player.
     pub fn restart(&self) -> Result<(), String> {
-        let updating = crate::update::apply(&|e| velo::log(e)).is_ok();
+        // The test scripts' download-only run keeps its package, as at a quit (`update.rs`).
+        let download_only = std::env::var("FPUI_UPDATE_APPLY").is_ok_and(|v| v == "0");
+        let updating = !download_only && crate::update::apply(&|e| velo::log(e)).is_ok();
         if !updating {
             crate::relaunch::start_after_exit()?;
         }
