@@ -509,7 +509,8 @@ export function prevStep() {
 
 /** The panel's primary button and Enter: the next step, and at the end the start screen. */
 export function primaryStep() {
-  if (!onboarding.active || importV1.busy) return;
+  // Nor while version 1's store is read: what the step offers is not known yet.
+  if (!onboarding.active || importV1.busy || (onboarding.step === 'import' && importV1.reading)) return;
   if (importReady()) void importAndRestart();
   else nextStep();
 }

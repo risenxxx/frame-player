@@ -552,14 +552,24 @@ fn our_conf_keys() -> Vec<String> {
     conf["options"].as_array().into_iter().flatten().filter_map(|pair| pair[0].as_str().map(str::to_string)).collect()
 }
 
+/// More bytes than anybody's mpv.conf has: the rest of a longer file is not read.
+const MPV_CONF_BYTES: u64 = 256 * 1024;
+
+fn read_conf(source: &Source) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(source.config.join("mpv.conf"))?.take(MPV_CONF_BYTES).read_to_end(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 fn their_conf(source: &Source) -> String {
-    fs::read_to_string(source.config.join("mpv.conf")).unwrap_or_default()
+    read_conf(source).unwrap_or_default()
 }
 
 /// The same for the copy itself, where a file that is there and cannot be read is a failure and
 /// not an empty file.
 fn their_conf_now(source: &Source) -> Result<String, String> {
-    match fs::read_to_string(source.config.join("mpv.conf")) {
+    match read_conf(source) {
         Ok(text) => Ok(text),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
         Err(e) => Err(e.to_string()),

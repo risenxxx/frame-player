@@ -164,27 +164,35 @@ export async function runImport(): Promise<'restarting' | 'kept' | 'nothing'> {
   // not a font is not a failure (`copy_files`); an option or the key that could not be written is,
   // and asking again writes only what is still missing.
   const files = { fonts: wanted('fonts'), options: wanted('settings') && data.files.options > 0, apiKey: wanted('settings') && data.files.apiKey };
-  if (files.fonts || files.options || files.apiKey) {
-    try {
-      const copied = await copyVersion1Files(source.id, files);
-      if (copied.failed > 0) throw `${copied.failed} not written`;
-    } catch (e) {
-      importV1.busy = false;
-      if (mine !== selection) return 'nothing';
-      // Version 1 was started since its store was read: back to waiting for it.
-      if (e === 'running') void take({ ...source, running: true });
-      else {
-        console.warn('import: files not copied:', e);
-        importV1.failed = 'copy';
-      }
-      return 'nothing';
-    }
-    // The screen went while the files were copied (skipped, or a file was opened): nothing is
-    // kept and the player is not restarted under what the viewer went on to.
+  const anyFiles = files.fonts || files.options || files.apiKey;
+  // Asked with nothing to copy too: the host is who knows whether version 1 has started since its
+  // store was read, and what was read then is not kept while it runs.
+  try {
+    const copied = await copyVersion1Files(source.id, files);
+    if (copied.failed > 0) throw `${copied.failed} not written`;
+  } catch (e) {
     if (mine !== selection) {
       importV1.busy = false;
       return 'nothing';
     }
+    if (e === 'running') {
+      importV1.busy = false;
+      void take({ ...source, running: true });
+      return 'nothing';
+    }
+    // With no file asked for, a copy that has gone since it was read takes nothing from what was read.
+    if (anyFiles) {
+      console.warn('import: files not copied:', e);
+      importV1.busy = false;
+      importV1.failed = 'copy';
+      return 'nothing';
+    }
+  }
+  // The screen went while the files were copied (skipped, or a file was opened): nothing is
+  // kept and the player is not restarted under what the viewer went on to.
+  if (mine !== selection) {
+    importV1.busy = false;
+    return 'nothing';
   }
   try {
     stashPending(source.kind, data.entries, groups, (key) => localStorage.getItem(key));
