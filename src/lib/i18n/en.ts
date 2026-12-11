@@ -11,6 +11,8 @@ export const en = {
   'start.remaining': '{time} left',
   'start.forget': 'Remove from history',
   'start.catalog': 'Catalog',
+  'start.support': 'Support',
+  'start.support_tip': 'Ways to support the project, on the website',
 
   'catalog.title': 'Catalog',
   'catalog.placeholder': 'A film or series title',
@@ -814,6 +816,8 @@ export const en = {
   'set.about_version': 'Version {version}',
   'set.about_site_tip': 'Open the Frame Player website',
   'set.about_github_tip': 'Source code and issues on GitHub',
+  'set.about_support': 'Support',
+  'set.about_support_tip': 'Ways to support the project, on the website',
   'lic.title': 'Licenses',
   'report.title': 'Issue report',
   'report.open': 'Collect an issue report',
