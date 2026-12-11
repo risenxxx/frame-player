@@ -1087,7 +1087,8 @@ function describe(e: unknown): string {
   if (raw.includes('bad_indexer')) return t('catalog.bad_indexer');
   if (raw.includes('indexer_key')) return t('catalog.key_refused');
   if (raw.includes('indexer_not_found')) return t('catalog.indexer_not_found');
-  if (raw.includes('indexer_unreachable')) return t('catalog.unreachable');
+  // Before the bare `http_` below, which `indexer_http_` also contains.
+  if (raw.includes('indexer_unreachable') || raw.includes('indexer_http_')) return t('catalog.indexer_down');
   if (raw.includes('no_proxy')) return t('catalog.no_proxy');
   // Two different mistakes in the same field, and telling them apart is the
   // difference between "fix the address" and "this address cannot be used".

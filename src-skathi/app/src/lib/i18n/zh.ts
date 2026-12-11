@@ -71,6 +71,7 @@ export const zh = {
   'catalog.bad_indexer': '资源搜索服务器地址无效，需要以 http:// 或 https:// 开头的完整地址',
   'catalog.key_refused': '资源搜索服务器拒绝了 API 密钥，请检查设置中的 API 密钥',
   'catalog.indexer_not_found': '此地址上没有资源搜索服务器，请在设置中检查地址和 API 密钥',
+  'catalog.indexer_down': '资源搜索服务器没有响应，请稍后再试或在设置中选择其他服务器',
   'catalog.torrent_failed': '无法获取该资源的种子',
   'catalog.no_source': '尚未设置资源搜索服务器。请在设置中填写你自己的 Torznab 服务器地址，例如 Jackett 或 Prowlarr。Frame Player 2 本身不内置任何资源来源。',
   'catalog.no_source_btn': '打开设置',

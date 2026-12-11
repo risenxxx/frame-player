@@ -71,6 +71,7 @@ export const en = {
   'catalog.bad_indexer': 'The release search server address is not valid — it needs the whole address, starting with http:// or https://',
   'catalog.key_refused': 'The release search server refused the API key — check it in the settings',
   'catalog.indexer_not_found': 'There is no release search server at this address — check the address and the API key in the settings',
+  'catalog.indexer_down': 'The release search server is not answering — try again later or choose another one in the settings',
   'catalog.torrent_failed': 'Could not fetch the release’s torrent',
   'catalog.no_source':
     'No release search server is set. Add the address of your own Torznab server — Jackett or Prowlarr, for example — in the settings. Frame Player 2 ships with no release sources.',
