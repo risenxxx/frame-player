@@ -570,12 +570,20 @@ const MPV_CONF_BYTES: u64 = 256 * 1024;
 fn read_conf(source: &Source) -> std::io::Result<String> {
     use std::io::Read;
     let mut bytes = Vec::new();
-    fs::File::open(source.config.join("mpv.conf"))?.take(MPV_CONF_BYTES).read_to_end(&mut bytes)?;
-    // Cut off by the limit: the line it fell in is not an option, whatever it looks like.
-    if bytes.len() as u64 == MPV_CONF_BYTES {
+    // One byte more than is taken, to tell a file of exactly that size from a longer one.
+    fs::File::open(source.config.join("mpv.conf"))?.take(MPV_CONF_BYTES + 1).read_to_end(&mut bytes)?;
+    cut_to_limit(&mut bytes);
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// A file longer than the limit is taken up to its last whole line within it: the line the limit
+/// fell in is not an option, whatever it looks like.
+fn cut_to_limit(bytes: &mut Vec<u8>) {
+    let limit = MPV_CONF_BYTES as usize;
+    if bytes.len() > limit {
+        bytes.truncate(limit);
         bytes.truncate(bytes.iter().rposition(|&b| b == b'\n').map_or(0, |end| end + 1));
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 fn their_conf(source: &Source) -> String {
@@ -865,6 +873,23 @@ mod tests {
         let entries = read_entries(&source, &home.join("scratch")).unwrap();
         assert_eq!(entries, vec![("frameplayer.locale".to_string(), "ru".to_string())]);
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn mpv_conf_past_the_size_limit_ends_at_a_whole_line() {
+        let limit = MPV_CONF_BYTES as usize;
+        // Exactly the limit, no newline at the end: whole.
+        let mut exact = vec![b'#'; limit - 10];
+        exact.extend_from_slice(b"\nsub-pos=9");
+        let whole = exact.clone();
+        cut_to_limit(&mut exact);
+        assert_eq!(exact, whole);
+        // One byte longer: the line the limit fell in goes.
+        let mut longer = whole.clone();
+        longer.push(b'0');
+        cut_to_limit(&mut longer);
+        assert_eq!(longer.len(), limit - 9);
+        assert!(longer.ends_with(b"\n"));
     }
 
     #[test]
