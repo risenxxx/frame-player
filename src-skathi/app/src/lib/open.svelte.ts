@@ -40,7 +40,7 @@ import {
   type RecentItem,
 } from './history.svelte';
 import { stallReadout } from './buffering-readout';
-import { baseName } from './format';
+import { baseName, displayName } from './format';
 import { t } from './i18n.svelte';
 import { latest, type Attempt, type Latest } from './latest';
 import { showOsd } from './osd.svelte';
@@ -668,8 +668,12 @@ export function resolveTitleIfMissing() {
     if (player.filePath !== src || (player.mediaTitleOf === src && player.ownTitle)) return;
     void resolveTitle(src).then((title) => {
       // Earlier builds remembered mpv's stand-in (the file name) as a link's
-      // title; one of those, read back, is still not a title.
-      if (title && title !== player.filename && player.filePath === src) opening.resolvedTitle = title;
+      // title; one of those, read back, is still not a title. Compared tidied,
+      // because it may be the name of the same link with another tracking query
+      // (`sourceId` counts them as one), which only the tidying drops.
+      if (!title || player.filePath !== src) return;
+      if (player.filename && displayName(title) === displayName(player.filename)) return;
+      opening.resolvedTitle = title;
     });
   }, TITLE_LOOKUP_DELAY);
 }
