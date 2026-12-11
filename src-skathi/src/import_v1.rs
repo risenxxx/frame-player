@@ -50,7 +50,7 @@ fn installed() -> Option<Source> {
 
 /// `~/Library/WebKit/app.frameplayer/WebsiteData/Default/<salt>/<salt>/LocalStorage`: one folder per
 /// origin, so a development build's (`http://localhost`) stands beside the installed player's.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 fn installed_under(home: &Path) -> Option<Source> {
     let sites = home.join("Library/WebKit/app.frameplayer/WebsiteData/Default");
     let mut stores = Vec::new();
@@ -187,7 +187,7 @@ fn in_use(source: &Source) -> bool {
 
 // ---- The store, from a copy
 
-#[cfg(any(target_os = "macos", test))]
+#[cfg(target_os = "macos")]
 const SQLITE_FILE: &str = "localstorage.sqlite3";
 /// Under a WebView2 user data folder.
 const LEVELDB_UNDER_PROFILE: &str = "Default/Local Storage/leveldb";
