@@ -1,7 +1,7 @@
 // The two pages the relay serves to a browser, and the fonts they are set in.
 //
 // `/j/<code>` is what a viewer's friend actually clicks. It exists because a
-// bare `frameplayer://join/ABC123` cannot be sent through most chat
+// bare `frameplayer://join/ABC123` (or Frame Player 2's `frameplayer2://`) cannot be sent through most chat
 // applications — they linkify `https://` and leave an unknown scheme as text —
 // and because somebody without the player has to land somewhere that says what
 // this is rather than on a browser error.
@@ -86,11 +86,13 @@ type pageText struct {
 	/// The product name, with the space that must never break. Data rather than
 	/// markup because the template is a raw string literal, where `\u00a0` is
 	/// six characters and not a space at all.
-	Brand    string
-	Title    string
-	Sub      string
-	CodeCap  string
-	Open     string
+	Brand   string
+	Title   string
+	Sub     string
+	CodeCap string
+	Open    string
+	// The button for Frame Player 2, which has a scheme of its own.
+	Open2    string
 	Manual   string
 	NoPlayer string
 	Get      string
@@ -111,6 +113,7 @@ var textRU = pageText{
 	// name split across two lines is the one break worth forbidding outright;
 	// everything else is left to `text-wrap: balance`.
 	Open:      "Открыть в Frame\u00a0Player",
+	Open2:     "Открыть в Frame\u00a0Player\u00a02",
 	Manual:    "Или введите код в плеере — «Смотреть вместе».",
 	NoPlayer:  "Ещё нет плеера?",
 	Get:       "Скачать Frame\u00a0Player",
@@ -126,6 +129,7 @@ var textEN = pageText{
 	Sub:       "One film, one position, the same pauses.",
 	CodeCap:   "Room code",
 	Open:      "Open in Frame\u00a0Player",
+	Open2:     "Open in Frame\u00a0Player\u00a02",
 	Manual:    "Or open the player and choose “Watch together”.",
 	NoPlayer:  "Don’t have it yet?",
 	Get:       "Get Frame\u00a0Player",
@@ -177,10 +181,38 @@ func (s *server) downloadFor(ua string) string {
 	return s.cfg.DownloadPage
 }
 
+// One way to open the room: a player's scheme and its button's words.
+//
+// `Href` is a `template.URL`: html/template lets through a scheme it does not
+// know only when the scheme is written in the template itself, and replaces a
+// value naming one with `#ZgotmplZ`. Marking it safe is sound here because the
+// scheme is one of two constants and the code has been through
+// `wire.NormalizeCode`, which leaves six characters of the code alphabet.
+type openLink struct {
+	Href  template.URL
+	Label string
+}
+
+// The two players, each with its own scheme: `frameplayer://` is version 1's,
+// `frameplayer2://` version 2's, and neither opens the other. An invitation
+// version 2 copies carries `?v=2`; the player that made the link is offered
+// first, as the filled button, and the other under it. A link without the
+// parameter is version 1's, as every link was before.
+func openLinks(t pageText, code, version string) (first, second openLink) {
+	v1 := openLink{Href: template.URL("frameplayer://join/" + code), Label: t.Open}
+	v2 := openLink{Href: template.URL("frameplayer2://join/" + code), Label: t.Open2}
+	if version == "2" {
+		return v2, v1
+	}
+	return v1, v2
+}
+
 type joinPageData struct {
 	pageText
-	Code     string
-	Download string
+	Code string
+	// The player that made the link, then the other one.
+	First, Second openLink
+	Download      string
 	// The code is well-formed but no room answers to it.
 	Gone bool
 }
@@ -298,13 +330,22 @@ var joinPage = template.Must(template.New("join").Parse(`<!doctype html>
     text-decoration: none; transition: background .15s ease;
   }
   .go:hover { background: #818cf8 }
+  /* The other player: a line under the block, not a second block. Somebody who
+     has the player the link came from presses the button; somebody who has the
+     other one finds it here, and a page with two equal buttons asks everybody
+     which player they have. */
+  .also {
+    display: inline-block; margin-top: 14px; font-size: 13px;
+    color: #c7cbff; text-decoration: none; border-bottom: 1px solid rgba(199, 203, 255, .35);
+  }
+  .also:hover { border-bottom-color: #c7cbff }
   .sub { margin-top: 13px; font-size: 12.5px }
   /* The first line under the block stands as far from it as the block stands
      from the text above — otherwise the prose crowds a shape that is now twice
      as tall as it used to be. The paragraphs after it keep their own tighter
      rhythm, which is what separates "a note about the block" from the run of
      small print below. */
-  .go + .sub { margin-top: 22px }
+  .go + .sub, .also + .sub { margin-top: 22px }
   .get { color: #c7cbff; text-decoration: none; border-bottom: 1px solid rgba(199, 203, 255, .35) }
   .get:hover { border-bottom-color: #c7cbff }
   .foot { margin-top: 22px; font-size: 11.5px; color: #64646f }
@@ -339,7 +380,8 @@ var joinPage = template.Must(template.New("join").Parse(`<!doctype html>
     <div class="code">{{.Code}}</div>
   </div>
 
-  <a class="go" href="frameplayer://join/{{.Code}}">{{.Open}}</a>
+  <a class="go" href="{{.First.Href}}">{{.First.Label}}</a>
+  <a class="also" href="{{.Second.Href}}">{{.Second.Label}}</a>
   <p class="sub">{{.Manual}}</p>
 {{end}}
 
@@ -383,9 +425,13 @@ func (s *server) serveJoinPage(w http.ResponseWriter, r *http.Request) {
 	// The page varies by language, so a shared cache must not hand a Russian
 	// copy to an English reader.
 	w.Header().Set("Vary", "Accept-Language, User-Agent")
+	text := pageTextFor(r.Header.Get("Accept-Language"))
+	first, second := openLinks(text, code, r.URL.Query().Get("v"))
 	_ = joinPage.Execute(w, joinPageData{
-		pageText: pageTextFor(r.Header.Get("Accept-Language")),
+		pageText: text,
 		Code:     code,
+		First:    first,
+		Second:   second,
 		Download: s.downloadFor(r.Header.Get("User-Agent")),
 		Gone:     gone,
 	})
