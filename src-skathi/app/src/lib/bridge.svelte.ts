@@ -19,7 +19,7 @@ import { accent } from './accent.svelte';
 import { cast, castFollowing, endCast } from './cast.svelte';
 import { restoreCrop } from './crop.svelte';
 import { curtain, curtainFileLoaded, curtainFileStarted, raiseCurtain } from './curtain.svelte';
-import { noteLocalPosition, onReachedEnd, resetEnd, resetSkipGuard } from './endscreen.svelte';
+import { noteLanding, noteLocalPosition, onReachedEnd, resetEnd, resetSkipGuard } from './endscreen.svelte';
 import {
   frameStep,
   frameStepFileChanged,
@@ -57,6 +57,7 @@ import { armVideoReady, enterStartScreen, startScreen } from './start-screen.sve
 import { fileArrived, fileOpenFailed, fileOpening, quietUi } from './chrome.svelte';
 import { cancelStep, schedulePrewarm, step, USE_STEP_ENGINE } from './step-engine.svelte';
 import { syncNoteFileLoaded, syncNoteLoadFailed, syncNoteLoadStarting, syncNotePlaybackRestart } from './sync/apply.svelte';
+import { notePlaying } from './skip-detect.svelte';
 import { maybeStartThumbs } from './thumbs.svelte';
 import { slideTitle, title } from './title.svelte';
 import { attachTorrentSubtitles, releaseTorrent, torrent } from './torrent.svelte';
@@ -155,6 +156,8 @@ export const playerHooks: PlayerHooks = {
   openTorrentFile: (path) => void openTorrent(path),
   playbackRestart: () => {
     armVideoReady();
+    noteLanding();
+    notePlaying();
     // Frames are being produced, which is the one thing the curtain is
     // waiting to hear and the picture's own properties may not say: a
     // file of the same shape as the last can change none of them. The
