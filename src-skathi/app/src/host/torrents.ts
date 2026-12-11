@@ -94,6 +94,15 @@ export function torrentOfflineFile<R>(arg: FileRef): Promise<R> {
 export function torrentPrefetch<R = void>(arg: FileRef): Promise<R> {
   return job('torrents.prefetch', (m, n) => m.torrentPrefetch(n, arg.infoHash, arg.index));
 }
+/**
+ * The audio and subtitle streams of a torrent file, read through the loopback server from its head
+ * (and its tail, for an MP4 indexed at the end): the catalog's "Tracks". `url` is the file's
+ * `TorrentFile.url`; the torrent must be held while this runs (`lib/torrent/probe.svelte.ts`).
+ * Rejects with `timeout` when the swarm did not hand the header over in time.
+ */
+export function torrentProbe<R>(arg: { url: string }): Promise<R> {
+  return job('torrents.probe', (m, n) => m.torrentProbe(n, arg.url), ABSENT);
+}
 export function torrentRelease<R = void>(arg: { infoHash: string }): Promise<R> {
   return job('torrents.release', (m, n) => m.torrentRelease(n, arg.infoHash));
 }

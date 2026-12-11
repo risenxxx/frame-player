@@ -80,6 +80,20 @@ describe('a torrent call', () => {
     await expect(feed).resolves.toEqual({ info_hash: 'abc', name: 'A' });
   });
 
+  it("asks for a file's tracks by its stream URL, and passes a timeout on as the host's word", async () => {
+    const url = 'http://127.0.0.1:53211/t/abc/0/Film.mkv';
+    const probe = host.torrentProbe<{ audio: unknown[] }>({ url });
+    await Promise.resolve();
+    expect(last()).toMatchObject({ name: 'torrentProbe', args: [url] });
+    done({ id: last().job, ok: true, value: { audio: [{ codec: 'ac3' }] } });
+    await expect(probe).resolves.toEqual({ audio: [{ codec: 'ac3' }] });
+
+    const late = host.torrentProbe({ url });
+    await Promise.resolve();
+    done({ id: last().job, ok: false, error: 'timeout' });
+    await expect(late).rejects.toBe('timeout');
+  });
+
   it('rejects at once when the module refuses to start, and leaves nothing waiting', async () => {
     await expect(host.torrentRelease({ infoHash: 'abc' })).rejects.toBe('bad call');
   });
@@ -94,6 +108,7 @@ describe('a host without the module', () => {
     await expect(host.torrentSetSeeding({ seeding: true })).resolves.toBe(false);
     await expect(host.torrentAdd({ source: 'magnet:?x', prefs: { seeding: false, portForward: false, proxy: '', encryption: 'on', route: null } })).rejects.toMatch(/torrent session/);
     await expect(host.feedRead({ url: 'https://example.org/rss', proxy: '' })).rejects.toMatch(/torrent session/);
+    await expect(host.torrentProbe({ url: 'http://127.0.0.1:1/t/abc/0/a.mkv' })).rejects.toMatch(/torrent session/);
     expect(started).toEqual([]);
   });
 });

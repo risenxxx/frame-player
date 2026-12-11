@@ -29,3 +29,4 @@ Each line is the rule; the chapter it links to is the whole of it.
 ## Rules
 
 - **The catalog is two services and one rule about which answers what.** A metadata service says *what* to watch — posters, localised titles, descriptions, how many seasons a series has — and a Torznab-compatible indexer says … → [catalog](../../docs/rules/catalog.md)
+- **A release's tracks are read on a click, and leave nothing behind.** Version 2's Tracks button asks the VPN question, adds the torrent to the one session, holds it while FFmpeg reads the main file's headers over the loopback server, and forgets it afterwards unless it was on disk before or opened meanwhile; it joins the swarm, so never for a whole list … → [catalog](../../docs/rules/catalog.md)

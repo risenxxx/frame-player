@@ -26,12 +26,14 @@
     setHideDead,
     setQualityFloor,
     setReleaseSort,
+    toggleReleaseTracks,
     type Release,
   } from '$lib/catalog.svelte';
   import { joinList, t } from '$lib/i18n.svelte';
-  import { fadeTo } from '$lib/loop';
+  import { fadeTo, spin } from '$lib/loop';
   import { parts } from '$lib/parts';
   import { fmtSize } from '$lib/units';
+  import { pictureParts, trackParts, type ProbedTrack } from '$lib/torrent.svelte';
 
   interface Props {
     onclose: () => void;
@@ -95,6 +97,22 @@
 
   /// A release's dub list, capped. A rip carrying twelve voice-overs would
   /// otherwise be the only row anybody can read on the screen.
+  /// The "Tracks" button's tooltip, which says what a click would do now.
+  function trackTip(tr: { phase: string } | undefined): string {
+    if (tr?.phase === 'loading') return t('catalog.tracks_loading');
+    return tr?.phase === 'ready' ? t('catalog.tracks_hide') : t('catalog.tracks_tip');
+  }
+
+  /// What a stream is besides its facts, as words of the row: forced, for the hard of hearing,
+  /// a commentary.
+  function marks(tr: ProbedTrack): string[] {
+    return [
+      tr.forced ? t('catalog.tracks_forced') : '',
+      tr.sdh ? t('catalog.tracks_sdh') : '',
+      tr.commentary ? t('catalog.tracks_commentary') : '',
+    ].filter(Boolean);
+  }
+
   function voicesOf(r: Release): string {
     if (!r.voices.length) return '';
     return r.voices.length > 3
@@ -408,32 +426,103 @@
     {/if}
     <div class="cat-releases">
       {#each catalog.sortedReleases as r (releaseKey(r))}
-        <button
-          class="rel"
-          disabled={catalog.starting !== null}
-          onclick={() => void playRelease(r, onclose)}
-        >
-          <span class="rel-main">
-            <span class="rel-title">{r.title}</span>
-            <span class="rel-meta">
-              <!-- Seeders first and coloured, because on a torrent that is the
-                   difference between watching now and waiting — every other
-                   figure here is a property of the file, this one is a
-                   property of whether it will arrive. -->
-              <span class="rel-seed" class:dead={r.seeders === 0}>
-                {t('catalog.seeders', { count: r.seeders })}
+        {@const tracks = catalog.tracks[releaseKey(r)]}
+        <!-- One strip holding two controls, so the strip is a box rather than one button: the
+             release itself, which plays it, and "Tracks" at its end, which only reads it. What
+             was read opens under both, in the same card. -->
+        <div class="rel-row" class:open={!!tracks && tracks.phase !== 'loading'}>
+          <div class="rel-line">
+            <button
+              class="rel"
+              disabled={catalog.starting !== null}
+              onclick={() => void playRelease(r, onclose)}
+            >
+              <span class="rel-main">
+                <span class="rel-title">{r.title}</span>
+                <span class="rel-meta">
+                  <!-- Seeders first and coloured, because on a torrent that is the
+                       difference between watching now and waiting — every other
+                       figure here is a property of the file, this one is a
+                       property of whether it will arrive. -->
+                  <span class="rel-seed" class:dead={r.seeders === 0}>
+                    {t('catalog.seeders', { count: r.seeders })}
+                  </span>
+                  <span>{fmtSize(r.size)}</span>
+                  <span class="rel-tracker">{r.tracker}</span>
+                  {#if voicesOf(r)}<span class="rel-voices">{voicesOf(r)}</span>{/if}
+                </span>
               </span>
-              <span>{fmtSize(r.size)}</span>
-              <span class="rel-tracker">{r.tracker}</span>
-              {#if voicesOf(r)}<span class="rel-voices">{voicesOf(r)}</span>{/if}
-            </span>
-          </span>
-          <span class="rel-tags">
-            {#each releaseTags(r) as tag (tag)}
-              <span class="rel-tag">{tag}</span>
-            {/each}
-          </span>
-        </button>
+            </button>
+            <button
+              class="rel-tracks"
+              class:busy={tracks?.phase === 'loading'}
+              disabled={catalog.starting !== null}
+              aria-expanded={tracks?.phase === 'ready'}
+              data-tip={trackTip(tracks)}
+              aria-label={trackTip(tracks)}
+              onclick={() => void toggleReleaseTracks(r)}
+            >
+              <!-- Reading is said by the button itself: the list opens once there is a list. -->
+              {#if tracks?.phase === 'loading'}<span class="rel-spin" {@attach spin}></span>{/if}
+              <span>{t('catalog.tracks')}</span>
+            </button>
+            <!-- The tags after "Tracks", and still the release: a click on them plays it, as the
+                 rest of the strip does. Out of the tab order and hidden from assistive technology,
+                 since the strip's first button already is that control. -->
+            <button
+              class="rel-tagbox"
+              tabindex="-1"
+              aria-hidden="true"
+              disabled={catalog.starting !== null}
+              onclick={() => void playRelease(r, onclose)}
+            >
+              <span class="rel-tags">
+                {#each releaseTags(r) as tag (tag)}
+                  <span class="rel-tag">{tag}</span>
+                {/each}
+              </span>
+            </button>
+          </div>
+          {#if tracks && tracks.phase !== 'loading'}
+            <div class="rel-streams" aria-live="polite">
+              {#if tracks.phase === 'failed'}
+                <div class="trk-note trk-error">{tracks.error}</div>
+              {:else}
+                {@const res = tracks.result}
+                {#if res.video}
+                  <div class="trk-group">
+                    <span class="trk-head">{t('catalog.tracks_video')}</span>
+                    <div class="trk-list"><div class="trk"><Parts line={pictureParts(res.video)} wrap /></div></div>
+                  </div>
+                {/if}
+                <div class="trk-group">
+                  <span class="trk-head">{t('catalog.tracks_audio')}</span>
+                  <div class="trk-list">
+                    {#each res.audio as a, i (i)}
+                      <div class="trk"><Parts line={[...trackParts(a), ...marks(a)]} wrap /></div>
+                    {:else}
+                      <div class="trk trk-quiet">{t('catalog.tracks_no_audio')}</div>
+                    {/each}
+                  </div>
+                </div>
+                {#if res.subtitles.length || res.subtitleFiles}
+                  <div class="trk-group">
+                    <span class="trk-head">{t('catalog.tracks_subs')}</span>
+                    <div class="trk-list">
+                      {#each res.subtitles as sub, i (i)}
+                        <div class="trk"><Parts line={[...trackParts(sub), ...marks(sub)]} wrap /></div>
+                      {/each}
+                      {#if res.subtitleFiles}
+                        <div class="trk trk-quiet">{t('catalog.tracks_sub_files', { count: res.subtitleFiles })}</div>
+                      {/if}
+                    </div>
+                  </div>
+                {/if}
+                <div class="trk-note">{t('catalog.tracks_file', { name: res.fileName })}</div>
+              {/if}
+            </div>
+          {/if}
+        </div>
       {/each}
     </div>
   {/if}
@@ -775,29 +864,149 @@
     gap: 4px;
   }
 
-  .rel {
+  /* A release with its "Tracks" at the end of the strip, and the streams under both once read:
+     one card, which the strip lights as a whole. */
+  .rel-row {
+    display: flex;
+    flex-direction: column;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.035);
+  }
+
+  .rel-line {
     display: flex;
     align-items: center;
+    min-width: 0;
+    border-radius: 9px;
+    transition: background 120ms ease;
+  }
+
+  .rel-line:hover {
+    background: var(--card-hover);
+  }
+
+  .rel {
+    display: flex;
+    flex: 1;
+    align-items: center;
     gap: 12px;
-    width: 100%;
     min-width: 0;
     padding: 9px 11px;
     border: none;
     border-radius: 9px;
-    background: rgba(255, 255, 255, 0.035);
+    background: none;
     color: #e8e8ec;
     text-align: left;
     cursor: pointer;
-    transition: background 120ms ease;
-  }
-
-  .rel:hover:not(:disabled) {
-    background: var(--card-hover);
   }
 
   .rel:disabled {
     opacity: 0.5;
     cursor: default;
+  }
+
+  /* A pill at the end of the strip, beside the tags and quieter than the release it belongs to:
+     reading a release is the second thing a row does, playing it the first. */
+  .rel-tracks {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border: none;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+    color: #a9a9b3;
+    font-size: 11px;
+    cursor: pointer;
+    transition:
+      background 120ms ease,
+      color 120ms ease;
+  }
+
+  .rel-tracks:hover:not(:disabled),
+  .rel-row.open .rel-tracks {
+    background: rgba(255, 255, 255, 0.14);
+    color: #f0f0f4;
+  }
+
+  .rel-tracks.busy {
+    cursor: progress;
+  }
+
+  .rel-tracks:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  .rel-tagbox {
+    display: flex;
+    flex: none;
+    align-items: center;
+    align-self: stretch;
+    padding: 0 11px 0 5px;
+    border: none;
+    border-radius: 0 9px 9px 0;
+    background: none;
+    cursor: pointer;
+  }
+
+  .rel-tagbox:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  /* The ring the button turns while the release is read; `spin` turns it. */
+  .rel-spin {
+    width: 9px;
+    height: 9px;
+    border: 1.5px solid rgba(255, 255, 255, 0.25);
+    border-top-color: #f0f0f4;
+    border-radius: 50%;
+  }
+
+  .rel-streams {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 11px 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    color: #c9c9d1;
+    font-size: 11.5px;
+  }
+
+  .trk-group {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .trk-head {
+    flex: none;
+    width: 76px;
+    color: #77777f;
+  }
+
+  .trk-list {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+
+  .trk {
+    min-width: 0;
+  }
+
+  .trk-quiet,
+  .trk-note {
+    color: #77777f;
+  }
+
+  .trk-error {
+    color: var(--error);
   }
 
   .rel-main {

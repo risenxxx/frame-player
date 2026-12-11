@@ -31,7 +31,7 @@ import { locale, t } from './i18n.svelte';
 import { showOsd } from './osd.svelte';
 import { latest } from './latest';
 import { openUpdateDialog, opening, openTorrent } from './open.svelte';
-import type { RememberedTorrent } from './torrent.svelte';
+import { type ProbeResult, ProbeError, probeTorrentTracks, torrentFailureText, type RememberedTorrent } from './torrent.svelte';
 import { player } from './player.svelte';
 import { magnetFor } from './source';
 import { preferred, viaMirror } from './mirror';
@@ -149,6 +149,12 @@ export interface Release {
  * which — an empty grid with no explanation reads as the feature being broken.
  */
 export type CatalogPhase = 'idle' | 'loading' | 'ready' | 'failed';
+
+/** What a row's "Tracks" shows under it: reading, the streams, or why there are none. */
+export type ReleaseTracks =
+  | { phase: 'loading' }
+  | { phase: 'ready'; result: ProbeResult }
+  | { phase: 'failed'; error: string };
 
 /**
  * How the release list is ordered.
@@ -314,6 +320,10 @@ class Catalog {
   /// The torrent whose update is being looked for, so the row can say so and a
   /// second click cannot start a parallel lookup.
   checking = $state<string | null>(null);
+
+  /// The releases whose tracks were asked for (the row's "Tracks"), by `releaseKey`: what each row
+  /// shows under it. For this title only — `closeTitle` empties it — and never stored.
+  tracks = $state<Record<string, ReleaseTracks>>({});
 
   /**
    * How the release list is ordered.
@@ -828,6 +838,7 @@ export function closeTitle() {
   catalog.releases = [];
   catalog.releasePhase = 'idle';
   catalog.season = null;
+  catalog.tracks = {};
 }
 
 /**
@@ -963,6 +974,44 @@ export async function checkTorrentUpdate(known: RememberedTorrent) {
 /// A release's identity in the list, whichever link it came with.
 export function releaseKey(r: Release): string {
   return r.magnet || r.torrent;
+}
+
+/**
+ * A row's "Tracks": read the release's audio and subtitles from its main file, or fold them away.
+ *
+ * Only on this click: it joins the release's swarm, which is the viewer's call to make, not the
+ * list's — LAMPA asks TorrServer the same way, one release at a time. The torrent half is
+ * `probeTorrentTracks`'s (the VPN question, the one session, the hold for the read); this is the
+ * row's state around it. A second click folds the list away, and the answer is kept for the run,
+ * so a third shows it again at once. A failed look is tried again by the next click.
+ */
+export async function toggleReleaseTracks(release: Release) {
+  const key = releaseKey(release);
+  const now = catalog.tracks[key];
+  if (now?.phase === 'loading') return;
+  if (now?.phase === 'ready') {
+    delete catalog.tracks[key];
+    return;
+  }
+  catalog.tracks[key] = { phase: 'loading' };
+  // The title the row belongs to: closed or swapped meanwhile, the answer has no row to go to.
+  const title = catalog.picked;
+  let shown: ReleaseTracks;
+  try {
+    shown = { phase: 'ready', result: await probeTorrentTracks(await releaseSource(release)) };
+  } catch (e) {
+    shown = { phase: 'failed', error: tracksFailure(e) };
+  }
+  if (catalog.picked === title && catalog.tracks[key]) catalog.tracks[key] = shown;
+}
+
+/// Why a release's tracks could not be read, as the row says it.
+function tracksFailure(e: unknown): string {
+  if (!(e instanceof ProbeError)) return t('catalog.torrent_failed');
+  if (e.stage === 'add') return torrentFailureText(e.reason);
+  if (e.reason === 'no_video') return t('torrent.no_video');
+  if (e.reason === 'timeout') return t('catalog.tracks_timeout');
+  return t('catalog.tracks_unreadable');
 }
 
 /**

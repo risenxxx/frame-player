@@ -39,19 +39,7 @@ export async function addTorrent(
   torrent.resolving = true;
   torrent.resolvingSince = Date.now();
   try {
-    // One object rather than a field per preference: Rust compares it whole to
-    // decide whether the live session can be reused, and a value left out here
-    // would be a session quietly running with the previous one.
-    const info = await torrentAdd<TorrentInfo>({
-      source,
-      prefs: {
-        seeding: torrentPrefs.seeding,
-        portForward: torrentPrefs.portForward,
-        proxy: torrentPrefs.proxy,
-        encryption: torrentPrefs.encryption,
-        route: effectiveRoute(),
-      },
-    });
+    const info = await torrentAdd<TorrentInfo>({ source, prefs: sessionPrefs() });
     // Only the newest resolve is the torrent the page follows. One overtaken
     // by a newer resolve (or let go of) is its caller's to use or drop:
     // written here it replaced the newer one under a film already loading.
@@ -66,6 +54,23 @@ export async function addTorrent(
 }
 
 const resolves = latest();
+
+/**
+ * What every add hands the session. One object rather than a field per
+ * preference: Rust compares it whole to decide whether the live session can be
+ * reused, and a value left out would be a session quietly running with the
+ * previous one. Shared by `addTorrent` and the catalog's tracks probe
+ * (`probe.svelte.ts`), so the two can never build two sessions.
+ */
+export function sessionPrefs() {
+  return {
+    seeding: torrentPrefs.seeding,
+    portForward: torrentPrefs.portForward,
+    proxy: torrentPrefs.proxy,
+    encryption: torrentPrefs.encryption,
+    route: effectiveRoute(),
+  };
+}
 
 /**
  * Stop waiting for a resolve the viewer walked away from.

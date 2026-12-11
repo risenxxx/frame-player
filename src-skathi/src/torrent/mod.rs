@@ -56,11 +56,13 @@ mod http;
 mod session;
 mod status;
 mod storage;
+mod tracks;
 #[cfg(test)]
 mod tests;
 
 pub use commands::*;
 pub(crate) use dirs::cache_metadata;
+pub use tracks::probe_tracks;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, AtomicUsize};
