@@ -395,7 +395,12 @@ export async function startOnboarding(only?: 'import'): Promise<boolean> {
   // An absolute path on either system (the measuring switch's `shader=`): a drive letter is one too.
   const shader = /^(?:\/|[a-z]:[\\/])/i.test(sun.shader) ? sun.shader : await shaderFile(sun.shader);
   if (!shader) return false;
-  if (player.hasFile) await backToStart();
+  if (player.hasFile) {
+    await backToStart();
+    // mpv's word that the file is gone comes after the command's answer: waited for, or the file
+    // just closed would be taken below for one opened meanwhile.
+    for (let i = 0; i < 50 && player.hasFile; i++) await new Promise((done) => setTimeout(done, 30));
+  }
   // Version 1 is looked for at every opening: the step is there while it has something this player
   // has not, so after an import it is gone by itself. The settings' own way in (`only`) shows the
   // step whatever was found, and says what was not.

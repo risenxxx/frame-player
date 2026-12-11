@@ -659,6 +659,15 @@ fn our_api_key_file() -> PathBuf {
     crate::commands::data_dir().join("opensubtitles.key")
 }
 
+/// Whether this player has a key of the viewer's: a file with something in it (an empty one is
+/// passed over by the search too). A file that cannot be read is taken for one, and left alone.
+fn our_api_key_set() -> bool {
+    match fs::read_to_string(our_api_key_file()) {
+        Ok(key) => !key.trim().is_empty(),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    }
+}
+
 /// What the files hold, for the screen's counts.
 fn files_summary(source: &Source) -> Value {
     // Not the ones already here: the copy would pass them over, and an import of nothing would be offered.
@@ -671,7 +680,7 @@ fn files_summary(source: &Source) -> Value {
         "fonts": fonts.len(),
         "fontBytes": font_bytes,
         "options": conf_to_take(&their_conf(source), &our_conf_keys()).len(),
-        "apiKey": their_api_key(source).is_some() && !our_api_key_file().exists(),
+        "apiKey": their_api_key(source).is_some() && !our_api_key_set(),
     })
 }
 
@@ -710,7 +719,7 @@ fn copy_files(source: &Source, fonts: bool, options: bool, api_key: bool) -> Val
         }
     }
     let mut copied_key = false;
-    if api_key && !our_api_key_file().exists() {
+    if api_key && !our_api_key_set() {
         // Asked for because it was there when the copy was looked at.
         let theirs = their_api_key(source);
         failed += usize::from(theirs.is_none());
