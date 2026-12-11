@@ -58,7 +58,10 @@ pub(crate) const STALE_CLAIM: Duration = Duration::from_millis(1500);
 ///   waits on whichever chunk is slowest — each chunk still missing may be asked for by one more
 ///   fetcher, so the last chunks race between two peers rather than wait on one;
 /// - beyond that, a chunk is asked for again only when its last request has gone unanswered for
-///   `STALE_CLAIM`.
+///   `STALE_CLAIM` — by anyone, its own fetcher included: a request can be cancelled under a claim
+///   (a steal's cancellation reaching a peer that has just joined the piece again), and a claim
+///   nobody may renew would hold the chunk for good. A fetcher asking again for a chunk it still
+///   has in flight sends nothing (`add_inflight_request`).
 ///
 /// So the owner and its helpers split a shared piece instead of each fetching it whole, and a
 /// chunk is fetched at most twice unless a fetcher is slow. A peer's requests stop counting when
@@ -92,10 +95,9 @@ impl Claims {
     fn lets(&self, index: usize, peer: PeerHandle) -> bool {
         match self.slots.get(index).copied().flatten() {
             None => true,
+            Some(c) if c.at.elapsed() >= STALE_CLAIM => true,
             Some(c) if c.by == peer || c.also == Some(peer) => false,
-            Some(c) => {
-                (c.also.is_none() && self.end_of_piece()) || c.at.elapsed() >= STALE_CLAIM
-            }
+            Some(c) => c.also.is_none() && self.end_of_piece(),
         }
     }
 
@@ -770,9 +772,14 @@ mod tests {
         assert_eq!(tracker.chunk_turn(piece, h3, &chunks[0], false), ChunkTurn::Skip);
         assert_eq!(tracker.chunk_turn(piece, h1, &chunks[0], false), ChunkTurn::Skip);
         age_claims(&tracker, piece, STALE_CLAIM);
+        // The stale request is replaced: h3 asks, and the race starts over with room for one more.
         assert_eq!(tracker.chunk_turn(piece, h3, &chunks[0], true), ChunkTurn::Request);
-        // A fetcher never asks twice for its own chunk, stale or not.
-        assert_eq!(tracker.chunk_turn(piece, h1, &chunks[2], false), ChunkTurn::Skip);
+        assert_eq!(tracker.chunk_turn(piece, h2, &chunks[0], true), ChunkTurn::Request);
+        assert_eq!(tracker.chunk_turn(piece, h1, &chunks[0], false), ChunkTurn::Skip);
+        // A fetcher does not ask twice for its own chunk while the request is fresh; once it is
+        // stale it may, since the request may have been cancelled under the claim.
+        assert_eq!(tracker.chunk_turn(piece, h3, &chunks[0], false), ChunkTurn::Skip);
+        assert_eq!(tracker.chunk_turn(piece, h1, &chunks[2], false), ChunkTurn::Request);
         // An arrived chunk is nobody's to ask for.
         arrive(&mut tracker, &chunks[1]);
         assert_eq!(tracker.chunk_turn(piece, h2, &chunks[1], false), ChunkTurn::Skip);

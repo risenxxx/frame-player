@@ -1771,7 +1771,11 @@ impl PeerHandler {
                         // Example:
                         // someone stole a piece from us, and then died, the piece became "needed" again, and we reserved it
                         // all before the piece request was processed by us.
-                        warn!(
+                        //
+                        // FramePlayer patch: and routinely when a fetcher of a shared piece asks
+                        // again for its own chunk once the claim is stale (`Claims::lets`) while
+                        // the request is merely slow — hence debug rather than warn.
+                        debug!(
                             id = self.state.shared.id,
                             info_hash = ?self.state.shared.info_hash,
                             addr = ?self.addr,
