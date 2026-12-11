@@ -995,8 +995,9 @@ Decision 2. There is no export from version 1. The importer reads:
   `MANIFEST` and table files from different moments [doc:
   https://github.com/google/leveldb/blob/main/doc/impl.md#files].
 - So the importer first confirms version 1 is not running (bundle ID among
-  running applications on macOS; on Windows, no `frameplayer.exe` running from a
-  detected installation or portable folder [inferred]). It then copies the
+  running applications on macOS; on Windows the plan was "no `frameplayer.exe`
+  running from a detected installation or portable folder" [inferred], and what
+  was built asks the store itself: its `LOCK` file, which a running copy holds). It then copies the
   store's whole directory (the SQLite file **with** any `-wal`/`-shm` beside it,
   or the whole LevelDB folder) into version 2's own scratch space
   (`<v2 data>/import/<timestamp>/`), and confirms that version 1 did not start
@@ -1045,8 +1046,9 @@ checkbox, all checked by default:
 - Downloaded torrents: N (size), expandable to one row per torrent, plus
   "Remove them from the old version's folder", **on by default**
   (see "Torrents").
-- OpenSubtitles account. On Windows it is imported. On macOS the line reads
-  "you will be asked to sign in again" (see the table).
+- OpenSubtitles account. The plan was to import it on Windows; as built it is
+  not moved on either system, and the viewer signs in again (see "Where it
+  stands").
 
 If version 1 is running, the whole import waits: "Quit Frame Player to
 import", with a live state that turns into the Import button once the process

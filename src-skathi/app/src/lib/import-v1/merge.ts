@@ -58,6 +58,8 @@ type Rule = { group: Group } & (
       /** A map of entries that carry a time (`ts`), keyed by what was watched: the newer entry wins. */
       kind: 'stamped';
       limit?: number;
+      /** Whether an entry is one this player's loader can read; without it any object is. */
+      valid?: (entry: Json) => boolean;
     }
   | {
       /** A map of entries without a time: one comes over only where there is none here. */
@@ -110,9 +112,17 @@ function windowShape(theirs: Json): Json {
  * default changed sides), `handler` (a portable copy's registration, whose default is the opposite
  * here), `tv-devices` (a diagnostic trace), `announce` (version 1's own news).
  */
+/** A position as the start screen reads it: its numbers are numbers and its title and source are text, where it has them. */
+function isPosition(entry: Json): boolean {
+  const text = (value: unknown) => value === undefined || value === null || typeof value === 'string';
+  const number = (value: unknown) => value === undefined || (typeof value === 'number' && Number.isFinite(value));
+  return number(entry.pos) && number(entry.dur) && text(entry.src) && text(entry.title);
+}
+
 export const RULES: Record<string, Rule> = {
   // The history, and what is kept per video.
-  positions: { group: 'history', kind: 'stamped' },
+  // 300 is what both players keep at a write: an entry beyond it would be gone at the next one.
+  positions: { group: 'history', kind: 'stamped', limit: 300, valid: isPosition },
   titles: { group: 'history', kind: 'map', watched: true },
   links: { group: 'history', kind: 'list', limit: 8, watched: true },
   subs: { group: 'history', kind: 'map', watched: true, shape: subsMap },
@@ -237,6 +247,8 @@ export interface Merge {
   writes: Stored;
   /** How many things each key brought: entries, fields, or 1 for a value. Keys that brought nothing are absent. */
   taken: Record<string, number>;
+  /** The folders that became excluded here: what the host cached under them is to go too. */
+  excluded: string[];
 }
 
 /** How many things a group brought. */
@@ -267,17 +279,19 @@ export function screened(theirs: Stored, ours: (key: string) => string | null): 
     } else if (perVideo) {
       const value = parsed(raw);
       if (!historyOn) delete out[key];
-      // Version 1's list of downloaded subtitles is a list of the videos' own neighbours.
-      else if (Array.isArray(value)) out[key] = JSON.stringify(value.filter((id) => typeof id === 'string' && !roots.some((root) => pathUnder(id, root))));
-      else if (value && typeof value === 'object') {
+      else {
         // And nothing forgotten here since version 1 wrote it, as the merge will decide again.
-        const stays = ([id, entry]: [string, unknown]) => {
+        const stays = (id: string, entry?: unknown) => {
           if (roots.some((root) => pathUnder(id, root))) return false;
           const gone = forgottenAt(forgotten, id);
           return gone === 0 || (rule.kind === 'stamped' ? stamp(entry) : timeOf(theirs, id)) > gone;
         };
-        out[key] = JSON.stringify(Object.fromEntries(Object.entries(value as Json).filter(stays)));
-      } else delete out[key];
+        // Version 1's list of downloaded subtitles is a list of the videos' own neighbours.
+        if (Array.isArray(value)) out[key] = JSON.stringify(value.filter((id) => typeof id === 'string' && stays(id)));
+        else if (value && typeof value === 'object') {
+          out[key] = JSON.stringify(Object.fromEntries(Object.entries(value as Json).filter(([id, entry]) => stays(id, entry))));
+        } else delete out[key];
+      }
     }
   }
   return out;
@@ -381,6 +395,7 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
         for (const [id, entry] of Object.entries(source)) {
           // A record of a video is an object: anything else would be read as one at the next start.
           if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+          if (rule.valid && !rule.valid(entry as Json)) continue;
           const ts = stamp(entry);
           if (!mayCome(id, ts)) continue;
           // An entry without a time is taken only where there is none.
@@ -432,7 +447,7 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
       if (target && purge(target)) writes[key] = JSON.stringify(target);
     }
   }
-  return { writes, taken };
+  return { writes, taken, excluded: added };
 }
 
 /** Version 1's fields into `target` where it has none or still has the default. Answers how many. */

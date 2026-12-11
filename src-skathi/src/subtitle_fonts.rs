@@ -11,7 +11,7 @@
 //! declares — so every file is listed with the family names read out of its
 //! `name` table, and a file that declares none is refused as not a font.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -175,6 +175,9 @@ fn file_families(path: &Path) -> Vec<String> {
 
 // ---- Import, list, remove ---------------------------------------------------
 
+/// What a font is called while it is being copied: not a name the list or `has_font` takes for a font.
+const PARTIAL_SUFFIX: &str = ".part";
+
 fn cleanup_partial_file(path: &Path, failure: String) -> String {
     match fs::remove_file(path) {
         Ok(()) => failure,
@@ -210,32 +213,31 @@ fn copy_font(source: &Path, destination: &Path) -> Result<SubtitleFont, String> 
     fs::create_dir_all(destination)
         .map_err(|e| format!("cannot create custom font directory: {e}"))?;
     let target = destination.join(&name);
-    let mut output = match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&target)
-    {
-        Ok(output) => output,
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(ERR_EXISTS.to_string()),
-        Err(e) => return Err(format!("cannot install custom font: {e}")),
-    };
-    match io::copy(&mut input.take(MAX_FONT_BYTES + 1), &mut output) {
-        Ok(copied) if copied == size => {}
-        Ok(_) => {
-            drop(output);
-            return Err(cleanup_partial_file(
-                &target,
-                "font file changed while being copied".to_string(),
-            ));
-        }
-        Err(error) => {
-            drop(output);
-            return Err(cleanup_partial_file(
-                &target,
-                format!("cannot copy selected font: {error}"),
-            ));
-        }
+    if target.exists() {
+        return Err(ERR_EXISTS.to_string());
     }
+    // Written under another name and given its own only when whole: a copy that failed, and whose
+    // remains could not be removed, must not be taken for an installed font at the next try.
+    let partial = destination.join(format!("{name}{PARTIAL_SUFFIX}"));
+    let mut output = File::create(&partial).map_err(|e| format!("cannot install custom font: {e}"))?;
+    let copied = io::copy(&mut input.take(MAX_FONT_BYTES + 1), &mut output).and_then(|n| output.sync_all().map(|()| n));
+    drop(output);
+    match copied {
+        Ok(copied) if copied == size => {}
+        Ok(_) => return Err(cleanup_partial_file(&partial, "font file changed while being copied".to_string())),
+        Err(error) => return Err(cleanup_partial_file(&partial, format!("cannot copy selected font: {error}"))),
+    }
+    // A link fails where a rename would replace: a font of this name that appeared meanwhile stays.
+    let published = match fs::hard_link(&partial, &target) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(ERR_EXISTS.to_string()),
+        // A volume without links.
+        Err(_) if target.exists() => Err(ERR_EXISTS.to_string()),
+        Err(_) => fs::rename(&partial, &target).map_err(|e| format!("cannot install custom font: {e}")),
+    };
+    // Gone already when it was renamed.
+    let _ = fs::remove_file(&partial);
+    published?;
     Ok(SubtitleFont { name, families })
 }
 

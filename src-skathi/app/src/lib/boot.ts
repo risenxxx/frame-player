@@ -28,7 +28,8 @@ import { flushPosition, loadHistoryPrefs, loadRecent, maybeRecordPosition } from
 import { initFramePosters, tickFramePoster } from './frame-poster';
 import { locale, onLocale, t } from './i18n.svelte';
 import { showOsd } from './osd.svelte';
-import { appliedAtStart } from './import-v1/pending';
+import { appliedAtStart, excludedAtStart } from './import-v1/pending';
+import { forgetThumbsUnder } from '$host/thumbs';
 import { refreshLeveling } from './leveling.svelte';
 import { refreshAudioOutput } from './audio-output.svelte';
 import {
@@ -408,6 +409,10 @@ export async function boot() {
   void openFileReady().catch(() => {});
   // An import from version 1 was merged in before this page read its stores (`shell/import-first.ts`).
   if (appliedAtStart()) showOsd(t('osd.imported'));
+  // A folder it excluded: the frames cached under it go, as they do when one is excluded in Settings.
+  for (const folder of excludedAtStart()) {
+    void forgetThumbsUnder({ folder }).catch((e) => console.warn('purging cached thumbnails failed:', e));
+  }
   // Restore after an update restart: same file, same position with the
   // offset. An explicit file from the arguments takes priority.
   // (initial/resumeRaw were fetched at the top of onMount, before show.)

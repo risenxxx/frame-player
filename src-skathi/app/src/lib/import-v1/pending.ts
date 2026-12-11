@@ -81,6 +81,11 @@ export function forgetInPending(forgotten?: (id: string) => boolean) {
 
 /** The import applied at this start, for the page to say so; null when there was none. */
 let applied: Imported | null = null;
+/** The folders that import excluded: kept here only, for the page to have the host's caches purged. */
+let excluded: string[] = [];
+export function excludedAtStart(): string[] {
+  return excluded;
+}
 export function appliedAtStart(): Imported | null {
   return applied;
 }
@@ -106,6 +111,7 @@ export function applyPending(now = Date.now()): Imported | null {
     const groups = new Set(GROUPS.filter((g) => pending.groups?.includes(g)));
     const result = merge(pending.entries, (key) => localStorage.getItem(key), groups);
     for (const [key, value] of Object.entries(result.writes)) localStorage.setItem(key, value);
+    excluded = result.excluded;
     const taken: Imported['taken'] = {};
     for (const group of groups) taken[group] = takenBy(result, group);
     applied = {

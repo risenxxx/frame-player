@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FORGOTTEN_KEY, forgottenAt, markOf, noteForgotten, parseForgotten } from './forgotten';
-import { GROUPS, PREFIX, allowed, merge, takenBy, unknownKeys, type Group, type Stored } from './merge';
+import { GROUPS, PREFIX, allowed, merge, screened, takenBy, unknownKeys, type Group, type Stored } from './merge';
 import { planOf } from './plan';
 
 const all = new Set<Group>(GROUPS);
@@ -96,6 +96,23 @@ describe('the history', () => {
     expect(result.taken.positions).toBe(1);
   });
 
+  it('takes no position whose fields the start screen could not read', () => {
+    const { after } = into({}, { [k('positions')]: json({ '/Films/a.mkv': { pos: 10, dur: 100, ts: 500, src: 42 }, '/Films/b.mkv': { pos: '1', dur: 2, ts: 3 }, '/Films/c.mkv': { pos: 1, dur: 2, ts: 3 } }) });
+    expect(Object.keys(read(after, 'positions'))).toEqual(['/Films/c.mkv']);
+  });
+
+  it('counts no position beyond what the store keeps', () => {
+    const many = (from: number, ts: number) => Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`/Films/${from + i}.mkv`, { pos: 1, dur: 2, ts: ts + i }]));
+    const { result, after } = into({ [k('positions')]: json(many(0, 10_000)) }, { [k('positions')]: json(many(1000, 100)) });
+    expect(result.taken.positions).toBeUndefined();
+    expect(after[k('positions')]).toBe(json(many(0, 10_000)));
+  });
+
+  it('names the folders it excluded, for the frames cached under them to go', () => {
+    const theirs = { [k('history')]: json({ excluded: ['/Private', '/Known'] }), [k('positions')]: json({ '/Films/a.mkv': { pos: 1, dur: 2, ts: 3 } }) };
+    expect(into({ [k('history')]: json({ excluded: ['/Known'] }) }, theirs).result.excluded).toEqual(['/Private']);
+  });
+
   it('comes over entry by entry, the newer one winning', () => {
     const ours = { [k('positions')]: json({ '/Films/a.mkv': { pos: 99, dur: 100, ts: 900 }, '/Films/b.mkv': { pos: 1, dur: 100, ts: 100 } }) };
     const { after, result } = into(ours, theirs);
@@ -173,6 +190,14 @@ describe('what was forgotten here', () => {
     expect(Object.keys(read(after, 'positions'))).toEqual(['/Films/new.mkv']);
     expect(result.writes[k('titles')]).toBeUndefined();
     expect(result.writes[k('links')]).toBeUndefined();
+  });
+
+  it('is not kept to wait for the next start, in version 1’s old list of subtitles either', () => {
+    const waiting = screened(
+      { [k('positions')]: json({ '/Films/b.mkv': { pos: 1, dur: 2, ts: 700 } }), [k('subs')]: json(['/Films/a.srt', '/Films/b.srt']) },
+      (key) => (key === FORGOTTEN_KEY ? json({ cleared: 550, ids: {} }) : null),
+    );
+    expect(JSON.parse(waiting[k('subs')])).toEqual([]);
   });
 
   it('is kept as a mark, never as the path', () => {
