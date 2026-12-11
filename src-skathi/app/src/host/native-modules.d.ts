@@ -341,6 +341,34 @@ declare module 'native:subtitles' {
   ): () => void;
 }
 
+declare module 'native:importv1' {
+  /** A copy of version 1 found on this computer (import_v1.rs). */
+  interface Source {
+    /** What the other calls name it by. */
+    id: string;
+    kind: 'installed' | 'portable';
+    /** Where it keeps its data: shown for a portable copy. */
+    folder: string;
+    /** Version 1 has its store open: nothing is read until it quits. */
+    running: boolean;
+  }
+  /** The copies found. A store is not read for this, so one may still hold nothing. */
+  export function importFind(): Promise<Source[]>;
+  /** A portable copy at a folder the viewer chose (its own folder or its `.data`), or null. */
+  export function importAt(folder: string): Promise<Source | null>;
+  /**
+   * Version 1's stored `frameplayer.*` entries, read from a copy of its store, and what its files hold: how many
+   * subtitle fonts (and their size), how many options of its mpv.conf this player does not set, whether its own
+   * OpenSubtitles key would come over. Refused with `running` while version 1 has the store open.
+   */
+  export function importRead(id: string): Promise<{
+    entries: [string, string][];
+    files: { fonts: number; fontBytes: number; options: number; apiKey: boolean };
+  }>;
+  /** Copies the files asked for; answers how many of each came over. */
+  export function importFiles(id: string, fonts: boolean, options: boolean, apiKey: boolean): Promise<{ fonts: number; options: number; apiKey: boolean }>;
+}
+
 declare module 'native:ytdlp' {
   /** Where yt-dlp is and whether it is the player's own copy; `version` is always null (reading it means running it). */
   export function ytdlpStatus(): Promise<{ path: string | null; managed: boolean; version: string | null }>;

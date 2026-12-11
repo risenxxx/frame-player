@@ -18,7 +18,6 @@
  * the file, and onboarding waits for the next start without one.
  */
 
-import { findVersion1 } from '$host/import-v1';
 import { mainWindow } from '$host/window';
 import { getProperty } from '$host/mpv';
 import { IS_MAC } from '$host/platform';
@@ -44,6 +43,7 @@ import {
 import { AMBIENCE_FILE } from './demo-audio';
 import { DEMO_FRAME } from './demo-frame';
 import { locale, t } from './i18n.svelte';
+import { importV1, lookForVersion1, runImport, unwatchVersion1 } from './import-v1.svelte';
 import { onboardingHeight } from './onboarding-size';
 import { moveStep, stepsFor, type OnboardingStep } from './onboarding-steps';
 import { canSetDefault, defaultApp, makeDefault } from './default-app.svelte';
@@ -57,6 +57,8 @@ import { restoreUpscale, shaderFile, upscaleForget } from './upscale.svelte';
 import { growWindow, ungrowWindow } from './window-prefs.svelte';
 
 const DONE_KEY = 'frameplayer.onboardingDone';
+/// The step to open at after the restart an import ends with.
+const RESUME_KEY = 'frameplayer.onboardingResume';
 /// How strong the halo around the sun is (the shader's `sun_glow`): the one
 /// number to turn for a warmer or a darker room. 0 is the thin corona alone.
 const SUN_GLOW = 1.4;
@@ -382,7 +384,7 @@ export function demoLoadFailed(): boolean {
  * Open it. Whatever is playing is closed first, so that what the bar shows
  * is the demo and nothing of the file's.
  */
-export async function startOnboarding(): Promise<boolean> {
+export async function startOnboarding(only?: 'import'): Promise<boolean> {
   if (onboarding.active) return true;
   if (!onboardingOffered()) return false;
   // The backdrop is something mpv plays, so mpv is created for it if nothing
@@ -393,9 +395,12 @@ export async function startOnboarding(): Promise<boolean> {
   const shader = /^(?:\/|[a-z]:[\\/])/i.test(sun.shader) ? sun.shader : await shaderFile(sun.shader);
   if (!shader) return false;
   if (player.hasFile) await backToStart();
-  const canImport = await findVersion1().then(Boolean, () => false);
-  onboarding.steps = stepsFor({ canImport, looks: appearance.caps.panel });
-  onboarding.index = 0;
+  // Version 1 is looked for at every opening: the step is there while it has something this player
+  // has not, so after an import it is gone by itself. The settings' own way in (`only`) shows the
+  // step whatever was found, and says what was not.
+  const canImport = await lookForVersion1().catch(() => false);
+  onboarding.steps = only ? [only] : stepsFor({ canImport, looks: appearance.caps.panel });
+  onboarding.index = only ? 0 : Math.max(0, onboarding.steps.indexOf(takeResume() as OnboardingStep));
   dressBar();
   try {
     await startDemo(shader, `${SUN},sun_fps=${sun.fps}${sun.opts ? `,${sun.opts}` : ''}`, await shaderFile(AMBIENCE_FILE));
@@ -424,6 +429,7 @@ export async function finishOnboarding() {
   if (!onboarding.active) return;
   markDone();
   unwatchPresence();
+  unwatchVersion1();
   onboarding.active = false;
   onboarding.menuAt = null;
   overlays.onboarding = false;
@@ -449,6 +455,39 @@ export function offersDefaultApp(): boolean {
   return canSetDefault() && !defaultApp.state?.allVideo;
 }
 
+/// The step an import's restart comes back to, read once.
+function takeResume(): string | null {
+  try {
+    const step = localStorage.getItem(RESUME_KEY);
+    localStorage.removeItem(RESUME_KEY);
+    return step;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The import step's primary button: what was picked is kept for the next start and the player
+ * restarts into it (`import-v1.svelte.ts`). Onboarding comes back at the step after this one; opened
+ * for the import alone (the settings' way in), it does not come back.
+ */
+async function importAndRestart() {
+  const next = onboarding.steps[onboarding.index + 1];
+  try {
+    if (next) localStorage.setItem(RESUME_KEY, next);
+  } catch {
+    // Onboarding starts at its first step again: longer, not wrong.
+  }
+  if ((await runImport()) === 'restarting') return;
+  // No restart is coming, so nothing is to be resumed: the steps go on from here.
+  takeResume();
+}
+
+/** Whether the import step's primary button imports (something is picked) rather than moves on. */
+export function importReady(): boolean {
+  return onboarding.active && onboarding.step === 'import' && importV1.ready;
+}
+
 export function nextStep() {
   if (onboarding.last) {
     if (onboarding.takeVideos && offersDefaultApp()) void makeDefault(false);
@@ -462,7 +501,9 @@ export function prevStep() {
 
 /** The panel's primary button and Enter: the next step, and at the end the start screen. */
 export function primaryStep() {
-  if (onboarding.active) nextStep();
+  if (!onboarding.active || importV1.busy) return;
+  if (importReady()) void importAndRestart();
+  else nextStep();
 }
 
 /**
@@ -476,6 +517,7 @@ export async function yieldToFile(path: string | null) {
   demo.on = false;
   demo.heard = false;
   unwatchPresence();
+  unwatchVersion1();
   onboarding.active = false;
   onboarding.menuAt = null;
   overlays.onboarding = false;

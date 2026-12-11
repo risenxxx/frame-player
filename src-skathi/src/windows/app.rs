@@ -395,6 +395,17 @@ impl MpvModule {
         Ok(())
     }
 
+    /// The player quits and starts again (`relaunch.rs`): the end of an import from version 1. With
+    /// an update downloaded, the quit applies it and Velopack's updater is what starts the player.
+    pub fn restart(&self) -> Result<(), String> {
+        let updating = crate::update::apply(&|e| velo::log(e)).is_ok();
+        if !updating {
+            crate::relaunch::start_after_exit()?;
+        }
+        velo::close_for_update();
+        Ok(())
+    }
+
     /// Whether the process was started with a file to open: asked before the page has taken the files
     /// (`take_pending_files`), by what decides how a start looks (tauri-stub.ts, the start's cover).
     pub fn started_with_file(&self) -> bool {
@@ -852,6 +863,7 @@ pub fn main() {
         .module("catalog", crate::catalog_module::CatalogModule)
         .module("subtitles", crate::subtitles_module::SubtitlesModule)
         .module("ytdlp", crate::ytdlp::YtdlpModule)
+        .module("importv1", crate::import_v1::ImportModule)
         .module("torrents", crate::torrent_module::TorrentModule)
         .on_display_change({
             // The window's display, when first known and when it changes (skathi#47).

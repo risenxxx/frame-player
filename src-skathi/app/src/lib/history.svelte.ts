@@ -30,6 +30,7 @@ import { t } from './i18n.svelte';
 import { showOsd } from './osd.svelte';
 import { type Attempt, latest } from './latest';
 import { isNetworkSource, isSong, player, skipKind, type TrackWish } from './player.svelte';
+import { noteCleared, noteForgotten, unnoteForgotten } from './import-v1/forgotten';
 import { neighbours, type RecentItem } from './recents';
 import { creditsOf } from './skip-detect.svelte';
 import { closingCreditsStart } from './closing-credits';
@@ -1328,7 +1329,12 @@ export function forgetRecent(path: string) {
       .catch(() => {});
   }
   dropRecent((r) => r.id === id);
-  return restore;
+  // So that a later import from version 1 does not bring it back; taken back with the removal.
+  noteForgotten(id);
+  return () => {
+    restore();
+    unnoteForgotten(id);
+  };
 }
 
 /// How long a removal can be taken back.
@@ -1480,6 +1486,8 @@ async function clearEverything() {
       console.warn(`clearing ${store.key} failed:`, e);
     }
   }
+  // Nothing version 1 holds from before this moment comes back with a later import.
+  noteCleared();
   await clearThumbCache().catch(() => {});
   dropRecent(() => true);
 }

@@ -1,0 +1,183 @@
+import { describe, expect, it } from 'vitest';
+import { FORGOTTEN_KEY, markOf } from './forgotten';
+import { GROUPS, PREFIX, allowed, merge, takenBy, unknownKeys, type Group, type Stored } from './merge';
+import { planOf } from './plan';
+
+const all = new Set<Group>(GROUPS);
+const k = (name: string) => PREFIX + name;
+const json = (value: unknown) => JSON.stringify(value);
+
+/** Merge `theirs` into `ours` and answer the stores as they would stand. */
+function into(ours: Stored, theirs: Stored, groups: ReadonlySet<Group> = all) {
+  const result = merge(theirs, (key) => ours[key] ?? null, groups);
+  return { result, after: { ...ours, ...result.writes } };
+}
+const read = (stores: Stored, name: string) => JSON.parse(stores[k(name)]) as Record<string, unknown>;
+
+describe('the keys that come over', () => {
+  it('are an allowlist: an unknown key is named, and its value goes nowhere', () => {
+    const theirs = { [k('volume')]: '70', [k('somethingNew')]: '/Films/secret.mkv', [k('resume')]: '{"path":"/a.mkv"}', other: '1' };
+    expect(unknownKeys(theirs)).toEqual([k('resume'), k('somethingNew')]);
+    expect(allowed(theirs, all)).toEqual({ [k('volume')]: '70' });
+  });
+
+  it('are cut to the groups asked for, and the privacy settings travel with any of them', () => {
+    const theirs = { [k('volume')]: '70', [k('keys')]: '{}', [k('history')]: json({ enabled: true, excluded: ['/Private'] }) };
+    expect(Object.keys(allowed(theirs, new Set<Group>(['keys']))).sort()).toEqual([k('history'), k('keys')]);
+  });
+});
+
+describe('a setting', () => {
+  it('is taken where this player still has its default, stored or not', () => {
+    const { after, result } = into({ [k('normalise')]: 'off' }, { [k('volume')]: '70', [k('normalise')]: 'on', [k('loop')]: 'all' });
+    expect(after[k('volume')]).toBe('70');
+    expect(after[k('normalise')]).toBe('on');
+    expect(after[k('loop')]).toBe('all');
+    expect(takenBy(result, 'settings')).toBe(3);
+  });
+
+  it('stays the viewer’s where they chose here', () => {
+    const { result } = into({ [k('volume')]: '40', [k('sdrcolor')]: 'system' }, { [k('volume')]: '70', [k('sdrcolor')]: 'mpv' });
+    expect(result.writes).toEqual({});
+  });
+
+  it('is not taken when it is version 1’s default or not a value this player knows', () => {
+    const { result } = into({}, { [k('volume')]: '100', [k('loop')]: 'sideways', [k('locale')]: 'de', [k('castCacheCap')]: '7' });
+    expect(result.writes).toEqual({});
+  });
+
+  it('of several fields is taken field by field', () => {
+    const ours = { [k('seek')]: json({ short: 3, long: 10, wheel: 'volume' }) };
+    const theirs = { [k('seek')]: json({ short: 5, long: 30, wheel: 'seek', wheelStep: 5, extra: '/path' }) };
+    const { after, result } = into(ours, theirs);
+    // `short` was chosen here; `long` and `wheel` stood at the default; `wheelStep` is their default; `extra` is nobody's.
+    expect(read(after, 'seek')).toEqual({ short: 3, long: 30, wheel: 'seek' });
+    expect(result.taken.seek).toBe(2);
+  });
+
+  it('of the window is its habits: not the geometry, and the one click setting as the two', () => {
+    const theirs = {
+      [k('window')]: json({ v: 3, remember: true, hideDelay: 3000, videoClick: 'pause', alwaysOnTop: true, geometry: { x: 1, y: 2, w: 3, h: 4 } }),
+    };
+    const { after } = into({}, theirs);
+    expect(read(after, 'window')).toEqual({ hideDelay: 3000, clickTwo: 'none' });
+  });
+});
+
+describe('the history', () => {
+  const theirs = {
+    [k('history')]: json({ enabled: true, excluded: ['/Private'] }),
+    [k('positions')]: json({
+      '/Films/a.mkv': { pos: 10, dur: 100, ts: 500 },
+      '/Films/b.mkv': { pos: 20, dur: 100, ts: 500 },
+      '/Private/c.mkv': { pos: 30, dur: 100, ts: 500 },
+      'torrent:abc/0': { pos: 40, dur: 100, ts: 500 },
+    }),
+    [k('titles')]: json({ '/Films/a.mkv': 'A', '/Private/c.mkv': 'C' }),
+    [k('subs')]: json(['/Films/a.ru.srt', '/Private/c.srt']),
+    [k('links')]: json(['https://example.org/1', 'https://example.org/2']),
+    [k('tracks')]: json({ '/Films/a.mkv': { audio: 'no', ts: 500 }, '/Private/c.mkv': { ts: 500 } }),
+  };
+
+  it('comes over entry by entry, the newer one winning', () => {
+    const ours = { [k('positions')]: json({ '/Films/a.mkv': { pos: 99, dur: 100, ts: 900 }, '/Films/b.mkv': { pos: 1, dur: 100, ts: 100 } }) };
+    const { after, result } = into(ours, theirs);
+    const positions = read(after, 'positions') as Record<string, { pos: number }>;
+    expect(positions['/Films/a.mkv'].pos).toBe(99);
+    expect(positions['/Films/b.mkv'].pos).toBe(20);
+    expect(positions['torrent:abc/0'].pos).toBe(40);
+    expect(result.taken.positions).toBe(2);
+  });
+
+  it('keeps a folder excluded there excluded here, in every store', () => {
+    const { after } = into({}, theirs);
+    expect(read(after, 'history').excluded).toEqual(['/Private']);
+    for (const name of ['positions', 'titles', 'tracks']) expect(Object.keys(read(after, name))).not.toContain('/Private/c.mkv');
+    expect(read(after, 'subs')).toEqual({ '/Films/a.ru.srt': null });
+  });
+
+  it('is filtered by a folder excluded here too', () => {
+    const { after } = into({ [k('history')]: json({ enabled: true, excluded: ['/Films'] }) }, theirs);
+    expect(Object.keys(read(after, 'positions'))).toEqual(['torrent:abc/0']);
+    expect(read(after, 'history').excluded).toEqual(['/Films', '/Private']);
+  });
+
+  it('does not come over while the history is off here', () => {
+    const { result } = into({ [k('history')]: json({ enabled: false, excluded: [] }) }, theirs);
+    for (const name of ['positions', 'titles', 'subs', 'links', 'tracks']) expect(result.writes[k(name)]).toBeUndefined();
+  });
+
+  it('does not come over when it was off in version 1, and the switch comes with the settings', () => {
+    const off = { ...theirs, [k('history')]: json({ enabled: false, excluded: [] }) };
+    const { after, result } = into({}, off);
+    expect(result.writes[k('positions')]).toBeUndefined();
+    expect(read(after, 'history').enabled).toBe(false);
+  });
+
+  it('joins the recent links after this player’s, up to the list’s length', () => {
+    const ours = { [k('links')]: json(['https://example.org/2', 'https://example.org/9']) };
+    const { after, result } = into(ours, theirs);
+    expect(JSON.parse(after[k('links')])).toEqual(['https://example.org/2', 'https://example.org/9', 'https://example.org/1']);
+    expect(result.taken.links).toBe(1);
+  });
+});
+
+describe('what was forgotten here', () => {
+  const theirs = {
+    [k('positions')]: json({ '/Films/a.mkv': { pos: 10, dur: 100, ts: 500 }, '/Films/b.mkv': { pos: 20, dur: 100, ts: 500 } }),
+    [k('titles')]: json({ '/Films/a.mkv': 'A', '/Films/b.mkv': 'B', '/Films/untimed.mkv': 'U' }),
+    [k('links')]: json(['https://example.org/1']),
+  };
+
+  it('stays forgotten, video by video, unless version 1’s entry is newer', () => {
+    const ours = { [FORGOTTEN_KEY]: json({ cleared: 0, ids: { [markOf('/Films/a.mkv')]: 600, [markOf('/Films/b.mkv')]: 400 } }) };
+    const { after } = into(ours, theirs);
+    expect(Object.keys(read(after, 'positions'))).toEqual(['/Films/b.mkv']);
+    // A title has no time of its own: it follows its video's position, and comes where nothing was forgotten.
+    expect(read(after, 'titles')).toEqual({ '/Films/b.mkv': 'B', '/Films/untimed.mkv': 'U' });
+  });
+
+  it('stays forgotten after a clear: only what version 1 wrote later comes', () => {
+    const { after, result } = into({ [FORGOTTEN_KEY]: json({ cleared: 550, ids: {} }) }, { ...theirs, [k('positions')]: json({ '/Films/a.mkv': { ts: 500 }, '/Films/new.mkv': { ts: 700 } }) });
+    expect(Object.keys(read(after, 'positions'))).toEqual(['/Films/new.mkv']);
+    expect(result.writes[k('titles')]).toBeUndefined();
+    expect(result.writes[k('links')]).toBeUndefined();
+  });
+
+  it('is kept as a mark, never as the path', () => {
+    expect(markOf('/Films/a.mkv')).toMatch(/^[0-9a-f]{16}$/);
+    expect(markOf('/Films/a.mkv')).not.toBe(markOf('/Films/b.mkv'));
+  });
+});
+
+describe('an import run twice', () => {
+  it('brings nothing the second time', () => {
+    const theirs = {
+      [k('volume')]: '70',
+      [k('keys')]: json({ pause: ['KeyP'] }),
+      [k('positions')]: json({ '/Films/a.mkv': { pos: 10, dur: 100, ts: 500 } }),
+      [k('seek')]: json({ long: 30 }),
+      [k('tv-hosts')]: json(['192.0.2.1']),
+    };
+    const first = into({}, theirs);
+    expect(Object.keys(first.result.writes).length).toBe(5);
+    const second = into(first.after, theirs);
+    expect(second.result.writes).toEqual({});
+    const files = { fonts: 0, fontBytes: 0, options: 0, apiKey: false };
+    expect(planOf(theirs, files, (key) => first.after[key] ?? null)).toEqual({ history: 0, tracks: 0, keys: 0, settings: 0, fonts: 0 });
+  });
+});
+
+describe('what the screen counts', () => {
+  it('is what would be taken, with the files’ options and key among the settings', () => {
+    const theirs = {
+      [k('volume')]: '70',
+      [k('keys')]: json({ pause: ['KeyP'], mute: ['KeyN'] }),
+      [k('positions')]: json({ '/a.mkv': { ts: 1 }, '/b.mkv': { ts: 1 } }),
+      [k('titles')]: json({ '/a.mkv': 'A' }),
+      [k('tracks')]: json({ '/a.mkv': { ts: 1 } }),
+    };
+    const files = { fonts: 3, fontBytes: 1000, options: 2, apiKey: true };
+    expect(planOf(theirs, files, () => null)).toEqual({ history: 2, tracks: 1, keys: 2, settings: 4, fonts: 3 });
+  });
+});

@@ -220,9 +220,9 @@
     onClearTorrentCache={() => void clearTorrentCache()}
     onLicenses={() => (overlays.licenses = true)}
     onReport={() => (overlays.report = true)}
-    onOnboarding={() => {
+    onOnboarding={(only) => {
       closeSettings();
-      void startOnboarding();
+      void startOnboarding(only);
     }}
   />
   </SettingsHost>

@@ -1,0 +1,373 @@
+/**
+ * Version 1's stored values into version 2's, pure: which keys are taken, and how each meets what is
+ * already here (`docs/v2-beta-release.md`, "Merging two sources").
+ *
+ * - **An allowlist.** Only the keys in `RULES` are read, each by a rule that says what of it is
+ *   taken. A key version 1 has and this table does not is dropped and named (never its value): a
+ *   store of watched paths this file has not learned must not slip in past the privacy filter.
+ * - **This player's privacy settings win.** With the history off here (or off in version 1) nothing
+ *   about a particular video comes over; a folder excluded here or there filters every store that is
+ *   keyed by what was watched, and stays excluded.
+ * - **Newest wins, entry by entry**, where entries carry a time; one without a time is taken only
+ *   where there is none here.
+ * - **A deletion is not undone.** What was forgotten here (`forgotten.ts`) does not come back from a
+ *   later import, unless version 1's entry is newer than the forgetting.
+ * - **A setting is taken only where this player still has its default.**
+ *
+ * A leaf: it runs before the page's modules read their stores (`pending.ts`), so it imports nothing
+ * that reads one.
+ */
+import { pathUnder } from '../format';
+import { FORGOTTEN_KEY, forgottenAt, parseForgotten } from './forgotten';
+
+export const PREFIX = 'frameplayer.';
+
+/** What the screen offers as one checkbox each. Files (the fonts) are the host's and not here. */
+export const GROUPS = ['history', 'tracks', 'keys', 'settings'] as const;
+export type Group = (typeof GROUPS)[number];
+
+/** Stored values by their full key (`frameplayer.volume`). */
+export type Stored = Record<string, string>;
+
+type Json = Record<string, unknown>;
+
+type Rule = { group: Group } & (
+  | {
+      /** A plain string. `fallback` is what an absent key means here; `ok` what a value may be. */
+      kind: 'scalar';
+      fallback: string | null;
+      ok: (value: string) => boolean;
+    }
+  | {
+      /** A JSON object of settings, taken field by field: `fields` maps a name to this player's default. */
+      kind: 'fields';
+      fields: Json;
+      /** Version 1's object as this player keeps it. */
+      shape?: (theirs: Json) => Json;
+    }
+  | {
+      /** A map of entries that carry a time (`ts`), keyed by what was watched: the newer entry wins. */
+      kind: 'stamped';
+      limit?: number;
+    }
+  | {
+      /** A map of entries without a time: one comes over only where there is none here. */
+      kind: 'map';
+      /** Keyed by what was watched: the history's switch, the excluded folders and the forgotten apply. */
+      watched: boolean;
+      shape?: (theirs: unknown) => Json;
+    }
+  | {
+      /** A list of strings: this player's first, then version 1's that are not in it. */
+      kind: 'list';
+      limit: number;
+      watched: boolean;
+    }
+  | {
+      /** A JSON value taken whole where there is none here. */
+      kind: 'whole';
+    }
+);
+
+const oneOf =
+  (...values: string[]) =>
+  (value: string) =>
+    values.includes(value);
+const short = (value: string) => value.length <= 2048;
+const number = (value: string) => value.trim() !== '' && Number.isFinite(Number(value));
+
+/** Version 1 kept the downloaded subtitles as a list of paths; here each has its file's hash, or null. */
+function subsMap(theirs: unknown): Json {
+  if (Array.isArray(theirs)) return Object.fromEntries(theirs.filter((p) => typeof p === 'string').map((p) => [p, null]));
+  return theirs && typeof theirs === 'object' ? (theirs as Json) : {};
+}
+
+/** Version 1's single `videoClick` as the two this player keeps (`video-click.ts`, `migrateVideoClick`). */
+function windowShape(theirs: Json): Json {
+  const out = { ...theirs };
+  if (out.clickOne === undefined && out.clickTwo === undefined) {
+    if (out.videoClick === 'pause') Object.assign(out, { clickOne: 'pause', clickTwo: 'none' });
+    else if (out.videoClick === 'fullscreen') Object.assign(out, { clickOne: 'none', clickTwo: 'none' });
+  }
+  return out;
+}
+
+/**
+ * Every key that comes over. Not here on purpose: `resume` (version 1's own one-shot for its
+ * restart), `torrents` (a torrent comes with its data, which is moved separately), `thumbs` (its
+ * default changed sides), `handler` (a portable copy's registration, whose default is the opposite
+ * here), `tv-devices` (a diagnostic trace), `announce` (version 1's own news).
+ */
+export const RULES: Record<string, Rule> = {
+  // The history, and what is kept per video.
+  positions: { group: 'history', kind: 'stamped' },
+  titles: { group: 'history', kind: 'map', watched: true },
+  links: { group: 'history', kind: 'list', limit: 8, watched: true },
+  subs: { group: 'history', kind: 'map', watched: true, shape: subsMap },
+  tracks: { group: 'tracks', kind: 'stamped', limit: 300 },
+  'tracks.folder': { group: 'tracks', kind: 'stamped', limit: 200 },
+  picture: { group: 'tracks', kind: 'whole' },
+  audioOffsets: { group: 'tracks', kind: 'map', watched: false },
+  // Hotkeys: the changed ones only, by action; this player's loader drops an action it has not got.
+  keys: { group: 'keys', kind: 'map', watched: false },
+  // Settings.
+  history: { group: 'settings', kind: 'fields', fields: { enabled: true, linkPosters: true } },
+  volume: { group: 'settings', kind: 'scalar', fallback: '100', ok: number },
+  loop: { group: 'settings', kind: 'scalar', fallback: 'off', ok: oneOf('off', 'all', 'one', 'inf') },
+  amplify: { group: 'settings', kind: 'scalar', fallback: 'on', ok: oneOf('on', 'off') },
+  normalise: { group: 'settings', kind: 'scalar', fallback: 'off', ok: oneOf('on', 'off') },
+  sdrcolor: { group: 'settings', kind: 'scalar', fallback: 'mpv', ok: oneOf('mpv', 'system') },
+  frameStep: { group: 'settings', kind: 'fields', fields: { reverse: true } },
+  seek: {
+    group: 'settings',
+    kind: 'fields',
+    fields: { short: 5, long: 10, wheel: 'volume', wheelStep: 5, speedMod: 'alt', wheelPrefs: undefined },
+  },
+  playlist: { group: 'settings', kind: 'fields', fields: { queueFolder: true, autoAdvance: true } },
+  subLift: { group: 'settings', kind: 'scalar', fallback: '1', ok: oneOf('1', '0') },
+  sub2Place: { group: 'settings', kind: 'whole' },
+  locale: { group: 'settings', kind: 'scalar', fallback: null, ok: oneOf('ru', 'en', 'zh') },
+  // Not the geometry (another window, in another player's pixels), not `remember`, `alwaysOnTop` or
+  // the fullscreen mask: how the window behaves around a film, which is the viewer's habit.
+  window: {
+    group: 'settings',
+    kind: 'fields',
+    shape: windowShape,
+    fields: {
+      fitToVideo: true,
+      videoSize: false,
+      snapMini: true,
+      autoHide: 'always',
+      hideDelay: 1200,
+      cursorHide: 'controls',
+      pinch: 'resize',
+      clickOne: 'pause',
+      clickTwo: 'fullscreen',
+      pauseShowsBar: true,
+    },
+  },
+  timeRemaining: { group: 'settings', kind: 'scalar', fallback: '0', ok: oneOf('1', '0') },
+  seekbarThickness: { group: 'settings', kind: 'scalar', fallback: 'normal', ok: oneOf('normal', 'thick', 'thicker') },
+  torrent: {
+    group: 'settings',
+    kind: 'fields',
+    fields: { seeding: false, portForward: false, vpnAsk: true, proxy: '', encryption: 'on', route: { kind: 'auto' } },
+  },
+  catalog: { group: 'settings', kind: 'scalar', fallback: null, ok: oneOf('off') },
+  indexer: { group: 'settings', kind: 'scalar', fallback: '', ok: short },
+  indexerApiKey: { group: 'settings', kind: 'scalar', fallback: '', ok: short },
+  tmdb: { group: 'settings', kind: 'scalar', fallback: 'https://tmdb.frameplayer.app', ok: short },
+  tmdbCdn: { group: 'settings', kind: 'scalar', fallback: null, ok: oneOf('blocked') },
+  releaseSort: { group: 'settings', kind: 'scalar', fallback: null, ok: oneOf('seeders', 'size') },
+  releaseHideDead: { group: 'settings', kind: 'scalar', fallback: null, ok: oneOf('on') },
+  releaseFloor: { group: 'settings', kind: 'scalar', fallback: null, ok: oneOf('720', '1080', '2160') },
+  castMode: { group: 'settings', kind: 'scalar', fallback: 'auto', ok: oneOf('auto', 'prepare', 'hls') },
+  castCacheCap: { group: 'settings', kind: 'scalar', fallback: '20', ok: oneOf('0', '5', '20', '50') },
+  'tv-hosts': { group: 'settings', kind: 'list', limit: 8, watched: false },
+  'airplay-mode': { group: 'settings', kind: 'scalar', fallback: 'auto', ok: oneOf('auto', 'tracks', 'original') },
+  'airplay-refusals': { group: 'settings', kind: 'map', watched: false },
+  relay: { group: 'settings', kind: 'scalar', fallback: 'relay.frameplayer.app', ok: short },
+  syncName: { group: 'settings', kind: 'scalar', fallback: '', ok: (v) => v.length <= 32 },
+};
+
+const HISTORY_KEY = `${PREFIX}history`;
+
+function object(raw: string | null | undefined): Json | null {
+  if (!raw) return null;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Json) : null;
+  } catch {
+    return null;
+  }
+}
+
+function parsed(raw: string | null | undefined): unknown {
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+function strings(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+}
+
+/** The keys of version 1's that are not taken, by name: what the import's record says it left. */
+export function unknownKeys(theirs: Stored): string[] {
+  return Object.keys(theirs)
+    .filter((key) => key.startsWith(PREFIX) && !(key.slice(PREFIX.length) in RULES))
+    .sort();
+}
+
+/** Version 1's entries cut down to the keys that may come over, for the groups asked for. */
+export function allowed(theirs: Stored, groups: ReadonlySet<Group>): Stored {
+  const out: Stored = {};
+  for (const [key, value] of Object.entries(theirs)) {
+    if (!key.startsWith(PREFIX) || typeof value !== 'string') continue;
+    const name = key.slice(PREFIX.length);
+    const rule = RULES[name];
+    // The privacy settings travel with any group: an excluded folder stays excluded.
+    if (rule && (groups.has(rule.group) || key === HISTORY_KEY)) out[key] = value;
+  }
+  return out;
+}
+
+export interface Merge {
+  /** What to write here, by full key. */
+  writes: Stored;
+  /** How many things each key brought: entries, fields, or 1 for a value. Keys that brought nothing are absent. */
+  taken: Record<string, number>;
+}
+
+/** How many things a group brought. */
+export function takenBy(merge: Merge, group: Group): number {
+  return Object.entries(merge.taken).reduce((sum, [name, n]) => sum + (RULES[name]?.group === group ? n : 0), 0);
+}
+
+/**
+ * Version 1's values (`theirs`) against what is here (`ours`, read by full key), for these groups.
+ * Nothing is written by this: the answer is what to write.
+ */
+export function merge(theirs: Stored, ours: (key: string) => string | null, groups: ReadonlySet<Group>): Merge {
+  const writes: Stored = {};
+  const taken: Record<string, number> = {};
+  const put = (name: string, value: unknown, n: number) => {
+    if (n <= 0) return;
+    writes[PREFIX + name] = typeof value === 'string' ? value : JSON.stringify(value);
+    taken[name] = n;
+  };
+
+  // The privacy settings first: everything after is filtered by them as they will be.
+  const theirPrefs = object(theirs[HISTORY_KEY]) ?? {};
+  const ourPrefs = object(ours(HISTORY_KEY)) ?? {};
+  const prefs: Json = { ...ourPrefs };
+  let prefFields = 0;
+  if (groups.has('settings')) prefFields = takeFields(prefs, theirPrefs, (RULES.history as { fields: Json }).fields);
+  const excluded = strings(ourPrefs.excluded);
+  const added = strings(theirPrefs.excluded).filter((root) => !excluded.includes(root));
+  if (added.length) prefs.excluded = [...excluded, ...added];
+  // An excluded folder is not counted as a setting brought over: it is a promise kept.
+  if (prefFields || added.length) {
+    writes[HISTORY_KEY] = JSON.stringify(prefs);
+    if (prefFields) taken.history = prefFields;
+  }
+  const roots = strings(prefs.excluded);
+  const historyOn = prefs.enabled !== false && theirPrefs.enabled !== false;
+  const forgotten = parseForgotten(ours(FORGOTTEN_KEY));
+  /**
+   * Whether something kept about this video may come over, given when version 1 wrote it (0: it
+   * does not say). What was forgotten here stays forgotten unless version 1's is newer.
+   */
+  const mayCome = (id: string, ts: number) => {
+    if (!historyOn || roots.some((root) => pathUnder(id, root))) return false;
+    const gone = forgottenAt(forgotten, id);
+    return gone === 0 || ts > gone;
+  };
+
+  for (const [name, rule] of Object.entries(RULES)) {
+    if (name === 'history' || !groups.has(rule.group)) continue;
+    const key = PREFIX + name;
+    const raw = theirs[key];
+    if (typeof raw !== 'string') continue;
+    const mine = ours(key);
+    switch (rule.kind) {
+      case 'scalar': {
+        const here = mine ?? rule.fallback;
+        if (rule.ok(raw) && raw !== rule.fallback && here === rule.fallback) put(name, raw, 1);
+        break;
+      }
+      case 'whole': {
+        if (mine === null && parsed(raw) !== undefined) put(name, raw, 1);
+        break;
+      }
+      case 'fields': {
+        const source = object(raw);
+        if (!source) break;
+        const target = object(mine) ?? {};
+        put(name, target, takeFields(target, rule.shape ? rule.shape(source) : source, rule.fields));
+        break;
+      }
+      case 'stamped': {
+        const source = object(raw);
+        if (!source) break;
+        const target = object(mine) ?? {};
+        let n = 0;
+        for (const [id, entry] of Object.entries(source)) {
+          const ts = stamp(entry);
+          if (!mayCome(id, ts)) continue;
+          // An entry without a time is taken only where there is none.
+          if (id in target && ts <= stamp(target[id])) continue;
+          target[id] = entry;
+          n++;
+        }
+        put(name, rule.limit ? newest(target, rule.limit) : target, n);
+        break;
+      }
+      case 'map': {
+        const value = parsed(raw);
+        const source = rule.shape ? rule.shape(value) : value && typeof value === 'object' && !Array.isArray(value) ? (value as Json) : null;
+        if (!source) break;
+        const target = object(mine) ?? {};
+        let n = 0;
+        for (const [id, entry] of Object.entries(source)) {
+          if (id in target) continue;
+          // No time of its own: its video's position says when.
+          if (rule.watched && !mayCome(id, timeOf(theirs, id))) continue;
+          target[id] = entry;
+          n++;
+        }
+        put(name, target, n);
+        break;
+      }
+      case 'list': {
+        if (rule.watched && (!historyOn || forgotten.cleared)) break;
+        const target = strings(parsed(mine));
+        const fresh = strings(parsed(raw)).filter((item) => !target.includes(item));
+        const room = Math.max(0, rule.limit - target.length);
+        put(name, [...target, ...fresh.slice(0, room)], Math.min(fresh.length, room));
+        break;
+      }
+    }
+  }
+  return { writes, taken };
+}
+
+/** Version 1's fields into `target` where it has none or still has the default. Answers how many. */
+function takeFields(target: Json, source: Json, fields: Json): number {
+  let n = 0;
+  for (const [field, fallback] of Object.entries(fields)) {
+    const value = source[field];
+    if (value === undefined || value === null) continue;
+    const here = field in target ? target[field] : fallback;
+    // Their default is nothing to bring; ours standing means the viewer has not chosen here.
+    if (same(value, fallback) || !same(here, fallback)) continue;
+    target[field] = value;
+    n++;
+  }
+  return n;
+}
+
+function stamp(entry: unknown): number {
+  const ts = (entry as { ts?: unknown } | null)?.ts;
+  return typeof ts === 'number' && Number.isFinite(ts) ? ts : 0;
+}
+
+/**
+ * When version 1 last touched this video, for an entry that has no time of its own (a title, a
+ * downloaded subtitle): its position's time, or 0.
+ */
+function timeOf(theirs: Stored, id: string): number {
+  return stamp(object(theirs[`${PREFIX}positions`])?.[id]);
+}
+
+/** The `limit` newest entries of a stamped map. */
+function newest(map: Json, limit: number): Json {
+  const entries = Object.entries(map);
+  if (entries.length <= limit) return map;
+  return Object.fromEntries(entries.sort((a, b) => stamp(b[1]) - stamp(a[1])).slice(0, limit));
+}

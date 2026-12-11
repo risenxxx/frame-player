@@ -1509,7 +1509,8 @@ and only for the formats whose meaning is unambiguous.
 
 **Where it stands (2026-12-09):** built (`Onboarding.svelte`, `onboarding-steps.ts`) in a shape of its own: the
 look and the accent in one panel with the language as a control of it, the import of version 1's data when there
-is some, the habits people differ on, and what to know before the first film. Not in it, against the plan below:
+is some (built 2026-12-11 without the torrents: `docs/v2-beta-release.md`, "Migration", "Where it stands"), the habits
+people differ on, and what to know before the first film. Not in it, against the plan below:
 the preset (V2-7 is not built), file types, and the privacy step, which arrives with V2-24 and V2-25.
 
 Shown once after installation, and again in a shorter form after a version
@@ -1769,7 +1770,7 @@ What was decided (2026-12-10) and built:
    its next start, and the old path's marker is dropped.
 3. **Beside a version 1 portable copy.** Nothing moves one: version 2 keeps
    its own folder (step 1) and never writes version 1's `.data`; reading it is
-   what the import does (`importV1`, not ported yet). For the import, decided:
+   what the import does (`import_v1.rs`; the torrents are not moved by it yet). For the import, decided:
    torrents on another drive than version 2's cache go through **copy, verify,
    then delete the original**, as when the viewer picks another drive; never a
    move without the verification, and a failed verification leaves the

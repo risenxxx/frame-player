@@ -1,0 +1,86 @@
+/**
+ * An import that was asked for, waiting for the next start.
+ *
+ * The page's modules read their stores once, as they are evaluated, and write them back whole (the
+ * window's settings at every close): values written under a running page would be read by nobody
+ * and then overwritten. So the import step keeps what it took from version 1 under one key and
+ * restarts the player, and `applyPending` — the first thing `main.ts` runs, before any module that
+ * reads a store — merges it into the stores as they are then. An import that could not restart
+ * lands at the next start all the same.
+ *
+ * A leaf: nothing here, or under it, reads a store while it is evaluated.
+ */
+import { GROUPS, allowed, merge, takenBy, unknownKeys, type Group, type Stored } from './merge';
+
+const PENDING_KEY = 'frameplayer.importPending';
+/** The last import: when, from what kind of copy, which groups, how much. No value of version 1's. */
+export const IMPORTED_KEY = 'frameplayer.imported';
+
+export interface Imported {
+  at: number;
+  /** `installed` or `portable`. */
+  kind: string;
+  groups: Group[];
+  /** How many things each group brought. */
+  taken: Partial<Record<Group, number>>;
+  /** Version 1's keys this player does not take, by name. */
+  left: string[];
+}
+
+interface Pending {
+  kind: string;
+  groups: Group[];
+  entries: Stored;
+  left: string[];
+}
+
+/** Keep version 1's entries for the next start: only the keys that may come over, for these groups. */
+export function stashPending(kind: string, theirs: Stored, groups: ReadonlySet<Group>) {
+  const pending: Pending = { kind, groups: GROUPS.filter((g) => groups.has(g)), entries: allowed(theirs, groups), left: unknownKeys(theirs) };
+  localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+}
+
+/** The import applied at this start, for the page to say so; null when there was none. */
+let applied: Imported | null = null;
+export function appliedAtStart(): Imported | null {
+  return applied;
+}
+
+export function lastImport(): Imported | null {
+  try {
+    const record = JSON.parse(localStorage.getItem(IMPORTED_KEY) ?? 'null') as Imported | null;
+    return record && typeof record === 'object' && typeof record.at === 'number' ? record : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Merge a waiting import into the stores. Never throws: a start must not depend on it. */
+export function applyPending(now = Date.now()): Imported | null {
+  try {
+    const raw = localStorage.getItem(PENDING_KEY);
+    if (!raw) return null;
+    // Gone first: an entry that cannot be applied must not be tried at every start.
+    localStorage.removeItem(PENDING_KEY);
+    const pending = JSON.parse(raw) as Partial<Pending> | null;
+    if (!pending || typeof pending.entries !== 'object' || !pending.entries || !Array.isArray(pending.groups)) return null;
+    const groups = new Set(GROUPS.filter((g) => pending.groups?.includes(g)));
+    const result = merge(pending.entries, (key) => localStorage.getItem(key), groups);
+    for (const [key, value] of Object.entries(result.writes)) localStorage.setItem(key, value);
+    const taken: Imported['taken'] = {};
+    for (const group of groups) taken[group] = takenBy(result, group);
+    applied = {
+      at: now,
+      kind: typeof pending.kind === 'string' ? pending.kind : 'installed',
+      groups: [...groups],
+      taken,
+      left: Array.isArray(pending.left) ? pending.left.filter((k) => typeof k === 'string') : [],
+    };
+    localStorage.setItem(IMPORTED_KEY, JSON.stringify(applied));
+    if (applied.left.length) console.info('import: keys of version 1 not taken:', applied.left.join(', '));
+    return applied;
+  } catch (e) {
+    console.warn('import: the waiting import was not applied:', e);
+    return null;
+  }
+}

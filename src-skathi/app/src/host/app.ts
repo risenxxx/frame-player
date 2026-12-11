@@ -39,6 +39,18 @@ export function revealItemInDir(path: string): Promise<void> {
   return call('app.revealItemInDir', () => appShell.showItemInFolder(String(path ?? '')));
 }
 
+/**
+ * The player quits and starts again: the host's own (`relaunch.rs`), since Skathi's `app.restart`
+ * refuses in an embedded host. What the page must have on disk before the next start is written
+ * before this is called; a host without the call refuses.
+ */
+export function restartApp(): Promise<void> {
+  return call('app.restart', () => {
+    if (!optional.restart) throw 'this host cannot restart';
+    optional.restart();
+  });
+}
+
 // Feature `deepLinks`. TODO(skathi-api): `appLaunch` (`registerProtocol`, `url`, its `launch` event),
 // which is Windows' alone so far (on macOS a link that opens the app is not delivered), and which an
 // embedder gets only with `Builder::desktop_launch(true)` and `"singleInstance"`: a second launch

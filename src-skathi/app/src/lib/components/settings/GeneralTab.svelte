@@ -40,6 +40,7 @@
   import SettingRow from '$lib/components/settings/SettingRow.svelte';
   import SwitchRow from '$lib/components/settings/SwitchRow.svelte';
   import { onMount } from 'svelte';
+  import { onboardingOffered } from '$lib/onboarding.svelte';
 
   // Read whenever the page opens: another application, or the viewer in Finder, may have taken a
   // type since the last look.
@@ -64,6 +65,12 @@
     if (s.audio.ours > 0 || defaultApp.audio) return t(s.allVideo ? 'set.default_app_all_audio' : 'set.default_app_some_audio', n);
     return t(s.allVideo ? 'set.default_app_all' : 'set.default_app_some', n);
   }
+
+  interface Props {
+    /// Opens the import from version 1 over the player.
+    onImport: () => void;
+  }
+  let { onImport }: Props = $props();
 </script>
 
 {#snippet windowSwitch(key: WindowSwitch, id: MessageKey, hint?: string)}
@@ -253,6 +260,17 @@
   <div class="set-group">{t('sec.portable')}</div>
   <div class="set-panel">
     <div class="settings-foot set-note">{t('set.portable_foot', { path: portable.location })}</div>
+  </div>
+{/if}
+
+<!-- The import from version 1: the setup's step, opened by itself. It is shown over the demo, so only
+     where the setup itself can be. -->
+{#if onboardingOffered()}
+  <div class="set-group">{t('sec.import_v1')}</div>
+  <div class="set-panel">
+    <SettingRow id="set.import_v1" hint={t('set.import_v1_hint')}>
+      <button class="btn-outline btn-sm" onclick={onImport}>{t('set.import_v1_open')}</button>
+    </SettingRow>
   </div>
 {/if}
 

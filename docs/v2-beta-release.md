@@ -938,6 +938,36 @@ dictionaries):
 
 ## Migration
 
+### Where it stands (2026-12-11)
+
+Built, as onboarding's import step and Settings → General → "Import from Frame Player 1":
+
+- **Found**: the installed copy on both systems; on Windows also a portable copy, by the magnet
+  candidacy's command or a folder the viewer chooses. The version is not read, so the screen says
+  "Frame Player 1". Whether a source holds anything is found by reading it.
+- **Running**: macOS by bundle identifier; Windows by the store's `LOCK`, which the web view keeps
+  open (an open that shares nothing fails), so it is the store that is asked and not a process list.
+- **Read**: the web view's store from a copy that is deleted afterwards. macOS through the system's
+  `libsqlite3`; Windows through `rusty-leveldb`, tested against a store Chromium itself wrote
+  (`src-skathi/src/import-fixture/`) and **not yet against a WebView2 profile of a real version 1**.
+- **Merged**: by the rules under "Merging two sources", with these differences. V2-3's settings file
+  does not exist yet, so everything goes into the page's `localStorage`, and "still the default" is
+  decided per key against a table of this player's defaults (`RULES`, `lib/import-v1/merge.ts`).
+  The merge runs at the next start, before the page reads its stores, and the import step restarts
+  the player for it (`src-skathi/src/relaunch.rs`: Skathi's `app.restart` is not an embedder's, so the
+  host starts itself again and the new process waits for the old one to end). Tombstones are a time per forgotten video, filed under a hash of its identity,
+  and the time of the last clear (`frameplayer.forgotten`).
+- **Files**: subtitle fonts, mpv.conf's active lines this player's file does not set (as options
+  written into version 2's own file, not as a copied file), the viewer's own OpenSubtitles key.
+
+Not taken, against "What migrates": the window's geometry and `remember`; `thumbs` (the exact
+preview's default changed sides, and version 1 stored its default); `tv-devices`; `handler`.
+
+Not built: **the torrents** (the remembered list and the move, "Torrents" below; the screen says
+they stay in version 1), the OpenSubtitles sign-in (the viewer signs in again on both systems),
+version 1's version number on the screen, the watch for version 1 starting during a move (nothing
+is moved yet).
+
 ### Version 2 reads version 1's data itself
 
 Decision 2. There is no export from version 1. The importer reads:

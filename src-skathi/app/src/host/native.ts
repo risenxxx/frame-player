@@ -1,13 +1,14 @@
 // The host's own modules, and the one file that imports them. `native:mpv`, `native:cast`,
-// `native:torrents`, `native:catalog`, `native:subtitles` and `native:ytdlp` are defined in Rust
+// `native:torrents`, `native:catalog`, `native:subtitles`, `native:ytdlp` and `native:importv1` are defined in Rust
 // (`src-skathi/src/{macos,windows}/app.rs`, `cast_module.rs`, `torrent_module.rs`, `catalog_module.rs`,
-// `subtitles_module.rs`, `ytdlp.rs`) and typed in
+// `subtitles_module.rs`, `ytdlp.rs`, `import_v1.rs`) and typed in
 // `native-modules.d.ts`; the window and dropped files come from Skathi's own `skathi:app` (the same
 // objects under `@skathi-native/runtime` are its deprecated spelling). Everything else under
 // `host/` goes through what this file exports, and the page goes through those typed modules:
 // only the shell and the developer drivers (`src/shell`, `src/dev`) may read this file directly.
 import * as nativeCast from 'native:cast';
 import * as nativeCatalog from 'native:catalog';
+import * as nativeImportV1 from 'native:importv1';
 import * as nativeMpv from 'native:mpv';
 import * as nativeSubtitles from 'native:subtitles';
 import * as nativeTorrents from 'native:torrents';
@@ -28,6 +29,7 @@ export const torrents: typeof nativeTorrents | null = embedded ? nativeTorrents 
 export const catalog: typeof nativeCatalog | null = embedded ? nativeCatalog : null;
 export const subtitles: typeof nativeSubtitles | null = embedded ? nativeSubtitles : null;
 export const ytdlp: typeof nativeYtdlp | null = embedded ? nativeYtdlp : null;
+export const importV1: typeof nativeImportV1 | null = embedded ? nativeImportV1 : null;
 
 /**
  * Calls a host may not have: an older build, or the other system's. Each is asked for through
@@ -156,6 +158,8 @@ export interface OptionalCalls {
   updateState(): unknown;
   /** The downloaded release applied: the window closes and the new version starts. */
   updateApply(): void;
+  /** The player quits and starts again (relaunch.rs). */
+  restart(): void;
 }
 export const optional = mpv as unknown as Partial<OptionalCalls>;
 
