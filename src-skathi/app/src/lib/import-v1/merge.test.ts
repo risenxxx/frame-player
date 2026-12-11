@@ -194,7 +194,10 @@ describe('a store with a limit', () => {
 describe('more forgotten videos than are remembered by name', () => {
   it('leave a time before which nothing comes back', () => {
     localStorage.clear();
-    for (let i = 0; i <= 2000; i++) noteForgotten(`/Films/${i}.mkv`, 1000 + i);
+    // As 2000 removals left it; the one after them is what makes room.
+    const ids = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [markOf(`/Films/${i}.mkv`), 1000 + i]));
+    localStorage.setItem(FORGOTTEN_KEY, json({ cleared: 0, ids, before: 0 }));
+    noteForgotten('/Films/2000.mkv', 3000);
     const forgotten = parseForgotten(localStorage.getItem(FORGOTTEN_KEY));
     expect(Object.keys(forgotten.ids)).toHaveLength(2000);
     // The first one's mark went for room: it is still forgotten, as of its time.
