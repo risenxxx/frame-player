@@ -199,25 +199,29 @@ once for every position); `piece_tracker.rs` tests what peers are handed: upstre
 stream, the window then the rest from the stream after a seek, two streams, and a stream that moves
 only its own file.
 
-**Measured** with `stream_bench` (its `seek_ahead_mib` / `seek_behind_mib`: what the minute after
-the seek added to the file past the seek point and before it), on the Ubuntu 24.04.3 desktop torrent
+**Measured** with `stream_bench` (its `seek_ahead_mib` / `seek_behind_mib`: the checked pieces the
+minute after the seek added to the file past the seek point and before it, read from the buffer map
+— bytes verified, not bytes received, so a duplicate transfer or a piece still incomplete at the end
+counts in neither), on the Ubuntu 24.04.3 desktop torrent
 (256 KiB pieces), four runs of each build alternated, each from an empty folder:
 
 | | without | with |
 |---|---|---|
-| Fetched past the seek point in the minute after it | 78, 97, 154, 475 MiB | 1217, 1412, 2647, 2650 MiB |
-| Fetched before it | 970, 1163, 1267, 2132 MiB | 111, 136, 142, 146 MiB |
-| Share of the minute's bytes past the seek point | 6–33% | 91–95% |
+| Checked past the seek point in the minute after it | 78, 97, 154, 475 MiB | 1217, 1412, 2647, 2650 MiB |
+| Checked before it | 970, 1163, 1267, 2132 MiB | 111, 136, 142, 146 MiB |
+| Share of the minute's checked bytes past the seek point | 6–33% | 91–95% |
 | Resume after the seek (median) | 11.3 s (5.1–28.4) | 4.0 s (3.5–14.9) |
 | Played in the minute after the seek (median) | 33.0 s (21.7–44.6) | 45.8 s (34.4–56.5) |
 
 Where the bytes went is the result: the swarm's rate varied between runs by a factor of two (2.4 to
 5.0 GB fetched over both minutes, the two fastest runs both with the patch), and the time figures
-move with it, so they are reported and not claimed. The ~140 MiB still fetched before the seek point
+move with it, so they are reported and not claimed. The ~140 MiB still checked before the seek point
 with the patch was not traced further.
 
-**Expiry.** Upstream has no equivalent at the time of writing; a release that orders the queue from
-a stream's position, or that adds piece deadlines, ends it.
+**Expiry.** Upstream has no equivalent at the time of writing. It ends when upstream itself orders
+the queue from a stream's position, or when the player is changed to drive an upstream mechanism
+that does (piece deadlines, say) — an API for deadlines alone does not, since nothing here would set
+them, and dropping the patch then would bring back the old order after a seek.
 
 ## librqbit-dht 9.0.1 — tolerate UDP recv errors (Windows)
 
