@@ -57,6 +57,7 @@ import {
 } from './player.svelte';
 import { queueTorrent } from './playlist.svelte';
 import { isMagnet, isTorrentLink, magnetFor, parseTorrentUrl, torrentId } from './source';
+import { isStandInTitle } from './stand-in-title';
 import {
   findFeedUpdate,
   isFeedLink,
@@ -656,8 +657,6 @@ function overtaken(run: Attempt, got: { info_hash: string } | null | undefined):
  * Guarded on `filePath` at both ends, because a second and a half is long enough
  * for the viewer to have opened something else.
  */
-const withoutQuery = (name: string) => name.split(/[?#]/)[0];
-
 export function resolveTitleIfMissing() {
   opening.resolvedTitle = null;
   const src = player.filePath;
@@ -670,13 +669,9 @@ export function resolveTitleIfMissing() {
     if (player.filePath !== src || (player.mediaTitleOf === src && player.ownTitle)) return;
     // Earlier builds remembered mpv's stand-in (the file name) as a link's
     // title; one of those, read back, is not a title and must not end the
-    // lookup either. Compared without the query, because it may be the name of
-    // the same link with another tracking query (`sourceId` counts them as
-    // one) — and without anything more: a real title may begin with the
-    // file's name.
+    // lookup either (`isStandInTitle` says what counts as one).
     const name = player.filename;
-    const standIn = (title: string) => !!name && withoutQuery(title) === withoutQuery(name);
-    void resolveTitle(src, standIn).then((title) => {
+    void resolveTitle(src, (title) => isStandInTitle(title, name)).then((title) => {
       if (title && player.filePath === src) opening.resolvedTitle = title;
     });
   }, TITLE_LOOKUP_DELAY);

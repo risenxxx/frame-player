@@ -112,6 +112,19 @@ export function followTitle() {
   title.barTitleText = title.displayTitle;
 }
 
+/// The playlist position moved but the file did not: the playing entry was
+/// dragged in the queue, or one before it was removed. `playlistStepped` was
+/// set on the chance of a step, and nothing would clear it — `slideTitle`
+/// runs only when a file opens — so the bar stopped following its title until
+/// the next file. Called once the bridge has read that the entry now at the
+/// new position is the file still playing, and only while the bar still names
+/// that file: in a real step the bar names the file leaving.
+export function playlistReordered() {
+  if (!title.playlistStepped || title.barTitleOf !== fileKey()) return;
+  title.playlistStepped = false;
+  followTitle();
+}
+
 /// Debounced on purpose: opening a file changes the title two or three times
 /// in quick succession (cleared, then the filename, then the container's own
 /// title), and each one is a native title-bar relayout on the main thread

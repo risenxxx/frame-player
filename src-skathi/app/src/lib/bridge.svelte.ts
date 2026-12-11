@@ -13,7 +13,7 @@
 
 import { demoFileLoaded, demoLoadFailed, yieldToFile } from './onboarding.svelte';
 import { mainWindow, ProgressBarStatus, windowPictureCovered } from '$host/window';
-import { setProperty } from '$host/mpv';
+import { getProperty, setProperty } from '$host/mpv';
 import { WHITE } from './accent';
 import { accent } from './accent.svelte';
 import { cast, castFollowing, endCast } from './cast.svelte';
@@ -59,7 +59,7 @@ import { cancelStep, schedulePrewarm, step, USE_STEP_ENGINE } from './step-engin
 import { syncNoteFileLoaded, syncNoteLoadFailed, syncNoteLoadStarting, syncNotePlaybackRestart } from './sync/apply.svelte';
 import { noteFileOpened, notePlaying } from './skip-detect.svelte';
 import { maybeStartThumbs } from './thumbs.svelte';
-import { slideTitle, title } from './title.svelte';
+import { playlistReordered, slideTitle, title } from './title.svelte';
 import { attachTorrentSubtitles, releaseTorrent, torrent } from './torrent.svelte';
 import { applyTiming, restoreTrackChoice } from './tracks.svelte';
 import { restoreUpscale, upscaleSourceChanged } from './upscale.svelte';
@@ -288,9 +288,20 @@ function onPlayerProperty(name: ObservedName) {
         // before the new filename, so the flag is always set in time.
         title.playlistStepped = true;
         title.lastPlaylistPos = player.playlistPos;
+        void checkReorder(player.playlistPos, player.filePath);
       }
       break;
   }
+}
+
+/// A position change is a step only if another file comes with it. Asked of
+/// mpv rather than the queue mirror, which reloads after the move. The path is
+/// the one playing when the position moved: in a real step the entry there is
+/// the next file, so the flag stays for its slide.
+async function checkReorder(pos: number, path: string | null) {
+  if (!path || pos < 0) return;
+  const at = await getProperty(`playlist/${pos}/filename`, 'string').catch(() => null);
+  if (at === path && player.filePath === path && title.lastPlaylistPos === pos) playlistReordered();
 }
 
 function onFileLoaded() {

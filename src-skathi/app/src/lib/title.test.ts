@@ -14,7 +14,7 @@ vi.mock('$host/mpv', async (orig) => ({
 }));
 
 import { player } from './player.svelte';
-import { followTitle, slideTitle, title } from './title.svelte';
+import { followTitle, playlistReordered, slideTitle, title } from './title.svelte';
 
 const LINK = 'https://www.youtube.com/watch?v=abc123';
 
@@ -102,5 +102,26 @@ describe('followTitle', () => {
     player.mediaTitle = 'Late Title';
     followTitle();
     expect(title.barTitleText).toBe('');
+  });
+});
+
+describe('playlistReordered', () => {
+  it('lets the bar follow again after the playing entry moved in the queue', () => {
+    openLink();
+    title.playlistStepped = true;
+    playlistReordered();
+    expect(title.playlistStepped).toBe(false);
+    player.mediaTitle = 'A Real Video Name';
+    followTitle();
+    expect(title.barTitleText).toBe('A Real Video Name');
+  });
+
+  it('leaves a real step its slide', () => {
+    openLink();
+    title.playlistStepped = true;
+    player.filePath = '/media/Next.mkv';
+    player.filename = 'Next.mkv';
+    playlistReordered();
+    expect(title.playlistStepped).toBe(true);
   });
 });
