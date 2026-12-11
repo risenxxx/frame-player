@@ -64,8 +64,18 @@ struct Header(*mut ffmpeg::sys::AVFormatContext);
 /// Whether this is a file on disk as far as its spelling says: no scheme. FFmpeg opens a URL as
 /// readily as a path, and nothing here is to make a request: a link whose name ends in `.mp3` is
 /// sorted with the audio files by the page, and its length, tags and cover are simply not known.
+/// A scheme is two or more of its characters before the first colon, with or without `//` after
+/// it (FFmpeg takes `http:host/a.mp3` too); one letter is a Windows drive. A file whose own name
+/// begins that way (`mix:live.mp3`, opened by a relative path) is refused with them, which costs
+/// it its cover and nothing else: the paths that come here are absolute.
 fn is_local(path: &str) -> bool {
-    !path.contains("://")
+    let Some((before, _)) = path.split_once(':') else {
+        return true;
+    };
+    let scheme = before.len() > 1
+        && before.starts_with(|c: char| c.is_ascii_alphabetic())
+        && before.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+    !scheme
 }
 
 impl Header {
@@ -263,7 +273,11 @@ mod tests {
     fn a_link_is_never_opened() {
         assert!(is_local("/Users/x/Music/a.mp3"));
         assert!(is_local(r"C:\Music\a.mp3"));
+        assert!(is_local("/Users/x/Music/12:30 live.mp3"));
+        assert!(is_local(r"\\server\share\a.mp3"));
         assert!(!is_local("https://example.invalid/a.mp3"));
+        assert!(!is_local("http:127.0.0.1:8765/a.mp3"));
+        assert!(!is_local("concat:a.mp3|b.mp3"));
         assert_eq!(durations(&["http://127.0.0.1:9/a.mp3".into()]), vec![None]);
         assert_eq!(track_numbers(&["http://127.0.0.1:9/a.mp3".into()]), vec![None]);
         assert_eq!(cover_bytes("http://127.0.0.1:9/a.mp3"), None);
