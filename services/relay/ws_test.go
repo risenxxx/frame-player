@@ -622,3 +622,43 @@ func TestExtensionsCannotReachTheLayout(t *testing.T) {
 		}
 	}
 }
+
+// Two players, two schemes: the page offers both, and the one that made the
+// link (`?v=2` for Frame Player 2) first, as the button. The code is the same.
+func TestTheInvitationOffersBothPlayersTheLinksOwnFirst(t *testing.T) {
+	s, _ := startRelay(t, nil)
+	withRoom(t, s, "ABC123")
+	render := func(query string) string {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/j/ABC123"+query, nil)
+		req.SetPathValue("code", "ABC123")
+		req.Header.Set("Accept-Language", "en")
+		s.serveJoinPage(rec, req)
+		return rec.Body.String()
+	}
+	button := func(page string) string {
+		const open = `<a class="go" href="`
+		i := strings.Index(page, open)
+		if i < 0 {
+			return ""
+		}
+		rest := page[i+len(open):]
+		return rest[:strings.Index(rest, `"`)]
+	}
+	for _, c := range []struct{ query, first, second string }{
+		{"", "frameplayer://join/ABC123", "frameplayer2://join/ABC123"},
+		{"?v=1", "frameplayer://join/ABC123", "frameplayer2://join/ABC123"},
+		{"?v=2", "frameplayer2://join/ABC123", "frameplayer://join/ABC123"},
+	} {
+		page := render(c.query)
+		if got := button(page); got != c.first {
+			t.Errorf("%q: the button opens %q, want %q", c.query, got, c.first)
+		}
+		if !strings.Contains(page, `<a class="also" href="`+c.second+`"`) {
+			t.Errorf("%q: the other player (%s) is not offered", c.query, c.second)
+		}
+	}
+	if !strings.Contains(render("?v=2"), "Open in Frame\u00a0Player\u00a02") {
+		t.Error("Frame Player 2's button does not say which player it opens")
+	}
+}
