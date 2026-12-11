@@ -186,6 +186,23 @@ describe('leaveNothing', () => {
     await Promise.all([cleanup, watch]);
     expect(order).toEqual(['removed', 'add']);
   });
+
+  it('does not go on to the host when the open is let go of during the wait', async () => {
+    const h = nextHash();
+    vi.mocked(torrentList).mockResolvedValue([{ info_hash: h, path: `/t/${h}` }]);
+    let finish!: () => void;
+    vi.mocked(torrentForget).mockImplementationOnce(() => new Promise((r) => (finish = () => r(0))));
+    const cleanup = leaveNothing(h, `/t/${h}`, openedSince());
+    await vi.waitFor(() => expect(torrentForget).toHaveBeenCalled());
+    const { addTorrent, forgetResolve } = await import('./session');
+    const watch = addTorrent(magnet(h), { player: false });
+    await settle();
+    forgetResolve();
+    finish();
+    await cleanup;
+    await expect(watch).rejects.toThrow('superseded');
+    expect(torrentAdd).not.toHaveBeenCalled();
+  });
 });
 
 describe('openedSince', () => {
