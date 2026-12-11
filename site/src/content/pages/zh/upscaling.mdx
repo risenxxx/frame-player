@@ -1,6 +1,6 @@
 ---
-title: Anime4K 模式与 ArtCNN 超分辨率，无需配置文件 · Frame Player
-description: ArtCNN 与 Anime4K 对比：C4F16、C4F32、DS、DN 是什么意思，每帧耗时多少，以及如何在 Windows 和 Mac 上使用，无需编辑 mpv.conf。
+title: "ArtCNN 与 Anime4K：C4F16、C4F32 与 A、B、C 模式 · Frame Player"
+description: "ArtCNN_C4F16 和 C4F32 是什么，与 Anime4K 的 A、B、C 模式有何不同，每帧耗时多少，以及如何在 Windows 和 Mac 上使用，无需编辑 mpv.conf。"
 heading: 神经网络超分辨率，不用写配置文件
 lede: 老的 480p 剧集或 720p 动画放到大屏幕上会显得发虚，因为普通缩放只能把已有的像素摊开。Frame Player 可以改用神经网络来放大：实拍视频用 ArtCNN，动画用 Anime4K。从菜单中选择，作用于单个文件或整季，而且只在画面确实被放大时才运行。
 eyebrow: 超分辨率
@@ -66,7 +66,7 @@ import Note from '../../../components/prose/Note.astro'
 
 ## ArtCNN 还是 Anime4K
 
-两者都是在 mpv 中运行的 MIT 许可着色器，都用小型神经网络把画面放大 2 倍。它们来自不同的项目，针对的画面问题也不同：
+[ArtCNN](https://github.com/Artoriuz/ArtCNN) 和 [Anime4K](https://github.com/bloc97/Anime4K) 都是在 mpv 中运行的 MIT 许可着色器，都用小型神经网络把画面放大 2 倍。它们来自不同的项目，针对的画面问题也不同：
 
 | | ArtCNN | Anime4K |
 |---|---|---|
