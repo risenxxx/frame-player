@@ -235,7 +235,8 @@ export function playVideo(block: Extract<Block, { type: 'video' }>, play: (url: 
 }
 
 function showAuto(entry: Entry) {
-  const a = entry.show.auto!;
+  const a = entry.show.auto;
+  if (!a) return;
   shownThisLaunch.push(entry.id);
   announce.memory.shown[entry.id] = (announce.memory.shown[entry.id] ?? 0) + 1;
   save();
