@@ -57,7 +57,7 @@ import { armVideoReady, enterStartScreen, startScreen } from './start-screen.sve
 import { fileArrived, fileOpenFailed, fileOpening, quietUi } from './chrome.svelte';
 import { cancelStep, schedulePrewarm, step, USE_STEP_ENGINE } from './step-engine.svelte';
 import { syncNoteFileLoaded, syncNoteLoadFailed, syncNoteLoadStarting, syncNotePlaybackRestart } from './sync/apply.svelte';
-import { notePlaying } from './skip-detect.svelte';
+import { noteFileOpened, notePlaying } from './skip-detect.svelte';
 import { maybeStartThumbs } from './thumbs.svelte';
 import { slideTitle, title } from './title.svelte';
 import { attachTorrentSubtitles, releaseTorrent, torrent } from './torrent.svelte';
@@ -291,6 +291,7 @@ function onPlayerProperty(name: ObservedName) {
 }
 
 function onFileLoaded() {
+  noteFileOpened();
   demoFileLoaded();
   curtainFileLoaded();
   noteOpened();

@@ -20,7 +20,7 @@
  * has to import a dialog.
  */
 
-import { AUTO_SKIP_SECONDS, autoLeft, autoStep, travelStep, type AutoSkip, type Travel } from './auto-skip';
+import { autoLeft, autoStep, travelStep, type AutoSkip, type Travel } from './auto-skip';
 import { chrome } from './chrome.svelte';
 import { curtain } from './curtain.svelte';
 import { secondsLeft } from './end-layout';
@@ -92,23 +92,22 @@ interface SkipHint {
   fade: number;
 }
 
-/// A countdown keeps its offer up this long past its own end, in seconds: the
-/// offer is taken on a position report, which comes after the moment it is due.
-const AUTO_HOLD = 2;
-
 /// How much of an offer's time on screen is left at `now`, as the button's two
 /// readouts; null outside it. The offer is over what runs from `start` to
 /// `end` and is first shown at `shown`: `start`, or later for one that was
 /// found while it was already playing. A countdown running on it holds it up
-/// until it is taken — an offer that appeared late would otherwise leave in
-/// the middle of its own countdown.
+/// for as long as playback is inside what it skips — an offer that appeared
+/// late would otherwise leave in the middle of its own countdown, or between
+/// the moment it is due and the position report that takes it, which a busy
+/// interface can hold back by seconds. The countdown ends on that report
+/// (taken, stopped, or no longer to be taken), and the hold with it.
 function offerWindow(from: number, shown: number, end: number, now: number): { left: number; fade: number } | null {
   if (now < shown) return null;
   const span = Math.min(end - shown, SKIP_MAX_WINDOW);
   if (span <= 0) return null;
   let until = shown + span;
   const auto = endOfFile.auto;
-  if (auto && auto.from === from) until = Math.max(until, Math.min(end, auto.start + AUTO_SKIP_SECONDS + AUTO_HOLD));
+  if (auto && auto.from === from) until = end;
   const left = until - now;
   if (left <= 0) return null;
   return { left: Math.min(1, left / span), fade: Math.min(1, left / SKIP_FADE) };

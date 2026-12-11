@@ -129,6 +129,15 @@ async function wholeOnDisk(path: string): Promise<string | null> {
   return file?.complete ? file.path : null;
 }
 
+/// From the page's `file-loaded` hook: a file has opened, the one before it
+/// or the same one again. What was confirmed and what was playing belong to
+/// the open before, so an opening remembered for this path is asked of the
+/// host again.
+export function noteFileOpened() {
+  confirmed = null;
+  found.playing = null;
+}
+
 /// From the page's `playback-restart` hook: frames of this file are being
 /// produced.
 export function notePlaying() {
@@ -190,12 +199,16 @@ let confirmed: string | null = null;
 /// could not be had (the other file gone, the host failing) leaves it shown.
 async function confirmIntro(path: string, memory: Known, candidates: string[]) {
   const run = introSearches.begin();
+  // One admission for the whole of it, the search anew included, as
+  // `searchIntro` has: nothing is asked of the host after a clear of the
+  // caches, which would write a fingerprint the clear was meant to remove.
+  const clears = thumbCacheClears();
   const here = await wholeOnDisk(path);
   if (run.stale) return;
   const there = here ? await wholeOnDisk(memory.against) : null;
-  if (run.stale) return;
+  if (run.stale || thumbCacheClears() !== clears) return;
   const answer = here && there ? await introFind({ path: here, neighbour: there }).then((span) => ({ span }), () => null) : null;
-  if (run.stale) return;
+  if (run.stale || thumbCacheClears() !== clears) return;
   const same = !answer || (!!answer.span && Math.abs(answer.span.start - memory.start) <= 0.5 && Math.abs(answer.span.end - memory.end) <= 0.5);
   if (same) {
     confirmed = path;
