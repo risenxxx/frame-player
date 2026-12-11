@@ -958,7 +958,9 @@ Built, as onboarding's import step and Settings → General → "Import from Fra
   host starts itself again and the new process waits for the old one to end). Tombstones are a time per forgotten video, filed under a hash of its identity,
   and the time of the last clear (`frameplayer.forgotten`).
 - **Files**: subtitle fonts, mpv.conf's active lines this player's file does not set (as options
-  written into version 2's own file, not as a copied file), the viewer's own OpenSubtitles key.
+  written into version 2's own file, not as a copied file), less the options that run something
+  or listen (`script`, `scripts`, `script-opts`, `input-ipc-server`, the links' program): a copy the viewer
+  pointed at is somebody's folder, the viewer's own OpenSubtitles key.
 
 Not taken, against "What migrates": the window's geometry and `remember`; `thumbs` (the exact
 preview's default changed sides, and version 1 stored its default); `tv-devices`; `handler`.

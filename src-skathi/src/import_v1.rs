@@ -446,6 +446,18 @@ const FONT_EXTENSIONS: [&str; 4] = ["otc", "otf", "ttc", "ttf"];
 /// Options that are about version 1's window or its folders, never the viewer's taste: `wid` and
 /// the output it was embedded with, a log file inside version 1's folders, another file pulled in.
 const MPV_CONF_SKIPPED: [&str; 7] = ["wid", "vo", "gpu-api", "gpu-context", "log-file", "include", "input-conf"];
+/// Options that make mpv run something or take commands from outside: a script, a program for
+/// links, a control socket. A copy of version 1 the viewer pointed at is somebody's folder, and
+/// bringing its settings over must not be a way to run its code here. Checked without the list
+/// suffix (`scripts-append`).
+const MPV_CONF_RUNS: [&str; 9] =
+    ["script", "scripts", "load-scripts", "script-opts", "input-ipc-server", "input-ipc-client", "ytdl", "ytdl-raw-options", "config-dir"];
+const LIST_SUFFIXES: [&str; 7] = ["-append", "-add", "-pre", "-set", "-clr", "-remove", "-toggle"];
+
+fn conf_key_taken(key: &str) -> bool {
+    let base = LIST_SUFFIXES.iter().find_map(|suffix| key.strip_suffix(suffix)).unwrap_or(key);
+    !MPV_CONF_SKIPPED.contains(&base) && !MPV_CONF_RUNS.contains(&base)
+}
 
 fn fonts_of(source: &Source) -> Vec<PathBuf> {
     let mut fonts = Vec::new();
@@ -488,7 +500,7 @@ fn conf_options(text: &str) -> Vec<(String, String)> {
 fn conf_to_take(theirs: &str, ours: &[String]) -> Vec<(String, String)> {
     conf_options(theirs)
         .into_iter()
-        .filter(|(key, _)| !MPV_CONF_SKIPPED.contains(&key.as_str()) && !ours.iter().any(|k| k == key))
+        .filter(|(key, _)| conf_key_taken(key) && !ours.iter().any(|k| k == key))
         .collect()
 }
 
@@ -555,7 +567,14 @@ fn copy_files(source: &Source, fonts: bool, options: bool, api_key: bool) -> Val
     let mut copied_key = false;
     if api_key && !our_api_key_file().exists() {
         if let Some(key) = their_api_key(source) {
-            copied_key = fs::write(our_api_key_file(), key).is_ok();
+            // Whole or not at all: a part of a key left behind would be taken for the key, and
+            // would stop the next try from writing it.
+            let file = our_api_key_file();
+            let part = file.with_extension("key.part");
+            copied_key = fs::write(&part, key).and_then(|()| fs::rename(&part, &file)).is_ok();
+            if !copied_key {
+                let _ = fs::remove_file(&part);
+            }
             failed += usize::from(!copied_key);
         }
     }
@@ -722,5 +741,17 @@ mod tests {
             vec![("sub-pos".to_string(), "90".to_string())]
         );
         assert_eq!(conf_to_take("", &[]), vec![]);
+    }
+
+    #[test]
+    fn mpv_conf_brings_nothing_that_runs_or_listens() {
+        let theirs = "script=/elsewhere/run.lua
+scripts-append=/elsewhere/more.lua
+script-opts=ytdl_hook-ytdl_path=/elsewhere/tool
+input-ipc-server=/tmp/socket
+ytdl-raw-options=exec=x
+volume-max=150
+";
+        assert_eq!(conf_to_take(theirs, &[]), vec![("volume-max".to_string(), "150".to_string())]);
     }
 }

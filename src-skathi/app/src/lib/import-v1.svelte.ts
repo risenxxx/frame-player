@@ -47,18 +47,27 @@ class ImportV1 {
 export const importV1 = new ImportV1();
 
 let watch: ReturnType<typeof setTimeout> | undefined;
-/** Which selection is the current one: a read or a look that began under another is dropped. */
+/**
+ * Which selection is the current one: a read or a look that began under another is dropped. It
+ * moves when another copy is taken, when an import starts and when the screen goes; not when the
+ * same running copy is looked at again, or a folder chosen meanwhile would be dropped with it.
+ */
 let selection = 0;
 
-/** Stop looking at a running version 1 (the screen is gone). */
-export function unwatchVersion1() {
-  selection++;
+function stopWatch() {
   clearTimeout(watch);
   watch = undefined;
 }
 
-async function take(source: Version1 | null) {
-  unwatchVersion1();
+/** Stop looking at a running version 1 (the screen is gone). */
+export function unwatchVersion1() {
+  selection++;
+  stopWatch();
+}
+
+async function take(source: Version1 | null, again = false) {
+  if (!again) selection++;
+  stopWatch();
   importV1.source = source;
   importV1.data = null;
   importV1.counts = { ...NOTHING };
@@ -93,7 +102,7 @@ async function take(source: Version1 | null) {
   watch = setTimeout(() => {
     // A portable copy is asked for by its folder: one the viewer chose is not among those found.
     const again = source.kind === 'portable' ? version1At(source.folder) : findVersion1().then((found) => found.find((s) => s.id === source.id) ?? null);
-    void again.then((found) => (mine === selection ? take(found) : undefined)).catch(() => {});
+    void again.then((found) => (mine === selection ? take(found, true) : undefined)).catch(() => {});
   }, WATCH_MS);
 }
 
@@ -129,7 +138,12 @@ export async function runImport(): Promise<'restarting' | 'kept' | 'nothing'> {
   const { source, data } = importV1;
   if (!source || !data || !importV1.ready) return 'nothing';
   importV1.busy = true;
+  // From here the selection is this import's: a folder still being looked at does not replace it.
+  selection++;
+  stopWatch();
   const wanted = (pick: Pick) => importV1.picked[pick] && importV1.counts[pick] > 0;
+  // Decided now, not after the files are copied.
+  const groups = new Set(GROUPS.filter(wanted));
   // The files first: a copy that has gone (a portable one's drive) fails here, with nothing kept
   // and nothing announced, and the viewer can ask again. A single font that is already here or is
   // not a font is not a failure (`copy_files`); an option or the key that could not be written is,
@@ -147,7 +161,7 @@ export async function runImport(): Promise<'restarting' | 'kept' | 'nothing'> {
     }
   }
   try {
-    stashPending(source.kind, data.entries, new Set(GROUPS.filter(wanted)), (key) => localStorage.getItem(key));
+    stashPending(source.kind, data.entries, groups, (key) => localStorage.getItem(key));
   } catch (e) {
     console.warn('import: could not be kept for the next start:', e);
     importV1.busy = false;
