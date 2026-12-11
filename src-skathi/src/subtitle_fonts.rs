@@ -225,7 +225,7 @@ fn copy_font(source: &Path, destination: &Path) -> Result<SubtitleFont, String> 
     // A name of this copy's own: two of the same font at once do not write into one file.
     static COPIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let copy = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let partial = destination.join(format!("{name}.{}-{copy}{PARTIAL_SUFFIX}", std::process::id()));
+    let partial = destination.join(format!("{}-{copy}{PARTIAL_SUFFIX}", std::process::id()));
     let mut output = OpenOptions::new().write(true).create_new(true).open(&partial).map_err(|e| format!("cannot install custom font: {e}"))?;
     let copied = io::copy(&mut input.take(MAX_FONT_BYTES + 1), &mut output).and_then(|n| output.sync_all().map(|()| n));
     drop(output);

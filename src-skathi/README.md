@@ -247,7 +247,7 @@ Devtools: `cargo build --release --no-default-features --features devtools` with
 
 Nothing here writes version 1's data (`app.frameplayer`), and one module reads it: the import (`src/import_v1.rs`), from
 a copy it makes and deletes — at the first-run setup, to count what an import would bring, and when the viewer asks for
-it in Settings. Nothing read is kept unless the viewer confirms the import.
+it in Settings. Nothing read is brought into this player unless the viewer confirms the import; the copy of a read that was cut short is removed at a later start.
 
 ## Developer switches
 

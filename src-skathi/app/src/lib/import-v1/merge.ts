@@ -100,7 +100,9 @@ function windowShape(theirs: Json, ours: Json): Json {
   // video's size, or free) is not half replaced by version 1's.
   // A record here from before today's default is read the same way: its fit is not a choice, and
   // it becomes one of today's version when something is taken into it.
-  if (Object.keys(ours).length && (typeof ours.v !== 'number' || ours.v < 3)) delete ours.fitToVideo;
+  const v = typeof ours.v === 'number' ? ours.v : 0;
+  if (Object.keys(ours).length && v < 3) delete ours.fitToVideo;
+  if (v < 2) delete ours.remember;
   if (ours.videoSize === true) delete out.fitToVideo;
   if (ours.fitToVideo === false) delete out.videoSize;
   // Version 1 itself reads this one only from a record written while its default was today's
@@ -283,6 +285,8 @@ export function screened(theirs: Stored, ours: (key: string) => string | null): 
     const perVideo = rule.kind === 'stamped' || (rule.kind === 'map' && rule.watched);
     if (rule.kind === 'list' && rule.watched) {
       if (!historyOn || forgotten.cleared) delete out[key];
+      // A link that is a file's address is that file: not one under an excluded folder.
+      else out[key] = JSON.stringify(strings(parsed(raw)).filter((item) => !underAny(item, roots)));
     } else if (perVideo) {
       const value = parsed(raw);
       if (!historyOn) delete out[key];
@@ -435,7 +439,7 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
       case 'list': {
         if (rule.watched && (!historyOn || forgotten.cleared)) break;
         const target = strings(parsed(mine));
-        const fresh = strings(parsed(raw)).filter((item) => !target.includes(item));
+        const fresh = strings(parsed(raw)).filter((item) => !target.includes(item) && !(rule.watched && underAny(item, roots)));
         const room = Math.max(0, rule.limit - target.length);
         put(name, [...target, ...fresh.slice(0, room)], Math.min(fresh.length, room));
         break;
@@ -470,6 +474,18 @@ function takeFields(target: Json, source: Json, fields: Json): number {
     n++;
   }
   return n;
+}
+
+/** Whether a recent link is the address of a file (`file:///…`) under one of these folders. */
+function underAny(link: string, roots: string[]): boolean {
+  if (!/^file:/i.test(link)) return false;
+  let path: string;
+  try {
+    path = decodeURIComponent(new URL(link).pathname).replace(/^\/([a-z]:)/i, '$1');
+  } catch {
+    return false;
+  }
+  return roots.some((root) => pathUnder(path, root));
 }
 
 function stamp(entry: unknown): number {

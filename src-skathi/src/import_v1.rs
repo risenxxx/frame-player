@@ -505,7 +505,7 @@ const MPV_CONF_SKIPPED: [&str; 7] = ["wid", "vo", "gpu-api", "gpu-context", "log
 /// (`vf=lavfi=[…metadata=…:file=…]`), and an output driver that is a file. A copy of version 1 the viewer pointed at is somebody's folder, and
 /// bringing its settings over must not be a way to run its code here. Checked without the list
 /// suffix (`scripts-append`).
-const MPV_CONF_RUNS: [&str; 26] = [
+const MPV_CONF_RUNS: [&str; 27] = [
     "script",
     "scripts",
     "load-scripts",
@@ -516,6 +516,7 @@ const MPV_CONF_RUNS: [&str; 26] = [
     "ytdl",
     "ytdl-raw-options",
     "config-dir",
+    "config",
     "o",
     "stream-record",
     "stream-dump",
@@ -972,6 +973,7 @@ save-watch-history=yes
 watch-history-path=/elsewhere/history.jsonl
 watch-later-dir=/elsewhere/later
 use-filedir-conf=yes
+config=yes
 volume-max=150
 ";
         assert_eq!(conf_to_take(theirs, &[]), vec![("volume-max".to_string(), "150".to_string())]);

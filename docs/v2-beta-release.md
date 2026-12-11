@@ -981,6 +981,11 @@ is moved yet).
 
 ### Version 2 reads version 1's data itself
 
+From here to "Privacy" is the plan as it was written before the import was built. It is kept for
+its reasoning and its sources; where it and "Where it stands" differ (how a copy is found, the
+order of the checks around a read, what is and is not moved), "Where it stands" and the code it
+names are what runs.
+
 Decision 2. There is no export from version 1. The importer reads:
 
 - **macOS**: the WebKit SQLite store. The format is measured (above).

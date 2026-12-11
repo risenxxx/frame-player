@@ -158,6 +158,13 @@ describe('the history', () => {
     expect(result.taken).toEqual({});
   });
 
+  it('takes no recent link that is a file under an excluded folder', () => {
+    const ours = { [k('history')]: json({ excluded: ['/Private', 'C:\\Private'] }) };
+    const theirs = { [k('links')]: json(['file:///Private/a%20b.mkv', 'file:///C:/Private/a.mkv', 'file:///Films/a.mkv', 'https://example.org/1']) };
+    expect(JSON.parse(into(ours, theirs).after[k('links')])).toEqual(['file:///Films/a.mkv', 'https://example.org/1']);
+    expect(JSON.parse(screened(theirs, (key) => ours[key] ?? null)[k('links')])).toEqual(['file:///Films/a.mkv', 'https://example.org/1']);
+  });
+
   it('is filtered by a folder excluded here too', () => {
     const { after } = into({ [k('history')]: json({ enabled: true, excluded: ['/Films'] }) }, theirs);
     expect(Object.keys(read(after, 'positions'))).toEqual(['torrent:abc/0']);
