@@ -96,6 +96,10 @@ mpv_patches=(
   "$repo_root"/src-skathi/patches/mpv-vulkan-render-api.diff
   "$repo_root"/src-skathi/patches/mpv-vtsuperres.diff
 )
+# Applied to libplacebo after its checkout, against LIBPLACEBO_COMMIT.
+libplacebo_patches=(
+  "$repo_root"/src-skathi/patches/libplacebo-import-driver-props.diff
+)
 
 case "$(uname -m)" in
   arm64)  arch=arm64 ;;
@@ -173,12 +177,15 @@ unpack() {
 }
 
 # step NAME STAMP — true when NAME still has to be built; the stamp carries the
-# pin, so a version bump rebuilds just that component.
+# pin, so a version bump rebuilds just that component. The old stamp goes before
+# the rebuild starts: a build interrupted after installing over the old files
+# must not leave a stamp that lets another checkout take them for its own.
 step() {
   if [ -f "$prefix/.done-$1" ] && [ "$(cat "$prefix/.done-$1")" = "$2" ]; then
     echo "==> $1 ($2): built"
     return 1
   fi
+  rm -f "$prefix/.done-$1"
   echo "==> $1 ($2)"
 }
 done_step() { echo "$2" > "$prefix/.done-$1"; }
@@ -257,7 +264,9 @@ if step lcms2 "$LCMS2_VERSION"; then
   done_step lcms2 "$LCMS2_VERSION"
 fi
 
-if step libplacebo "$LIBPLACEBO_COMMIT"; then
+# The stamp carries the patches, so a changed patch rebuilds libplacebo.
+libplacebo_stamp="$LIBPLACEBO_COMMIT-$(cat "${libplacebo_patches[@]}" | shasum -a 256 | cut -c1-12)"
+if step libplacebo "$libplacebo_stamp"; then
   rm -rf "$src/libplacebo"
   run libplacebo git clone -q https://code.videolan.org/videolan/libplacebo.git "$src/libplacebo"
   run libplacebo git -C "$src/libplacebo" checkout -q "$LIBPLACEBO_COMMIT"
@@ -266,6 +275,10 @@ if step libplacebo "$LIBPLACEBO_COMMIT"; then
   # Pinned by the superproject's gitlinks; the demos' Nuklear is not needed.
   run libplacebo git -C "$src/libplacebo" submodule update --init \
     3rdparty/glad 3rdparty/jinja 3rdparty/markupsafe 3rdparty/fast_float 3rdparty/Vulkan-Headers
+  for patch_file in "${libplacebo_patches[@]}"; do
+    echo "    applying $(basename "$patch_file")"
+    run libplacebo git -C "$src/libplacebo" apply "$patch_file"
+  done
   # Its build file looks for libglslang in the compiler's own directories only
   # (every other glslang library gets `dirs: vulkan_lib_dirs`); give it the
   # same. Build system only, no code: the line is checked to have changed.
@@ -281,7 +294,7 @@ if step libplacebo "$LIBPLACEBO_COMMIT"; then
     -Dlibdovi=disabled -Dxxhash=disabled -Dunwind=disabled \
     -Ddemos=false -Dtests=false -Dbench=false -Dfuzz=false
   run libplacebo env LIBRARY_PATH="$prefix/lib" CPATH="$prefix/include" ninja -C "$src/libplacebo/build" install
-  done_step libplacebo "$LIBPLACEBO_COMMIT"
+  done_step libplacebo "$libplacebo_stamp"
 fi
 
 if step dav1d "$DAV1D_VERSION"; then
