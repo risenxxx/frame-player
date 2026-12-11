@@ -341,6 +341,8 @@
       onOpenFile={openFileDialog}
       onOpenLink={openLinkDialog}
       onOpenCatalog={catalog.enabled ? () => void openCatalog() : null}
+      onOpenRoom={() => (overlays.room = true)}
+      onOpenSettings={() => (overlays.settings = true)}
       onOpenRecent={(item) => void openRecent(item)}
       onForgetRecent={(item) => forgetRecent(item.path)}
       onOpenTorrent={(row) => void openRememberedTorrent(row)}

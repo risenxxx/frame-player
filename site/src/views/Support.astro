@@ -1,0 +1,218 @@
+---
+/*
+  The ways to support the project, at `/support` and in every language.
+
+  Two columns: what the money pays for, and the choice of how to pay. The
+  choice is one question — what will you pay with — whose answer is one
+  service drawn large and the rest of that answer small, because five equal
+  buttons leave a visitor to work out the differences alone.
+
+  The tab open at load follows the page's language, not the visitor's
+  address: the Russian page starts on a Russian bank card (Tribute first,
+  then CloudTips), every other on a card from anywhere (GitHub Sponsors,
+  then Patreon). Somebody in Russia paying with a foreign card, or the other
+  way round, is one click from their answer either way. The order of the
+  tabs follows the same rule.
+
+  Every link to a service is counted as `donate` with its `method` and its
+  `place` (`main` for the large one, `app` for its Telegram mini app, `alt`
+  for the rest) — see analytics.ts.
+*/
+import Page from '../layouts/Page.astro'
+import Icons from '../components/Icons.astro'
+import Nav from '../components/Nav.astro'
+import Footer from '../components/Footer.astro'
+import T from '../i18n/T.astro'
+import { html, rich, useLocale } from '../i18n/index.ts'
+
+const { lang, s, href } = useLocale(Astro)
+const t = s.support
+
+type Method = 'github' | 'patreon' | 'tribute' | 'cloudtips' | 'crypto'
+/* `app` is a second way into the same service: Tribute's page also opens as a
+   mini app inside Telegram, which is where most of its payers already are.
+   `service` is the site the button leaves for, where `name` is a kind of
+   payment rather than a site: "Go to NOWPayments", not "Go to Crypto". */
+const METHODS: Record<Method, { name: string; url: string; color: string; app?: string; service?: string }> = {
+  github: { name: 'GitHub Sponsors', url: 'https://github.com/sponsors/risenxxx', color: '#24292f' },
+  patreon: { name: 'Patreon', url: 'https://www.patreon.com/cw/frameplayer', color: '#ff424d' },
+  tribute: { name: 'Tribute', url: 'https://web.tribute.tg/d/W9B', color: '#0a7cff', app: 'https://t.me/tribute/app?startapp=dW9B' },
+  cloudtips: { name: 'CloudTips', url: 'https://pay.cloudtips.ru/p/6d8783ca', color: '#6496dc' },
+  crypto: { name: t.crypto, service: 'NOWPayments', url: 'https://nowpayments.io/donation/risen', color: '#f7931a' },
+}
+
+/* Each service's sign, white on its colour, in a 24-unit box: GitHub's from
+   the page's icon sheet, Patreon's mark as the brand draws it, Tribute's star
+   traced from its logo — three pieces, rounded by a stroke of their own
+   colour as the logo's corners are — and CloudTips' two strokes from its
+   logo without the wordmark. Crypto is no one service's sign but the
+   coin's B, drawn in the same line. */
+const MARKS: Record<Method, string> = {
+  github: '<use href="#i-github" transform="translate(3.6 3.6) scale(.7)"/>',
+  patreon:
+    '<path transform="translate(4.6 4.4) scale(.62)" fill="#fff" d="M22.957 7.21c-.004-3.064-2.391-5.576-5.191-6.482-3.478-1.125-8.064-.962-11.384.604C2.357 3.231 1.093 7.391 1.046 11.54c-.039 3.411.302 12.396 5.369 12.46 3.765.047 4.326-4.804 6.068-7.141 1.24-1.662 2.836-2.132 4.801-2.618 3.376-.836 5.678-3.501 5.673-7.031Z"/>',
+  tribute:
+    '<g transform="translate(-1.8 -1.8) scale(1.15)" fill="#fff" stroke="#fff" stroke-width="1.2" stroke-linejoin="round">' +
+    '<path d="M4.9 8.5 18.3 10.7 7.4 17 9.4 12.1Z"/>' +
+    '<path d="M12.9 6.1 14.2 8.5 11.3 8.8Z"/>' +
+    '<path d="M16.3 13.6 17.2 16.2 14.6 15.1Z"/>' +
+    '</g>',
+  cloudtips:
+    '<g transform="translate(2.4 2.4) scale(.072)" fill="#fff">' +
+    '<path d="M104.5 170.3 190.69 84.11a22.94 22.94 0 0 1 32.46 32.46L169.5 170.3a45.94 45.94 0 0 1-65 0Z"/>' +
+    '<path d="M161.68 95.89 75.49 182.08a22.94 22.94 0 0 1-32.46-32.46l53.65-53.73a45.94 45.94 0 0 1 65 0Z"/>' +
+    '</g>',
+  crypto:
+    '<g fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">' +
+    '<path d="M9 7.5h4.3a2.25 2.25 0 0 1 0 4.5H9zM9 12h4.8a2.25 2.25 0 0 1 0 4.5H9zM9 7.5v9"/>' +
+    '<path d="M10.6 5.6v1.9M13 5.6v1.9M10.6 16.5v1.9M13 16.5v1.9"/>' +
+    '</g>',
+}
+
+type Tab = keyof typeof t.tabs
+const PANELS: Record<Tab, Method[]> = {
+  card: ['github', 'patreon', 'crypto'],
+  ru: ['tribute', 'cloudtips', 'crypto'],
+  crypto: ['crypto'],
+}
+const tabs: Tab[] = lang === 'ru' ? ['ru', 'card', 'crypto'] : ['card', 'crypto', 'ru']
+const open = tabs[0]
+
+const github = html(`<a href="https://github.com/frameplayer/frame-player">GitHub</a>`)
+
+const url = new URL(href('/support'), Astro.site).href
+const home = new URL(href('/'), Astro.site).href
+const schema = [
+  {
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: 'Frame Player', item: home },
+      { '@type': 'ListItem', position: 2, name: t.h, item: url },
+    ],
+  },
+]
+---
+
+<Page title={t.title} description={t.description} schema={schema}>
+  <Icons />
+  <Nav download={href('/#download')} />
+  <main id="top">
+    <header class="art-head">
+      <div class="hero-light" aria-hidden="true"></div>
+      <div class="wrap art-head-in sup-head">
+        <nav class="crumbs" aria-label={s.article.breadcrumb}>
+          <a href={href('/')}>Frame Player</a><span class="slash" aria-hidden="true">/</span><span aria-current="page"><T s={t.h} /></span>
+        </nav>
+        <h1><T s={t.h} /></h1>
+        <p class="lede"><T s={t.lede} /></p>
+      </div>
+    </header>
+
+    <div class="wrap sup">
+      <section class="sup-pay" aria-labelledby="sup-ask">
+        <h2 id="sup-ask" class="sup-h"><T s={t.ask} /></h2>
+        <div class="sup-tabs" role="tablist" aria-labelledby="sup-ask" data-sup-tabs>
+          {tabs.map((id) => (
+            <button type="button" role="tab" id={`sup-t-${id}`} aria-controls={`sup-p-${id}`} aria-selected={id === open ? 'true' : 'false'} tabindex={id === open ? 0 : -1}>
+              <T s={t.tabs[id]} />
+            </button>
+          ))}
+        </div>
+        {tabs.map((id) => {
+          const [main, ...rest] = PANELS[id]
+          const m = METHODS[main!]
+          return (
+            <div class="sup-panel" role="tabpanel" id={`sup-p-${id}`} aria-labelledby={`sup-t-${id}`} hidden={id !== open}>
+              <div class="sup-main">
+                <p class="sup-rec"><T s={t.rec} /></p>
+                <p class="sup-name">
+                  <span class="sup-mark" style={`--c:${m.color}`} aria-hidden="true">
+                    <svg viewBox="0 0 24 24" set:html={MARKS[main!]} />
+                  </span>
+                  {m.name}
+                </p>
+                <p class="sup-hint"><T s={t.hints[main!]} /></p>
+                <a class="btn btn-primary btn-lg sup-go" href={m.url} rel="noopener" data-rybbit-event="donate" data-rybbit-prop-method={main} data-rybbit-prop-place="main">
+                  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg><T s={t.open} p={{ name: m.service ?? m.name }} />
+                </a>
+                {m.app && (
+                  <a class="sup-app" href={m.app} rel="noopener" data-rybbit-event="donate" data-rybbit-prop-method={main} data-rybbit-prop-place="app">
+                    <svg class="sup-tg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#2aabee"/><path fill="#fff" d="M5.4 11.8l11.3-4.4c.5-.2 1 .1.8.9l-1.9 9c-.1.6-.5.8-1.1.5l-3-2.2-1.4 1.4c-.2.2-.3.3-.6.3l.2-3.1 5.6-5.1c.2-.2 0-.3-.4-.1l-6.9 4.4-3-.9c-.6-.2-.6-.6.2-.9z"/></svg><span><T s={t.inTelegram} /></span>
+                  </a>
+                )}
+              </div>
+              {rest.length > 0 && (
+                <ul class="sup-alt">
+                  {rest.map((k) => (
+                    <li>
+                      <a href={METHODS[k].url} rel="noopener" data-rybbit-event="donate" data-rybbit-prop-method={k} data-rybbit-prop-place="alt">
+                        <span class="sup-mark" style={`--c:${METHODS[k].color}`} aria-hidden="true">
+                          <svg viewBox="0 0 24 24" set:html={MARKS[k]} />
+                        </span>
+                        <span class="sup-alt-t"><b>{METHODS[k].name}</b><span><T s={t.hints[k]} /></span></span>
+                        <svg class="ic sup-arrow" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-up"/></svg>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )
+        })}
+      </section>
+
+      <section class="sup-why" aria-labelledby="sup-why">
+        <h2 id="sup-why" class="sup-h"><T s={t.whyH} /></h2>
+        <ul class="sup-list">
+          {t.why.map((w) => (
+            <li><b><T s={w.t} /></b><span><T s={w.d} /></span></li>
+          ))}
+        </ul>
+        <p class="sup-free" set:html={rich(t.free, { github })} />
+      </section>
+    </div>
+  </main>
+  <Footer />
+
+  <script>
+    import { initTheme } from '../scripts/theme.ts'
+    import { initMotion } from '../scripts/motion.ts'
+    import { initNav } from '../scripts/nav.ts'
+    import { initPointer } from '../scripts/pointer.ts'
+    import { initLang } from '../scripts/lang.ts'
+
+    initTheme()
+    initLang()
+    initNav()
+    initPointer()
+    initMotion()
+
+    /* The tabs: a click or an arrow key picks one, and only its panel shows. */
+    const list = document.querySelector<HTMLElement>('[data-sup-tabs]')
+    if (list) {
+      const tabs = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
+      const pick = (tab: HTMLButtonElement, focus: boolean): void => {
+        for (const t of tabs) {
+          const on = t === tab
+          t.setAttribute('aria-selected', String(on))
+          t.tabIndex = on ? 0 : -1
+          const panel = document.getElementById(t.getAttribute('aria-controls')!)
+          if (panel) panel.hidden = !on
+        }
+        if (focus) tab.focus()
+      }
+      list.addEventListener('click', (e) => {
+        const tab = (e.target as Element).closest<HTMLButtonElement>('[role="tab"]')
+        if (tab) pick(tab, false)
+      })
+      list.addEventListener('keydown', (e) => {
+        const at = tabs.indexOf(document.activeElement as HTMLButtonElement)
+        if (at < 0) return
+        const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+        if (!step) return
+        e.preventDefault()
+        pick(tabs[(at + step + tabs.length) % tabs.length]!, true)
+      })
+    }
+  </script>
+</Page>

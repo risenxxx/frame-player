@@ -50,6 +50,7 @@ export const zh: Translation = {
     lede:
       'Frame Player 是一款基于 mpv 的免费开源视频播放器，适用于 Windows 和 macOS。' +
       '支持种子边下边播，无需转码即可投屏到 Chromecast 和 DLNA 电视，还能和朋友一起看。',
+    support: '喜欢这个播放器？欢迎支持这个项目',
     shot:
       'Frame Player 正在播放种子中的 4K 文件：进度条上方是后面某个场景的悬停预览，进度条上有章节标记，画面上有“跳过片头”按钮。',
   },
@@ -60,7 +61,7 @@ export const zh: Translation = {
     windowsArm: 'Windows ARM 版',
     version: '版本 {version}',
     platforms: 'Windows 10/11{sep}Apple Silicon',
-    license: '免费开源，GPL-3.0',
+    license: '开源，GPL-3.0',
     installs: '{n}+ 次安装',
   },
 
@@ -236,6 +237,7 @@ export const zh: Translation = {
     elsewhere: '相关链接',
     source: '源代码',
     updates: '更新',
+    support: '支持我们',
     docs: '文档',
     licence: '许可证',
     guides: '指南',
@@ -261,6 +263,33 @@ export const zh: Translation = {
     latest: '最新版本：{version}，{date}',
     feed: 'Atom 订阅',
     english: '版本说明以英文撰写。',
+  },
+
+  support: {
+    title: '支持 Frame Player — 在任何国家都可以捐助',
+    description: 'Frame Player 免费且开源。你可以通过 GitHub Sponsors、Patreon、加密货币或俄罗斯银行卡支持它。',
+    h: '支持 Frame Player',
+    lede: '播放器免费、开源、没有广告。你的支持让它能一直保持这样。',
+    whyH: '支持用在哪里',
+    why: [
+      { t: '安装包签名', d: '让 macOS 版通过公证所需的 Apple 开发者账号，以及 Windows 版的签名。' },
+      { t: '服务器', d: '一起看所用的中继服务器，以及片库背后的服务。' },
+      { t: '时间', d: '新版本、修复，以及对每个 issue 的回复。' },
+    ],
+    free: '暂时无法捐助？在 {github} 上点个星标、把播放器推荐给朋友，同样是帮助。',
+    ask: '你想怎样付款？',
+    tabs: { card: '任何国家的银行卡', ru: '俄罗斯银行卡', crypto: '加密货币' },
+    rec: '推荐',
+    open: '前往 {name}',
+    inTelegram: '或在 Telegram 中打开',
+    crypto: '加密货币',
+    hints: {
+      github: '不收取手续费。可一次性或按月支持，你的名字会出现在 README 中。',
+      patreon: '按月订阅，并可收到作者的动态。手续费高于 GitHub。',
+      tribute: '通过 Telegram，使用俄罗斯银行卡。',
+      cloudtips: '使用银行卡或 SBP，无需注册。',
+      crypto: '任何国家都可使用，通过 NOWPayments 支付。',
+    },
   },
 
   notFound: {

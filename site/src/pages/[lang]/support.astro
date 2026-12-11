@@ -1,0 +1,13 @@
+---
+/* The support page at `/ru/support` and `/zh/support`. */
+import Support from '../../views/Support.astro'
+import { DEFAULT_LOCALE, enabledLocales } from '../../i18n/index.ts'
+
+export function getStaticPaths() {
+  return enabledLocales()
+    .filter((lang) => lang !== DEFAULT_LOCALE)
+    .map((lang) => ({ params: { lang } }))
+}
+---
+
+<Support />

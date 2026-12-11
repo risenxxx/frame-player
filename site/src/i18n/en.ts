@@ -65,6 +65,7 @@ export const en = {
       'Frame Player is a free, open-source video player for Windows and macOS, built on mpv. It ' +
       'streams torrents while they download, casts to Chromecast and DLNA TVs without re-encoding, ' +
       'and lets friends watch together.',
+    support: 'Like the player? Support the project',
     shot:
       'Frame Player playing a 4K file from a torrent: a hover preview of a later scene above the ' +
       'seekbar, chapter marks along it, and a skip-intro button over the video.',
@@ -78,7 +79,7 @@ export const en = {
     windowsArm: 'Windows on ARM',
     version: 'Version {version}',
     platforms: 'Windows 10/11{sep}Apple Silicon',
-    license: 'free and open source, GPL-3.0',
+    license: 'open source, GPL-3.0',
     /* Rounded down to a ten (a hundred past 10 000), so `{n}` always ends in a
        zero — which in Russian always takes the same plural. */
     installs: '{n}+ installs',
@@ -260,6 +261,7 @@ export const en = {
     elsewhere: 'Elsewhere',
     source: 'Source',
     updates: 'Updates',
+    support: 'Support',
     docs: 'Documentation',
     licence: 'Licence',
     guides: 'Guides',
@@ -289,6 +291,37 @@ export const en = {
     /* Shown above the list on a page in any language but English: the notes
        themselves are written once, in English. */
     english: 'The release notes are written in English.',
+  },
+
+  support: {
+    title: 'Support Frame Player — donate from any country',
+    description:
+      'Frame Player is free and open source. Support it through GitHub Sponsors, Patreon, a Russian bank card or crypto.',
+    h: 'Support Frame Player',
+    lede: 'The player is free, open source and has no ads. Support pays for what keeps it that way.',
+    whyH: 'Where it goes',
+    /* Read in this order, next to the choice of how to pay. */
+    why: [
+      { t: 'Signed builds', d: 'The Apple developer account that keeps the macOS build notarized, and signing for the Windows one.' },
+      { t: 'Servers', d: 'The relay for watching together and the service behind the catalog.' },
+      { t: 'Time', d: 'New versions, fixes, and an answer to every issue.' },
+    ],
+    /* `{github}` is a link to the repository, its text the word "GitHub". */
+    free: 'Can’t donate? A star on {github} and telling a friend help too.',
+    ask: 'How would you like to pay?',
+    tabs: { card: 'Card from any country', ru: 'Russian bank card', crypto: 'Crypto' },
+    rec: 'Recommended',
+    /* `{name}` is the service: "Go to Patreon". */
+    open: 'Go to {name}',
+    inTelegram: 'Open in Telegram instead',
+    crypto: 'Crypto',
+    hints: {
+      github: 'No fee is taken. One-time or monthly, and your name goes in the README.',
+      patreon: 'A monthly membership with news from the author. The fee is higher than GitHub’s.',
+      tribute: 'Through Telegram, with a Russian bank card.',
+      cloudtips: 'By card or SBP, with no sign-up.',
+      crypto: 'Works from any country, through NOWPayments.',
+    },
   },
 
   notFound: {

@@ -42,6 +42,8 @@
     /// disabled control invites a click and then explains; an absent one is
     /// honest about a feature nobody has turned on.
     onOpenCatalog: (() => void) | null;
+    onOpenRoom: () => void;
+    onOpenSettings: () => void;
     onOpenRecent: (item: RecentItem) => void;
     onForgetRecent: (item: RecentItem) => void;
     onOpenTorrent: (row: TorrentRow) => void;
@@ -61,6 +63,8 @@
     onOpenFile,
     onOpenLink,
     onOpenCatalog,
+    onOpenRoom,
+    onOpenSettings,
     onOpenRecent,
     onForgetRecent,
     onOpenTorrent,
@@ -184,7 +188,7 @@
        scrollbar has appeared yet, the bottom gap vanished and the card text
        ran into the window edge. -->
   <div class="start-inner">
-  <OpenPanel {onOpenFile} {onOpenLink} {onOpenCatalog} />
+  <OpenPanel {onOpenFile} {onOpenLink} {onOpenCatalog} {onOpenRoom} {onOpenSettings} />
   <RecentRail {onOpenRecent} {onForgetRecent} />
 
   <TorrentList

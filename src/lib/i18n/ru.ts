@@ -11,6 +11,8 @@ export const ru = {
   'start.remaining': 'осталось {time}',
   'start.forget': 'Убрать из истории',
   'start.catalog': 'Каталог',
+  'start.support': 'Поддержать',
+  'start.support_tip': 'Способы поддержать проект на сайте',
 
   'catalog.title': 'Каталог',
   'catalog.placeholder': 'Название фильма или сериала',
@@ -840,6 +842,8 @@ export const ru = {
   'set.about_version': 'Версия {version}',
   'set.about_site_tip': 'Открыть сайт Frame Player',
   'set.about_github_tip': 'Исходный код и обсуждения на GitHub',
+  'set.about_support': 'Поддержать',
+  'set.about_support_tip': 'Способы поддержать проект на сайте',
   'lic.title': 'Лицензии',
   'report.title': 'Отчёт для issue',
   'report.open': 'Собрать отчёт для issue',
