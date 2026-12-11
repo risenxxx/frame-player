@@ -18,6 +18,6 @@ describe('what is new after an update', () => {
   });
 
   it('points at the release', () => {
-    expect(releaseUrl('2.0.0-beta.87')).toBe('https://github.com/risenxxx/frame-player/releases/tag/v2.0.0-beta.87');
+    expect(releaseUrl('2.0.0-beta.87')).toBe('https://github.com/frameplayer/frame-player/releases/tag/v2.0.0-beta.87');
   });
 });

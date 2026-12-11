@@ -51,7 +51,7 @@ use velopack::{Error, UpdateCheck, UpdateInfo, UpdateManager, VelopackAsset, Vel
 pub const FEED_BASE: &str = "https://updates-v2.frameplayer.app";
 
 /// Where each version's packages are attached as release assets, by tag (`v<version>`).
-pub const RELEASES_BASE: &str = "https://github.com/risenxxx/frame-player/releases/download";
+pub const RELEASES_BASE: &str = "https://github.com/frameplayer/frame-player/releases/download";
 
 /// The site's answer to "which host first": `{"first":"github"}` or `{"first":"bucket"}`, decided
 /// by the request's country, `no-store`.
@@ -959,7 +959,7 @@ mod tests {
         assert!(safe_file_name("FramePlayer2-2.0.0-beta.82-win-x64-stable-delta.nupkg"));
         assert_eq!(
             release_url("2.0.0-beta.82", "FramePlayer2-2.0.0-beta.82-win-x64-stable-full.nupkg").as_deref(),
-            Some("https://github.com/risenxxx/frame-player/releases/download/v2.0.0-beta.82/FramePlayer2-2.0.0-beta.82-win-x64-stable-full.nupkg")
+            Some("https://github.com/frameplayer/frame-player/releases/download/v2.0.0-beta.82/FramePlayer2-2.0.0-beta.82-win-x64-stable-full.nupkg")
         );
         assert_eq!(release_url("", "a.nupkg"), None);
         assert_eq!(release_url("2.0/../x", "a.nupkg"), None);

@@ -22,7 +22,7 @@ versions and configure flags used.
 **Modifications to mpv.** mpv is built from its upstream release with the
 changes below applied, in this order. They are published as patches in the
 `patches/` directory of Frame Player's repository,
-<https://github.com/risenxxx/frame-player>, and the build script applies every
+<https://github.com/frameplayer/frame-player>, and the build script applies every
 patch found there. This concerns the macOS build only: on Windows mpv is upstream's own build, unmodified.
 
 - `mpv-0.41.0-coreaudio-init-cleanup.patch`, changed 2026-09-29. A fix that mpv has merged and not yet released (mpv-player/mpv#18383). The CoreAudio device listener is registered only once the audio output has initialized, and an initialization that fails releases what it had set up. Files changed: `audio/out/ao_coreaudio.c`.
@@ -12406,7 +12406,7 @@ version. It is distributed in the hope that it will be useful, but WITHOUT ANY
 WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 PARTICULAR PURPOSE. See the license below for details.
 
-Source code: <https://github.com/risenxxx/frame-player>
+Source code: <https://github.com/frameplayer/frame-player>
 
 ```
                     GNU GENERAL PUBLIC LICENSE
