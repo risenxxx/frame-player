@@ -155,6 +155,8 @@ async function readPlaylist() {
   }).catch(() => [] as PlaylistEntry[]);
   if (run.stale) return;
   playlist.entries = list;
+  // The queue that replaced the old one is read: unless its folder is being queued, it is chosen.
+  if (queueOrigin === 'pending' && !building) queueOrigin = 'chosen';
   scheduleTitleRead();
 }
 
@@ -398,18 +400,21 @@ let building: Promise<void> | null = null;
 /// in memory; the tags of an album are read only when something new is there.
 const FOLDER_LOOK_MS = 10_000;
 
-/// The queue was built from the folder of the one file opened, rather than chosen. Kept apart from
-/// the watch: "Queue the folder" switched off stops the watch, and the queue it built stays as it is.
-let folderQueue = false;
+/// How the queue came about: built from the folder of the one file opened, chosen (several files, a
+/// torrent's, a playlist), or not known yet — another open has begun and `playlist.entries` may still
+/// be the queue it replaces. Kept apart from the watch: "Queue the folder" switched off stops the
+/// watch, and the queue it built stays as it is.
+export type QueueOrigin = 'folder' | 'chosen' | 'pending';
+let queueOrigin: QueueOrigin = 'chosen';
 
-export function queueFromFolder(): boolean {
-  return folderQueue;
+export function queueFrom(): QueueOrigin {
+  return queueOrigin;
 }
 
 /// The queue is no longer the folder's (another file or a selection opened). `keepQueue`: only the
 /// look stops, the queue it built stays (the setting switched off).
 export function forgetFolder(keepQueue = false) {
-  if (!keepQueue) folderQueue = false;
+  if (!keepQueue) queueOrigin = 'pending';
   folderGen++;
   watched = null;
   clearInterval(watchTimer);
@@ -419,7 +424,10 @@ export function forgetFolder(keepQueue = false) {
 /** Queue the rest of the folder behind a file that is already loading. */
 export function queueFolder(openedPath: string): Promise<void> {
   const b = buildFolderQueue(openedPath).finally(() => {
-    if (building === b) building = null;
+    if (building !== b) return;
+    building = null;
+    // No folder to queue (a link, the setting off, a folder that does not hold the file).
+    if (queueOrigin === 'pending') queueOrigin = 'chosen';
   });
   building = b;
   return b;
@@ -457,7 +465,7 @@ async function buildFolderQueue(openedPath: string) {
   }
   // Watched even when it holds this file alone: the rest may be on its way.
   watched = { opened: openedPath, audio, known: new Set(found.map(normalizePath)) };
-  folderQueue = true;
+  queueOrigin = 'folder';
   // Not while paused mid-file: a listing every 10 s of a paused film is what
   // keeps an external or network disk from sleeping (7.5 operations a second
   // measured on a folder of 3000 files), and the first tick after play resumes

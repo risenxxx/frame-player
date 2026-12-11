@@ -1,7 +1,7 @@
 import { torrentRelocate } from '$host/torrents';
 
 import { baseName, displayName } from '../format';
-import { history, positionsLoad } from '../history.svelte';
+import { history, loadRecent, positionsLoad } from '../history.svelte';
 import { torrentId } from '../source';
 import { torrentVideos } from './files';
 import {
@@ -129,7 +129,7 @@ function migratePositions(oldHash: string, info: TorrentInfo): number {
     const name = baseName(f.path).toLowerCase();
     byName.set(name, byName.has(name) ? null : f);
   }
-  const rekey = (map: Record<string, { src?: string }>): number => {
+  const rekey = (map: Record<string, { src?: string; ts?: number }>): number => {
     let moved = 0;
     for (const [id, rec] of Object.entries(map)) {
       if (!id.toLowerCase().startsWith(prefix)) continue;
@@ -139,7 +139,11 @@ function migratePositions(oldHash: string, info: TorrentInfo): number {
       const name = rec.src ? decodeURIComponent(rec.src.split('/').pop() ?? '') : '';
       const file = byName.get(name.toLowerCase());
       if (!file) continue;
-      map[torrentId(info.info_hash, file.index)] = { ...rec, src: file.url };
+      const to = torrentId(info.info_hash, file.index);
+      // The new torrent may have been played already (one opened before as a torrent of its own): its
+      // own record of the file stands where it is the later one.
+      const own = map[to];
+      if (!own || (own.ts ?? 0) < (rec.ts ?? 0)) map[to] = { ...rec, src: file.url };
       moved++;
     }
     return moved;
@@ -166,5 +170,7 @@ function migratePositions(oldHash: string, info: TorrentInfo): number {
       // as above
     }
   }
+  // The cards on the start screen still hold the old torrent's ids, which open nothing now.
+  void loadRecent();
   return moved;
 }

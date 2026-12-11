@@ -12,7 +12,7 @@
 import { extensionOf, samePath } from './format';
 import { onFinished, rememberUpNext } from './history.svelte';
 import { AUDIO_EXTENSIONS, isAudioPath, isNetworkSource } from './player.svelte';
-import { playlist, queueFromFolder } from './playlist.svelte';
+import { playlist, queueFrom } from './playlist.svelte';
 import { nextWorthOffering } from './recents';
 import { sourceId } from './source';
 
@@ -35,8 +35,11 @@ export function initUpNext() {
     const at = entries.findIndex((e) => samePath(e.path, path));
     const next = at < 0 ? undefined : entries[at + 1];
     if (!next || isMusic(path) || isMusic(next.path)) return;
+    // Another open is under way: the queue read may be the one it replaces, of either kind.
+    const origin = queueFrom();
+    if (origin === 'pending') return;
     const finished = { id: sourceId(path), path };
-    if (!nextWorthOffering(finished, { id: sourceId(next.path), path: next.path }, queueFromFolder())) return;
+    if (!nextWorthOffering(finished, { id: sourceId(next.path), path: next.path }, origin === 'folder')) return;
     rememberUpNext(path, next.path, next.named ? next.title : undefined);
   });
 }
