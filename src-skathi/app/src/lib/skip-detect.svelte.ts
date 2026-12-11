@@ -169,6 +169,11 @@ function sayOnce(path: string, line: string) {
   skipLog(line);
 }
 
+/// The file whose opening the host has answered for since it opened. One
+/// shown from memory is shown at once and searched all the same: the host
+/// reads the file's size and date, the memory here only its path.
+let confirmed: string | null = null;
+
 const introSearches = latest();
 const creditsSearches = latest();
 const aheadSearches = latest();
@@ -196,11 +201,23 @@ async function searchIntro(path: string, candidates: string[]) {
     if (run.stale) return;
     if (span) {
       remember(path, span);
-      found.intro = arrived(path, span);
+      // One shown from memory and found again where it was stays as it is
+      // shown: the search confirmed it, it did not arrive late.
+      const shown = introOf(path);
+      if (!shown || Math.abs(shown.start - span.start) > 0.5 || Math.abs(shown.end - span.end) > 0.5) found.intro = arrived(path, span);
+      confirmed = path;
       skipLog(`opening found ${span.start.toFixed(1)}-${span.end.toFixed(1)} in ${Math.round(performance.now() - began)} ms, playback at ${player.timePos.toFixed(1)}`);
       return;
     }
   }
+  // One shown from memory that the file no longer has (another file took the
+  // path since) goes, and is forgotten.
+  if (compared && introOf(path)) {
+    found.intro = null;
+    known.delete(path);
+    skipLog('the opening known before the file opened is not in it: withdrawn');
+  }
+  confirmed = path;
   skipLog(
     compared
       ? `no opening found against ${compared} neighbour(s) in ${Math.round(performance.now() - began)} ms`
@@ -297,12 +314,14 @@ export function initSkipDetect() {
     // episode opens.
     void playlist.entries.length;
     void player.playlistPos;
-    if (untrack(() => introOf(path))) return;
-    const before = untrack(() => remembered(path));
-    if (before) {
-      found.intro = { path, start: before.start, end: before.end };
-      sayOnce(path, `opening ${before.start.toFixed(1)}-${before.end.toFixed(1)} known before the file opened`);
-      return;
+    if (untrack(() => introOf(path))) {
+      if (confirmed === path) return;
+    } else {
+      const before = untrack(() => remembered(path));
+      if (before) {
+        found.intro = { path, start: before.start, end: before.end };
+        sayOnce(path, `opening ${before.start.toFixed(1)}-${before.end.toFixed(1)} known before the file opened`);
+      }
     }
     const candidates = untrack(() => neighbours(path));
     if (candidates.length === 0) return sayOnce(path, 'no opening looked for: no other file in the queue to compare with');
