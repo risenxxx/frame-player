@@ -48,7 +48,7 @@
   }
 </script>
 
-<Dialog {title} variant="diag" scrollable onclose={closePost}>
+<Dialog {title} sub={tag ?? undefined} variant="diag" scrollable onclose={closePost}>
   <div
     class="post"
     role="presentation"
@@ -57,7 +57,6 @@
     onfocusin={() => (held = true)}
     onfocusout={() => (held = false)}
   >
-    {#if tag}<span class="post-tag">{tag}</span>{/if}
     {#each ordered as b, i (i)}
       {#if b.type === 'text'}
         <Md src={localise(b.md, lang)} />
@@ -82,7 +81,7 @@
   {#snippet footer()}
     {#each entry.post.actions as action, i (i)}
       <button
-        class={i === 0 && action.kind === 'open' ? 'btn-fill' : 'btn-quiet'}
+        class={i === 0 && action.kind === 'open' ? 'primary' : 'btn-quiet'}
         onclick={() => runAction(entry, action)}
       >
         {action.label ? localise(action.label, lang) : t('ann.not_now')}
@@ -100,17 +99,6 @@
     flex-direction: column;
     gap: 12px;
     padding-bottom: 4px;
-  }
-
-  .post-tag {
-    align-self: flex-start;
-    padding: 1px 10px;
-    border-radius: 999px;
-    background: rgba(var(--accent-hi-rgb), 0.2);
-    color: var(--accent-text);
-    font-size: 12px;
-    line-height: 20px;
-    font-weight: 500;
   }
 
   .post :global(.post-media) {

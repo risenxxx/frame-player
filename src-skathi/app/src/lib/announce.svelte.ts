@@ -23,6 +23,8 @@
  * mark, and pressing it plays a file source in the player itself and opens a YouTube one in the
  * browser (`playVideo`).
  */
+import { untrack } from 'svelte';
+
 import { getVersion, openUrl } from '$host/app';
 import { announceCached, announceFetch, announceMedia, type Announcements } from '$host/catalog';
 
@@ -293,8 +295,9 @@ export function initAnnounce() {
 
   // Entering the start screen takes the freshest list; while it is up the badge does not change
   // under the viewer.
+  // `untrack`: a fetch that lands while the start screen is up must not re-run this.
   $effect(() => {
-    if (startScreen.showEmpty) announce.startEntries = announce.entries;
+    if (startScreen.showEmpty) untrack(() => (announce.startEntries = announce.entries));
   });
 
   // A notification over the start screen goes when the start screen does.

@@ -23,11 +23,11 @@
       {#if span.href}
         <a href={span.href} onclick={(e) => open(e, span.href!)} class:b={span.bold} class:i={span.italic}>{span.text}</a>
       {:else if span.bold && span.italic}
-        <strong><em>{span.text}</em></strong>
+        <strong>{span.text}</strong>
       {:else if span.bold}
         <strong>{span.text}</strong>
       {:else if span.italic}
-        <em>{span.text}</em>
+        <em class="it">{span.text}</em>
       {:else}
         {span.text}
       {/if}
@@ -57,7 +57,11 @@
     font-weight: 500;
   }
 
+  /* Version 2 ships no italic faces and the engine slants none, so emphasis is the text's brighter
+     colour instead of a slant. */
+  em.it,
   a.i {
-    font-style: italic;
+    font-style: normal;
+    color: var(--fg);
   }
 </style>

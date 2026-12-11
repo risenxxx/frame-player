@@ -52,7 +52,7 @@
     <b>{localise(entry.post.title, lang)}</b>
     <small>{localise(entry.short, lang)}</small>
     <div class="ann-toast-row">
-      <button class="btn-fill" onclick={() => openPost(entry)}>{t('ann.more')}</button>
+      <button class="primary" onclick={() => openPost(entry)}>{t('ann.more')}</button>
       <button class="btn-quiet" onclick={() => dismiss(entry)}>{t('ann.not_now')}</button>
     </div>
   </div>
