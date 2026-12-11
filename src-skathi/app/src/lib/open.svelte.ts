@@ -661,7 +661,11 @@ export function resolveTitleIfMissing() {
   const src = player.filePath;
   if (!src || !isNetworkSource(src) || isDemoSource(src)) return;
   setTimeout(() => {
-    if (player.filePath !== src || player.mediaTitle) return;
+    // `ownTitle`, not `mediaTitle`: with no title of its own mpv answers the
+    // file name there, which for a link is the video id this is meant to
+    // replace — so the lookup never ran. And only a title that arrived for
+    // this file: the mirror can still hold the previous one's.
+    if (player.filePath !== src || (player.mediaTitleOf === src && player.ownTitle)) return;
     void resolveTitle(src).then((title) => {
       if (title && player.filePath === src) opening.resolvedTitle = title;
     });
