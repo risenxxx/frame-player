@@ -1020,7 +1020,7 @@ export const ru = {
   'onb.import_running': 'Закройте Frame Player, чтобы перенести данные.',
   'onb.import_failed': 'Не удалось прочитать данные Frame Player 1.',
   'onb.import_kept': 'Сохранено. Появится при следующем запуске Frame Player.',
-  'onb.import_nothing_new': 'Всё из Frame Player 1 уже перенесено.',
+  'onb.import_nothing_new': 'Всё, что переносится из Frame Player 1, уже здесь.',
   'onb.import_history': 'История просмотров: {n}',
   'onb.import_tracks': 'Выбор дорожек и картинки: {n}',
   'onb.import_keys': 'Изменённые горячие клавиши: {n}',

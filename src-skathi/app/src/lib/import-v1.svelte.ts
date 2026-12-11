@@ -109,9 +109,12 @@ export async function lookForVersion1(): Promise<boolean> {
 
 /** A portable copy's folder, chosen by the viewer: taken, not a copy of version 1, or nothing chosen. */
 export async function chooseVersion1Folder(): Promise<'taken' | 'not-a-copy' | 'cancelled'> {
+  const mine = selection;
   const folder = await open({ directory: true });
   if (!folder) return 'cancelled';
   const source = await version1At(folder).catch(() => null);
+  // The screen went, or another copy was taken, while the folder was chosen and looked at.
+  if (mine !== selection) return 'cancelled';
   if (!source) return 'not-a-copy';
   await take(source);
   return 'taken';

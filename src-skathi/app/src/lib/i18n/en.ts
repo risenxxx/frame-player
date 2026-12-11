@@ -1003,7 +1003,7 @@ export const en = {
   'onb.import_running': 'Quit Frame Player to import.',
   'onb.import_failed': 'Could not read Frame Player 1’s data.',
   'onb.import_kept': 'Saved. It will be here the next time Frame Player starts.',
-  'onb.import_nothing_new': 'Everything from Frame Player 1 is already here.',
+  'onb.import_nothing_new': 'Everything that can be brought over from Frame Player 1 is already here.',
   'onb.import_history': 'Watch history: {n}',
   'onb.import_tracks': 'Track and picture choices: {n}',
   'onb.import_keys': 'Hotkeys you changed: {n}',

@@ -931,7 +931,7 @@ export const zh = {
   'onb.import_running': '请退出 Frame Player 以导入数据。',
   'onb.import_failed': '无法读取 Frame Player 1 的数据。',
   'onb.import_kept': '已保存，下次启动 Frame Player 时生效。',
-  'onb.import_nothing_new': 'Frame Player 1 的内容已全部导入。',
+  'onb.import_nothing_new': 'Frame Player 1 中可导入的内容已全部导入。',
   'onb.import_history': '观看历史：{n}',
   'onb.import_tracks': '音轨与画面选择：{n}',
   'onb.import_keys': '已修改的快捷键：{n}',
