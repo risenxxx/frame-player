@@ -38,6 +38,9 @@ const COVER_NAMES: &[&str] = &["cover", "folder", "front", "album", "albumart", 
 /// `None` for none — a file without a cover is the ordinary case and not an
 /// error. Shared with the Now Playing listing, which wants the same picture.
 pub fn cover_bytes(path: &str) -> Option<Vec<u8>> {
+    if !is_local(path) {
+        return None;
+    }
     embedded_cover(path).or_else(|| folder_cover(Path::new(path)))
 }
 
@@ -58,8 +61,18 @@ pub fn durations(paths: &[String]) -> Vec<Option<f64>> {
 /// An open format context that is closed on every way out.
 struct Header(*mut ffmpeg::sys::AVFormatContext);
 
+/// Whether this is a file on disk as far as its spelling says: no scheme. FFmpeg opens a URL as
+/// readily as a path, and nothing here is to make a request: a link whose name ends in `.mp3` is
+/// sorted with the audio files by the page, and its length, tags and cover are simply not known.
+fn is_local(path: &str) -> bool {
+    !path.contains("://")
+}
+
 impl Header {
     fn open(path: &str) -> Option<Self> {
+        if !is_local(path) {
+            return None;
+        }
         let _ = ffmpeg::init();
         let c_path = std::ffi::CString::new(path).ok()?;
         let mut ctx: *mut ffmpeg::sys::AVFormatContext = std::ptr::null_mut();
@@ -245,6 +258,16 @@ fn leading_number(s: &str) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_link_is_never_opened() {
+        assert!(is_local("/Users/x/Music/a.mp3"));
+        assert!(is_local(r"C:\Music\a.mp3"));
+        assert!(!is_local("https://example.invalid/a.mp3"));
+        assert_eq!(durations(&["http://127.0.0.1:9/a.mp3".into()]), vec![None]);
+        assert_eq!(track_numbers(&["http://127.0.0.1:9/a.mp3".into()]), vec![None]);
+        assert_eq!(cover_bytes("http://127.0.0.1:9/a.mp3"), None);
+    }
 
     #[test]
     fn track_numbers_come_in_every_spelling() {
