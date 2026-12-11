@@ -170,7 +170,7 @@
       if (!had || had.width < width) asks.set(id, { id, width, wide });
     };
     if (has.recent && recentsShown) for (const g of hits || home.all ? cards : cards.slice(0, reach)) ask(g.head.id, card);
-    if (seenShown) for (const g of seen.slice(0, inView(seenX, size))) ask(g.head.id, size.card);
+    if (seenShown) for (const g of seen.slice(0, inView(seenX, size))) ask(g.head.id, posterWidth(size.card, scale));
     if (torrentsShown)
       for (const row of torrents) {
         const id = ofTorrent(listed, row.info_hash)?.id;

@@ -123,23 +123,42 @@ function migratePositions(oldHash: string, info: TorrentInfo): number {
   if (!history.prefs.enabled) return 0;
   const prefix = `torrent:${oldHash.toLowerCase()}/`;
   const byName = new Map(info.files.map((f) => [baseName(f.path).toLowerCase(), f]));
-  let moved = 0;
-  try {
-    const positions = positionsLoad();
-    for (const [id, rec] of Object.entries(positions)) {
+  const rekey = (map: Record<string, { src?: string }>): number => {
+    let moved = 0;
+    for (const [id, rec] of Object.entries(map)) {
       if (!id.toLowerCase().startsWith(prefix)) continue;
-      delete positions[id];
+      delete map[id];
       // The name lives in the URL the record already carries — no extra store,
       // and it works for entries written before any of this existed.
       const name = rec.src ? decodeURIComponent(rec.src.split('/').pop() ?? '') : '';
       const file = byName.get(name.toLowerCase());
       if (!file) continue;
-      positions[torrentId(info.info_hash, file.index)] = { ...rec, src: file.url };
+      map[torrentId(info.info_hash, file.index)] = { ...rec, src: file.url };
       moved++;
     }
+    return moved;
+  };
+  let moved = 0;
+  try {
+    const positions = positionsLoad();
+    moved = rekey(positions);
     localStorage.setItem('frameplayer.positions', JSON.stringify(positions));
   } catch {
     // A failed migration costs the history, not the data.
+  }
+  // "Recently watched" and the next file offered are filed the same way, and their cards would open
+  // a torrent that is no longer remembered.
+  for (const key of ['frameplayer.seen', 'frameplayer.upnext']) {
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(key) ?? '{}');
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const map = raw as Record<string, { src?: string }>;
+      // Every record of the old torrent goes, moved or not: none of them can be opened any more.
+      rekey(map);
+      localStorage.setItem(key, JSON.stringify(map));
+    } catch {
+      // as above
+    }
   }
   return moved;
 }

@@ -99,7 +99,8 @@ export function loadPlaylistPrefs() {
 export function setPlaylistPref(key: 'queueFolder' | 'autoAdvance' | 'autoSkipIntro', value: boolean) {
   playlist[key] = value;
   // Off: a look already reading the folder must not add to the queue after it.
-  if (key === 'queueFolder' && !value) forgetFolder();
+  // The queue already built stays the folder's (`queueFromFolder`).
+  if (key === 'queueFolder' && !value) forgetFolder(true);
   try {
     localStorage.setItem(
       PREFS_KEY,
@@ -397,13 +398,18 @@ let building: Promise<void> | null = null;
 /// in memory; the tags of an album are read only when something new is there.
 const FOLDER_LOOK_MS = 10_000;
 
-/// The queue was built from the folder of the one file opened, rather than chosen.
+/// The queue was built from the folder of the one file opened, rather than chosen. Kept apart from
+/// the watch: "Queue the folder" switched off stops the watch, and the queue it built stays as it is.
+let folderQueue = false;
+
 export function queueFromFolder(): boolean {
-  return watched !== null;
+  return folderQueue;
 }
 
-/// The queue is no longer the folder's (another file or a selection opened).
-export function forgetFolder() {
+/// The queue is no longer the folder's (another file or a selection opened). `keepQueue`: only the
+/// look stops, the queue it built stays (the setting switched off).
+export function forgetFolder(keepQueue = false) {
+  if (!keepQueue) folderQueue = false;
   folderGen++;
   watched = null;
   clearInterval(watchTimer);
@@ -451,6 +457,7 @@ async function buildFolderQueue(openedPath: string) {
   }
   // Watched even when it holds this file alone: the rest may be on its way.
   watched = { opened: openedPath, audio, known: new Set(found.map(normalizePath)) };
+  folderQueue = true;
   // Not while paused mid-file: a listing every 10 s of a paused film is what
   // keeps an external or network disk from sleeping (7.5 operations a second
   // measured on a folder of 3000 files), and the first tick after play resumes

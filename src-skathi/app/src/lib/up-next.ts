@@ -9,12 +9,18 @@
  * and in `nextWorthOffering`.
  */
 
-import { samePath } from './format';
+import { extensionOf, samePath } from './format';
 import { onFinished, rememberUpNext } from './history.svelte';
-import { isAudioPath } from './player.svelte';
+import { AUDIO_EXTENSIONS, isAudioPath } from './player.svelte';
 import { playlist, queueFromFolder } from './playlist.svelte';
 import { nextWorthOffering } from './recents';
 import { sourceId } from './source';
+
+/// Music, a local file or a link to one: `isAudioPath` answers no for every network source, and
+/// a link names its kind in its path, before the query.
+function isMusic(path: string): boolean {
+  return isAudioPath(path) || AUDIO_EXTENSIONS.includes(extensionOf(path.split(/[?#]/)[0]));
+}
 
 let started = false;
 
@@ -27,7 +33,7 @@ export function initUpNext() {
     const entries = playlist.entries;
     const at = entries.findIndex((e) => samePath(e.path, path));
     const next = at < 0 ? undefined : entries[at + 1];
-    if (!next || isAudioPath(path) || isAudioPath(next.path)) return;
+    if (!next || isMusic(path) || isMusic(next.path)) return;
     const finished = { id: sourceId(path), path };
     if (!nextWorthOffering(finished, { id: sourceId(next.path), path: next.path }, queueFromFolder())) return;
     rememberUpNext(path, next.path, next.named ? next.title : undefined);

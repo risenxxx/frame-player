@@ -80,6 +80,10 @@ describe('a check asked for by hand', () => {
     expect(checkAnswer({ ...IDLE, phase: 'ready', version: '2.0.1' }, { version: '2.0.1' })).toBe('found');
     expect(checkAnswer(IDLE, null)).toBe('latest');
     expect(checkAnswer({ ...IDLE, phase: 'failed', error: 'offline' }, null)).toBe('failed');
+    // A check still under way (the one at launch) has not read the feed.
+    expect(checkAnswer({ ...IDLE, phase: 'checking' }, null)).toBe('failed');
+    // A failed check is said, whatever an earlier one found; that release keeps its button.
+    expect(checkAnswer({ ...IDLE, phase: 'failed', version: '2.0.1' }, { version: '2.0.1' })).toBe('failed');
     expect(checkAnswer(null, null)).toBe('failed');
   });
 });

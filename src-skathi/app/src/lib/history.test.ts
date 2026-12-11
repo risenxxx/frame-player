@@ -770,6 +770,19 @@ describe('the start screen', () => {
     expect(localStorage.getItem('frameplayer.upnext')).toBeNull();
   });
 
+  it('offers no next file that was already finished, and keeps it as watched', async () => {
+    persistPosition('/f/e2.mkv', 3590, 3600);
+    rememberUpNext('/f/e1.mkv', '/f/e2.mkv');
+    expect(localStorage.getItem('frameplayer.upnext')).toBeNull();
+    // One offered first and finished since: "Recently watched" alone, as watched.
+    localStorage.setItem('frameplayer.upnext', JSON.stringify({ '/f/e3.mkv': { ts: 1, src: '/f/e3.mkv' } }));
+    persistPosition('/f/e3.mkv', 3590, 3600);
+    localStorage.setItem('frameplayer.upnext', JSON.stringify({ '/f/e3.mkv': { ts: 1, src: '/f/e3.mkv' } }));
+    await loadRecent();
+    expect(card('/f/e3.mkv')).toMatchObject({ done: true, seenOnly: true, dur: 3600 });
+    expect(card('/f/e3.mkv').next).toBeUndefined();
+  });
+
   it('clears the next files with the list they are part of', async () => {
     rememberUpNext('/f/e1.mkv', '/f/e2.mkv');
     await loadRecent();

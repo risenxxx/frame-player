@@ -119,8 +119,10 @@ export type CheckAnswer = 'latest' | 'found' | 'failed';
 
 /** The answer of one check, as the settings row says it: a release found, none, or the feed not read. */
 export function checkAnswer(s: UpdateState | null, available: Waiting | null): CheckAnswer {
-  if (available) return 'found';
-  return !s || s.phase === 'failed' ? 'failed' : 'latest';
+  // The feed was not read by this check: the host was asked during another (`waitChecked`) and it
+  // did not end, or the check itself failed. A release found earlier is still offered by its button.
+  if (!s || s.phase === 'checking' || s.phase === 'failed') return 'failed';
+  return available ? 'found' : 'latest';
 }
 
 export const updater = new Updater();
@@ -180,12 +182,31 @@ export async function checkNow() {
   updater.checked = null;
   let s: UpdateState | null = null;
   try {
-    s = await check();
+    s = await waitChecked(await check());
     updater.checked = checkAnswer(s, updater.available);
   } finally {
     updater.checking = false;
   }
   if (s) await downloadQuietly(s);
+}
+
+/// How long a press waits for a check already under way (the one at launch) to end.
+const CHECK_WAIT_MS = 30_000;
+
+/// The host answers a check asked during another with `checking` and reads the feed once: the press
+/// waits for that read to end, so that the row does not say "latest" before the feed has been read.
+async function waitChecked(s: UpdateState | null): Promise<UpdateState | null> {
+  const until = Date.now() + CHECK_WAIT_MS;
+  while (s?.phase === 'checking' && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, POLL_MS));
+    try {
+      s = await updateState();
+    } catch {
+      return null;
+    }
+  }
+  if (s) take(s);
+  return s;
 }
 
 async function downloadQuietly(s: UpdateState) {

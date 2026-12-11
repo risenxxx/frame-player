@@ -765,8 +765,8 @@ function upNextLoad(): Record<string, UpNext> {
 export function rememberUpNext(finished: string, next: string, title?: string) {
   if (isPrivatePath(finished) || isPrivatePath(next) || isDemoSource(next)) return;
   const id = sourceId(next);
-  // Already started: its own position is the card.
-  if (id in positionsLoad()) return;
+  // Already started: its own position is the card. Already finished: nothing to come back to.
+  if (id in positionsLoad() || seenLoad()[id]?.done) return;
   const map = upNextLoad();
   // The finished one may have been an offered next file itself.
   delete map[sourceId(finished)];
@@ -1147,12 +1147,13 @@ export async function loadRecent() {
       .filter(([id]) => !(id in positions))
       .map(([id, v]) => entry(id, { ...v, pos: 0 })),
     // The next file of a queue, from its beginning. Its length is not known until it plays.
+    // One finished since it was offered is in "Recently watched" alone, as what it is.
     ...Object.entries(upNext)
-      .filter(([id]) => !(id in positions) && !(id in pins))
+      .filter(([id]) => !(id in positions) && !(id in pins) && !seenOf.get(id)?.done)
       .map(([id, v]) => ({ ...entry(id, { ...v, pos: 0, dur: 0 }), next: true })),
     // In "Recently watched" alone: finished, or played once and not in the list above.
     ...seen
-      .filter(([id]) => !(id in positions) && !(id in pins) && !(id in upNext))
+      .filter(([id]) => !(id in positions) && !(id in pins) && !(id in upNext && !seenOf.get(id)?.done))
       .map(([id, v]) => ({ ...entry(id, v), seenOnly: true })),
   ]
     // Both the identity and how it is opened: either may lie in an excluded folder.
@@ -1584,6 +1585,8 @@ function moveEntry(key: string, from: string, to: string) {
 export function clearRecent() {
   // The position being played goes too, or the next flush writes it back.
   lastKnownPos = null;
+  // A read of the list begun before this must not publish what is erased.
+  recentReads.begin();
   forgetUndo();
   for (const key of [POSITIONS_KEY, PINS_KEY, UP_NEXT_KEY]) {
     try {
@@ -1618,6 +1621,8 @@ export async function clearHistory() {
 }
 
 async function clearEverything() {
+  // A read of the list begun before this, waiting on its file checks, must not publish what is erased.
+  recentReads.begin();
   forgetUndo();
   lastKnownPos = null;
   forgetLinks();

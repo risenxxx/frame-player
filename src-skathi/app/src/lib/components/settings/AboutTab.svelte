@@ -39,9 +39,10 @@
   /// (by it, by the check at launch or by the title bar's).
   const updateLine = $derived.by(() => {
     if (updater.checking) return t('set.update_checking');
+    // A failed check is said even while a release found earlier keeps its button.
+    if (updater.checked === 'failed') return t('set.update_check_failed');
     if (updater.available) return t('set.update_found', { version: updater.available.version });
     if (updater.checked === 'latest') return t('set.update_latest');
-    if (updater.checked === 'failed') return t('set.update_check_failed');
     return undefined;
   });
 </script>
