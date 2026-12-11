@@ -39,6 +39,7 @@ import { player } from '../player.svelte';
 import { parseTorrentUrl } from '../source';
 import { type TorrentOnDisk, withDeadline } from './disk';
 import { torrentSubtitles, torrentVideos } from './files';
+import { whileForgetting } from './forgetting';
 import { askAboutVpn } from './prefs.svelte';
 import { openedSince, sessionPrefs } from './session';
 import { type TorrentInfo, torrent } from './state.svelte';
@@ -171,14 +172,16 @@ const held = (hash: string) => probes.holding.some((x) => x.toLowerCase() === ha
 /// torrent it cannot yet name — which may be this one.
 const undecided = (hash: string) => held(hash) || torrent.resolving;
 
-/// How long a cleanup waits for the answer to settle before it asks again, and how often.
+/// How often a cleanup asks again while the answer is undecided, and for how long: three minutes,
+/// past every bound the causes have (a look's 60 s read, a resolve's own timeout). Past it the
+/// folder stays, as if the release had been opened; the start screen lists it and can delete it.
 const RETRY_MS = 2_000;
 const RETRIES = 90;
 
 /**
  * Remove the folder a look created (`folder`, the host's own path for it), unless the viewer opened
  * the release since. While the answer is undecided — another look holds it, an open is resolving —
- * the cleanup waits and asks again rather than dropping its duty, before the listing and after it.
+ * the cleanup waits and asks again, before the listing and after it, for up to three minutes.
  * A disk that cannot be listed, or a listing without that exact folder, removes nothing.
  */
 export async function leaveNothing(
@@ -200,7 +203,8 @@ export async function leaveNothing(
       // Asked again after the wait: a "Watch" may have come in while the list was read.
       if (opened(hash, since)) return;
       if (!undecided(hash)) {
-        await withDeadline(torrentForget<number>({ path: folder })).catch((e) =>
+        // Synchronously after the check: an open marks itself resolving before it waits for this.
+        await whileForgetting(withDeadline(torrentForget<number>({ path: folder }))).catch((e) =>
           console.warn('[catalog] a looked-at release could not be removed:', e),
         );
         return;

@@ -10,6 +10,7 @@ import { t } from '../i18n.svelte';
 import { latest, type Attempt } from '../latest';
 import { startPlayer } from '../player/session';
 import { askAboutVpn, effectiveRoute, torrentPrefs } from './prefs.svelte';
+import { forgettingDone } from './forgetting';
 import { type TorrentInfo, torrent } from './state.svelte';
 
 /**
@@ -39,6 +40,9 @@ export async function addTorrent(
   torrent.resolving = true;
   torrent.resolvingSince = Date.now();
   try {
+    // After `resolving` is up, so a Tracks cleanup checked from now on holds back, and one already
+    // under way is finished before this add can find the torrent it is removing.
+    await forgettingDone();
     const info = await torrentAdd<TorrentInfo>({ source, prefs: sessionPrefs() });
     opens.push(info.info_hash.toLowerCase());
     // Only the newest resolve is the torrent the page follows. One overtaken
