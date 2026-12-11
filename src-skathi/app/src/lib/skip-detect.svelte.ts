@@ -135,22 +135,30 @@ export function notePlaying() {
   if (found.playing !== player.filePath) found.playing = player.filePath;
 }
 
+/// A remembered opening, and the file it was found against: asking the host
+/// about the same two files again is how it is confirmed.
+interface Known {
+  start: number;
+  end: number;
+  against: string;
+}
+
 /// Openings already found, by file: one found ahead for the next episode
 /// (`searchAhead`), or for a file the viewer comes back to. Shown the moment
 /// the file opens. Emptied with the thumbnail cache, as the fingerprints are.
-const known = new Map<string, { start: number; end: number }>();
+const known = new Map<string, Known>();
 let knownClears = -1;
 
-function remember(path: string, span: { start: number; end: number }) {
+function remember(path: string, span: { start: number; end: number }, against: string) {
   const clears = thumbCacheClears();
   if (clears !== knownClears) known.clear();
   knownClears = clears;
   known.delete(path);
-  known.set(path, { start: span.start, end: span.end });
+  known.set(path, { start: span.start, end: span.end, against });
   while (known.size > KNOWN_ENTRIES) known.delete(known.keys().next().value as string);
 }
 
-function remembered(path: string): { start: number; end: number } | null {
+function remembered(path: string): Known | null {
   return thumbCacheClears() === knownClears ? (known.get(path) ?? null) : null;
 }
 
@@ -173,6 +181,31 @@ function sayOnce(path: string, line: string) {
 /// shown from memory is shown at once and searched all the same: the host
 /// reads the file's size and date, the memory here only its path.
 let confirmed: string | null = null;
+
+/// Ask the host about an opening shown from memory, against the same file it
+/// was found against: the same two files give the same answer, so a different
+/// one means another file has taken this path since. Then it is withdrawn and
+/// looked for anew — through "nothing shown", so a countdown running on the
+/// old range ends with it rather than passing to a new one. An answer that
+/// could not be had (the other file gone, the host failing) leaves it shown.
+async function confirmIntro(path: string, memory: Known, candidates: string[]) {
+  const run = introSearches.begin();
+  const here = await wholeOnDisk(path);
+  if (run.stale) return;
+  const there = here ? await wholeOnDisk(memory.against) : null;
+  if (run.stale) return;
+  const answer = here && there ? await introFind({ path: here, neighbour: there }).then((span) => ({ span }), () => null) : null;
+  if (run.stale) return;
+  const same = !answer || (!!answer.span && Math.abs(answer.span.start - memory.start) <= 0.5 && Math.abs(answer.span.end - memory.end) <= 0.5);
+  if (same) {
+    confirmed = path;
+    return;
+  }
+  found.intro = null;
+  known.delete(path);
+  skipLog('the opening known before the file opened is not in the file now: withdrawn, looked for anew');
+  void searchIntro(path, candidates);
+}
 
 const introSearches = latest();
 const creditsSearches = latest();
@@ -200,22 +233,12 @@ async function searchIntro(path: string, candidates: string[]) {
     const span = await introFind({ path: here, neighbour: there }).catch(() => null);
     if (run.stale) return;
     if (span) {
-      remember(path, span);
-      // One shown from memory and found again where it was stays as it is
-      // shown: the search confirmed it, it did not arrive late.
-      const shown = introOf(path);
-      if (!shown || Math.abs(shown.start - span.start) > 0.5 || Math.abs(shown.end - span.end) > 0.5) found.intro = arrived(path, span);
+      remember(path, span, candidate);
+      found.intro = arrived(path, span);
       confirmed = path;
       skipLog(`opening found ${span.start.toFixed(1)}-${span.end.toFixed(1)} in ${Math.round(performance.now() - began)} ms, playback at ${player.timePos.toFixed(1)}`);
       return;
     }
-  }
-  // One shown from memory that the file no longer has (another file took the
-  // path since) goes, and is forgotten.
-  if (compared && introOf(path)) {
-    found.intro = null;
-    known.delete(path);
-    skipLog('the opening known before the file opened is not in it: withdrawn');
   }
   confirmed = path;
   skipLog(
@@ -293,7 +316,7 @@ async function searchAhead(path: string) {
   const began = performance.now();
   const span = await introFind({ path: there, neighbour: here }).catch(() => null);
   if (run.stale) return;
-  if (span) remember(next, span);
+  if (span) remember(next, span, path);
   skipLog(`the next file's opening ${span ? `found ahead ${span.start.toFixed(1)}-${span.end.toFixed(1)}` : 'not found ahead'} in ${Math.round(performance.now() - began)} ms`);
 }
 
@@ -314,18 +337,16 @@ export function initSkipDetect() {
     // episode opens.
     void playlist.entries.length;
     void player.playlistPos;
-    if (untrack(() => introOf(path))) {
-      if (confirmed === path) return;
-    } else {
-      const before = untrack(() => remembered(path));
-      if (before) {
-        found.intro = { path, start: before.start, end: before.end };
-        sayOnce(path, `opening ${before.start.toFixed(1)}-${before.end.toFixed(1)} known before the file opened`);
-      }
+    const memory = untrack(() => remembered(path));
+    const shown = untrack(() => introOf(path));
+    if (shown && (confirmed === path || !memory)) return;
+    if (!shown && memory) {
+      found.intro = { path, start: memory.start, end: memory.end };
+      sayOnce(path, `opening ${memory.start.toFixed(1)}-${memory.end.toFixed(1)} known before the file opened`);
     }
     const candidates = untrack(() => neighbours(path));
-    if (candidates.length === 0) return sayOnce(path, 'no opening looked for: no other file in the queue to compare with');
-    const timer = setTimeout(() => void searchIntro(path, candidates), INTRO_SETTLE_MS);
+    if (candidates.length === 0 && !memory) return sayOnce(path, 'no opening looked for: no other file in the queue to compare with');
+    const timer = setTimeout(() => void (memory ? confirmIntro(path, memory, candidates) : searchIntro(path, candidates)), INTRO_SETTLE_MS);
     return () => {
       clearTimeout(timer);
       // A search already running belongs to a file or a queue that is no

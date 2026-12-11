@@ -645,8 +645,16 @@ export function initEndScreen() {
       if (e.target instanceof Element && e.target.closest('.skiprow')) return;
       refuseAutoSkip('a press in the window');
     };
+    // The wheel too: it is the volume and the scrub, a hand on the player
+    // that sends no key and no press, and a scrub moves the position under
+    // the countdown.
+    const wheel = () => void refuseAutoSkip('the wheel');
     window.addEventListener('pointerdown', press, true);
-    return () => window.removeEventListener('pointerdown', press, true);
+    window.addEventListener('wheel', wheel, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', press, true);
+      window.removeEventListener('wheel', wheel, true);
+    };
   });
   // The offer went away, or a cast session began: the countdown goes at once,
   // not at the next position report, which a paused film never sends.
