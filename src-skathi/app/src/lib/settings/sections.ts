@@ -218,6 +218,7 @@ export const ROWS: readonly RowDef[] = [
     ['set.history', ['set.history_hint']],
     ['set.excluded', ['set.excluded_hint', 'set.excluded_add']],
     ['set.link_posters', ['set.link_posters_hint']],
+    ['set.seen_limit', ['set.seen_limit_hint']],
   ]),
   ...card('history', 'sec.clear', [
     ['set.clear_recent', ['set.clear_recent_hint', 'set.clear_recent_btn']],
@@ -226,6 +227,7 @@ export const ROWS: readonly RowDef[] = [
   ...card('history', 'sec.together', [['sync.relay_label', ['sync.relay_hint']]]),
 
   ...card('about', 'sec.about', [
+    ['set.update_check', ['set.update_check_btn']],
     ['set.update_auto', ['set.update_auto_hint']],
     ['lic.title', ['set.licenses_foot']],
   ]),

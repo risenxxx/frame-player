@@ -397,6 +397,11 @@ let building: Promise<void> | null = null;
 /// in memory; the tags of an album are read only when something new is there.
 const FOLDER_LOOK_MS = 10_000;
 
+/// The queue was built from the folder of the one file opened, rather than chosen.
+export function queueFromFolder(): boolean {
+  return watched !== null;
+}
+
 /// The queue is no longer the folder's (another file or a selection opened).
 export function forgetFolder() {
   folderGen++;

@@ -62,13 +62,16 @@ import {
   rememberTitle,
   relocateRecent,
   rememberTrack,
+  rememberUpNext,
   setPinned,
+  setSeenLimit,
   titleFor,
   toggleLinkPosters,
   trackWishFor,
   undoForget,
   wantPosters,
 } from './history.svelte';
+import { seenCards } from './recents';
 
 const POSITIONS = 'frameplayer.positions';
 
@@ -401,6 +404,8 @@ describe('purging', () => {
     resume: 'frameplayer.resume',
     links: 'frameplayer.links',
     torrents: 'frameplayer.torrents',
+    seen: 'frameplayer.seen',
+    upNext: 'frameplayer.upnext',
   };
 
   /// Write one entry about a file into every store that holds one.
@@ -411,6 +416,8 @@ describe('purging', () => {
     localStorage.setItem(STORES.titles, JSON.stringify({ [path]: 'A Film' }));
     localStorage.setItem(STORES.subs, JSON.stringify({ [`${path}.ru.srt`]: 'ab'.repeat(32) }));
     localStorage.setItem(STORES.resume, JSON.stringify({ path, pos: 60 }));
+    localStorage.setItem(STORES.seen, JSON.stringify({ [path]: { ts: 1, pos: 600, dur: 600, src: path, done: true } }));
+    localStorage.setItem(STORES.upNext, JSON.stringify({ [`${folder}/next.mkv`]: { ts: 1, src: `${folder}/next.mkv` } }));
     // Not about this file, and that is the point: a magnet names a season as
     // plainly as a position names a film, and it holds which episodes were
     // finished. "Forget everything" left every one of them behind until this
@@ -629,7 +636,9 @@ describe('the start screen', () => {
   const PINS = 'frameplayer.pins';
   const JA = { lang: 'ja', title: null, codec: null, forced: false, index: 0 };
   const pins = () => Object.keys(JSON.parse(localStorage.getItem(PINS) ?? '{}'));
-  const names = () => history.recent.map((r) => r.path);
+  /// "Continue watching": what is in "Recently watched" alone is not on it.
+  const names = () => history.recent.filter((r) => !r.seenOnly).map((r) => r.path);
+  const seenNames = () => seenCards(history.recent, 100).map((g) => g.head.path);
   const there = (...paths: string[]) =>
     existing.mockImplementation(async (args: { paths: string[] }) => args.paths.map((p) => paths.includes(p)));
   const card = (path: string) => history.recent.find((r) => r.path === path)!;
@@ -692,6 +701,81 @@ describe('the start screen', () => {
     expect(pins()).toEqual(['/f/c.mkv']);
     await clearHistory();
     expect(pins()).toEqual([]);
+  });
+
+  it('keeps what was watched, finished files included, in "Recently watched"', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+    persistPosition('/f/a.mkv', 600, 3600, 'A');
+    now.mockReturnValue(2000);
+    persistPosition('/f/b.mkv', 3590, 3600, 'B');
+    // Not started: nothing to come back to.
+    persistPosition('/f/c.mkv', 5, 3600);
+    now.mockRestore();
+    await loadRecent();
+    expect(names()).toEqual(['/f/a.mkv']);
+    expect(seenNames()).toEqual(['/f/b.mkv', '/f/a.mkv']);
+    expect(card('/f/b.mkv')).toMatchObject({ done: true, seenOnly: true, name: 'B' });
+    expect(card('/f/a.mkv').done).toBe(false);
+  });
+
+  it('keeps no more files than the limit says, the newest', async () => {
+    const now = vi.spyOn(Date, 'now');
+    for (let i = 0; i < 12; i++) {
+      now.mockReturnValue(1000 + i);
+      persistPosition(`/f/${i}.mkv`, 3590, 3600);
+    }
+    now.mockRestore();
+    setSeenLimit(10);
+    await loadRecent();
+    expect(seenNames()).toHaveLength(10);
+    expect(seenNames()[0]).toBe('/f/11.mkv');
+    expect(Object.keys(JSON.parse(localStorage.getItem('frameplayer.seen')!))).toHaveLength(10);
+    setSeenLimit(30);
+  });
+
+  it('is not cleared with "continue watching", and goes with the history', async () => {
+    persistPosition('/f/a.mkv', 3590, 3600);
+    await loadRecent();
+    clearRecent();
+    await loadRecent();
+    expect(seenNames()).toEqual(['/f/a.mkv']);
+    await clearHistory();
+    await loadRecent();
+    expect(seenNames()).toEqual([]);
+  });
+
+  it('offers the next file of a queue from its beginning until it is watched', async () => {
+    persistPosition('/f/e1.mkv', 3590, 3600);
+    rememberUpNext('/f/e1.mkv', '/f/e2.mkv', 'Two');
+    await loadRecent();
+    expect(names()).toEqual(['/f/e2.mkv']);
+    expect(card('/f/e2.mkv')).toMatchObject({ next: true, pos: 0, name: 'Two' });
+    // A few seconds in, and closed: still the card to come back to.
+    persistPosition('/f/e2.mkv', 5, 3600);
+    await loadRecent();
+    expect(card('/f/e2.mkv').next).toBe(true);
+    // Past its start: its own position is the card.
+    persistPosition('/f/e2.mkv', 60, 3600);
+    await loadRecent();
+    expect(card('/f/e2.mkv').next).toBeUndefined();
+    expect(JSON.parse(localStorage.getItem('frameplayer.upnext')!)).toEqual({});
+  });
+
+  it('offers no next file that has a place of its own, nor one in an excluded folder', async () => {
+    persistPosition('/f/e2.mkv', 60, 3600);
+    rememberUpNext('/f/e1.mkv', '/f/e2.mkv');
+    expect(localStorage.getItem('frameplayer.upnext')).toBeNull();
+    await addExcludedFolder();
+    rememberUpNext('/f/e1.mkv', '/Private/e2.mkv');
+    expect(localStorage.getItem('frameplayer.upnext')).toBeNull();
+  });
+
+  it('clears the next files with the list they are part of', async () => {
+    rememberUpNext('/f/e1.mkv', '/f/e2.mkv');
+    await loadRecent();
+    clearRecent();
+    await loadRecent();
+    expect(names()).toEqual([]);
   });
 
   it('clears the pins with the list they are part of', async () => {

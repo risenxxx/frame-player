@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { IDLE, readState } from '$host/updater';
 
-import { quietDownload, shown } from './updater.svelte';
+import { checkAnswer, quietDownload, shown } from './updater.svelte';
 
 describe("the host's update state", () => {
   it('is read as sent', () => {
@@ -70,5 +70,16 @@ describe('the background download', () => {
     expect(quietDownload({ ...ok, costly: true })).toBe(false);
     expect(quietDownload({ ...ok, portable: true })).toBe(false);
     expect(quietDownload({ ...ok, blocked: true })).toBe(false);
+  });
+});
+
+describe('a check asked for by hand', () => {
+  it('says a release was found, none is newer, or the feed was not read', () => {
+    expect(checkAnswer({ ...IDLE, phase: 'available', version: '2.0.1' }, { version: '2.0.1' })).toBe('found');
+    // A download already under way or waiting for the restart is still a release found.
+    expect(checkAnswer({ ...IDLE, phase: 'ready', version: '2.0.1' }, { version: '2.0.1' })).toBe('found');
+    expect(checkAnswer(IDLE, null)).toBe('latest');
+    expect(checkAnswer({ ...IDLE, phase: 'failed', error: 'offline' }, null)).toBe('failed');
+    expect(checkAnswer(null, null)).toBe('failed');
   });
 });

@@ -66,6 +66,7 @@
   import { chromeFadeCss } from '$lib/chrome-fade';
   import { initStallWatch } from '$lib/stall.svelte';
   import { initSubShift } from '$lib/sub-shift.svelte';
+  import { initUpNext } from '$lib/up-next';
   import {
     cancelAdvance,
     dismissEnd,
@@ -256,6 +257,8 @@
   // Releases the skip guard from the *television's* position: while casting,
   // mpv is paused and `noteLocalPosition` never fires.
   initEndScreen();
+  // The next file of a queue, offered in "continue watching" once the one before it is finished.
+  initUpNext();
   initSkipDetect();
   initAudioScreen();
   // Keeps the window shell told what is over the video.

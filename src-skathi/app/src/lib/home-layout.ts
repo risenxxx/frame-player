@@ -12,8 +12,10 @@ export const HOME_LAYOUTS = ['center', 'columns', 'classic'] as const;
 /// the left, what was watched at the right. `classic`: one centred column, as in version 1.
 export type HomeLayout = (typeof HOME_LAYOUTS)[number];
 
-export const HOME_TABS = ['recent', 'torrents'] as const;
+/// "Continue watching", "Recently watched", the torrents.
+export const HOME_TABS = ['recent', 'seen', 'torrents'] as const;
 export type HomeTab = (typeof HOME_TABS)[number];
+export type HomeHas = Record<HomeTab, boolean>;
 
 export function asLayout(raw: unknown): HomeLayout {
   return HOME_LAYOUTS.includes(raw as HomeLayout) ? (raw as HomeLayout) : 'center';
@@ -23,10 +25,24 @@ export function asTab(raw: unknown): HomeTab {
   return HOME_TABS.includes(raw as HomeTab) ? (raw as HomeTab) : 'recent';
 }
 
-/** The tab that is up: the one remembered, while it has something; null with nothing in either. */
-export function tabIn(wanted: HomeTab, has: { recent: boolean; torrents: boolean }): HomeTab | null {
+/** The tab that is up: the one remembered, while it has something, else the first that has; null with nothing in any. */
+export function tabIn(wanted: HomeTab, has: HomeHas): HomeTab | null {
   if (has[wanted]) return wanted;
-  return has.recent ? 'recent' : has.torrents ? 'torrents' : null;
+  return HOME_TABS.find((tab) => has[tab]) ?? null;
+}
+
+/** The tabs drawn: those with something in them. */
+export function tabsOf(has: HomeHas): HomeTab[] {
+  return HOME_TABS.filter((tab) => has[tab]);
+}
+
+/**
+ * The two other layouts show the torrents as a section of their own, and the two lists of what was
+ * watched as tabs over one rail: which of those is up. The same remembered tab as the centred
+ * layout's, so that a change of layout keeps it.
+ */
+export function listIn(wanted: HomeTab, has: Pick<HomeHas, 'recent' | 'seen'>): 'recent' | 'seen' {
+  return has.seen && (wanted === 'seen' || !has.recent) ? 'seen' : 'recent';
 }
 
 /// Between the cards of a rail, and between those of a grid across.

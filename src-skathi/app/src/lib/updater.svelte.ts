@@ -109,6 +109,18 @@ class Updater {
   blocked = $state<string | null>(null);
   /// Windows: a portable copy.
   portable = $state(false);
+  /// Settings → About: a check asked for by hand is under way, and what the last one answered.
+  checking = $state(false);
+  checked = $state<CheckAnswer | null>(null);
+}
+
+/** What a check asked for by hand says (Settings → About). */
+export type CheckAnswer = 'latest' | 'found' | 'failed';
+
+/** The answer of one check, as the settings row says it: a release found, none, or the feed not read. */
+export function checkAnswer(s: UpdateState | null, available: Waiting | null): CheckAnswer {
+  if (available) return 'found';
+  return !s || s.phase === 'failed' ? 'failed' : 'latest';
 }
 
 export const updater = new Updater();
@@ -142,14 +154,41 @@ export function setAutoDownload(on: boolean) {
 /// [`quietDownload`] allows. Nothing changes while a download runs or one is waiting for the restart:
 /// the host answers with that state instead of checking again.
 export async function checkForUpdate() {
-  let s: UpdateState;
+  const s = await check();
+  if (s) await downloadQuietly(s);
+}
+
+/// One check of the feed, shown; null when the host could not be asked.
+async function check(): Promise<UpdateState | null> {
   try {
-    s = await updateCheck();
+    const s = await updateCheck();
+    take(s);
+    return s;
   } catch (e) {
     console.warn('update check failed:', e);
-    return;
+    return null;
   }
-  take(s);
+}
+
+/**
+ * The settings row's button: a check now, answered on the row as soon as the feed is read. A
+ * release found is then downloaded as one found by the check at launch would be.
+ */
+export async function checkNow() {
+  if (updater.checking) return;
+  updater.checking = true;
+  updater.checked = null;
+  let s: UpdateState | null = null;
+  try {
+    s = await check();
+    updater.checked = checkAnswer(s, updater.available);
+  } finally {
+    updater.checking = false;
+  }
+  if (s) await downloadQuietly(s);
+}
+
+async function downloadQuietly(s: UpdateState) {
   if (s.phase !== 'available' || updater.percent !== null) return;
   if (!quietDownload({ auto: updater.auto, blocked: !!s.blocked, portable: s.portable, costly: costlyConnection() })) return;
   updater.quiet = true;

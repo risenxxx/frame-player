@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { TORRENT_GAP, TORRENT_H, TORRENT_MIN, TORRENT_PICTURE, asLayout, asTab, gridCard, homeSize, inView, posterWidth, railLength, railStep, tabIn, torrentGrid } from './home-layout';
+import { TORRENT_GAP, TORRENT_H, TORRENT_MIN, TORRENT_PICTURE, asLayout, asTab, gridCard, homeSize, inView, posterWidth, listIn, railLength, railStep, tabIn, tabsOf, torrentGrid } from './home-layout';
 
 describe('what is remembered', () => {
   it('takes what it knows and falls back', () => {
@@ -12,10 +12,24 @@ describe('what is remembered', () => {
   });
 
   it('shows another tab while the remembered one has nothing', () => {
-    expect(tabIn('torrents', { recent: true, torrents: true })).toBe('torrents');
-    expect(tabIn('torrents', { recent: true, torrents: false })).toBe('recent');
-    expect(tabIn('recent', { recent: false, torrents: true })).toBe('torrents');
-    expect(tabIn('recent', { recent: false, torrents: false })).toBeNull();
+    expect(tabIn('torrents', { recent: true, seen: true, torrents: true })).toBe('torrents');
+    expect(tabIn('torrents', { recent: true, seen: true, torrents: false })).toBe('recent');
+    expect(tabIn('recent', { recent: false, seen: false, torrents: true })).toBe('torrents');
+    expect(tabIn('recent', { recent: false, seen: true, torrents: true })).toBe('seen');
+    expect(tabIn('seen', { recent: true, seen: true, torrents: false })).toBe('seen');
+    expect(tabIn('recent', { recent: false, seen: false, torrents: false })).toBeNull();
+  });
+
+  it('draws the tabs that have something, in their order', () => {
+    expect(tabsOf({ recent: true, seen: false, torrents: true })).toEqual(['recent', 'torrents']);
+    expect(tabsOf({ recent: true, seen: true, torrents: true })).toEqual(['recent', 'seen', 'torrents']);
+  });
+
+  it('keeps the list of the two others on what was watched', () => {
+    expect(listIn('seen', { recent: true, seen: true })).toBe('seen');
+    expect(listIn('torrents', { recent: true, seen: true })).toBe('recent');
+    expect(listIn('recent', { recent: false, seen: true })).toBe('seen');
+    expect(listIn('seen', { recent: true, seen: false })).toBe('recent');
   });
 });
 
