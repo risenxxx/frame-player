@@ -64,6 +64,11 @@ describe('a setting', () => {
     expect(read(after, 'window')).toEqual({ v: 3, hideDelay: 3000, clickTwo: 'none' });
   });
 
+  it('of the window’s fit is read from an older record here as this player reads it', () => {
+    const { after } = into({ [k('window')]: json({ v: 2, remember: false, fitToVideo: true }) }, { [k('window')]: json({ v: 3, fitToVideo: false }) });
+    expect(read(after, 'window')).toEqual({ v: 3, remember: false, fitToVideo: false });
+  });
+
   it('of the window’s fit does not half replace the one chosen here', () => {
     // The video's size here, free in version 1: both flags stay.
     const size = into({ [k('window')]: json({ v: 3, fitToVideo: true, videoSize: true }) }, { [k('window')]: json({ v: 3, fitToVideo: false }) });

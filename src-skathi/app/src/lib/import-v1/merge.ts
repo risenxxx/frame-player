@@ -98,6 +98,9 @@ function windowShape(theirs: Json, ours: Json): Json {
   const out = { ...theirs };
   // The window's fit is one choice of three kept as two flags: one the viewer made here (the
   // video's size, or free) is not half replaced by version 1's.
+  // A record here from before today's default is read the same way: its fit is not a choice, and
+  // it becomes one of today's version when something is taken into it.
+  if (Object.keys(ours).length && (typeof ours.v !== 'number' || ours.v < 3)) delete ours.fitToVideo;
   if (ours.videoSize === true) delete out.fitToVideo;
   if (ours.fitToVideo === false) delete out.videoSize;
   // Version 1 itself reads this one only from a record written while its default was today's
@@ -387,7 +390,7 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
         const target = object(mine) ?? {};
         const n = takeFields(target, rule.shape ? rule.shape(source, target) : source, rule.fields);
         // A record made here is of this player's version, or its loader would pass the field over.
-        if (rule.version !== undefined && mine === null) target.v = rule.version;
+        if (rule.version !== undefined && (mine === null || typeof target.v !== 'number' || target.v < rule.version)) target.v = rule.version;
         put(name, target, n);
         break;
       }
