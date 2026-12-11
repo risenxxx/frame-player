@@ -28,11 +28,40 @@ Without the patch a route still runs: macOS `FPUI_ROUTE=gl` uses version 1's
 libmpv; on Windows the host sees that the overlay target is missing and draws
 subtitles into the picture.
 
+And one patch to libplacebo, on macOS, applied right after its checkout:
+
+| Patch | Platform | What it changes |
+|---|---|---|
+| `libplacebo-import-driver-props.diff` | macOS | `pl_vulkan_import` reads the device's `VkPhysicalDeviceDriverProperties` into `vk->driver_props`, as `pl_vulkan_create` does. 1 file: `src/vulkan/context.c` |
+
+### `libplacebo-import-driver-props.diff`, why
+
+mpv's Vulkan render API gives libplacebo the host's VkDevice through `pl_vulkan_import`,
+which never filled `vk->driver_props`, so `driverID` was 0 on an imported device and every
+workaround keyed on the driver was off. The one that matters here is MoltenVK's: libplacebo
+waits on a VkFence per command rather than on the queue's timeline semaphore, because
+MoltenVK reports timeline values reached too early (KhronosGroup/MoltenVK#2697, libplacebo
+33b5dfa). Without it a pass's command looked finished while the GPU had not run it yet; the
+pass's one-shot vertex buffer (`pl_pass_run_vbo`) was freed, and the next pass of the same
+frame (each pass is submitted on its own) wrote its vertices into the same memory. The
+earlier pass was then drawn with another pass's vertices: for one frame, triangles along
+the diagonals of the picture and of its quarters, stairs of 64×32-source-pixel blocks, a
+sheared grey or green copy of the frame. Fullscreen made it frequent, a window rare: the
+upscaling chain behind a 3× enlargement is many more passes.
+
+Measured on an M5 (MoltenVK 1.4.2, libplacebo at the pin), with an offscreen harness that
+drives libmpv's Vulkan render API into 5120×2880 IOSurfaces at 30 fps and inspects every
+frame: 24 corrupted frames in 18,000 without the patch, none with it; and in the app,
+fullscreen, 5 in 10 minutes without it and none in 40 minutes with it.
+
+Drop it when libplacebo reads the driver properties on import itself (not in its master
+at the time of writing).
+
 The macOS build links libplacebo (7.398) and MoltenVK. `scripts/build-macos-libs.sh --v2`
 (`scripts/build-macos-libs-v2.sh`) builds this libmpv and its whole closure from pinned
 sources into `src-skathi/lib`, applying `mpv-vulkan-render-api.diff` to the PR head
-above and `mpv-vtsuperres.diff` after it; a development build points `MPV_LIB_DIR` at
-that directory.
+above and `mpv-vtsuperres.diff` after it, and `libplacebo-import-driver-props.diff` to
+libplacebo; a development build points `MPV_LIB_DIR` at that directory.
 
 The Windows set is built by `scripts/build-windows-libs.ps1`, in CI by
 `.github/workflows/windows-libs-v2.yml`: mpv's own Windows CI recipe at `a98335f5` with

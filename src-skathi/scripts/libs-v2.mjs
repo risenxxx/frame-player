@@ -11,8 +11,8 @@
 //
 // macOS: src-skathi/lib and src-skathi/ffmpeg-macos, built by `scripts/build-macos-libs.sh --v2`. The
 //   name hashes scripts/build-macos-libs-v2.sh (whole-line comments and blank lines taken out, as
-//   version 1's key does: a reworded note must not ask for a forty-minute rebuild) and
-//   patches/mpv-vulkan-render-api.diff (verbatim).
+//   version 1's key does: a reworded note must not ask for a forty-minute rebuild) and the patches it
+//   applies, mpv's and libplacebo's (verbatim).
 // Windows: src-skathi/lib-win (libmpv-2.dll, the FFmpeg DLLs, ffmpeg.exe and the MSVC runtime: what
 //   ships beside the executable) and src-skathi/ffmpeg (the FFmpeg SDK the thumbnail decoder is built
 //   against), built by scripts/build-windows-libs.ps1 in .github/workflows/windows-libs-v2.yml. The name
@@ -47,6 +47,7 @@ const SETS = {
       stripComments(readFileSync(join(repo, 'scripts/build-macos-libs-v2.sh'), 'utf8')),
       readFileSync(join(skathi, 'patches/mpv-vulkan-render-api.diff')),
       readFileSync(join(skathi, 'patches/mpv-vtsuperres.diff')),
+      readFileSync(join(skathi, 'patches/libplacebo-import-driver-props.diff')),
     ],
     dirs: ['lib', 'ffmpeg-macos'],
     marker: 'lib/libmpv.dylib',

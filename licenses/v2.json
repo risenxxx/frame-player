@@ -23,7 +23,7 @@
     },
     {
       "from": "libplacebo",
-      "note": "macOS: built from commit f2e04cb1840ef1f1586b71050bff40b04cbd8d91, newer than any release, with the one change to its build file listed above. Windows: commit 89b04663135b7ee309ef58d1f8997550e98fd9bf, unmodified, linked statically into libmpv-2.dll."
+      "note": "macOS: built from commit f2e04cb1840ef1f1586b71050bff40b04cbd8d91, newer than any release, with the patch and the change to its build file listed above. Windows: commit 89b04663135b7ee309ef58d1f8997550e98fd9bf, unmodified, linked statically into libmpv-2.dll."
     },
     {
       "id": "glslang",
@@ -409,6 +409,14 @@
       "summary": "Adds a video filter, vtsuperres: Apple VideoToolbox's low-latency super resolution scaler (macOS 26, Apple silicon) enlarging the decoded frame twice before mpv's renderer, on the pixel buffers VideoToolbox decoding produces. It reports its state through the filter's metadata, passes frames through unchanged where the scaler does not take the source, and exports a probe that says whether the system offers the scaler and for what sizes."
     },
     {
+      "file": "libplacebo-import-driver-props.diff",
+      "project": "libplacebo",
+      "platform": "macOS",
+      "base": "libplacebo commit f2e04cb1840ef1f1586b71050bff40b04cbd8d91",
+      "build": "scripts/build-macos-libs.sh --v2 applies it",
+      "summary": "A Vulkan device libplacebo is handed rather than creates (pl_vulkan_import, as mpv's Vulkan render API does) gets its driver properties read, as a device of its own does, so that the workarounds keyed on the driver apply to it: on MoltenVK, a fence per command instead of the queue's timeline semaphore, which MoltenVK reports reached too early (KhronosGroup/MoltenVK#2697)."
+    },
+    {
       "file": "mpv-d3d11-overlay.diff",
       "project": "mpv",
       "platform": "Windows",
@@ -446,7 +454,7 @@
       "project": "libplacebo",
       "file": "src/glsl/meson.build",
       "build": "scripts/build-macos-libs-v2.sh",
-      "summary": "One line of the build file: the lookup of the glslang library is given the same search directories (`dirs: vulkan_lib_dirs`) as its other glslang libraries, so that it finds the glslang built beside it. No source code is changed."
+      "summary": "One line of the build file: the lookup of the glslang library is given the same search directories (`dirs: vulkan_lib_dirs`) as its other glslang libraries, so that it finds the glslang built beside it."
     },
     {
       "project": "nv-codec-headers",
