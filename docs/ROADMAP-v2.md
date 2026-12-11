@@ -1783,11 +1783,36 @@ What was decided (2026-12-10) and built:
    password version 1 keeps in the system's credential store, is not ported.
    The note in the settings comes back with it.
 
-Known limit: Skathi's single instance on Windows is keyed by the application's
-name for an unpackaged app, not by its data folder, so a portable copy started
-while an installed one runs hands its file to the installed one (and the other
-way round). The fix is Skathi's: a key from the data folder, as it already does
-for a packaged app with a profile override (skathi#360).
+Known limit, until the next Skathi release: Skathi 0.12.0 keys the single
+instance on Windows by the application's name for an unpackaged app, not by its
+data folder, so a portable copy started while an installed one runs hands its
+file to the installed one (and the other way round).
+
+**To do when a Skathi release after 0.12.0 is out** (search for this line; it
+is the whole job). Upstream fixed it on master on 2026-12-10 (skathi#360,
+commit `844e175ee`, after the 0.12.0 release): the key now includes the folder
+given to `Builder::data_dir`, which both copies already pass
+(`.data_dir(commands::data_dir())` in `windows/app.rs`), so no host code
+changes:
+
+1. move the two `skathi` lines of `src-skathi/Cargo.toml` and the two
+   `@skathi-native` packages of `app/package.json` to the new version, as
+   `src-skathi/README.md` describes for a version change, and read that
+   release's notes for anything else it breaks (`Error::InstanceId` is a new
+   variant, for a host that matches the error exhaustively);
+2. replace this "Known limit" with one sentence saying the copies are separate
+   instances, and extend the changeset if the portable copy is still
+   unreleased;
+3. in the run on a PC, the last item below: the installed and the portable
+   copy started together are two players, each with its own history, and a
+   second start of the same copy still lands in its running window;
+4. once, the update itself: the installed copy's key changes from the name to
+   the folder, so a new version started while the old one still runs would not
+   find it. Velopack closes the old one first; confirm that an update from the
+   previous beta leaves one process.
+
+`Builder::override_instance_id` came with the same commit and is not needed
+for this.
 
 Still open, the run on a PC:
 
