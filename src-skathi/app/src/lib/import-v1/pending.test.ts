@@ -64,6 +64,18 @@ describe('an import kept for the next start', () => {
     expect(all).toContain('frameplayer.volume');
   });
 
+  it('loses it past an entry that cannot be read', () => {
+    localStorage.setItem(
+      'frameplayer.importPending',
+      JSON.stringify({ kind: 'installed', groups: [...GROUPS], left: [], entries: { 'frameplayer.links': '{not json', 'frameplayer.positions': '{"/Private/a.mkv":{"pos":1,"dur":2,"ts":3}}', 'frameplayer.volume': '70' } }),
+    );
+    forgetInPending((id) => id.startsWith('/Private/'));
+    const kept = localStorage.getItem('frameplayer.importPending') ?? '';
+    expect(kept).not.toContain('a.mkv');
+    expect(kept).not.toContain('not json');
+    expect(kept).toContain('frameplayer.volume');
+  });
+
   it('is applied once', () => {
     stashPending('portable', theirs, new Set<Group>(['keys']), here);
     expect(applyPending()?.groups).toEqual(['keys']);

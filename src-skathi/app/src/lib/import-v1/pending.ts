@@ -60,7 +60,14 @@ export function forgetInPending(forgotten?: (id: string) => boolean) {
         delete pending.entries[key];
         continue;
       }
-      const value: unknown = JSON.parse(pending.entries[key]);
+      let value: unknown;
+      try {
+        value = JSON.parse(pending.entries[key]);
+      } catch {
+        // Not something the merge could take either, and the rest is still to be gone through.
+        delete pending.entries[key];
+        continue;
+      }
       if (Array.isArray(value)) pending.entries[key] = JSON.stringify(value.filter((item) => typeof item !== 'string' || !forgotten(item)));
       else if (value && typeof value === 'object') {
         pending.entries[key] = JSON.stringify(Object.fromEntries(Object.entries(value as Record<string, unknown>).filter(([item]) => !forgotten(item))));
