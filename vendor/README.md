@@ -1,7 +1,7 @@
 # Vendored librqbit crates
 
 Copies of three crates from crates.io, carrying changes upstream does not have in
-any release — five of them, since librqbit carries four. Wired in via `[patch.crates-io]` in **both** versions' manifests —
+any release — six of them, since librqbit carries five. Wired in via `[patch.crates-io]` in **both** versions' manifests —
 `../src-tauri/Cargo.toml` (version 1) and `../src-skathi/Cargo.toml` (version 2) — so
 Cargo uses these directories instead of the registry copies — same versions,
 different source. They sit at the repository root, beside `shared/` and `licenses/`,
@@ -171,6 +171,53 @@ chunks as one another. Films' pieces were not measured against a real swarm.
 **Expiry.** Upstream has no equivalent at the time of writing. A release that downloads a piece from
 several peers, or that adds time-critical pieces the way libtorrent's `set_piece_deadline` does,
 ends it.
+
+## librqbit 9.0.1 — after a seek, the queue goes on from where the stream is
+
+`src/file_info.rs`, `src/chunk_tracker.rs`, `src/piece_tracker.rs`, `src/torrent_state/streaming.rs`
+and `src/torrent_state/live/mod.rs`, each change marked `FramePlayer patch`.
+
+**The problem.** A peer asking for work is given, in this order: a piece of a stream's priority
+window (32 MiB from where each stream reads, `PER_STREAM_BUF_DEFAULT`), then the rest of the
+selected files in `iter_piece_priorities` order — each file's first piece, its last, then the rest
+**from the start of the file**. After a seek to the middle, the window is a few dozen pieces; once
+those are taken, every other peer goes back to the pieces before the seek point, which the viewer
+skipped, while the stream needs what follows its window.
+
+**The change.** Behind the priority windows, a file somebody is streaming is queued first piece,
+last piece, then from the piece the stream is at to the end, and the part before it last
+(`iter_piece_priorities_from`; `TorrentStreams::stream_from` gives the positions,
+`PieceTracker::acquire_piece_from` takes them). The first and last pieces stay first: they are two
+pieces, and they are the container's header and (MP4's `moov`, MKV's cues) usually its index, which
+mpv reads to open a file and every reopen — a resume, a preview decoder — reads again. Several
+streams on one file: the earliest decides, so only what lies behind every reader waits for the end.
+A file nobody streams, and a stream at the start of its file, get upstream's order exactly, and the
+cost is one short list of positions per request.
+
+**Checked.** `file_info.rs` tests the order (upstream's from the start, the rotation, every piece
+once for every position); `piece_tracker.rs` tests what peers are handed: upstream's order without a
+stream, the window then the rest from the stream after a seek, two streams, and a stream that moves
+only its own file.
+
+**Measured** with `stream_bench` (its `seek_ahead_mib` / `seek_behind_mib`: what the minute after
+the seek added to the file past the seek point and before it), on the Ubuntu 24.04.3 desktop torrent
+(256 KiB pieces), four runs of each build alternated, each from an empty folder:
+
+| | without | with |
+|---|---|---|
+| Fetched past the seek point in the minute after it | 78, 97, 154, 475 MiB | 1217, 1412, 2647, 2650 MiB |
+| Fetched before it | 970, 1163, 1267, 2132 MiB | 111, 136, 142, 146 MiB |
+| Share of the minute's bytes past the seek point | 6–33% | 91–95% |
+| Resume after the seek (median) | 11.3 s (5.1–28.4) | 4.0 s (3.5–14.9) |
+| Played in the minute after the seek (median) | 33.0 s (21.7–44.6) | 45.8 s (34.4–56.5) |
+
+Where the bytes went is the result: the swarm's rate varied between runs by a factor of two (2.4 to
+5.0 GB fetched over both minutes, the two fastest runs both with the patch), and the time figures
+move with it, so they are reported and not claimed. The ~140 MiB still fetched before the seek point
+with the patch was not traced further.
+
+**Expiry.** Upstream has no equivalent at the time of writing; a release that orders the queue from
+a stream's position, or that adds piece deadlines, ends it.
 
 ## librqbit-dht 9.0.1 — tolerate UDP recv errors (Windows)
 

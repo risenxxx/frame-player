@@ -1423,6 +1423,8 @@ impl PeerHandler {
         let mut steal_info: Option<(SocketAddr, ValidPieceIndex)> = None;
         // FramePlayer patch: what the streams read next, read before the locks are taken.
         let critical = self.state.streams.critical_pieces(&self.state.lengths);
+        // FramePlayer patch: where each stream is, so the queue behind its window starts there.
+        let stream_from = self.state.streams.stream_from(&self.state.lengths);
 
         let result = self
             .state
@@ -1446,7 +1448,7 @@ impl PeerHandler {
                     debug!("joined piece {} a stream is waiting on", piece);
                     return Ok(Some((piece, from_end)));
                 }
-                let result = pieces.acquire_piece(AcquireRequest {
+                let result = pieces.acquire_piece_from(AcquireRequest {
                     peer: self.addr,
                     peer_avg_time: self.counters.average_piece_download_time(),
                     priority_pieces: self.state.streams.iter_next_pieces(&self.state.lengths),
@@ -1458,7 +1460,7 @@ impl PeerHandler {
                             .try_write()
                             .is_some()
                     },
-                });
+                }, &stream_from);
 
                 match result {
                     AcquireResult::Reserved(piece) => {

@@ -1128,7 +1128,10 @@ fn an_idle_session_stops_and_comes_back() {
 /// at the end, so runs of two builds can alternate without one inheriting the
 /// other's pieces. The last line is one `BENCH` row: the start, what was
 /// played in each half, the stall after the seek, and how many of the bytes
-/// fetched never became a checked piece — what duplicate requests cost.
+/// fetched never became a checked piece — what duplicate requests cost — and
+/// what the minute after the seek added to the file past the seek point and
+/// before it (`seek_ahead_mib`, `seek_behind_mib`): where the swarm's bytes
+/// went once the stream's own window was taken.
 /// Time to resolve a magnet is left out: it is the swarm's, not the stream's.
 #[test]
 fn stream_bench() {
@@ -1234,8 +1237,22 @@ fn stream_bench() {
             Some((info.info_hash.clone(), file.index)),
         );
 
+        // The file's checked bytes before and after its middle, from the buffer map.
+        let halves = |ranges: Vec<(f64, f64)>| -> (f64, f64) {
+            let size = file.size as f64;
+            ranges.iter().fold((0.0, 0.0), |(behind, ahead), &(s, e)| {
+                (behind + (e.min(0.5) - s).max(0.0) * size, ahead + (e - s.max(0.5)).max(0.0) * size)
+            })
+        };
+
         let first = play(&file.url, 0, rate, secs).await;
+        let at_seek = halves(service.buffered(&info.info_hash, file.index).await);
         let second = play(&file.url, file.size / 2, rate, secs).await;
+        let after = halves(service.buffered(&info.info_hash, file.index).await);
+        // What the minute after the seek brought: past the seek point (what the viewer goes on
+        // to watch) and before it (what the seek skipped).
+        let (gained_behind, gained_ahead) =
+            ((after.0 - at_seek.0) / 1048576.0, (after.1 - at_seek.1) / 1048576.0);
 
         let handle = {
             let inner = service.inner.lock().await;
@@ -1253,7 +1270,8 @@ fn stream_bench() {
         println!(
             "BENCH label={label} resolve={:.1} start={} played={:.1} stalled={:.1} \
              resume={} played_seek={:.1} stalled_seek={:.1} stalls_seek={} \
-             fetched_mib={:.1} checked_mib={:.1} unused={:.1}%",
+             fetched_mib={:.1} checked_mib={:.1} unused={:.1}% \
+             seek_ahead_mib={gained_ahead:.1} seek_behind_mib={gained_behind:.1}",
             resolve.as_secs_f64(),
             s(first.start),
             first.played,
