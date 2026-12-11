@@ -418,7 +418,8 @@ export async function boot() {
   // (initial/resumeRaw were fetched at the top of onMount, before show.)
   if (onboard) {
     void startOnboarding().then((up) => {
-      if (up) return;
+      // Not up because a file was opened meanwhile: the start screen is not for over a film.
+      if (up || player.hasFile) return;
       startScreen.showEmpty = true;
       void loadRecent();
     });

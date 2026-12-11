@@ -52,7 +52,7 @@ type Rule = { group: Group } & (
       /** The version a record of this key carries (`v`), for one that is made by the import. */
       version?: number;
       /** Version 1's object as this player keeps it. */
-      shape?: (theirs: Json) => Json;
+      shape?: (theirs: Json, ours: Json) => Json;
     }
   | {
       /** A map of entries that carry a time (`ts`), keyed by what was watched: the newer entry wins. */
@@ -94,8 +94,12 @@ function subsMap(theirs: unknown): Json {
 }
 
 /** Version 1's single `videoClick` as the two this player keeps (`video-click.ts`, `migrateVideoClick`). */
-function windowShape(theirs: Json): Json {
+function windowShape(theirs: Json, ours: Json): Json {
   const out = { ...theirs };
+  // The window's fit is one choice of three kept as two flags: one the viewer made here (the
+  // video's size, or free) is not half replaced by version 1's.
+  if (ours.videoSize === true) delete out.fitToVideo;
+  if (ours.fitToVideo === false) delete out.videoSize;
   // Version 1 itself reads this one only from a record written while its default was today's
   // (`PREFS_VERSION` 3): an older `false` is the old default, not a choice.
   if (typeof out.v !== 'number' || out.v < 3) delete out.fitToVideo;
@@ -381,7 +385,7 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
         const source = object(raw);
         if (!source) break;
         const target = object(mine) ?? {};
-        const n = takeFields(target, rule.shape ? rule.shape(source) : source, rule.fields);
+        const n = takeFields(target, rule.shape ? rule.shape(source, target) : source, rule.fields);
         // A record made here is of this player's version, or its loader would pass the field over.
         if (rule.version !== undefined && mine === null) target.v = rule.version;
         put(name, target, n);
@@ -475,8 +479,12 @@ function stamp(entry: unknown): number {
  * downloaded subtitle): its position's time, or 0.
  */
 function timeOf(theirs: Stored, id: string): number {
-  return stamp(object(theirs[`${PREFIX}positions`])?.[id]);
+  const raw = theirs[`${PREFIX}positions`];
+  // Asked once per title and subtitle list: the positions are read once for all of them.
+  if (raw !== timed.raw) timed = { raw, positions: object(raw) };
+  return stamp(timed.positions?.[id]);
 }
+let timed: { raw: string | undefined; positions: Json | null } = { raw: undefined, positions: null };
 
 /** The `limit` newest entries of a stamped map. */
 function newest(map: Json, limit: number): Json {

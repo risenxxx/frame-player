@@ -1717,6 +1717,8 @@ export function forgetLink(url: string) {
   } catch {
     // not critical
   }
+  // And from an import that waits for the next start, which would bring it back.
+  forgetInPending((other) => other === url);
 }
 
 export async function addExcludedFolder() {

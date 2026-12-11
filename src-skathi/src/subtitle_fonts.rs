@@ -11,7 +11,7 @@
 //! declares — so every file is listed with the family names read out of its
 //! `name` table, and a file that declares none is refused as not a font.
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -19,7 +19,7 @@ use serde::Serialize;
 
 
 const FONT_EXTENSIONS: &[&str] = &["otc", "otf", "ttc", "ttf"];
-const MAX_FONT_BYTES: u64 = 100 * 1024 * 1024;
+pub const MAX_FONT_BYTES: u64 = 100 * 1024 * 1024;
 const FONT_DIR: &str = "subtitle-fonts";
 
 /// The errors the settings sheet tells apart; anything else is shown as a
@@ -213,13 +213,20 @@ fn copy_font(source: &Path, destination: &Path) -> Result<SubtitleFont, String> 
     fs::create_dir_all(destination)
         .map_err(|e| format!("cannot create custom font directory: {e}"))?;
     let target = destination.join(&name);
-    if target.exists() {
+    if target.is_file() {
         return Err(ERR_EXISTS.to_string());
+    }
+    // Something else of that name (a folder): not a font that is here already.
+    if target.exists() {
+        return Err(format!("cannot install custom font: {} is in the way", target.display()));
     }
     // Written under another name and given its own only when whole: a copy that failed, and whose
     // remains could not be removed, must not be taken for an installed font at the next try.
-    let partial = destination.join(format!("{name}{PARTIAL_SUFFIX}"));
-    let mut output = File::create(&partial).map_err(|e| format!("cannot install custom font: {e}"))?;
+    // A name of this copy's own: two of the same font at once do not write into one file.
+    static COPIES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let copy = COPIES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let partial = destination.join(format!("{name}.{}-{copy}{PARTIAL_SUFFIX}", std::process::id()));
+    let mut output = OpenOptions::new().write(true).create_new(true).open(&partial).map_err(|e| format!("cannot install custom font: {e}"))?;
     let copied = io::copy(&mut input.take(MAX_FONT_BYTES + 1), &mut output).and_then(|n| output.sync_all().map(|()| n));
     drop(output);
     match copied {
@@ -298,7 +305,7 @@ pub fn subtitle_fonts_list() -> Result<serde_json::Value, String> {
 /// Whether a font of this file name is installed already: what `subtitle_font_add` answers
 /// `font_exists` for.
 pub fn has_font(name: &str) -> bool {
-    crate::commands::data_dir().join(FONT_DIR).join(name).exists()
+    crate::commands::data_dir().join(FONT_DIR).join(name).is_file()
 }
 
 /// Whether an error of `subtitle_font_add` is about the file offered (already here, not a font,

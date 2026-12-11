@@ -89,7 +89,8 @@ export function unnoteForgotten(id: string) {
 /** The whole history was cleared: every single mark is older than this and goes. */
 export function noteCleared(now = Date.now()) {
   update((f) => {
-    f.cleared = now;
+    // Never earlier than what was forgotten before it (a clock set back): those stay forgotten.
+    f.cleared = Math.max(now, f.cleared, f.before ?? 0, ...Object.values(f.ids));
     f.ids = {};
     f.before = 0;
   });

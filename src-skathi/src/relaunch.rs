@@ -28,6 +28,12 @@ pub fn start_after_exit() -> Result<(), String> {
     // A group of its own: a signal sent to this process's group as it ends is not the new one's.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    // This process's output is its own log file (a start from the Finder): the new one opens its
+    // own rather than inherit the handle, which it would take for a redirection and not report.
+    #[cfg(target_os = "macos")]
+    if crate::velo::log_file().is_some() {
+        command.stdout(Stdio::null()).stderr(Stdio::null());
+    }
     command.spawn().map(drop).map_err(|e| format!("restart: {e}"))
 }
 

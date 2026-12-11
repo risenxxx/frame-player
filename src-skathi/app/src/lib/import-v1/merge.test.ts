@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORGOTTEN_KEY, forgottenAt, markOf, noteForgotten, parseForgotten } from './forgotten';
+import { FORGOTTEN_KEY, forgottenAt, markOf, noteCleared, noteForgotten, parseForgotten } from './forgotten';
 import { GROUPS, PREFIX, allowed, merge, screened, takenBy, unknownKeys, type Group, type Stored } from './merge';
 import { planOf } from './plan';
 
@@ -62,6 +62,15 @@ describe('a setting', () => {
     const { after } = into({}, theirs);
     // A record made by the import carries this player's version, or its loader would pass `fitToVideo` over.
     expect(read(after, 'window')).toEqual({ v: 3, hideDelay: 3000, clickTwo: 'none' });
+  });
+
+  it('of the window’s fit does not half replace the one chosen here', () => {
+    // The video's size here, free in version 1: both flags stay.
+    const size = into({ [k('window')]: json({ v: 3, fitToVideo: true, videoSize: true }) }, { [k('window')]: json({ v: 3, fitToVideo: false }) });
+    expect(size.result.writes[k('window')]).toBeUndefined();
+    // Free here, the video's size in version 1.
+    const free = into({ [k('window')]: json({ v: 3, fitToVideo: false }) }, { [k('window')]: json({ v: 3, videoSize: true }) });
+    expect(free.result.writes[k('window')]).toBeUndefined();
   });
 
   it('of the window’s fit is a choice only in a record of the version whose default it was', () => {
@@ -265,6 +274,16 @@ describe('a store with a limit', () => {
     const { result } = into({ [k('tracks')]: json(mine) }, { [k('tracks')]: json({ '/Old/x.mkv': { aid: 2, ts: 5 } }) });
     expect(result.taken.tracks).toBeUndefined();
     expect(result.writes[k('tracks')]).toBeUndefined();
+  });
+});
+
+describe('a clear with the clock set back', () => {
+  it('does not bring back what was forgotten before it', () => {
+    localStorage.clear();
+    noteCleared(600);
+    noteForgotten('/Films/a.mkv', 700);
+    noteCleared(400);
+    expect(parseForgotten(localStorage.getItem(FORGOTTEN_KEY)).cleared).toBe(700);
   });
 });
 

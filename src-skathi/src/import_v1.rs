@@ -246,6 +246,24 @@ impl Drop for Scratch {
     }
 }
 
+/// A start of the player: what a read that was cut short (the player ended under it) left is
+/// removed, since it is a copy of version 1's history. Only folders older than any read lasts, so
+/// a read that another process is in the middle of keeps its own.
+pub fn sweep_leftovers() {
+    const OLD: u128 = 10 * 60 * 1000;
+    let root = scratch_root();
+    let Ok(dir) = fs::read_dir(&root) else { return };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        let stamp = name.to_str().and_then(|n| n.split('-').next()).and_then(|s| s.parse::<u128>().ok());
+        if stamp.is_none_or(|stamp| now.saturating_sub(stamp) > OLD) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    let _ = fs::remove_dir(&root);
+}
+
 /// The plain files of `from`, copied into `to` (a store is one flat folder).
 fn copy_flat(from: &Path, to: &Path) -> Result<(), String> {
     fs::create_dir_all(to).map_err(|e| format!("cannot create {}: {e}", to.display()))?;
@@ -531,7 +549,9 @@ fn fonts_of(source: &Source) -> Vec<PathBuf> {
         for entry in dir.flatten() {
             let path = entry.path();
             let known = path.extension().and_then(|e| e.to_str()).is_some_and(|e| FONT_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()));
-            if known && path.is_file() {
+            // Of a size the fonts' folder takes: an empty file is no font, and is not offered as one.
+            let fits = fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > 0 && m.len() <= crate::subtitle_fonts::MAX_FONT_BYTES);
+            if known && fits {
                 fonts.push(path);
             }
         }

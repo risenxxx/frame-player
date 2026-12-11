@@ -964,7 +964,9 @@ Built, as onboarding's import step and Settings → General → "Import from Fra
   folders (`wid`, `vo`, `gpu-api`, `gpu-context`, `log-file`, and `include` and `input-conf`, which
   pull in another file) and those that run something, listen or write a file of the configuration's
   choosing (`script`, `scripts`, `script-opts`, `input-commands`, `input-ipc-server`, the links'
-  program, `o`, `stream-record`): a copy the viewer
+  program, `o`, `stream-record`, and the filter chains `vf`, `af` and `lavfi-complex`, whose
+  filters can be told to write a file — so a filter set in version 1 is set again here), and
+  any line that is not an option's name: a copy the viewer
   pointed at is somebody's folder, the viewer's own OpenSubtitles key.
 
 Not taken, against "What migrates": the window's geometry and `remember`; `thumbs` (the exact
@@ -1004,7 +1006,9 @@ Decision 2. There is no export from version 1. The importer reads:
   during the copy. Only after that does it open the copy, and only the copy. A
   LevelDB copy must also pass a consistency check: `CURRENT` names a `MANIFEST`
   that is present, and every table that manifest lists is present. If the check
-  fails, the importer takes the copy again. Files are copied, never opened in
+  fails, the importer takes the copy again. (That check and the second copy were the plan; as
+  built the copy is taken once and opened, and a copy that cannot be read is an error the screen
+  shows, with the import still there to ask again.) Files are copied, never opened in
   place.
 - While version 1 is running, the screen says so and waits ("Quit Frame Player
   to import"). It never ends version 1. Nothing is imported from a live store.
