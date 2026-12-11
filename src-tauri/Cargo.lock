@@ -1630,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "frameplayer"
-version = "1.53.1"
+version = "1.54.0"
 dependencies = [
  "anyhow",
  "arboard",
