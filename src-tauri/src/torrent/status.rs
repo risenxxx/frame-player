@@ -120,9 +120,8 @@ impl TorrentService {
             Some(live) => (
                 live.snapshot.peer_stats.live,
                 live.snapshot.peer_stats.seen,
-                // librqbit reports megabits per second; the panel wants bytes.
-                live.download_speed.mbps * 125_000.0,
-                live.upload_speed.mbps * 125_000.0,
+                bytes_per_sec(live.download_speed.mbps),
+                bytes_per_sec(live.upload_speed.mbps),
             ),
             None => (0, 0, 0.0, 0.0),
         };
@@ -144,6 +143,14 @@ impl TorrentService {
             total_size: stats.total_bytes,
         }
     }
+}
+
+/// librqbit's `Speed::mbps` is mebi*bytes* per second (`SpeedEstimator::mbps`
+/// is `bps / 1024 / 1024`, and `Speed::as_bytes` multiplies it back), not
+/// megabits — reading it as megabits showed about an eighth of the real rate.
+/// The panel and the watch-together readiness check both want bytes per second.
+fn bytes_per_sec(mib_per_sec: f64) -> f64 {
+    mib_per_sec * 1_048_576.0
 }
 
 /// Turn a piece bitmap into the fractions of ONE file that are present.
@@ -197,6 +204,15 @@ pub(super) fn file_complete(handle: &Arc<ManagedTorrent>, index: usize) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One MiB/s from librqbit is 1 048 576 bytes a second — the figure its own
+    /// `Speed::as_bytes` gives — not the 125 000 a megabit would be.
+    #[test]
+    fn speed_is_mebibytes() {
+        assert_eq!(bytes_per_sec(1.0), 1_048_576.0);
+        assert_eq!(bytes_per_sec(2.5), 2.5 * 1024.0 * 1024.0);
+        assert_eq!(bytes_per_sec(0.0), 0.0);
+    }
 
     /// Pieces cover the whole torrent, so a file's first and last are usually
     /// shared with its neighbours. Getting that intersection wrong would draw
