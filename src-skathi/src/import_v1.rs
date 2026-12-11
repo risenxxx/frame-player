@@ -537,12 +537,18 @@ fn copy_files(source: &Source, fonts: bool, options: bool, api_key: bool) -> Val
             }
         }
     }
+    // What could not be written here, as against what was passed over on purpose: the page does
+    // not go on with those, and asking again writes only what is still missing.
+    let mut failed = 0;
     let mut copied_options = 0;
     if options {
         for (key, value) in conf_to_take(&their_conf(source), &our_conf_keys()) {
             match crate::commands::mpv_conf_set(&key, Some(&value)) {
                 Ok(()) => copied_options += 1,
-                Err(e) => eprintln!("[import] mpv.conf option {key} not copied: {e}"),
+                Err(e) => {
+                    failed += 1;
+                    eprintln!("[import] mpv.conf option {key} not copied: {e}");
+                }
             }
         }
     }
@@ -550,9 +556,10 @@ fn copy_files(source: &Source, fonts: bool, options: bool, api_key: bool) -> Val
     if api_key && !our_api_key_file().exists() {
         if let Some(key) = their_api_key(source) {
             copied_key = fs::write(our_api_key_file(), key).is_ok();
+            failed += usize::from(!copied_key);
         }
     }
-    json!({ "fonts": copied_fonts, "options": copied_options, "apiKey": copied_key })
+    json!({ "fonts": copied_fonts, "options": copied_options, "apiKey": copied_key, "failed": failed })
 }
 
 fn describe(source: &Source) -> Value {

@@ -366,7 +366,7 @@ declare module 'native:importv1' {
     files: { fonts: number; fontBytes: number; options: number; apiKey: boolean };
   }>;
   /** Copies the files asked for; answers how many of each came over. */
-  export function importFiles(id: string, fonts: boolean, options: boolean, apiKey: boolean): Promise<{ fonts: number; options: number; apiKey: boolean }>;
+  export function importFiles(id: string, fonts: boolean, options: boolean, apiKey: boolean): Promise<{ fonts: number; options: number; apiKey: boolean; failed: number }>;
 }
 
 declare module 'native:ytdlp' {

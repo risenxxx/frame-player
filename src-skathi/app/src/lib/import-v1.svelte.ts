@@ -129,11 +129,13 @@ export async function runImport(): Promise<'restarting' | 'kept' | 'nothing'> {
   const wanted = (pick: Pick) => importV1.picked[pick] && importV1.counts[pick] > 0;
   // The files first: a copy that has gone (a portable one's drive) fails here, with nothing kept
   // and nothing announced, and the viewer can ask again. A single font that is already here or is
-  // not a font is not a failure (`copy_files`).
+  // not a font is not a failure (`copy_files`); an option or the key that could not be written is,
+  // and asking again writes only what is still missing.
   const files = { fonts: wanted('fonts'), options: wanted('settings') && data.files.options > 0, apiKey: wanted('settings') && data.files.apiKey };
   if (files.fonts || files.options || files.apiKey) {
     try {
-      await copyVersion1Files(source.id, files);
+      const copied = await copyVersion1Files(source.id, files);
+      if (copied.failed > 0) throw `${copied.failed} not written`;
     } catch (e) {
       console.warn('import: files not copied:', e);
       importV1.busy = false;

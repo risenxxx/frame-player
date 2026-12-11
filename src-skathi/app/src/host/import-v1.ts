@@ -40,7 +40,7 @@ export function readVersion1(id: string): Promise<Version1Data> {
 }
 
 /** Copies version 1's files: the subtitle fonts, its mpv.conf's options, its OpenSubtitles key. */
-export function copyVersion1Files(id: string, what: { fonts: boolean; options: boolean; apiKey: boolean }): Promise<{ fonts: number; options: number; apiKey: boolean }> {
+export function copyVersion1Files(id: string, what: { fonts: boolean; options: boolean; apiKey: boolean }): Promise<{ fonts: number; options: number; apiKey: boolean; failed: number }> {
   return call('importV1.files', async () => {
     if (!importV1) throw 'not_found';
     return importV1.importFiles(id, what.fonts, what.options, what.apiKey);
