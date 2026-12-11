@@ -20,7 +20,7 @@ export const FEATURES = {
   audioFiles: { status: 'missing', what: 'durations and track numbers of the audio files beside the one opened (the music queue)' },
   coverArt: { status: 'missing', what: 'the cover of an audio file' },
   webTitles: { status: 'missing', what: 'the title of a web video, for the history' },
-  deepLinks: { status: 'missing', what: 'the `frameplayer://` scheme: registering it, links that arrive while running, the link the process was started with' },
+  magnetLinks: { status: 'missing', what: 'a `magnet:` link clicked in a browser: the player as a candidate for the scheme on Windows, and the magnet the process was started with' },
   appMenu: { status: 'partial', what: "the macOS menu: its fullscreen item and the Settings item the host adds (in the page's language) reach the page; the rest of its language, its check marks and every other item's action do not" },
   scrollPhase: { status: 'missing', what: 'whether fingers are on the trackpad during a scroll (macOS)' },
   report: { status: 'partial', what: "the issue report: the system, the names to take out, the host's own log, mpv's and how this copy was installed are ported; saving the report to a file is not" },

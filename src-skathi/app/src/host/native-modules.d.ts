@@ -129,6 +129,8 @@ declare module 'native:mpv' {
   export function on(event: 'resizing', handler: (payload: { on?: boolean }) => void): () => void;
   /** macOS: files arrived from the system while running; `takePendingFiles` has them. */
   export function on(event: 'open', handler: (payload: unknown) => void): () => void;
+  /** macOS: a link to the player (`frameplayer2://`) arrived while running; `takePendingLinks` has it. */
+  export function on(event: 'link', handler: (payload: unknown) => void): () => void;
   /** The system's accent colour changed. */
   export function on(event: 'accent', handler: (payload: { color?: string }) => void): () => void;
   /** macOS, FPUI_OVL_BAND=auto: the fraction of the height the overlay band should take. */

@@ -2,8 +2,8 @@
 // the menu's actions.
 import { call, count } from './calls';
 import { signal } from './events';
-import { app, appShell, hostCall, optional, runtime } from './native';
-import { neverReports, notYet } from './unavailable';
+import { app, appLaunch, appShell, hostCall, optional, runtime } from './native';
+import { notYet } from './unavailable';
 
 /**
  * The version the page shows and reports: the payload's own (Skathi's `app.getVersion()`). A build
@@ -39,27 +39,35 @@ export function revealItemInDir(path: string): Promise<void> {
   return call('app.revealItemInDir', () => appShell.showItemInFolder(String(path ?? '')));
 }
 
-// Feature `deepLinks`. TODO(skathi-api): `appLaunch` (`registerProtocol`, `url`, its `launch` event),
-// which is Windows' alone so far (on macOS a link that opens the app is not delivered), and which an
-// embedder gets only with `Builder::desktop_launch(true)` and `"singleInstance"`: a second launch
-// then ends in the first. Planned (README, "Skathi's own APIs"): a single instance, after the beta
-// work in progress; the macOS half waits for argon-chat/skathi#191.
+/**
+ * Links to the player itself: `frameplayer2://join/<code>`, a room's invitation. Version 1's
+ * `frameplayer://` is not declared by this player. macOS: the bundle's Info.plist declares the scheme,
+ * the system hands a link to the host as it hands a file (`on_open_urls`), and the host keeps it in a
+ * list of its own and sends `link`. Windows: `"protocols"` of sk.config.json, which an installed copy
+ * registers for the user at each start (Skathi's `appLaunch`); a link that starts the player is
+ * `appLaunch.url`, and one that arrives while it runs is the `launch` event's `url`. A portable copy
+ * and a development build register nothing and get none. `connect.ts` feeds both in.
+ */
+export const linksArrived = signal<string[]>();
 
-/** The scheme registered for this copy (Windows does it at run time). */
-export function registerScheme(_scheme: string): Promise<void> {
-  return notYet('deepLinks', 'app.registerScheme');
-}
 /** Links that arrive while the player runs. */
-export function onOpenUrl(_handler: (urls: string[]) => void): () => void {
-  return neverReports('deepLinks');
+export function onOpenUrl(handler: (urls: string[]) => void): () => void {
+  return linksArrived.on(handler);
 }
-/** The links the process was started with. */
+/** The links the process was started with, once on macOS (the host's list is emptied); `null` for none. */
 export function launchUrls(): Promise<string[] | null> {
-  return notYet('deepLinks', 'app.launchUrls');
+  return call('app.launchUrls', () => {
+    const urls = [...(optional.takePendingLinks?.() ?? [])];
+    if (appLaunch?.url) urls.push(appLaunch.url);
+    return urls.length ? urls : null;
+  });
 }
-/** A magnet link the process was started with (Windows). */
+/**
+ * Feature `magnetLinks`: a `magnet:` link the process was started with (Windows, where version 1 is
+ * a candidate for the scheme).
+ */
 export function takeLaunchMagnet<R = string | null>(): Promise<R> {
-  return notYet('deepLinks', 'app.takeLaunchMagnet');
+  return notYet('magnetLinks', 'app.takeLaunchMagnet');
 }
 
 /**

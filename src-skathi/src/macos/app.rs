@@ -28,14 +28,16 @@ struct MpvModule {
     core: Arc<mpv::Core>,
     /// The command line's files, and those the system opens the app with later (`on_open_urls`).
     pending: Arc<Mutex<Vec<String>>>,
+    /// Links to the player itself the system opened it with (`frameplayer2://`), until the page takes them.
+    links: Arc<Mutex<Vec<String>>>,
     fullscreen: std::sync::atomic::AtomicBool,
 }
 
 /// The events are the same on both platforms, so the page can listen to all of them: `overlay` is
-/// Windows' (never sent here), `band`, `resizing`, `fullscreen`, `topbar` and `open` are macOS'.
+/// Windows' (never sent here), `band`, `resizing`, `fullscreen`, `topbar`, `open` and `link` are macOS'.
 /// `render-busy` is both systems' (render_watch.rs), and the page subscribes to it at start: an
 /// event the page subscribes to and the module lacks stops the app there.
-#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, "render-busy" = Value, preview = Value))]
+#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, link = Value, "render-busy" = Value, preview = Value))]
 impl MpvModule {
     /// The plugin's `init`: options in order, then `[name, format]` pairs to observe.
     pub fn init(&self, options: Vec<(String, Value)>, observed: Vec<(String, String)>) -> Result<(), String> {
@@ -61,6 +63,13 @@ impl MpvModule {
     /// The command line's files and those the system opened the app with since, once.
     pub fn take_pending_files(&self) -> Vec<String> {
         std::mem::take(&mut *self.pending.lock().unwrap())
+    }
+
+    /// The links to the player the system opened it with since the last ask, once. A link that
+    /// arrives while the page runs is announced with the `link` event; one that started the player
+    /// waits here for the page's first ask.
+    pub fn take_pending_links(&self) -> Vec<String> {
+        std::mem::take(&mut *self.links.lock().unwrap())
     }
 
     /// The command line's `-f`, once: a later ask must not put a viewer back into the fullscreen they left.
@@ -803,7 +812,8 @@ pub fn main() {
         .collect();
     let core = Arc::new(mpv::Core::new(lib_dir, mute, route));
     let pending = Arc::new(Mutex::new(files));
-    let module = MpvModule { core: core.clone(), pending: pending.clone(), fullscreen: commands::wants_fullscreen(&args).into() };
+    let links = Arc::new(Mutex::new(Vec::new()));
+    let module = MpvModule { core: core.clone(), pending: pending.clone(), links: links.clone(), fullscreen: commands::wants_fullscreen(&args).into() };
     let hidden = std::env::var("FPUI_HIDDEN").is_ok_and(|v| v == "1");
     let builder = skathi::Builder::new()
         .visible(!hidden)
@@ -828,16 +838,24 @@ pub fn main() {
     // Files from Finder, Open With and the Dock arrive as Apple Events, not on the command line: at
     // launch and while running alike they join the command line's files, and the page is told to
     // take them (`open`). One that arrives before the page has read the list is in it at start.
+    // A link to the player itself (`frameplayer2://`, the scheme the bundle declares) comes the same
+    // way and is not a file to play: it waits in a list of its own, and the page is told with `link`.
     let builder = builder.on_open_urls({
         let core = core.clone();
         move |urls| {
-            let paths: Vec<String> = urls.iter().filter_map(|u| commands::opened_path(u)).collect();
-            if paths.is_empty() {
-                return;
+            let (to_offer, to_play): (Vec<&String>, Vec<&String>) = urls.iter().partition(|u| commands::is_player_link(u));
+            let paths: Vec<String> = to_play.into_iter().filter_map(|u| commands::opened_path(u)).collect();
+            if !paths.is_empty() {
+                pending.lock().unwrap().extend(paths);
+                if let Some(ui) = core.ui.get() {
+                    let _ = ui.emit_to("mpv", "open", &serde_json::json!({}));
+                }
             }
-            pending.lock().unwrap().extend(paths);
-            if let Some(ui) = core.ui.get() {
-                let _ = ui.emit_to("mpv", "open", &serde_json::json!({}));
+            if !to_offer.is_empty() {
+                links.lock().unwrap().extend(to_offer.into_iter().cloned());
+                if let Some(ui) = core.ui.get() {
+                    let _ = ui.emit_to("mpv", "link", &serde_json::json!({}));
+                }
             }
         }
     });

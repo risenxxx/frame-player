@@ -24,25 +24,24 @@
  * where the room's server address lives anyway — a link naming a relay this
  * player has never heard of has to be looked at rather than obeyed.
  *
- * Two arrivals, one handler. On macOS the link is an Apple Event that the
- * deep-link plugin turns into `deep-link://new-url`; on Windows it is the argv
- * of a second process, which single-instance forwards and `deliver_deep_links`
- * re-emits under the same name. The frontend therefore has one subscription
- * rather than two code paths for one link.
+ * The scheme is version 2's own, `frameplayer2://`: version 1 keeps
+ * `frameplayer://`, and two applications declaring one scheme leave it to the
+ * system which of them a link opens. A link in version 1's spelling is still
+ * read here, since the code in it is the same code; it only never arrives from
+ * the system.
  *
- * The magnet rides the same event, but is deliberately *not* in the plugin's
- * `schemes`: the Windows installer turns that list into `Classes\<scheme>`
- * keys, which would take `magnet:` from whichever torrent client the viewer
- * chose, at every update, and delete it on uninstall. On macOS it is declared
- * in Info.plist, and the plugin re-emits every URL of the Apple Event whatever
- * its scheme and keeps it for `getCurrent`. On Windows the player is entered
- * as one *candidate* for the scheme (`RegisteredApplications`, by the
- * installer and by shell_handler.rs), so the plugin's own reading of argv does
- * not recognise it: a second launch is forwarded by `deliver_deep_links` like
- * an invitation, and a cold start is asked for with `take_launch_magnet`.
+ * Two arrivals, one handler. On macOS the link is an Apple Event the host
+ * keeps beside the files it is opened with; on Windows it is the argument of a
+ * second process, which the single instance hands to the running one. `$host/app`
+ * makes one subscription of the two (`onOpenUrl`), and `launchUrls` is the link
+ * that started the player.
+ *
+ * A `magnet:` clicked in a browser is not handed to this player yet on either
+ * system (`magnetLinks` in the host's table): the code for it is here, and
+ * `takeLaunchMagnet` answers nothing.
  */
 
-import { launchUrls, onOpenUrl, registerScheme, takeLaunchMagnet } from '$host/app';
+import { launchUrls, onOpenUrl, takeLaunchMagnet } from '$host/app';
 
 import { CODE_LENGTH, normalizeCode } from './protocol';
 
@@ -59,8 +58,12 @@ class Invite {
 
 export const invite = new Invite();
 
+/** The player's own scheme, and version 1's, whose links carry the same code. */
+const SCHEME = /^frameplayer2?:\/\//i;
+
 /**
- * The one shape understood: `frameplayer://join/<code>`.
+ * The one shape understood: `frameplayer2://join/<code>` (or version 1's
+ * `frameplayer://join/<code>`).
  *
  * Returns '' for anything else — another scheme, another action, a code that
  * cannot exist. Exported for its test, because this is the parser that decides
@@ -68,12 +71,13 @@ export const invite = new Invite();
  */
 export function codeFromLink(raw: string): string {
   const text = raw.trim();
-  if (!/^frameplayer:\/\//i.test(text)) return '';
+  const scheme = SCHEME.exec(text);
+  if (!scheme) return '';
   // Deliberately not `new URL`: for a custom scheme it puts the first segment
   // in `hostname` on one engine and in `pathname` on another, and a parser that
   // disagrees with itself across platforms is how a link works on macOS and
   // does nothing on Windows.
-  const rest = text.slice('frameplayer://'.length);
+  const rest = text.slice(scheme[0].length);
   const match = /^join\/+([^/?#]+)/i.exec(rest);
   if (!match) return '';
   // `decodeURIComponent` throws on a malformed escape — a lone `%`, a truncated
@@ -126,23 +130,15 @@ function offer(urls: readonly string[]) {
  * nothing.
  */
 export async function initDeepLinks() {
-  // Windows registers its scheme in the registry at runtime rather than at
-  // install time, so this is what makes a link work in a development build and
-  // after a copy-paste install. It is unsupported on macOS — the scheme is
-  // declared in Info.plist there — and the refusal is expected, not an error.
-  await registerScheme('frameplayer').catch(() => {});
+  // Nothing is registered from here: the scheme is declared in the bundle on
+  // macOS and registered by an installed copy's start on Windows (`$host/app`).
 
-  // One subscription for both arrivals: `onOpenUrl` is a listener on
-  // `deep-link://new-url`, which is the event the plugin emits for the macOS
-  // Apple Event *and* the one `deliver_deep_links` re-emits for a Windows link
-  // that reached an already-running instance. Emitting under the plugin's own
-  // name rather than a name of ours is what keeps this side to one path.
+  // One subscription for both arrivals.
   onOpenUrl((urls) => offer(urls));
 
   const current = await launchUrls().catch(() => null);
   if (current) offer(current);
-  // The Windows cold start from a magnet, which `getCurrent` cannot know of —
-  // the scheme is not the plugin's (see the top of this file).
+  // A cold start from a magnet (see the top of this file).
   const magnet = await takeLaunchMagnet<string | null>().catch(() => null);
   if (magnet) offer([magnet]);
 }

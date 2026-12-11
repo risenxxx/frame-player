@@ -126,7 +126,7 @@ describe('the relay', () => {
 
   it('an invitation names the address the socket reached, which is one relay either way', () => {
     const via = `wss://${MIRRORS[DEFAULT_RELAY]}/ws`.replace(/^ws/i, 'http').replace(/\/ws$/, '');
-    expect(inviteLink(via, 'ABC123')).toBe(`https://${MIRRORS[DEFAULT_RELAY]}/j/ABC123`);
+    expect(inviteLink(via, 'ABC123')).toBe(`https://${MIRRORS[DEFAULT_RELAY]}/j/ABC123?v=2`);
   });
 });
 

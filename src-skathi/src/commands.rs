@@ -57,6 +57,17 @@ pub fn opened_path(url: &str) -> Option<String> {
     Some(if path.len() > 1 { path.trim_end_matches('/').to_string() } else { path })
 }
 
+/// The scheme of a link to the player itself (`frameplayer2://join/<code>`, a room's invitation).
+/// Version 1's `frameplayer://` is not ours and is never declared here.
+pub const LINK_SCHEME: &str = "frameplayer2";
+
+/// Whether a URL the system hands the player is a link to the player itself, for the page to offer,
+/// and not something to play.
+#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+pub fn is_player_link(url: &str) -> bool {
+    url.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(LINK_SCHEME))
+}
+
 /// Frame Player 2's identifier, which names its data folder: version 1's is `app.frameplayer`, and the
 /// two must never share one. It is permanent: "beta" is a state of a version (`2.0.0-beta.N`), never part
 /// of a name, an identifier, a folder or a feed.
@@ -547,6 +558,11 @@ mod tests {
         assert_eq!(opened_path("file:///a%2").as_deref(), Some("/a%2"));
         assert_eq!(opened_path("file://server/share/c.mkv"), None);
         assert_eq!(opened_path("https://example.com/v.mp4").as_deref(), Some("https://example.com/v.mp4"));
+        assert!(is_player_link("frameplayer2://join/ABC123"));
+        assert!(is_player_link("FramePlayer2://join/ABC123"));
+        assert!(!is_player_link("frameplayer://join/ABC123"));
+        assert!(!is_player_link("file:///Users/x/frameplayer2:/a.mkv"));
+        assert!(!is_player_link("/Users/x/a.mkv"));
     }
 
     /// A portable copy is Velopack's zip as unpacked: the executable in `current`, the marker and
