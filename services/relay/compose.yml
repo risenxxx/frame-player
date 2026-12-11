@@ -11,7 +11,7 @@
 # container over its own network, and the domain gets its certificate there.
 services:
   relay:
-    image: ghcr.io/risenxxx/frameplayer-relay:latest
+    image: ghcr.io/frameplayer/frameplayer-relay:latest
     restart: unless-stopped
     ports:
       - "8080:8080"

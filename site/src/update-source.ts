@@ -25,7 +25,14 @@ export const GITHUB_FIRST_COUNTRIES: readonly string[] = ['RU']
 export type UpdateSource = 'github' | 'bucket'
 
 /** Where the files of a release are attached; a manifest URL under it is one of ours. */
-export const GITHUB_RELEASE_FILES = 'https://github.com/risenxxx/frame-player/releases/download/'
+export const GITHUB_RELEASE_FILES = 'https://github.com/frameplayer/frame-player/releases/download/'
+
+/**
+ * Where they were attached before the repository moved to its organisation.
+ * Every manifest published before the move names this prefix, and GitHub
+ * redirects it, so a URL under it is still one of ours.
+ */
+const GITHUB_RELEASE_FILES_BEFORE_MOVE = 'https://github.com/risenxxx/frame-player/releases/download/'
 
 /**
  * The first source for a visitor from `country`.
@@ -50,8 +57,9 @@ export function firstSource(country: string | null | undefined, viaMirror = fals
  * path in it would be a key nobody uploaded.
  */
 export function releaseFileName(url: string): string | null {
-  if (!url.startsWith(GITHUB_RELEASE_FILES)) return null
-  const rest = url.slice(GITHUB_RELEASE_FILES.length)
+  const prefix = [GITHUB_RELEASE_FILES, GITHUB_RELEASE_FILES_BEFORE_MOVE].find((p) => url.startsWith(p))
+  if (!prefix) return null
+  const rest = url.slice(prefix.length)
   const match = /^v[0-9A-Za-z.+-]+\/([0-9A-Za-z._+-]+)$/.exec(rest)
   if (!match) return null
   const name = match[1]!
