@@ -120,6 +120,13 @@ function shownFrom(found: FoundSpan, now: number): number {
   return found.late !== undefined && now >= found.late ? found.late : found.start;
 }
 
+/// Where an offer of the next file is first shown: `shown`, or where playback
+/// was when that file arrived, for as long as playback is past that.
+function shownWithNext(shown: number, now: number): number {
+  const late = endOfFile.nextLate;
+  return late !== null && now >= late ? Math.max(shown, late) : shown;
+}
+
 /// The offer over an opening found by its sound (`skip-detect.svelte.ts`), for a file
 /// without chapters: the same window and the same fade as a chapter's.
 function foundIntroHint(now: number, used: number): SkipHint | null {
@@ -151,7 +158,8 @@ function foundCreditsHint(now: number, used: number): SkipHint | null {
   if (toEnd && (!after || after.path === player.filePath || after.index === player.playlistPos)) return null;
   const end = toEnd ? playback.duration : found.end;
   if (now >= end) return null;
-  const window = offerWindow(FOUND_CREDITS, shownFrom(found, now), end, now);
+  const shown = toEnd ? shownWithNext(shownFrom(found, now), now) : shownFrom(found, now);
+  const window = offerWindow(FOUND_CREDITS, shown, end, now);
   if (!window) return null;
   return { kind: 'credits', from: FOUND_CREDITS, start: found.start, end, chapter: null, to: toEnd ? null : found.end, entry: after, ...window };
 }
@@ -177,6 +185,10 @@ class EndOfFile {
   /// The offers whose countdown the viewer stopped ("Watch credits", Escape):
   /// each stays a plain button for the rest of this file.
   autoRefused = $state<number[]>([]);
+  /// Where playback was when the next file arrived during credits that lead
+  /// to it: the offer is first shown there, its usual window having passed
+  /// with nothing to offer. Null when the file was there in time.
+  nextLate = $state<number | null>(null);
 
   /// What the skip button shows of a running countdown: seconds for its label
   /// and a share for its fill. Null with no countdown, or one for another
@@ -253,7 +265,7 @@ class EndOfFile {
     // The last chapter ends where the file does.
     const ends = chapter ? chapter.time : playback.duration;
     if (ends <= here.time) return null;
-    const window = offerWindow(here.index, here.time, ends, now);
+    const window = offerWindow(here.index, entry ? shownWithNext(here.time, now) : here.time, ends, now);
     if (!window) return null;
     // Both readouts come from the position rather than from a CSS clock, so
     // they survive a seek into the middle of the chapter: the bar shows what is
@@ -350,6 +362,10 @@ export function noteLanding() {
   landing = true;
 }
 
+/// The last position at which the credits had no next file to offer; null
+/// when they had one, or playback was not in them.
+let lackedNextAt: number | null = null;
+
 /// What the log last said about the offer on screen, so a line is written when
 /// the answer changes and not ten times a second.
 let said = '';
@@ -375,6 +391,13 @@ function driveAutoSkip(pos: number) {
   travel = travelStep(travel, pos, played, landing);
   landing = false;
   reportedAt = now;
+  // Credits that lead to the next file, and the file came while they played
+  // (the folder gained it): the offer is first shown from here.
+  if (creditsWithoutNext(pos)) lackedNextAt = pos;
+  else if (lackedNextAt !== null) {
+    if (pos >= lackedNextAt && neighbour(1)) endOfFile.nextLate = pos;
+    lackedNextAt = null;
+  }
   const hint = endOfFile.hint;
   if (!hint) {
     if (endOfFile.auto) {
@@ -397,10 +420,14 @@ function driveAutoSkip(pos: number) {
     refuseAutoSkip(`a seek to ${pos.toFixed(1)}`);
     return;
   }
-  if (step.auto || before) endOfFile.auto = step.auto;
+  // Taken before the countdown is put away: a countdown that began late holds
+  // its offer on screen (`offerWindow`), and the offer is what is taken.
   if (step.fire) {
     takeSkip('by itself');
-  } else if (step.auto) {
+    return;
+  }
+  if (step.auto || before) endOfFile.auto = step.auto;
+  if (step.auto) {
     say(hint, 'counting', `shown, counting down from ${step.auto.start.toFixed(1)}`);
   } else if (kept) {
     say(hint, kept, `shown at ${pos.toFixed(1)}, a plain button: ${kept}`);
@@ -560,6 +587,8 @@ export function resetSkipGuard() {
   endOfFile.skipUsed = -1;
   endOfFile.auto = null;
   endOfFile.autoRefused = [];
+  endOfFile.nextLate = null;
+  lackedNextAt = null;
   travel = null;
   landing = true;
   said = '';
