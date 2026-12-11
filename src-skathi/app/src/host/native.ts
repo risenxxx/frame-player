@@ -34,6 +34,8 @@ export const ytdlp: typeof nativeYtdlp | null = embedded ? nativeYtdlp : null;
  * `optional`, which is undefined where the host lacks it.
  */
 export interface OptionalCalls {
+  /** macOS: the links to the player (`frameplayer2://`) the system opened it with since the last ask, once. */
+  takePendingLinks(): string[];
   /** Windows: how many frames of the picture the host has presented since the file began to load. */
   picturePresents(): number;
   /** Whether the process was started with a file to open. */

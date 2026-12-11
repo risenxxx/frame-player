@@ -30,7 +30,7 @@ export function faceOf(phase: 'off' | 'connecting' | 'joined', room: string): Fa
 /**
  * What a text put into the code's cells comes to: up to six characters of the
  * alphabet, the look-alikes folded, everything else dropped. A pasted
- * invitation, `https://relay/j/ABC123` or `frameplayer://join/ABC123`, gives its
+ * invitation, `https://relay/j/ABC123?v=2` or `frameplayer2://join/ABC123`, gives its
  * code, because the link is what people have at hand.
  */
 export function codeFrom(raw: string): string {
@@ -48,12 +48,16 @@ export function codeFrom(raw: string): string {
   return out;
 }
 
-/** The link a friend can be sent: the relay's page, which opens the player. */
+/**
+ * The link a friend can be sent: the relay's page, which opens the player. `v=2` says which
+ * player made it, so the page can offer that one first; a relay that does not know the parameter
+ * serves the page it always has.
+ */
 export function inviteLink(relay: string, room: string): string {
   const base = relay.trim().replace(/\/+$/, '');
   if (!base || !room) return '';
   const withScheme = /^[a-z]+:\/\//i.test(base) ? base : `https://${base}`;
-  return `${withScheme.replace(/^ws/i, 'http')}/j/${room}`;
+  return `${withScheme.replace(/^ws/i, 'http')}/j/${room}?v=2`;
 }
 
 // ---- the members ------------------------------------------------------------

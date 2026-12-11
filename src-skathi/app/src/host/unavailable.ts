@@ -18,7 +18,7 @@ export const FEATURES = {
   frameStep: { status: 'partial', what: "the frame-step engine (the FFmpeg sidecar), which version 1 no longer starts either; the GOP probe that lets mpv decode backward is ported" },
   audioOutput: { status: 'missing', what: 'the default audio device and its changes' },
   webTitles: { status: 'missing', what: 'the title of a web video, for the history' },
-  deepLinks: { status: 'missing', what: 'the `frameplayer://` scheme: registering it, links that arrive while running, the link the process was started with' },
+  magnetLinks: { status: 'missing', what: 'a `magnet:` link clicked in a browser: the player as a candidate for the scheme on Windows, and the magnet the process was started with' },
   appMenu: { status: 'partial', what: "the macOS menu: its fullscreen item and the Settings item the host adds (in the page's language) reach the page; the rest of its language, its check marks and every other item's action do not" },
   scrollPhase: { status: 'missing', what: 'whether fingers are on the trackpad during a scroll (macOS)' },
   libmpvLoadError: { status: 'never', what: 'why libmpv failed to load: the host loads it before the page exists and does not start without it' },

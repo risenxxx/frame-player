@@ -10,6 +10,8 @@ import { codeFromLink, magnetFromLink } from './link.svelte';
 
 describe('codeFromLink', () => {
   it('takes the one shape it is for', () => {
+    expect(codeFromLink('frameplayer2://join/ABC123')).toBe('ABC123');
+    // Version 1's spelling carries the same code.
     expect(codeFromLink('frameplayer://join/ABC123')).toBe('ABC123');
   });
 
@@ -18,6 +20,7 @@ describe('codeFromLink', () => {
     // over-helpful client, or carrying the dash the relay's own page prints.
     expect(codeFromLink('  frameplayer://join/abc123  ')).toBe('ABC123');
     expect(codeFromLink('FRAMEPLAYER://JOIN/abc123')).toBe('ABC123');
+    expect(codeFromLink('FramePlayer2://Join/abc-123?v=2')).toBe('ABC123');
     expect(codeFromLink('frameplayer://join/ABC-123')).toBe('ABC123');
     expect(codeFromLink('frameplayer://join/abc123/')).toBe('ABC123');
     expect(codeFromLink('frameplayer://join/abc123?from=chat')).toBe('ABC123');
@@ -39,6 +42,8 @@ describe('codeFromLink', () => {
     expect(codeFromLink('javascript:alert(1)')).toBe('');
     // Not a prefix match on the scheme, either.
     expect(codeFromLink('notframeplayer://join/ABC123')).toBe('');
+    expect(codeFromLink('frameplayer3://join/ABC123')).toBe('');
+    expect(codeFromLink('frameplayer22://join/ABC123')).toBe('');
   });
 
   it('refuses an action it does not have', () => {

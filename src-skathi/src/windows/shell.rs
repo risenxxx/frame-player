@@ -179,6 +179,27 @@ pub fn unregister_for_uninstall(exe: &str) -> Result<(), String> {
     marker
 }
 
+/// Whether a protocol's open command (as Skathi writes it: the executable quoted, then its own
+/// switches and `"%1"`) starts this executable.
+fn command_starts(command: &str, exe: &str) -> bool {
+    command.trim_start().trim_start_matches('"').to_ascii_lowercase().starts_with(&exe.to_ascii_lowercase())
+}
+
+/// The player's link scheme (`frameplayer2://`), taken out at uninstall. Skathi registers it for
+/// the user at each start of an installed copy (`"protocols"` of sk.config.json) and nothing takes
+/// it back when the copy is removed. Only a registration whose command starts this executable
+/// goes: another copy's stays.
+pub fn unregister_link_scheme(exe: &str) {
+    let scheme = classes(crate::commands::LINK_SCHEME);
+    let ours = CURRENT_USER
+        .open(format!("{scheme}\\shell\\open\\command"))
+        .and_then(|k| k.get_string(""))
+        .is_ok_and(|c| command_starts(&c, exe));
+    if ours {
+        let _ = CURRENT_USER.remove_tree(scheme);
+    }
+}
+
 /// The registration's values taken back, the marker aside ([`unregister`]).
 fn take_back(exe: &str) {
     let command = crate::file_types::registry::command(exe);
@@ -276,4 +297,18 @@ fn notify_shell() {
     use windows::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
     // SAFETY: the documented "everything changed" notification, which takes no item pointers.
     unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+}
+
+#[cfg(test)]
+mod link_scheme_tests {
+    use super::command_starts;
+
+    #[test]
+    fn a_protocol_command_is_ours_only_when_it_starts_this_executable() {
+        let exe = r"C:\Users\x\AppData\Local\FramePlayer2\current\FramePlayer2.exe";
+        assert!(command_starts(&format!("\"{exe}\" --sk-protocol-launch -- \"%1\""), exe));
+        assert!(command_starts(&format!("\"{}\" \"%1\"", exe.to_uppercase()), exe));
+        assert!(!command_starts(r#""D:\Portable\FramePlayer2.exe" --sk-protocol-launch -- "%1""#, exe));
+        assert!(!command_starts("", exe));
+    }
 }

@@ -56,9 +56,11 @@ describe('the code in its cells', () => {
 
 describe('the link', () => {
   it('is the page of the relay in use', () => {
-    expect(inviteLink('relay.example', 'ABC123')).toBe('https://relay.example/j/ABC123');
-    expect(inviteLink('http://127.0.0.1:8080/', 'ABC123')).toBe('http://127.0.0.1:8080/j/ABC123');
-    expect(inviteLink('wss://relay.example', 'ABC123')).toBe('https://relay.example/j/ABC123');
+    expect(inviteLink('relay.example', 'ABC123')).toBe('https://relay.example/j/ABC123?v=2');
+    expect(inviteLink('http://127.0.0.1:8080/', 'ABC123')).toBe('http://127.0.0.1:8080/j/ABC123?v=2');
+    expect(inviteLink('wss://relay.example', 'ABC123')).toBe('https://relay.example/j/ABC123?v=2');
+    // The link pasted back into the code's cells is still its code.
+    expect(codeFrom(inviteLink('relay.example', 'ABC123'))).toBe('ABC123');
   });
 
   it('is nothing without a room or an address', () => {

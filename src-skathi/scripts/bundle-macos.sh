@@ -99,6 +99,17 @@ cat > "$c/Info.plist" <<PLIST
   <key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>app.frameplayer2</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>frameplayer2</string>
+      </array>
+    </dict>
+  </array>
   <key>LSEnvironment</key>
   <dict>
     <key>MallocLargeCache</key><string>0</string>

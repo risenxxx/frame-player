@@ -178,4 +178,36 @@ describe('a file that arrives while running', () => {
     expect(await takePendingFiles()).toEqual([]);
     off();
   });
+
+  it('a link to the player in a second launch reaches the links, not the files', async () => {
+    const { connectHostEvents } = await import('./connect');
+    const { onOpenUrl } = await import('./app');
+    connectHostEvents();
+    let files = 0;
+    const got: string[][] = [];
+    const offFiles = onOpenFile(() => files++);
+    const offLinks = onOpenUrl((urls) => got.push(urls));
+    appLaunch.dispatchEvent(Object.assign(new Event('launch'), { paths: [], url: 'frameplayer2://join/ABC123' }));
+    appLaunch.dispatchEvent(Object.assign(new Event('launch'), { paths: [], url: null }));
+    // Once per connection of the host's events, and an earlier test has made one too.
+    expect(got.length).toBeGreaterThan(0);
+    expect(got.every((urls) => urls.length === 1 && urls[0] === 'frameplayer2://join/ABC123')).toBe(true);
+    expect(files).toBe(0);
+    offFiles();
+    offLinks();
+  });
+
+  it('a link that comes before the page listens waits for its first ask', async () => {
+    const { connectHostEvents } = await import('./connect');
+    const { launchUrls, onOpenUrl } = await import('./app');
+    connectHostEvents();
+    appLaunch.dispatchEvent(Object.assign(new Event('launch'), { paths: [], url: 'frameplayer2://join/DEF456' }));
+    const got: string[][] = [];
+    const off = onOpenUrl((urls) => got.push(urls));
+    expect(got).toEqual([]);
+    const waiting = await launchUrls();
+    expect(new Set(waiting)).toEqual(new Set(['frameplayer2://join/DEF456']));
+    expect(await launchUrls()).toBeNull();
+    off();
+  });
 });

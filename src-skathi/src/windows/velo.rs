@@ -102,6 +102,7 @@ pub fn startup() {
                     if let Err(e) = shell::unregister_for_uninstall(&exe) {
                         log(&format!("file types: {e}"));
                     }
+                    shell::unregister_link_scheme(&exe);
                 }
                 Err(e) => log(&format!("file types: {e}")),
             }

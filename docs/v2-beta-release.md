@@ -92,7 +92,7 @@ Answers of 2026-12-01, which **replace decisions 1, 7 and 8** where they differ:
     address from a file of the `pages` collection, src: site/src/pages/[...slug].astro].
     The home page changes only at the full move to version 2.
 21. **Room invitations**: version 2 declares a scheme of its own, `frameplayer2://`
-    (to be researched, see "Room invitations").
+    (the player's half is done, see "Room invitations").
 
 ## The recommended shape, in one paragraph
 
@@ -1385,6 +1385,11 @@ result; nothing reaches viewers before the owner says so.
   the link's own version first. A relay that does not know the parameter ignores
   it and serves today's page [inferred], which a separate page at a new path would
   not give a self-hosted relay.
+- Done in the player (2026-12-11): the scheme is declared in the macOS bundle
+  (`CFBundleURLTypes`) and registered for the user by an installed copy on Windows
+  (Skathi's `appLaunch.registerProtocol`, not `"protocols"`, which a portable copy would register too; the Velopack uninstall hook takes it out), a link reaches
+  the page on both systems and raises the room dialog, and the invitation copied is
+  `/j/<code>?v=2`. The relay's page does not offer version 2's button yet.
 - To research: rooms with both versions in them (the wire contract is
   `shared/sync-protocol.txt`), registering the scheme on both systems (Skathi's
   `protocols` and the Velopack hooks), and what version 1 does with a link that
