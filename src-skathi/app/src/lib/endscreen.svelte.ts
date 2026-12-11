@@ -365,6 +365,10 @@ export function noteLanding() {
 /// when they had one, or playback was not in them.
 let lackedNextAt: number | null = null;
 
+/// The next file a running countdown leads to, as it was when it started;
+/// null for one that stays in this file.
+let countingFor: string | null = null;
+
 /// What the log last said about the offer on screen, so a line is written when
 /// the answer changes and not ten times a second.
 let said = '';
@@ -411,8 +415,14 @@ function driveAutoSkip(pos: number) {
   }
   const kept = keepsItsButton(hint);
   const offer = kept ? null : { from: hint.from, start: hint.start, end: hint.end };
+  // A countdown is for the file it named: when the queue puts another file
+  // next while it runs (the folder gained one in between), it starts again,
+  // so the viewer has the whole of it to refuse what will actually open.
+  const next = hint.entry?.path ?? null;
+  if (endOfFile.auto && next !== countingFor) endOfFile.auto = null;
   const before = endOfFile.auto;
   const step = autoStep(before, offer, pos, travel);
+  if (step.auto && !before) countingFor = next;
   // Every report while it counts (it carries the last position, which tells
   // playback from a seek); nothing written while there is none.
   if (step.stopped) {

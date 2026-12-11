@@ -1410,8 +1410,11 @@ match held across two releases of the season (the AVI against the 2160p MKV, dif
 pieces at the same alignment less than 30 s apart are one opening; under 20 s or over 240 s is none.
 
 **Not yet.** The end snapped to the next black frame (`blackdetect`), which would take back the missing seconds. A
-lone file whose folder holds its season but is not in the queue. Fingerprints are kept in memory only (eight files),
-not on disk.
+lone file whose folder holds its season but is not in the queue. (Fingerprints were kept in memory only then; they
+are on disk since, `<cache>/intro/`, under the thumbnail cache's rules: a private file's stays in memory, a clear of
+the cache removes them. A neighbour's has always been made with the file's own, so the next episode's is on disk
+before it is opened; the search ahead makes it in the one case the file's own search did not, a next episode that
+joined the queue after it.)
 
 **The closing credits, by the picture** (`src-skathi/src/credits.rs`). In the season measured every episode's credits
 run under different music, so the sound shares nothing at the end (pieces of 2–10 s). What they share is how they
