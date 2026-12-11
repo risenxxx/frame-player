@@ -450,7 +450,8 @@ export async function finishOnboarding() {
 }
 
 function goTo(index: number) {
-  if (index === onboarding.index) return;
+  // An import under way ends in a restart: the step is not left for another one meanwhile.
+  if (index === onboarding.index || importV1.busy) return;
   onboarding.index = index;
   // Held for a choice of the step that is gone.
   if (onboarding.previewHeld) holdPreview(false);
