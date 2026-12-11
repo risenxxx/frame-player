@@ -663,7 +663,7 @@ export function onKeydown(e: KeyboardEvent) {
   // Escape pressed for the player does nothing else then, so it does not also
   // leave fullscreen; pressed in the settings window it is still theirs.
   const enter = e.code === 'Enter' || e.code === 'NumpadEnter';
-  if (!enter && refuseAutoSkip() && e.code === 'Escape' && !(overlays.settingsApart && settingsHaveKey())) {
+  if (!enter && refuseAutoSkip(`a key (${e.code})`) && e.code === 'Escape' && !(overlays.settingsApart && settingsHaveKey())) {
     e.preventDefault();
     pokeUi();
     return;
