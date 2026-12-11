@@ -10,7 +10,7 @@
  *
  * A leaf: nothing here, or under it, reads a store while it is evaluated.
  */
-import { GROUPS, allowed, merge, screened, takenBy, unknownKeys, type Group, type Stored } from './merge';
+import { GROUPS, PREFIX, RULES, allowed, merge, screened, takenBy, unknownKeys, type Group, type Stored } from './merge';
 
 const PENDING_KEY = 'frameplayer.importPending';
 /** The last import: when, from what kind of copy, which groups, how much. No value of version 1's. */
@@ -41,6 +41,36 @@ interface Pending {
 export function stashPending(kind: string, theirs: Stored, groups: ReadonlySet<Group>, ours: (key: string) => string | null) {
   const pending: Pending = { kind, groups: GROUPS.filter((g) => groups.has(g)), entries: screened(allowed(theirs, groups), ours), left: unknownKeys(theirs) };
   localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+}
+
+/**
+ * The viewer forgot something while an import waits (a restart that did not happen): it goes from
+ * what waits too, which would otherwise keep the path until the next start. With no `id`, the whole
+ * history was cleared.
+ */
+export function forgetInPending(id?: string) {
+  try {
+    const pending = JSON.parse(localStorage.getItem(PENDING_KEY) ?? 'null') as Partial<Pending> | null;
+    if (!pending || typeof pending.entries !== 'object' || !pending.entries) return;
+    for (const [name, rule] of Object.entries(RULES)) {
+      const perVideo = rule.kind === 'stamped' || ((rule.kind === 'map' || rule.kind === 'list') && rule.watched);
+      const key = PREFIX + name;
+      if (!perVideo || typeof pending.entries[key] !== 'string') continue;
+      if (id === undefined) {
+        delete pending.entries[key];
+        continue;
+      }
+      const value: unknown = JSON.parse(pending.entries[key]);
+      if (Array.isArray(value)) pending.entries[key] = JSON.stringify(value.filter((item) => item !== id));
+      else if (value && typeof value === 'object') {
+        delete (value as Record<string, unknown>)[id];
+        pending.entries[key] = JSON.stringify(value);
+      }
+    }
+    localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
+  } catch {
+    // Nothing waits, or it cannot be read: `applyPending` drops it.
+  }
 }
 
 /** The import applied at this start, for the page to say so; null when there was none. */

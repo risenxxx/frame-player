@@ -952,14 +952,19 @@ Built, as onboarding's import step and Settings → General → "Import from Fra
   (`src-skathi/src/import-fixture/`) and **not yet against a WebView2 profile of a real version 1**.
 - **Merged**: by the rules under "Merging two sources", with these differences. V2-3's settings file
   does not exist yet, so everything goes into the page's `localStorage`, and "still the default" is
-  decided per key against a table of this player's defaults (`RULES`, `lib/import-v1/merge.ts`).
+  decided per key against a table of this player's defaults (`RULES`, `lib/import-v1/merge.ts`), and
+  per field for a setting that is an object: a `seek.short` changed here does not keep version 1's
+  `seek.long` out.
   The merge runs at the next start, before the page reads its stores, and the import step restarts
   the player for it (`src-skathi/src/relaunch.rs`: Skathi's `app.restart` is not an embedder's, so the
   host starts itself again and the new process waits for the old one to end). Tombstones are a time per forgotten video, filed under a hash of its identity,
   and the time of the last clear (`frameplayer.forgotten`).
 - **Files**: subtitle fonts, mpv.conf's active lines this player's file does not set (as options
-  written into version 2's own file, not as a copied file), less the options that run something
-  or listen (`script`, `scripts`, `script-opts`, `input-ipc-server`, the links' program): a copy the viewer
+  written into version 2's own file, not as a copied file), less the options about version 1's own window and
+  folders (`wid`, `vo`, `gpu-api`, `gpu-context`, `log-file`, and `include` and `input-conf`, which
+  pull in another file) and those that run something, listen or write a file of the configuration's
+  choosing (`script`, `scripts`, `script-opts`, `input-commands`, `input-ipc-server`, the links'
+  program, `o`, `stream-record`): a copy the viewer
   pointed at is somebody's folder, the viewer's own OpenSubtitles key.
 
 Not taken, against "What migrates": the window's geometry and `remember`; `thumbs` (the exact

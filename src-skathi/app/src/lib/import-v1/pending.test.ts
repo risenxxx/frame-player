@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { GROUPS, type Group } from './merge';
-import { IMPORTED_KEY, applyPending, lastImport, stashPending } from './pending';
+import { IMPORTED_KEY, applyPending, forgetInPending, lastImport, stashPending } from './pending';
 
 beforeEach(() => localStorage.clear());
 
@@ -45,6 +45,23 @@ describe('an import kept for the next start', () => {
     localStorage.setItem('frameplayer.history', '{"enabled":false}');
     stashPending('installed', watched, new Set<Group>(GROUPS), here);
     expect(localStorage.getItem('frameplayer.importPending')).not.toContain('.mkv');
+  });
+
+  it('loses what the viewer forgets while it waits, and keeps the rest', () => {
+    const watched = {
+      'frameplayer.volume': '70',
+      'frameplayer.positions': '{"/Films/a.mkv":{"pos":1,"dur":2,"ts":3},"/Films/c.mkv":{"pos":1,"dur":2,"ts":3}}',
+      'frameplayer.titles': '{"/Films/a.mkv":"A","/Films/c.mkv":"C"}',
+    };
+    stashPending('installed', watched, new Set<Group>(GROUPS), here);
+    forgetInPending('/Films/a.mkv');
+    const one = localStorage.getItem('frameplayer.importPending') ?? '';
+    expect(one).not.toContain('a.mkv');
+    expect(one).toContain('c.mkv');
+    forgetInPending();
+    const all = localStorage.getItem('frameplayer.importPending') ?? '';
+    expect(all).not.toContain('.mkv');
+    expect(all).toContain('frameplayer.volume');
   });
 
   it('is applied once', () => {

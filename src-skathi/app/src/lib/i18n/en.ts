@@ -1002,6 +1002,7 @@ export const en = {
   'onb.import_not_a_copy': 'This folder is not a portable Frame Player.',
   'onb.import_running': 'Quit Frame Player to import.',
   'onb.import_failed': 'Could not read Frame Player 1’s data.',
+  'onb.import_reading': 'Reading Frame Player 1’s data…',
   'onb.import_copy_failed': 'Could not copy everything from Frame Player 1. The import was not finished.',
   'onb.import_kept': 'Saved. It will be here the next time Frame Player starts.',
   'onb.import_nothing_new': 'Everything that can be brought over from Frame Player 1 is already here.',

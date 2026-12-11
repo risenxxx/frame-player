@@ -60,7 +60,18 @@ describe('a setting', () => {
       [k('window')]: json({ v: 3, remember: true, hideDelay: 3000, videoClick: 'pause', alwaysOnTop: true, geometry: { x: 1, y: 2, w: 3, h: 4 } }),
     };
     const { after } = into({}, theirs);
-    expect(read(after, 'window')).toEqual({ hideDelay: 3000, clickTwo: 'none' });
+    // A record made by the import carries this player's version, or its loader would pass `fitToVideo` over.
+    expect(read(after, 'window')).toEqual({ v: 3, hideDelay: 3000, clickTwo: 'none' });
+  });
+
+  it('of the window’s fit is a choice only in a record of the version whose default it was', () => {
+    const old = into({}, { [k('window')]: json({ v: 2, fitToVideo: false }) });
+    expect(old.result.writes).toEqual({});
+    const chosen = into({}, { [k('window')]: json({ v: 3, fitToVideo: false }) });
+    expect(read(chosen.after, 'window')).toEqual({ v: 3, fitToVideo: false });
+    // A record that is here keeps its own version.
+    const here = into({ [k('window')]: json({ v: 3, hideDelay: 1200 }) }, { [k('window')]: json({ v: 3, hideDelay: 3000 }) });
+    expect(read(here.after, 'window')).toEqual({ v: 3, hideDelay: 3000 });
   });
 });
 
@@ -197,6 +208,9 @@ describe('the indexer', () => {
   });
   it('does not bring a key without the address it is for', () => {
     expect(into({}, { [k('indexerApiKey')]: 'theirs' }).result.writes).toEqual({});
+    // An address this player would not take is no address.
+    const long = { [k('indexer')]: `https://${'a'.repeat(2100)}.example`, [k('indexerApiKey')]: 'theirs' };
+    expect(into({}, long).result.writes).toEqual({});
   });
 });
 

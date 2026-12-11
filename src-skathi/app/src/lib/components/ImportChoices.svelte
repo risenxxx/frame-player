@@ -33,6 +33,8 @@
     </p>
     {#if importV1.waiting}
       <p class="im-wait" role="status">{t('onb.import_running')}</p>
+    {:else if importV1.reading}
+      <p class="im-wait" role="status">{t('onb.import_reading')}</p>
     {:else if importV1.kept}
       <p class="im-wait" role="status">{t('onb.import_kept')}</p>
     {:else if importV1.failed}

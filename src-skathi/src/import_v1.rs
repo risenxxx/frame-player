@@ -67,8 +67,21 @@ fn installed_under(home: &Path) -> Option<Source> {
         return None;
     }
     stores.sort();
+    // The installed player's page is `tauri://localhost`, and WebKit writes the origin beside each
+    // store: a development build's (`http://localhost`) is not the player's, however much it holds.
+    let ours: Vec<PathBuf> = stores.iter().filter(|store| is_the_players(store)).cloned().collect();
+    if !ours.is_empty() {
+        stores = ours;
+    }
     let support = home.join("Library/Application Support/app.frameplayer");
     Some(Source { id: "installed".into(), kind: "installed", folder: support.clone(), stores, config: support.clone(), data: vec![support] })
+}
+
+/// Whether the `origin` file beside a WebKit store names the installed player's scheme.
+#[cfg(target_os = "macos")]
+fn is_the_players(store: &Path) -> bool {
+    let Some(origin) = store.parent().and_then(|folder| fs::read(folder.join("origin")).ok()) else { return false };
+    origin.windows(5).any(|bytes| bytes == b"tauri")
 }
 
 #[cfg(windows)]
@@ -436,6 +449,10 @@ mod leveldb {
                 by_origin.entry(origin).or_default().push((name, value));
             }
         }
+        // The installed player's page is `tauri.localhost`; without one, the origin holding most.
+        if let Some(origin) = by_origin.keys().find(|origin| origin.contains("tauri.localhost")).cloned() {
+            return Ok(by_origin.remove(&origin).unwrap_or_default());
+        }
         Ok(by_origin.into_values().max_by_key(Vec::len).unwrap_or_default())
     }
 }
@@ -469,8 +486,13 @@ const MPV_CONF_RUNS: [&str; 14] = [
 ];
 const LIST_SUFFIXES: [&str; 7] = ["-append", "-add", "-pre", "-set", "-clr", "-remove", "-toggle"];
 
+/// An option's name without a list action's suffix.
+fn conf_base(key: &str) -> &str {
+    LIST_SUFFIXES.iter().find_map(|suffix| key.strip_suffix(suffix)).unwrap_or(key)
+}
+
 fn conf_key_taken(key: &str) -> bool {
-    let base = LIST_SUFFIXES.iter().find_map(|suffix| key.strip_suffix(suffix)).unwrap_or(key);
+    let base = conf_base(key);
     !MPV_CONF_SKIPPED.contains(&base) && !MPV_CONF_RUNS.contains(&base)
 }
 
@@ -490,10 +512,14 @@ fn fonts_of(source: &Source) -> Vec<PathBuf> {
     fonts
 }
 
+/// More options than anybody's mpv.conf has: past this a file is not read further, since each
+/// option brought over is a rewrite of this player's file.
+const MPV_CONF_LINES: usize = 512;
+
 /// The active lines of an mpv.conf, as `commands::user_mpv_conf` reads them.
 fn conf_options(text: &str) -> Vec<(String, String)> {
     let mut options: Vec<(String, String)> = Vec::new();
-    for line in text.lines() {
+    for line in text.lines().take(MPV_CONF_LINES) {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -515,7 +541,8 @@ fn conf_options(text: &str) -> Vec<(String, String)> {
 fn conf_to_take(theirs: &str, ours: &[String]) -> Vec<(String, String)> {
     conf_options(theirs)
         .into_iter()
-        .filter(|(key, _)| conf_key_taken(key) && !ours.iter().any(|k| k == key))
+        // By the option, not the line's spelling: `af-clr` would undo an `af-add` set here.
+        .filter(|(key, _)| conf_key_taken(key) && !ours.iter().any(|k| conf_base(k) == conf_base(key)))
         .collect()
 }
 
@@ -527,6 +554,16 @@ fn our_conf_keys() -> Vec<String> {
 
 fn their_conf(source: &Source) -> String {
     fs::read_to_string(source.config.join("mpv.conf")).unwrap_or_default()
+}
+
+/// The same for the copy itself, where a file that is there and cannot be read is a failure and
+/// not an empty file.
+fn their_conf_now(source: &Source) -> Result<String, String> {
+    match fs::read_to_string(source.config.join("mpv.conf")) {
+        Ok(text) => Ok(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(e.to_string()),
+    }
 }
 
 fn their_api_key(source: &Source) -> Option<String> {
@@ -543,7 +580,11 @@ fn our_api_key_file() -> PathBuf {
 
 /// What the files hold, for the screen's counts.
 fn files_summary(source: &Source) -> Value {
-    let fonts = fonts_of(source);
+    // Not the ones already here: the copy would pass them over, and an import of nothing would be offered.
+    let fonts: Vec<PathBuf> = fonts_of(source)
+        .into_iter()
+        .filter(|font| !font.file_name().and_then(|name| name.to_str()).is_some_and(crate::subtitle_fonts::has_font))
+        .collect();
     let font_bytes: u64 = fonts.iter().filter_map(|f| fs::metadata(f).ok()).map(|m| m.len()).sum();
     json!({
         "fonts": fonts.len(),
@@ -572,7 +613,12 @@ fn copy_files(source: &Source, fonts: bool, options: bool, api_key: bool) -> Val
     }
     let mut copied_options = 0;
     if options {
-        for (key, value) in conf_to_take(&their_conf(source), &our_conf_keys()) {
+        let theirs = their_conf_now(source).unwrap_or_else(|e| {
+            failed += 1;
+            eprintln!("[import] mpv.conf not read: {e}");
+            String::new()
+        });
+        for (key, value) in conf_to_take(&theirs, &our_conf_keys()) {
             match crate::commands::mpv_conf_set(&key, Some(&value)) {
                 Ok(()) => copied_options += 1,
                 Err(e) => {
@@ -638,7 +684,12 @@ impl ImportModule {
     /// Answers how many of each: `{fonts, options, apiKey}`.
     #[task]
     pub fn import_files(&self, id: String, fonts: bool, options: bool, api_key: bool) -> Result<Value, String> {
-        Ok(copy_files(&source(&id)?, fonts, options, api_key))
+        let source = source(&id)?;
+        // It may have started since the store was read.
+        if in_use(&source) {
+            return Err("running".into());
+        }
+        Ok(copy_files(&source, fonts, options, api_key))
     }
 }
 
@@ -759,6 +810,32 @@ mod tests {
             vec![("sub-pos".to_string(), "90".to_string())]
         );
         assert_eq!(conf_to_take("", &[]), vec![]);
+    }
+
+    #[test]
+    fn mpv_conf_leaves_an_option_set_here_alone_whatever_the_list_action() {
+        let ours = ["af-add".to_string()];
+        assert_eq!(conf_to_take("af-clr=\nvf-add=hflip\n", &ours), vec![("vf-add".to_string(), "hflip".to_string())]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_installed_players_origin_wins_over_a_development_one_holding_more() {
+        let home = temp("origins");
+        let sites = home.join("Library/WebKit/app.frameplayer/WebsiteData/Default");
+        let dev = sites.join("salt1/salt1");
+        fs::create_dir_all(dev.join("LocalStorage")).unwrap();
+        fs::write(dev.join("origin"), b"\x04http\x09localhost").unwrap();
+        sqlite::write_store(&dev.join("LocalStorage").join(SQLITE_FILE), &[("frameplayer.locale", "en"), ("frameplayer.volume", "10"), ("frameplayer.loop", "all")]);
+        let player = sites.join("salt2/salt2");
+        fs::create_dir_all(player.join("LocalStorage")).unwrap();
+        fs::write(player.join("origin"), b"\x05tauri\x09localhost").unwrap();
+        sqlite::write_store(&player.join("LocalStorage").join(SQLITE_FILE), &[("frameplayer.locale", "ru")]);
+
+        let source = installed_under(&home).unwrap();
+        let entries = read_entries(&source, &home.join("scratch")).unwrap();
+        assert_eq!(entries, vec![("frameplayer.locale".to_string(), "ru".to_string())]);
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

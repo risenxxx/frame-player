@@ -49,6 +49,8 @@ type Rule = { group: Group } & (
       /** A JSON object of settings, taken field by field: `fields` maps a name to this player's default. */
       kind: 'fields';
       fields: Json;
+      /** The version a record of this key carries (`v`), for one that is made by the import. */
+      version?: number;
       /** Version 1's object as this player keeps it. */
       shape?: (theirs: Json) => Json;
     }
@@ -92,6 +94,9 @@ function subsMap(theirs: unknown): Json {
 /** Version 1's single `videoClick` as the two this player keeps (`video-click.ts`, `migrateVideoClick`). */
 function windowShape(theirs: Json): Json {
   const out = { ...theirs };
+  // Version 1 itself reads this one only from a record written while its default was today's
+  // (`PREFS_VERSION` 3): an older `false` is the old default, not a choice.
+  if (typeof out.v !== 'number' || out.v < 3) delete out.fitToVideo;
   if (out.clickOne === undefined && out.clickTwo === undefined) {
     if (out.videoClick === 'pause') Object.assign(out, { clickOne: 'pause', clickTwo: 'none' });
     else if (out.videoClick === 'fullscreen') Object.assign(out, { clickOne: 'none', clickTwo: 'none' });
@@ -140,6 +145,7 @@ export const RULES: Record<string, Rule> = {
     group: 'settings',
     kind: 'fields',
     shape: windowShape,
+    version: 3,
     fields: {
       fitToVideo: true,
       videoSize: false,
@@ -321,7 +327,9 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
         const other = rule.pair ? (RULES[rule.pair] as { fallback: string | null }) : null;
         if (other && rule.pair && (ours(PREFIX + rule.pair) ?? other.fallback) !== other.fallback) break;
         // A key is a key to an address: without version 1's own, it would go to whichever one this player is given.
-        if (rule.secret && rule.pair && (theirs[PREFIX + rule.pair] ?? other?.fallback) === other?.fallback) break;
+        const theirOther = rule.pair ? theirs[PREFIX + rule.pair] : undefined;
+        const otherOk = (RULES[rule.pair ?? ''] as { ok?: (value: string) => boolean } | undefined)?.ok;
+        if (rule.secret && (theirOther === undefined || theirOther === other?.fallback || !otherOk?.(theirOther))) break;
         if (rule.ok(raw) && raw !== rule.fallback && here === rule.fallback) put(name, raw, 1);
         break;
       }
@@ -333,7 +341,10 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
         const source = object(raw);
         if (!source) break;
         const target = object(mine) ?? {};
-        put(name, target, takeFields(target, rule.shape ? rule.shape(source) : source, rule.fields));
+        const n = takeFields(target, rule.shape ? rule.shape(source) : source, rule.fields);
+        // A record made here is of this player's version, or its loader would pass the field over.
+        if (rule.version !== undefined && mine === null) target.v = rule.version;
+        put(name, target, n);
         break;
       }
       case 'stamped': {

@@ -31,6 +31,7 @@ import { showOsd } from './osd.svelte';
 import { type Attempt, latest } from './latest';
 import { isNetworkSource, isSong, player, skipKind, type TrackWish } from './player.svelte';
 import { noteCleared, noteForgotten, unnoteForgotten } from './import-v1/forgotten';
+import { forgetInPending } from './import-v1/pending';
 import { neighbours, type RecentItem } from './recents';
 import { creditsOf } from './skip-detect.svelte';
 import { closingCreditsStart } from './closing-credits';
@@ -1331,6 +1332,7 @@ export function forgetRecent(path: string) {
   dropRecent((r) => r.id === id);
   // So that a later import from version 1 does not bring it back; taken back with the removal.
   noteForgotten(id);
+  forgetInPending(id);
   return () => {
     restore();
     unnoteForgotten(id);
@@ -1488,6 +1490,7 @@ async function clearEverything() {
   }
   // Nothing version 1 holds from before this moment comes back with a later import.
   noteCleared();
+  forgetInPending();
   await clearThumbCache().catch(() => {});
   dropRecent(() => true);
 }

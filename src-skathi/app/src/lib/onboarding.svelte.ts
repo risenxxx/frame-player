@@ -411,6 +411,7 @@ export async function startOnboarding(only?: 'import'): Promise<boolean> {
     await startDemo(shader, `${SUN},sun_fps=${sun.fps}${sun.opts ? `,${sun.opts}` : ''}`, await shaderFile(AMBIENCE_FILE));
   } catch (e) {
     console.warn('onboarding: the backdrop did not start:', e);
+    unwatchVersion1();
     undressBar();
     return false;
   }

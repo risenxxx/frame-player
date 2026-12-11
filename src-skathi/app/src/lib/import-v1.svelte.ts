@@ -27,6 +27,8 @@ class ImportV1 {
   busy = $state(false);
   /** The store could not be read (`read`), or its files could not be copied or the import kept (`copy`). */
   failed = $state<false | 'read' | 'copy'>(false);
+  /** The store is being read: nothing is known about it yet. */
+  reading = $state(false);
   /** Kept for the next start, and the player could not restart by itself. */
   kept = $state(false);
 
@@ -40,7 +42,7 @@ class ImportV1 {
   }
   /** Something is picked to bring. */
   get ready(): boolean {
-    return !this.waiting && !this.busy && !this.kept && this.offered.some((pick) => this.picked[pick]);
+    return !this.waiting && !this.reading && !this.busy && !this.kept && this.offered.some((pick) => this.picked[pick]);
   }
 }
 
@@ -69,6 +71,7 @@ async function take(source: Version1 | null, again = false) {
   if (!again) selection++;
   stopWatch();
   importV1.source = source;
+  importV1.reading = false;
   importV1.data = null;
   importV1.counts = { ...NOTHING };
   importV1.torrents = 0;
@@ -77,10 +80,12 @@ async function take(source: Version1 | null, again = false) {
   const mine = selection;
   if (!source) return;
   if (!source.running) {
+    importV1.reading = true;
     try {
       const data = await readVersion1(source.id);
       // Another copy was chosen while this one was read: its entries are not that copy's.
       if (mine !== selection) return;
+      importV1.reading = false;
       importV1.data = data;
       importV1.counts = planOf(data.entries, data.files, (key) => localStorage.getItem(key));
       importV1.torrents = torrentsOf(data.entries);
@@ -89,6 +94,7 @@ async function take(source: Version1 | null, again = false) {
       return;
     } catch (e) {
       if (mine !== selection) return;
+      importV1.reading = false;
       // It started between the look and the read.
       if (e === 'running') importV1.source = { ...source, running: true };
       else {
@@ -112,7 +118,15 @@ async function take(source: Version1 | null, again = false) {
  */
 export async function lookForVersion1(): Promise<boolean> {
   const found = await findVersion1().catch(() => []);
-  await take(found.find((s) => s.kind === 'installed') ?? found[0] ?? null);
+  // The installed copy first; one with nothing to bring (a profile a portable run left empty) gives
+  // way to the next.
+  const order = [...found.filter((s) => s.kind === 'installed'), ...found.filter((s) => s.kind !== 'installed')];
+  if (!order.length) await take(null);
+  for (const source of order) {
+    await take(source);
+    if (importV1.waiting || importV1.offered.length > 0) return true;
+  }
+  if (order.length > 1) await take(order[0]);
   return importV1.waiting || importV1.offered.length > 0;
 }
 
@@ -144,6 +158,7 @@ export async function runImport(): Promise<'restarting' | 'kept' | 'nothing'> {
   const wanted = (pick: Pick) => importV1.picked[pick] && importV1.counts[pick] > 0;
   // Decided now, not after the files are copied.
   const groups = new Set(GROUPS.filter(wanted));
+  const mine = selection;
   // The files first: a copy that has gone (a portable one's drive) fails here, with nothing kept
   // and nothing announced, and the viewer can ask again. A single font that is already here or is
   // not a font is not a failure (`copy_files`); an option or the key that could not be written is,
@@ -154,9 +169,20 @@ export async function runImport(): Promise<'restarting' | 'kept' | 'nothing'> {
       const copied = await copyVersion1Files(source.id, files);
       if (copied.failed > 0) throw `${copied.failed} not written`;
     } catch (e) {
-      console.warn('import: files not copied:', e);
       importV1.busy = false;
-      importV1.failed = 'copy';
+      if (mine !== selection) return 'nothing';
+      // Version 1 was started since its store was read: back to waiting for it.
+      if (e === 'running') void take({ ...source, running: true });
+      else {
+        console.warn('import: files not copied:', e);
+        importV1.failed = 'copy';
+      }
+      return 'nothing';
+    }
+    // The screen went while the files were copied (skipped, or a file was opened): nothing is
+    // kept and the player is not restarted under what the viewer went on to.
+    if (mine !== selection) {
+      importV1.busy = false;
       return 'nothing';
     }
   }
