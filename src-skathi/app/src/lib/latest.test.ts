@@ -76,4 +76,14 @@ describe('latest', () => {
 
     expect(published).toEqual(['new']);
   });
+
+  it('a watcher goes stale with the next attempt and makes none stale', () => {
+    const family = latest();
+    const first = family.begin();
+    const watcher = family.watch();
+    expect(watcher.stale).toBe(false);
+    expect(first.stale).toBe(false);
+    family.begin();
+    expect(watcher.stale).toBe(true);
+  });
 });

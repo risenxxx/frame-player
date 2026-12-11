@@ -1,6 +1,6 @@
 //! Copied from the player's src-tauri/src/now_playing.rs (main d6ea334) with Tauri taken out: commands
 //! reach the page as `native:mpv`'s `remote` event, which the stub re-emits as `frameplayer://remote`.
-//! No cover art: the player reads it with FFmpeg (`audio_meta::cover_bytes`), which this prototype lacks.
+//! The cover is read on a thread of its own (`set`), since a module's call runs on the main thread.
 #![allow(dead_code)]
 
 //! The player as the system's current media application on macOS: what Control
@@ -74,7 +74,7 @@ const HANDLER_SUCCESS: isize = 0;
 
 /// What the frontend knows about what is playing. `playing` false means there
 /// is nothing: the listing is taken down rather than shown stopped.
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, Clone)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct NowPlaying {
     pub playing: bool,
@@ -344,8 +344,86 @@ pub fn start(emit: Emit) {
     INSTALLED.call_once(|| install(emit));
 }
 
-/// `now_playing_set`: what is playing, or that nothing is. On the main thread, as above; the
-/// artwork path is ignored (no cover reader here).
+/// The last report, for the cover that arrives after it: the listing is written whole each time,
+/// so a cover joins it with the facts that are current then, not the ones it was asked with.
+#[cfg(target_os = "macos")]
+static LATEST: std::sync::Mutex<Option<(NowPlaying, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// A report as it stands `after` it was made: the system counts on from the position it is given at
+/// the rate it is given, so a listing written again later (when the cover arrives) must say where
+/// playback is by then, or the readout steps back by the time the cover took. The page sends no
+/// report for a position that only advances. A paused report stays where it is.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn moved_on(mut info: NowPlaying, after: std::time::Duration) -> NowPlaying {
+    if !info.paused && info.rate > 0.0 {
+        let position = info.position + after.as_secs_f64() * info.rate;
+        info.position = if info.duration > 0.0 { position.min(info.duration) } else { position };
+    }
+    info
+}
+
+/// `now_playing_set`: what is playing, or that nothing is. On the main thread, as above, so the
+/// listing is written at once and a cover not read yet for `artwork` is read on a thread of its own
+/// (a file and maybe its folder: not for the thread that draws). It comes back to the main thread
+/// and joins the listing only if that file is still the one reported.
 pub fn set(info: NowPlaying) {
-    apply(&info, None);
+    #[cfg(target_os = "macos")]
+    {
+        let read = info.artwork.as_ref().and_then(|path| {
+            let mut last = ARTWORK_FOR.lock().unwrap_or_else(|e| e.into_inner());
+            (last.as_deref() != Some(path.as_str())).then(|| {
+                *last = Some(path.clone());
+                path.clone()
+            })
+        });
+        *LATEST.lock().unwrap_or_else(|e| e.into_inner()) = Some((info.clone(), std::time::Instant::now()));
+        apply(&info, None);
+        if let Some(path) = read {
+            std::thread::spawn(move || {
+                let bytes = crate::audio_meta::cover_bytes(&path);
+                crate::sys::on_main(std::time::Duration::from_secs(2), move || {
+                    let latest = LATEST.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                    match latest.filter(|(i, _)| i.artwork.as_deref() == Some(path.as_str())) {
+                        Some((info, at)) => apply(&moved_on(info, at.elapsed()), Some((path, bytes))),
+                        // Read for a file that is no longer the one reported: the cover is dropped,
+                        // and so is the note that it was read, or the file opened again would
+                        // never get one.
+                        None => {
+                            let mut last = ARTWORK_FOR.lock().unwrap_or_else(|e| e.into_inner());
+                            if last.as_deref() == Some(path.as_str()) {
+                                *last = None;
+                            }
+                        }
+                    }
+                });
+            });
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = info;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn report(position: f64, rate: f64, paused: bool, duration: f64) -> NowPlaying {
+        serde_json::from_value(serde_json::json!({
+            "playing": true, "title": "t", "duration": duration, "position": position,
+            "rate": rate, "paused": paused, "next": false, "previous": false
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_report_written_again_later_says_where_playback_is_by_then() {
+        let five = std::time::Duration::from_secs(5);
+        assert_eq!(moved_on(report(10.0, 1.0, false, 100.0), five).position, 15.0);
+        assert_eq!(moved_on(report(10.0, 2.0, false, 100.0), five).position, 20.0);
+        // Paused, it stays; and it never passes the end.
+        assert_eq!(moved_on(report(10.0, 0.0, true, 100.0), five).position, 10.0);
+        assert_eq!(moved_on(report(98.0, 1.0, false, 100.0), five).position, 100.0);
+        // A stream of unknown length has no end to stop at.
+        assert_eq!(moved_on(report(10.0, 1.0, false, 0.0), five).position, 15.0);
+    }
 }

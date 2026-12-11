@@ -20,7 +20,7 @@
  * has to import a dialog.
  */
 
-import { autoLeft, autoStep, type AutoSkip } from './auto-skip';
+import { autoLeft, autoStep, travelStep, type AutoSkip, type Travel } from './auto-skip';
 import { chrome } from './chrome.svelte';
 import { curtain } from './curtain.svelte';
 import { secondsLeft } from './end-layout';
@@ -28,7 +28,8 @@ import { samePath } from './format';
 import { frameStep } from './frame-step.svelte';
 import { t } from './i18n.svelte';
 import { osd, showOsd } from './osd.svelte';
-import { creditsOf, introOf } from './skip-detect.svelte';
+import { creditsOf, introOf, type FoundSpan } from './skip-detect.svelte';
+import { skipLog } from './skip-log';
 import { jumpToChapter, openEntry, playback, seekToTime } from './playback.svelte';
 import { chapterAt, player, skipKind, type Chapter, type SkipKind } from './player.svelte';
 import { ADVANCE_MS, ensurePoster, growFolderQueue, neighbour, onFolderGrew, playlist, type PlaylistEntry } from './playlist.svelte';
@@ -82,6 +83,8 @@ interface SkipHint {
   /// Where what it offers to skip begins: the countdown that takes it by
   /// itself starts only when the film plays into it (`auto-skip.ts`).
   start: number;
+  /// Where it ends: the place the skip leads, or the end of the file.
+  end: number;
   chapter: Chapter | null;
   to: number | null;
   entry: PlaylistEntry | null;
@@ -89,24 +92,48 @@ interface SkipHint {
   fade: number;
 }
 
+/// How much of an offer's time on screen is left at `now`, as the button's two
+/// readouts; null outside it. The offer is over what runs from `start` to
+/// `end` and is first shown at `shown`: `start`, or later for one that was
+/// found while it was already playing. A countdown running on it holds it up
+/// for as long as playback is inside what it skips — an offer that appeared
+/// late would otherwise leave in the middle of its own countdown, or between
+/// the moment it is due and the position report that takes it, which a busy
+/// interface can hold back by seconds. The countdown ends on that report
+/// (taken, stopped, or no longer to be taken), and the hold with it.
+function offerWindow(from: number, shown: number, end: number, now: number): { left: number; fade: number } | null {
+  if (now < shown) return null;
+  const span = Math.min(end - shown, SKIP_MAX_WINDOW);
+  if (span <= 0) return null;
+  let until = shown + span;
+  const auto = endOfFile.auto;
+  if (auto && auto.from === from) until = end;
+  const left = until - now;
+  if (left <= 0) return null;
+  return { left: Math.min(1, left / span), fade: Math.min(1, left / SKIP_FADE) };
+}
+
+/// Where a found stretch is first offered: its start, or where playback was
+/// when it was found, for as long as playback is past that.
+function shownFrom(found: FoundSpan, now: number): number {
+  return found.late !== undefined && now >= found.late ? found.late : found.start;
+}
+
+/// Where an offer of the next file is first shown: `shown`, or where playback
+/// was when that file arrived, for as long as playback is past that.
+function shownWithNext(shown: number, now: number): number {
+  const late = endOfFile.nextLate;
+  return late !== null && now >= late ? Math.max(shown, late) : shown;
+}
+
 /// The offer over an opening found by its sound (`skip-detect.svelte.ts`), for a file
 /// without chapters: the same window and the same fade as a chapter's.
 function foundIntroHint(now: number, used: number): SkipHint | null {
   const found = introOf(player.filePath);
-  if (!found || used === FOUND_INTRO) return null;
-  const span = Math.min(found.end - found.start, SKIP_MAX_WINDOW);
-  const left = found.start + span - now;
-  if (left <= 0 || left > span) return null;
-  return {
-    kind: 'intro',
-    from: FOUND_INTRO,
-    start: found.start,
-    chapter: null,
-    to: found.end,
-    entry: null,
-    left: left / span,
-    fade: Math.min(1, left / SKIP_FADE),
-  };
+  if (!found || used === FOUND_INTRO || now >= found.end) return null;
+  const window = offerWindow(FOUND_INTRO, shownFrom(found, now), found.end, now);
+  if (!window) return null;
+  return { kind: 'intro', from: FOUND_INTRO, start: found.start, end: found.end, chapter: null, to: found.end, entry: null, ...window };
 }
 
 /// Found credits this close to the end of the file run to it: the host and mpv
@@ -125,36 +152,15 @@ function creditsReachEnd(end: number): boolean {
 function foundCreditsHint(now: number, used: number): SkipHint | null {
   const found = creditsOf(player.filePath);
   if (!found || used === FOUND_CREDITS) return null;
-  if (!creditsReachEnd(found.end)) {
-    const span = Math.min(found.end - found.start, SKIP_MAX_WINDOW);
-    const left = found.start + span - now;
-    if (left <= 0 || left > span) return null;
-    return {
-      kind: 'credits',
-      from: FOUND_CREDITS,
-      start: found.start,
-      chapter: null,
-      to: found.end,
-      entry: null,
-      left: left / span,
-      fade: Math.min(1, left / SKIP_FADE),
-    };
-  }
-  const after = neighbour(1);
-  if (!after || after.path === player.filePath || after.index === player.playlistPos) return null;
-  const span = Math.min(found.end - found.start, SKIP_MAX_WINDOW);
-  const left = found.start + span - now;
-  if (left <= 0 || left > span) return null;
-  return {
-    kind: 'credits',
-    from: FOUND_CREDITS,
-    start: found.start,
-    chapter: null,
-    to: null,
-    entry: after,
-    left: left / span,
-    fade: Math.min(1, left / SKIP_FADE),
-  };
+  const toEnd = creditsReachEnd(found.end);
+  const after = toEnd ? neighbour(1) : null;
+  if (toEnd && (!after || after.path === player.filePath || after.index === player.playlistPos)) return null;
+  const end = toEnd ? playback.duration : found.end;
+  if (now >= end) return null;
+  const shown = toEnd ? shownWithNext(shownFrom(found, now), now) : shownFrom(found, now);
+  const window = offerWindow(FOUND_CREDITS, shown, end, now);
+  if (!window) return null;
+  return { kind: 'credits', from: FOUND_CREDITS, start: found.start, end, chapter: null, to: toEnd ? null : found.end, entry: after, ...window };
 }
 
 class EndOfFile {
@@ -178,6 +184,10 @@ class EndOfFile {
   /// The offers whose countdown the viewer stopped ("Watch credits", Escape):
   /// each stays a plain button for the rest of this file.
   autoRefused = $state<number[]>([]);
+  /// Where playback was when the next file arrived during credits that lead
+  /// to it: the offer is first shown there, its usual window having passed
+  /// with nothing to offer. Null when the file was there in time.
+  nextLate = $state<number | null>(null);
 
   /// What the skip button shows of a running countdown: seconds for its label
   /// and a share for its fill. Null with no countdown, or one for another
@@ -254,9 +264,8 @@ class EndOfFile {
     // The last chapter ends where the file does.
     const ends = chapter ? chapter.time : playback.duration;
     if (ends <= here.time) return null;
-    const span = Math.min(ends - here.time, SKIP_MAX_WINDOW);
-    const left = here.time + span - now;
-    if (left <= 0 || left > span) return null;
+    const window = offerWindow(here.index, entry ? shownWithNext(here.time, now) : here.time, ends, now);
+    if (!window) return null;
     // Both readouts come from the position rather than from a CSS clock, so
     // they survive a seek into the middle of the chapter: the bar shows what is
     // actually left, and pausing freezes it for free (time-pos simply stops).
@@ -264,11 +273,11 @@ class EndOfFile {
       kind,
       from: here.index,
       start: here.time,
+      end: ends,
       chapter,
       to: null,
       entry,
-      left: left / span,
-      fade: Math.min(1, left / SKIP_FADE),
+      ...window,
     };
   });
 }
@@ -290,9 +299,10 @@ let endHandled = false;
 /// at the end of the tick, so `skipUsed = hint.from` followed by `hint.chapter`
 /// threw on that second read: the button vanished (its block had unmounted) and
 /// nothing else happened at all.
-export function takeSkip() {
+export function takeSkip(by = 'by the viewer') {
   const hint = endOfFile.hint;
   if (!hint) return;
+  say(hint, 'taken', `taken ${by} at ${playback.position.toFixed(1)}`);
   endOfFile.auto = null;
   endOfFile.skipUsed = hint.from;
   // Both halves follow the session by themselves: a chapter jump becomes a
@@ -303,48 +313,151 @@ export function takeSkip() {
   else if (hint.entry) openEntry(hint.entry);
 }
 
-/// Which offers take themselves. Credits roll on to what follows them when the
-/// queue does at the end of a file (the same switch: "the next one starts by
+/// Which offers take themselves: null for one that does, otherwise why not,
+/// as the log says it. Credits roll on to what follows them when the queue
+/// does at the end of a file (the same switch: "the next one starts by
 /// itself"); an opening and a recap only with their own switch, off at first —
 /// the opening of a season's first episode is often new, and a wrong guess at
 /// the start of an episode costs more than one at its end. The rest (a preview,
 /// a trailer, an ad) keeps its button.
-function takesItself(hint: SkipHint): boolean {
-  if (endOfFile.autoRefused.includes(hint.from)) return false;
+function keepsItsButton(hint: SkipHint): string | null {
+  if (endOfFile.autoRefused.includes(hint.from)) return 'stopped earlier in this file';
   // A guest of a room the host drives does not move the room. And not with a
   // cast session at all, preparing included: local playback runs on while the
   // television gets ready, and the next episode opened under it would go to
   // the television in the middle of its hand-over.
-  if (playback.session || roomHolds()) return false;
-  if (hint.kind === 'credits') return playlist.autoAdvance;
-  if (hint.kind === 'intro' || hint.kind === 'recap') return playlist.autoSkipIntro;
-  return false;
+  if (playback.session) return 'a cast session';
+  if (roomHolds()) return 'a room somebody else drives';
+  if (hint.kind === 'credits') return playlist.autoAdvance ? null : 'the next file by itself is switched off';
+  if (hint.kind === 'intro' || hint.kind === 'recap') return playlist.autoSkipIntro ? null : 'skipping the opening by itself is switched off';
+  return 'this kind is never taken by itself';
+}
+
+/// Playback is in closing credits that would offer the next file, and there
+/// is none: the one reason for no button that the log cannot show by a line
+/// about a button.
+function creditsWithoutNext(pos: number): boolean {
+  const after = neighbour(1);
+  if (after && after.path !== player.filePath && after.index !== player.playlistPos) return false;
+  if (!player.hasChapters) {
+    const found = creditsOf(player.filePath);
+    return !!found && pos >= found.start && creditsReachEnd(found.end);
+  }
+  const here = chapterAt(pos);
+  return !!here && skipKind(here) === 'credits' && !player.chapters[here.index + 1];
+}
+
+/// How playback got where it is, for the countdown's one question: did the
+/// film play into the offer (`auto-skip.ts`). Null until a file's first report.
+let travel: Travel | null = null;
+/// mpv restarted playback (a file's start, the end of a seek): the next
+/// position report is where it landed.
+let landing = true;
+/// When the last position report came, on the monotonic clock.
+let reportedAt = 0;
+
+/// From the page's `playback-restart` hook.
+export function noteLanding() {
+  landing = true;
+}
+
+/// The last position at which the credits had no next file to offer; null
+/// when they had one, or playback was not in them.
+let lackedNextAt: number | null = null;
+
+/// The next file a running countdown leads to, as it was when it started;
+/// null for one that stays in this file.
+let countingFor: string | null = null;
+
+/// What the log last said about the offer on screen, so a line is written when
+/// the answer changes and not ten times a second.
+let said = '';
+
+/// One line about an offer, or about its leaving (`hint` null). `state` is
+/// what the line is about, without the position: the same state at the next
+/// report is not said again.
+function say(hint: SkipHint | null, state: string, line: string) {
+  const key = `${hint?.from ?? 'none'} ${state}`;
+  if (key === said) return;
+  said = key;
+  if (hint) skipLog(`${hint.kind} ${hint.start.toFixed(1)}-${hint.end.toFixed(1)}${hint.entry ? ' then the next file' : ''}: ${line}`);
+  else skipLog(line);
 }
 
 /// Run the skip button's countdown on a position report, and take the offer
 /// when it runs out.
 function driveAutoSkip(pos: number) {
+  const now = performance.now();
+  // The most that could have played since the last report: a report held up
+  // by a busy interface is playback, not a seek.
+  const played = player.paused || !travel ? 0 : ((now - reportedAt) / 1000) * Math.max(1, player.speed);
+  travel = travelStep(travel, pos, played, landing);
+  landing = false;
+  reportedAt = now;
+  // Credits that lead to the next file, and the file came while they played
+  // (the folder gained it): the offer is first shown from here.
+  if (creditsWithoutNext(pos)) lackedNextAt = pos;
+  else if (lackedNextAt !== null) {
+    if (pos >= lackedNextAt && neighbour(1)) endOfFile.nextLate = pos;
+    lackedNextAt = null;
+  }
   const hint = endOfFile.hint;
-  const offer = hint && takesItself(hint) ? { from: hint.from, start: hint.start } : null;
-  const step = autoStep(endOfFile.auto, offer, pos);
+  if (!hint) {
+    if (endOfFile.auto) {
+      say(null, 'left', `the offer left at ${pos.toFixed(1)} with its countdown running`);
+      endOfFile.auto = null;
+    } else if (creditsWithoutNext(pos)) {
+      say(null, 'no next', `credits reached at ${pos.toFixed(1)}: no button, the queue has no other file after this one`);
+    } else {
+      said = '';
+    }
+    return;
+  }
+  const kept = keepsItsButton(hint);
+  const offer = kept ? null : { from: hint.from, start: hint.start, end: hint.end };
+  // A countdown is for the file it named: when the queue puts another file
+  // next while it runs (the folder gained one in between), it starts again,
+  // so the viewer has the whole of it to refuse what will actually open.
+  const next = hint.entry?.path ?? null;
+  if (endOfFile.auto && next !== countingFor) endOfFile.auto = null;
+  const before = endOfFile.auto;
+  const step = autoStep(before, offer, pos, travel);
+  if (step.auto && !before) countingFor = next;
   // Every report while it counts (it carries the last position, which tells
   // playback from a seek); nothing written while there is none.
   if (step.stopped) {
-    refuseAutoSkip();
+    refuseAutoSkip(`a seek to ${pos.toFixed(1)}`);
     return;
   }
-  if (step.auto || endOfFile.auto) endOfFile.auto = step.auto;
-  if (step.fire) takeSkip();
+  // Taken before the countdown is put away: a countdown that began late holds
+  // its offer on screen (`offerWindow`), and the offer is what is taken.
+  if (step.fire) {
+    takeSkip('by itself');
+    return;
+  }
+  if (step.auto || before) endOfFile.auto = step.auto;
+  if (step.auto) {
+    say(hint, 'counting', `shown, counting down from ${step.auto.start.toFixed(1)}`);
+  } else if (kept) {
+    say(hint, kept, `shown at ${pos.toFixed(1)}, a plain button: ${kept}`);
+  } else if (step.why === 'sought') {
+    say(hint, 'sought', `shown at ${pos.toFixed(1)}, a plain button: playback came here by a seek or a resumed position (landed at ${travel.landed.toFixed(1)})`);
+  } else if (step.why === 'late') {
+    say(hint, 'late', `shown at ${pos.toFixed(1)}, a plain button: too little of it is left`);
+  }
 }
 
 /// Stop the countdown on the skip button and leave the button: "Watch
 /// credits", or Escape. False when none was running, so Escape can go on to
-/// what it otherwise does.
-export function refuseAutoSkip(): boolean {
+/// what it otherwise does. `by` is what stopped it, for the log.
+export function refuseAutoSkip(by = 'the button beside it'): boolean {
   const a = endOfFile.auto;
   if (!a) return false;
   if (!endOfFile.autoRefused.includes(a.from)) endOfFile.autoRefused = [...endOfFile.autoRefused, a.from];
   endOfFile.auto = null;
+  const hint = endOfFile.hint;
+  if (hint) say(hint, 'stopped', `countdown stopped by ${by}, a plain button for the rest of this file`);
+  else skipLog(`countdown stopped by ${by}`);
   return true;
 }
 
@@ -353,7 +466,7 @@ export function refuseAutoSkip(): boolean {
 /// running would act under it. Kept as a refusal of that offer, so a paused
 /// film does not count down again from the same place once the menu closes.
 export function dropAutoSkip() {
-  refuseAutoSkip();
+  refuseAutoSkip('a menu or a panel opening');
 }
 
 export function cancelAdvance() {
@@ -483,6 +596,11 @@ export function resetSkipGuard() {
   endOfFile.skipUsed = -1;
   endOfFile.auto = null;
   endOfFile.autoRefused = [];
+  endOfFile.nextLate = null;
+  lackedNextAt = null;
+  travel = null;
+  landing = true;
+  said = '';
 }
 
 /// Release the skip button's mute once the position has actually left the
@@ -534,10 +652,18 @@ export function initEndScreen() {
   $effect(() => {
     const press = (e: PointerEvent) => {
       if (e.target instanceof Element && e.target.closest('.skiprow')) return;
-      refuseAutoSkip();
+      refuseAutoSkip('a press in the window');
     };
+    // The wheel too: it is the volume and the scrub, a hand on the player
+    // that sends no key and no press, and a scrub moves the position under
+    // the countdown.
+    const wheel = () => void refuseAutoSkip('the wheel');
     window.addEventListener('pointerdown', press, true);
-    return () => window.removeEventListener('pointerdown', press, true);
+    window.addEventListener('wheel', wheel, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', press, true);
+      window.removeEventListener('wheel', wheel, true);
+    };
   });
   // The offer went away, or a cast session began: the countdown goes at once,
   // not at the next position report, which a paused film never sends.

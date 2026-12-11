@@ -4,7 +4,7 @@ import { call, count } from './calls';
 import { mpv, optional } from './native';
 
 /** The bytes of a `Uint8Array` as an `ArrayBuffer` of their own, which is what the page decodes. */
-function arrayBuffer(u: Uint8Array): ArrayBuffer {
+export function arrayBuffer(u: Uint8Array): ArrayBuffer {
   return u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
 }
 

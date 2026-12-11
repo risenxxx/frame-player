@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::{accent, commands, credits, frame_step, intro, mpv, shell, subtitle_fonts, sys, thumbs, velo};
+use crate::{accent, audio_meta, commands, credits, frame_step, intro, mpv, shell, subtitle_fonts, sys, thumbs, velo};
 
 struct MpvModule {
     core: Arc<mpv::Core>,
@@ -22,10 +22,11 @@ struct MpvModule {
 /// The events are the same on both platforms, so the page can listen to all of them: `band`,
 /// `fullscreen` and `topbar` are macOS' (never sent here), `overlay` is Windows', `resizing` both (here from sys.rs's
 /// subclass). `open` is macOS' too: a file that arrives here while running comes through Skathi's
-/// `appLaunch` (a second launch handed to this one). An event the page subscribes to and the module
+/// `appLaunch` (a second launch handed to this one), and so does a link to the player (`link` is
+/// macOS'). An event the page subscribes to and the module
 /// lacks stops the app at start: `render-busy` (render_watch.rs, both systems) is one the page
 /// subscribes to at start.
-#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, "render-busy" = Value, preview = Value))]
+#[skathi::module(events(event = Value, remote = Value, band = Value, overlay = Value, resizing = Value, fullscreen = Value, topbar = Value, accent = Value, menu = Value, open = Value, link = Value, "render-busy" = Value, preview = Value))]
 impl MpvModule {
     /// The plugin's `init`: options in order, then `[name, format]` pairs to observe.
     pub fn init(&self, options: Vec<(String, Value)>, observed: Vec<(String, String)>) -> Result<(), String> {
@@ -769,6 +770,25 @@ impl MpvModule {
         thumbs::container_titles(paths)
     }
 
+    /// audio_meta.rs: the cover of an audio file, the picture inside it or one beside it, as the
+    /// JPEG or PNG it was stored as; empty when it has none.
+    #[task]
+    pub fn cover_art(&self, path: String) -> Result<Vec<u8>, String> {
+        Ok(audio_meta::cover_bytes(&path).unwrap_or_default())
+    }
+
+    /// `[disc, track]` per file, in the order given; `null` where the tags do not say.
+    #[task]
+    pub fn audio_track_numbers(&self, paths: Vec<String>) -> Vec<Option<(u32, u32)>> {
+        audio_meta::track_numbers(&paths)
+    }
+
+    /// Seconds per file, in the order given; `null` where it cannot be told.
+    #[task]
+    pub fn audio_durations(&self, paths: Vec<String>) -> Vec<Option<f64>> {
+        audio_meta::durations(&paths)
+    }
+
     /// The system's file dialog; empty when cancelled.
     #[task]
     pub fn open_dialog(&self, multiple: bool, directory: bool) -> Vec<String> {
@@ -827,7 +847,9 @@ pub fn main() {
     let mute = std::env::var("FPUI_MUTE").is_ok_and(|v| v == "1");
     let files: Vec<String> = std::env::args()
         .skip(1)
-        .filter(|a| !a.starts_with("--") && !commands::is_fullscreen_flag(a))
+        // A link to the player (`frameplayer2://`, after Skathi's `--sk-protocol-launch --`) is the
+        // page's to offer through `appLaunch`, never a file to play.
+        .filter(|a| !a.starts_with("--") && !commands::is_fullscreen_flag(a) && !commands::is_player_link(a))
         .filter_map(|a| std::fs::canonicalize(&a).ok().map(plain).or_else(|| a.contains("://").then(|| a.clone())))
         .collect();
     let core = Arc::new(mpv::Core::new(dll, mute, mpv::Route::from_env()));

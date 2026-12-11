@@ -108,6 +108,10 @@ declare module 'native:mpv' {
   export function prunePosters(keep: string[]): Promise<number>;
   export function cropDetect(path: string, positions: number[] | null): Promise<{ x: number; y: number; w: number; h: number } | null>;
   export function containerTitles(paths: string[]): Promise<(string | null)[]>;
+  /** audio_meta.rs: an audio file's cover, empty when it has none; `[disc, track]` and seconds per file, `null` where unknown. */
+  export function coverArt(path: string): Promise<Uint8Array>;
+  export function audioTrackNumbers(paths: string[]): Promise<([number, number] | null)[]>;
+  export function audioDurations(paths: string[]): Promise<(number | null)[]>;
   /** A series' opening, by its sound shared with `neighbour` (another episode); both whole files on disk. */
   /** An episode's closing credits, by their song shared with a neighbour and by a run of black at its end with its subtitles' timing; whole files on disk. */
   export function creditsFind(path: string, subtitles: string[], neighbours: string[]): Promise<{ start: number; end: number } | null>;
@@ -129,6 +133,8 @@ declare module 'native:mpv' {
   export function on(event: 'resizing', handler: (payload: { on?: boolean }) => void): () => void;
   /** macOS: files arrived from the system while running; `takePendingFiles` has them. */
   export function on(event: 'open', handler: (payload: unknown) => void): () => void;
+  /** macOS: a link to the player (`frameplayer2://`) arrived while running; `takePendingLinks` has it. */
+  export function on(event: 'link', handler: (payload: unknown) => void): () => void;
   /** The system's accent colour changed. */
   export function on(event: 'accent', handler: (payload: { color?: string }) => void): () => void;
   /** macOS, FPUI_OVL_BAND=auto: the fraction of the height the overlay band should take. */

@@ -88,7 +88,7 @@ async function readCover(path: string) {
   // a blink on every track change.
   const bytes = isNetworkSource(path)
     ? null
-    : await coverArt<ArrayBuffer>({ path }).catch(() => null);
+    : await coverArt({ path }).catch(() => null);
   if (player.filePath !== path) return;
   const old = audioScreen.cover;
   audioScreen.cover = bytes && bytes.byteLength > 0 ? URL.createObjectURL(new Blob([bytes])) : null;

@@ -1394,7 +1394,7 @@ chosen audio and subtitle tracks survive.
 ### V2-32. Skipping the opening and the credits without chapters (done, 2026-12-09; the on-screen check open)
 
 Version 1's ROADMAP 46, the opening half of it. A file without chapters gets the same "Skip intro" button a named
-chapter gets: four seconds after it opens, the host fingerprints the first ten minutes of its sound and of a neighbour
+chapter gets: a second after its first frames are up (it was four seconds after the open), the host fingerprints the first ten minutes of its sound and of a neighbour
 from the queue (the next episode, or the previous one for the last) with Chromaprint's algorithm, and the longest
 stretch the two share is the opening (`src-skathi/src/intro.rs`, `app/src/lib/skip-detect.svelte.ts`). The fingerprint is
 `rusty-chromaprint`, a pure-Rust port (MIT), so nothing joins the bundled FFmpeg; the sound is decoded with the
@@ -1410,14 +1410,18 @@ match held across two releases of the season (the AVI against the 2160p MKV, dif
 pieces at the same alignment less than 30 s apart are one opening; under 20 s or over 240 s is none.
 
 **Not yet.** The end snapped to the next black frame (`blackdetect`), which would take back the missing seconds. A
-lone file whose folder holds its season but is not in the queue. Fingerprints are kept in memory only (eight files),
-not on disk.
+lone file whose folder holds its season but is not in the queue. (Fingerprints were kept in memory only then; they
+are on disk since, `<cache>/intro/`, under the thumbnail cache's rules: a private file's stays in memory, a clear of
+the cache removes them. A neighbour's has always been made with the file's own, so the next episode's is on disk
+before it is opened; the search ahead makes it in the one case the file's own search did not, a next episode that
+joined the queue after it.)
 
 **The closing credits, by the picture** (`src-skathi/src/credits.rs`). In the season measured every episode's credits
 run under different music, so the sound shares nothing at the end (pieces of 2–10 s). What they share is how they
-look: text on black. Thirty seconds after a file opens, keyframes are sampled backward from its end, one every 3 s,
-downscaled to 320×180 grey, and a frame at least 93 % darker than level 40 is black; the credits are the last run of
-such frames of at least 25 s, with up to 45 s of anything else allowed after them (a studio logo) and gaps under 8 s
+look: text on black. Thirty seconds after a file opens (at once for a file opened in its last twelve minutes), keyframes are sampled backward from its end, one every 3 s,
+downscaled to 320×180 grey, and a frame at least 93 % darker than level 40 whose background is one tone (85 % of it
+within 8 levels of its median) is black; the credits are the last run of
+such frames of at least 15 s, with up to 45 s of anything else allowed after them (a studio logo) and gaps under 8 s
 inside (a card between two stretches). The subtitles then say whether somebody is still talking: the start moves past
 the last line inside the run — embedded text tracks and the external files mpv loaded, every language — except a lone
 final line (the translator's credit, which in the release measured sat at the same moment in three languages' tracks)
@@ -1432,8 +1436,38 @@ thumbnail service's lower QoS. Walking the whole last ten minutes instead had co
 (205 keyframes at ~48 ms each), which is why it walks backward and stops at the episode. A 92 GB remux with holes
 kept the demuxer hunting through zeros for over ten minutes, which is why only whole files are read and the search
 has a 15 s deadline and a cap of 300 keyframes. Not handled: credits over a picture, a scene after the credits longer
-than 45 s, a dark scene running into the credits with no subtitles to separate them. A film's credits would be found
+than 45 s, a scene on flat black (a text epilogue) running into the credits with no subtitles to separate them. A film's credits would be found
 the same way when they are on black, but nothing offers a button for them (no next entry).
+
+**A whole season, 2026-12-11** (twenty-three episodes of one series, AVI, no chapters, no subtitles, keyframes up to
+12 s apart; the complaint was "the button comes and the skip does not take itself"). The picture rule as it stood
+found the credits of sixteen: seven had none, because their credits run 25–30 s and a run is measured between
+keyframes, so it came out under the 25 s minimum. Two of the sixteen began early, 17 s and 65 s, on a dark scene
+before the credits (0.84–0.92 of its frames under level 40, some keyframes over 0.93): with the next file starting by
+itself, the countdown would have cut the episode's last scene, and a viewer who stopped it got no second offer when
+the real credits came. What tells the two apart is the background: a credits frame is one tone (0.93–1.00 of it
+within 8 levels of its median), a dark scene is dark all over and flat nowhere (0.32–0.75). With that test and a 15 s
+minimum all twenty-three are found, none early; the start is the first black keyframe, so up to one keyframe gap late.
+
+**The skip that takes itself** (`app/src/lib/auto-skip.ts`, `endscreen.svelte.ts`). The countdown starts for an offer
+the film played into: the place playback last landed (a file's start, a seek, a resumed position; mpv's
+`playback-restart`, with a jump between two position reports as the net under it) is before the offer begins. It used
+to ask instead whether the position was first met inside the offer's first two seconds, which no late offer passes: an
+opening at 0:00 found a few seconds in, credits found after a torrent's file completes or after a resume near the
+end, a next episode the folder gained during the credits, a menu closed over an opening. A late offer is shown from
+where playback was when it was found, and a running countdown holds its offer up until it is taken. A report held up
+by a busy interface counts as playback (what could have played on the wall clock since the last one), where a gap of
+1.5 s between two reports used to be a seek and a refusal for the rest of the file. The next episode's opening is
+found 45 s into this one, after its own searches, so its button is there from its first frame. `[skip]` lines in the
+log say what was found, when an offer went up, and why it was or was not taken by itself.
+
+**A torrent, studied and left**: nothing is searched until every byte is there, so on a first watch the opening is
+usually missed and the credits usually are not (the file completes before the end; the late offer above covers a
+completion during them). The opening needs only the first ten minutes of this file and of a neighbour, and episode
+two onward has a whole neighbour, the previous episode. Reading this file's head from its sparse file is not safe (a
+hole reads as zeros and the fingerprint of zeros is kept on disk); reading it through the streaming server, which
+waits for a piece instead of returning zeros, would be, at the price of fetching ten minutes ahead of playback and of
+a deadline that a slow swarm runs out. Not built.
 
 ## Presets
 
@@ -1849,6 +1883,13 @@ what it plays, as version 1 does. That is Skathi's `"singleInstance"` with
 `Builder::desktop_launch(true)` and the page reading `appLaunch` (its `launch`
 event with `open-file` / `open-url`), which also unblocks the `deepLinks` and
 `openFileSignal` stubs in `app/src/host/`.
+
+Links are done (2026-12-11), under version 2's own scheme: `frameplayer2://join/<code>`
+(v2-beta-release, "Room invitations"; `frameplayer://` stays version 1's). Declared in the macOS
+bundle and registered by an installed copy on Windows (never by a portable one); a link raises the room dialog with its code.
+The invitation the player copies is `/j/<code>?v=2`. Left: the relay's page offering version 2's
+button (it offers version 1's alone today, so a `frameplayer2://` link has no page that makes one
+yet), `magnet:` from a browser, and a run on Windows.
 
 The option, off by default: **"Open each file in a new window"**, plus "Open in a
 new window" in the context menu, the start screen's history and the macOS Dock

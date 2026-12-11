@@ -440,6 +440,8 @@ function applyPendingAttachments() {
  * beginning a second one that would make it stale.
  */
 const playOpens = latest();
+/// Audio dropped onto a film, while it waits for the files' lengths (`loadFiles`).
+const audioDrops = latest();
 export const beginOpen = (): Attempt => playOpens.begin();
 
 /**
@@ -503,9 +505,17 @@ export async function loadFiles(paths: string[], claim?: Attempt): Promise<boole
   // soundtrack for it (issue 62). One song in the drop makes the whole drop
   // music: a dub attached to the song that replaces the film is no one's intent.
   if (!videos.length && audios.length && player.hasFile) {
-    const lengths = await audioDurations<(number | null)[]>({ paths: audios }).catch(
+    // Not claimed yet, so nothing makes this drop stale: an open begun while
+    // the lengths are read (they are read from the files) is newer than the
+    // drop, and a song must not replace it nor a dub join it.
+    // Two such drops in a row are told apart by their own order: the later
+    // one decides, whichever lengths come back first.
+    const since = run ? null : playOpens.watch();
+    const drop = audioDrops.begin();
+    const lengths = await audioDurations({ paths: audios }).catch(
       () => [] as (number | null)[],
     );
+    if (since?.stale || drop.stale) return false;
     const dubs = audios.every((path, i) =>
       looksLikeDub(path, lengths[i] ?? null, player.filePath, player.duration),
     );

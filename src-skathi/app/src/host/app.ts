@@ -2,8 +2,9 @@
 // the menu's actions.
 import { call, count } from './calls';
 import { signal } from './events';
-import { app, appShell, hostCall, optional, runtime } from './native';
-import { neverReports, notYet } from './unavailable';
+import { app, appLaunch, appShell, hostCall, mpv, optional, runtime } from './native';
+import { IS_WINDOWS } from './platform';
+import { notYet } from './unavailable';
 
 /**
  * The version the page shows and reports: the payload's own (Skathi's `app.getVersion()`). A build
@@ -51,27 +52,77 @@ export function restartApp(): Promise<void> {
   });
 }
 
-// Feature `deepLinks`. TODO(skathi-api): `appLaunch` (`registerProtocol`, `url`, its `launch` event),
-// which is Windows' alone so far (on macOS a link that opens the app is not delivered), and which an
-// embedder gets only with `Builder::desktop_launch(true)` and `"singleInstance"`: a second launch
-// then ends in the first. Planned (README, "Skathi's own APIs"): a single instance, after the beta
-// work in progress; the macOS half waits for argon-chat/skathi#191.
+/** The scheme of a link to the player itself; version 1's `frameplayer://` is never declared by this one. */
+const LINK_SCHEME = 'frameplayer2';
 
-/** The scheme registered for this copy (Windows does it at run time). */
-export function registerScheme(_scheme: string): Promise<void> {
-  return notYet('deepLinks', 'app.registerScheme');
+/**
+ * Links to the player itself: `frameplayer2://join/<code>`, a room's invitation. macOS: the bundle's
+ * Info.plist declares the scheme, the system hands a link to the host as it hands a file
+ * (`on_open_urls`), and the host keeps it in a list of its own and sends `link`. Windows: an installed
+ * copy registers the scheme for the user at its start (`registerLinkScheme`, Skathi's `appLaunch`); a
+ * link that starts the player is `appLaunch.url`, and one that arrives while it runs is the `launch`
+ * event's `url`. `connect.ts` feeds both in through `linksArrived`.
+ *
+ * The host's events are connected before the page is mounted, and the page listens later still
+ * (`initDeepLinks`): a link that arrives in between waits in `early` and is among `launchUrls`.
+ */
+const arrived = signal<string[]>();
+const early: string[] = [];
+let listening = 0;
+
+/** Links from the host, as they come: to the page when it listens, kept for `launchUrls` until then. */
+export function linksArrived(urls: readonly string[]): void {
+  const links = urls.filter((u) => typeof u === 'string' && u.length > 0);
+  if (!links.length) return;
+  if (listening > 0) arrived.emit(links);
+  else early.push(...links);
 }
+
 /** Links that arrive while the player runs. */
-export function onOpenUrl(_handler: (urls: string[]) => void): () => void {
-  return neverReports('deepLinks');
+export function onOpenUrl(handler: (urls: string[]) => void): () => void {
+  listening++;
+  const off = arrived.on(handler);
+  return () => {
+    listening--;
+    off();
+  };
 }
-/** The links the process was started with. */
+/**
+ * The links the process was started with and those that came before the page listened, once (the
+ * lists are emptied); `null` for none.
+ */
 export function launchUrls(): Promise<string[] | null> {
-  return notYet('deepLinks', 'app.launchUrls');
+  return call('app.launchUrls', () => {
+    const urls = [...early.splice(0), ...(optional.takePendingLinks?.() ?? [])];
+    if (appLaunch?.url) urls.push(appLaunch.url);
+    return urls.length ? urls : null;
+  });
 }
-/** A magnet link the process was started with (Windows). */
+/**
+ * Windows: the scheme registered for the user, to open this copy. An installed copy only: a
+ * portable one would leave the user's registry naming a folder that can be carried away, and a
+ * development build would take the links of the installed player. Not in `"protocols"` of
+ * sk.config.json for that reason: Skathi registers what is declared there for every packaged copy,
+ * a portable one among them. A scheme another application holds is refused, and the refusal is the
+ * caller's to ignore. macOS needs none of this: the bundle declares the scheme.
+ */
+export function registerLinkScheme(): Promise<void> {
+  return call('app.registerLinkScheme', () => {
+    if (!IS_WINDOWS || !appLaunch) return;
+    // The host's own answer for "laid out as a release" (the payload beside the executable), which
+    // is what gives a copy its single instance too; `portableState().installed` only means "not
+    // portable" and is true of a development build.
+    const copy = mpv.diagBuild();
+    if (!copy.installed || copy.portable) return;
+    appLaunch.registerProtocol(LINK_SCHEME);
+  });
+}
+/**
+ * Feature `magnetLinks`: a `magnet:` link the process was started with (Windows, where version 1 is
+ * a candidate for the scheme).
+ */
 export function takeLaunchMagnet<R = string | null>(): Promise<R> {
-  return notYet('deepLinks', 'app.takeLaunchMagnet');
+  return notYet('magnetLinks', 'app.takeLaunchMagnet');
 }
 
 /**

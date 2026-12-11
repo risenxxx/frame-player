@@ -33,8 +33,10 @@
 //! is one stretch with it, to the end of the file.
 //!
 //! What the picture cannot do: credits over a picture, credits that are not at the end
-//! (a scene after them longer than `END_TAIL_SECONDS`), a show whose dark scene
-//! runs into black credits with no subtitles to tell the two apart.
+//! (a scene after them longer than `END_TAIL_SECONDS`), a scene on a flat black
+//! background (a text epilogue) that runs into the credits with no subtitles
+//! to tell the two apart. A dark scene is told from them by its background
+//! not being one tone (`FLAT_FRACTION`).
 
 use std::time::{Duration, Instant};
 
@@ -61,6 +63,17 @@ const DARK_LEVEL: u8 = 40;
 /// of the series measured inside the episode mostly 0.50–0.90.
 const DARK_FRACTION: f64 = 0.93;
 
+/// The background of a credits frame is one tone: this much of the frame lies
+/// within `FLAT_SPREAD` levels of its median. A dark scene is dark all over and
+/// flat nowhere, and its start was taken for the credits', sixteen seconds
+/// early, in a file with no subtitles to say somebody was still talking.
+/// Measured on that episode and its neighbours: credit frames 0.93–1.00, the
+/// dark scene before them 0.32–0.75 (and 0.84–0.92 of it under `DARK_LEVEL`).
+/// Against the median rather than against zero, so a transfer whose black is
+/// lifted is still flat.
+const FLAT_FRACTION: f64 = 0.85;
+const FLAT_SPREAD: usize = 8;
+
 /// What may follow the credits at the very end without counting against them:
 /// a studio or distributor's logo.
 const END_TAIL_SECONDS: f64 = 45.0;
@@ -69,8 +82,12 @@ const END_TAIL_SECONDS: f64 = 45.0;
 /// two stretches of credits; an episode's dark frames are further apart.
 const GAP_SECONDS: f64 = 8.0;
 
-/// The shortest run called credits.
-const MIN_CREDITS_SECONDS: f64 = 25.0;
+/// The shortest run called credits. It was 25 s, and of one season of
+/// twenty-three episodes seven had no button: their credits run 25–30 s, and
+/// a run is measured between keyframes, which in those files stand up to 12 s
+/// apart. What kept it long was the dark scene taken for credits, which
+/// `FLAT_FRACTION` now tells apart.
+const MIN_CREDITS_SECONDS: f64 = 15.0;
 
 /// A subtitle line this far from the one before it, at the end, is the
 /// translator's credit rather than dialogue.
@@ -243,13 +260,36 @@ fn sample_backward(ictx: &mut ffmpeg::format::context::Input, duration: f64, ori
     Ok(samples)
 }
 
+/// How much of a frame is black background: the share of it darker than
+/// `DARK_LEVEL`, or, when that background is not one flat tone, the smaller
+/// share that is (`FLAT_FRACTION`).
 fn dark_fraction(data: &[u8], stride: usize) -> f64 {
     let (w, h) = (SAMPLE_W as usize, SAMPLE_H as usize);
-    let dark: usize = (0..h)
-        .filter_map(|y| data.get(y * stride..y * stride + w))
-        .map(|row| row.iter().filter(|&&v| v < DARK_LEVEL).count())
-        .sum();
-    dark as f64 / (w * h) as f64
+    let mut levels = [0usize; 256];
+    for row in (0..h).filter_map(|y| data.get(y * stride..y * stride + w)) {
+        for &v in row {
+            levels[usize::from(v)] += 1;
+        }
+    }
+    dark_of_levels(&levels)
+}
+
+/// `dark_fraction` from a frame's histogram.
+fn dark_of_levels(levels: &[usize; 256]) -> f64 {
+    let total: usize = levels.iter().sum();
+    if total == 0 {
+        return 0.0;
+    }
+    let dark = levels[..usize::from(DARK_LEVEL)].iter().sum::<usize>() as f64 / total as f64;
+    let mut below = 0;
+    let median = levels.iter().position(|&n| {
+        below += n;
+        below * 2 >= total
+    });
+    let median = median.unwrap_or(0);
+    let near = median.saturating_sub(FLAT_SPREAD)..=(median + FLAT_SPREAD).min(255);
+    let flat = levels[near].iter().sum::<usize>() as f64 / total as f64;
+    if flat >= FLAT_FRACTION { dark } else { dark.min(flat) }
 }
 
 /// Where the walk backward stands: settled, with the run or without one, or
@@ -536,6 +576,35 @@ mod tests {
         assert_eq!(run_from_samples(&s, 3109.0), Some((3047.75, 3102.81)));
         assert!(run_is_over(&s, 3109.0));
         assert!(!run_is_over(&s[..17], 3109.0));
+    }
+
+    /// A frame's histogram from `(level, share)` pairs.
+    fn levels(parts: &[(usize, f64)]) -> [usize; 256] {
+        let mut out = [0usize; 256];
+        for &(level, share) in parts {
+            out[level] += (share * 57_600.0).round() as usize;
+        }
+        out
+    }
+
+    #[test]
+    fn a_dark_scene_is_not_black() {
+        // A credits frame: text on one black tone.
+        assert!(dark_of_levels(&levels(&[(0, 0.96), (150, 0.04)])) >= DARK_FRACTION);
+        // A transfer whose black is lifted, with its grain.
+        assert!(dark_of_levels(&levels(&[(20, 0.3), (23, 0.4), (26, 0.26), (180, 0.04)])) >= DARK_FRACTION);
+        // A night scene, measured: 0.92 of it under the dark level, spread
+        // from black to the faces' shadows, so no tone holds most of it.
+        let night = levels(&[(0, 0.2), (4, 0.15), (9, 0.15), (15, 0.12), (22, 0.12), (30, 0.1), (37, 0.08), (70, 0.08)]);
+        assert!(dark_of_levels(&night) < DARK_FRACTION);
+        assert_eq!(dark_of_levels(&[0; 256]), 0.0);
+    }
+
+    #[test]
+    fn short_credits_between_sparse_keyframes_are_found() {
+        // Measured: 24 s of credits and a logo, keyframes 12 s apart.
+        let s = samples(&[(2463.9, 1.0), (2460.9, 0.01), (2453.8, 0.96), (2441.3, 0.99), (2428.8, 0.21), (2425.7, 0.25)]);
+        assert_eq!(run_from_samples(&s, 2465.5), Some((2441.3, 2463.9)));
     }
 
     #[test]

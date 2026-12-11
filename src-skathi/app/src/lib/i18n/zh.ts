@@ -1049,8 +1049,6 @@ export const zh = {
   'report.privacy': '发送前请通读：替换依据格式和播放器已知的名称进行，少见的名称可能被漏掉。',
   'report.partial':
     '这里没有播放器自身和 mpv 的日志：此版本尚不收集。其余内容都在：版本、系统、设置、文件信息和界面日志。',
-  'report.issue_body_paste':
-    '**版本：** {version}\n**系统：** {os}\n\n**发生了什么：**\n\n\n**如何重现：**\n\n\n**报告：** 请把复制的报告粘贴到这里。',
   'report.refresh': '重新生成',
   'report.copy': '复制',
   'report.save': '保存到文件…',

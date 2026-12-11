@@ -15,11 +15,11 @@ path = "src/main.rs"
 # Devtools need a bundle the published crate does not build, so they are off unless asked for (README).
 # The desktop services are Cargo features of the crate, all off without its defaults: these are the
 # ones the host is built with. `network` is also what tells a metered connection; `battery` is what
-# tells `effect-quality: auto` (the glass bar, Overrides.svelte) that the machine runs on battery. `badge` is left
-# out on purpose: with it `appWindow.setProgressBar` works, which the page already calls (README,
-# "Skathi's own APIs"). The version is the JS packages' too (app/package.json): the host refuses a
-# payload another version built.
-skathi = { version = "0.12", default-features = false, features = ["prod", "storages", "clipboard", "tray", "notifications", "dialogs", "share", "webauthn", "media-session", "capture", "network", "power", "battery"] }
+# tells `effect-quality: auto` (the glass bar, Overrides.svelte) that the machine runs on battery. `badge` is
+# `appWindow.setProgressBar`: playback's progress on the Windows taskbar button (host/window.ts; the
+# page does not call it on a Mac). The version is the JS packages' too (app/package.json): the host
+# refuses a payload another version built.
+skathi = { version = "0.12", default-features = false, features = ["prod", "storages", "clipboard", "tray", "notifications", "dialogs", "share", "webauthn", "media-session", "capture", "network", "power", "battery", "badge"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libloading = "0.8"
