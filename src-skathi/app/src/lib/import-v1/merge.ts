@@ -37,6 +37,11 @@ type Rule = { group: Group } & (
       kind: 'scalar';
       fallback: string | null;
       ok: (value: string) => boolean;
+      /**
+       * Another key this one is half of: it comes only while that one is still the default here, so
+       * an address from version 1 is never paired with a key the viewer entered in this player.
+       */
+      pair?: string;
     }
   | {
       /** A JSON object of settings, taken field by field: `fields` maps a name to this player's default. */
@@ -154,8 +159,8 @@ export const RULES: Record<string, Rule> = {
     fields: { seeding: false, portForward: false, vpnAsk: true, proxy: '', encryption: 'on', route: { kind: 'auto' } },
   },
   catalog: { group: 'settings', kind: 'scalar', fallback: null, ok: oneOf('off') },
-  indexer: { group: 'settings', kind: 'scalar', fallback: '', ok: short },
-  indexerApiKey: { group: 'settings', kind: 'scalar', fallback: '', ok: short },
+  indexer: { group: 'settings', kind: 'scalar', fallback: '', ok: short, pair: 'indexerApiKey' },
+  indexerApiKey: { group: 'settings', kind: 'scalar', fallback: '', ok: short, pair: 'indexer' },
   tmdb: { group: 'settings', kind: 'scalar', fallback: 'https://tmdb.frameplayer.app', ok: short },
   tmdbCdn: { group: 'settings', kind: 'scalar', fallback: null, ok: oneOf('blocked') },
   releaseSort: { group: 'settings', kind: 'scalar', fallback: null, ok: oneOf('seeders', 'size') },
@@ -311,6 +316,8 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
     switch (rule.kind) {
       case 'scalar': {
         const here = mine ?? rule.fallback;
+        const other = rule.pair ? (RULES[rule.pair] as { fallback: string | null }) : null;
+        if (other && rule.pair && (ours(PREFIX + rule.pair) ?? other.fallback) !== other.fallback) break;
         if (rule.ok(raw) && raw !== rule.fallback && here === rule.fallback) put(name, raw, 1);
         break;
       }

@@ -446,12 +446,27 @@ const FONT_EXTENSIONS: [&str; 4] = ["otc", "otf", "ttc", "ttf"];
 /// Options that are about version 1's window or its folders, never the viewer's taste: `wid` and
 /// the output it was embedded with, a log file inside version 1's folders, another file pulled in.
 const MPV_CONF_SKIPPED: [&str; 7] = ["wid", "vo", "gpu-api", "gpu-context", "log-file", "include", "input-conf"];
-/// Options that make mpv run something or take commands from outside: a script, a program for
-/// links, a control socket. A copy of version 1 the viewer pointed at is somebody's folder, and
+/// Options that make mpv run something, take commands from outside or write a file of its
+/// choosing: a script, commands given at the start (`run` is one), a program for links, a control
+/// socket, an output file. A copy of version 1 the viewer pointed at is somebody's folder, and
 /// bringing its settings over must not be a way to run its code here. Checked without the list
 /// suffix (`scripts-append`).
-const MPV_CONF_RUNS: [&str; 9] =
-    ["script", "scripts", "load-scripts", "script-opts", "input-ipc-server", "input-ipc-client", "ytdl", "ytdl-raw-options", "config-dir"];
+const MPV_CONF_RUNS: [&str; 14] = [
+    "script",
+    "scripts",
+    "load-scripts",
+    "script-opts",
+    "input-commands",
+    "input-ipc-server",
+    "input-ipc-client",
+    "ytdl",
+    "ytdl-raw-options",
+    "config-dir",
+    "o",
+    "stream-record",
+    "record-file",
+    "dump-stats",
+];
 const LIST_SUFFIXES: [&str; 7] = ["-append", "-add", "-pre", "-set", "-clr", "-remove", "-toggle"];
 
 fn conf_key_taken(key: &str) -> bool {
@@ -753,6 +768,8 @@ scripts-append=/elsewhere/more.lua
 script-opts=ytdl_hook-ytdl_path=/elsewhere/tool
 input-ipc-server=/tmp/socket
 ytdl-raw-options=exec=x
+input-commands=run /elsewhere/tool
+o=/elsewhere/out.mkv
 volume-max=150
 ";
         assert_eq!(conf_to_take(theirs, &[]), vec![("volume-max".to_string(), "150".to_string())]);

@@ -182,6 +182,21 @@ describe('what the screen counts', () => {
   });
 });
 
+describe('the indexer', () => {
+  const theirs = { [k('indexer')]: 'https://indexer.example', [k('indexerApiKey')]: 'theirs' };
+
+  it('comes as an address with its key', () => {
+    const { after } = into({}, theirs);
+    expect(after[k('indexer')]).toBe('https://indexer.example');
+    expect(after[k('indexerApiKey')]).toBe('theirs');
+  });
+
+  it('does not bring an address to a key entered here, or a key to an address entered here', () => {
+    expect(into({ [k('indexerApiKey')]: 'mine' }, theirs).result.writes).toEqual({});
+    expect(into({ [k('indexer')]: 'https://mine.example' }, theirs).result.writes).toEqual({});
+  });
+});
+
 describe('a store with a limit', () => {
   it('counts only what stays after it: an entry older than everything kept here has not come', () => {
     const mine = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`/Films/${i}.mkv`, { aid: 1, ts: 1000 + i }]));
