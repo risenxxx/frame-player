@@ -111,8 +111,10 @@ describe('the history', () => {
     const ours = {
       [k('positions')]: json({ '/Private/a.mkv': { pos: 1, dur: 2, ts: 3 }, '/Films/c.mkv': { pos: 1, dur: 2, ts: 3 } }),
       [k('titles')]: json({ '/Private/a.mkv': 'A', '/Films/c.mkv': 'C' }),
+      [k('pins')]: json({ '/Private/a.mkv': 1, '/Films/c.mkv': 2 }),
     };
     const { result, after } = into(ours, { [k('history')]: json({ excluded: ['/Private'] }) });
+    expect(Object.keys(read(after, 'pins'))).toEqual(['/Films/c.mkv']);
     expect(Object.keys(read(after, 'positions'))).toEqual(['/Films/c.mkv']);
     expect(Object.keys(read(after, 'titles'))).toEqual(['/Films/c.mkv']);
     // Nothing was brought: a promise kept is not counted.

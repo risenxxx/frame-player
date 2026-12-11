@@ -212,14 +212,13 @@ struct Scratch(PathBuf);
 impl Scratch {
     fn new(root: &Path) -> Result<Self, String> {
         static READS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        // What an interrupted read left, and only that: another read may be under way beside this
-        // one (a folder chosen while a copy is read), and its folder is its own.
-        for entry in fs::read_dir(root).into_iter().flatten().flatten() {
-            let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|at| at.elapsed().ok()).is_some_and(|age| age.as_secs() > 600);
-            if old {
-                let _ = fs::remove_dir_all(entry.path());
-            }
-        }
+        static SWEPT: std::sync::Once = std::sync::Once::new();
+        // What an interrupted read left: swept by the first read of this process, when no folder
+        // there can be a read's of its own. Later reads may run beside one another (a folder
+        // chosen while a copy is read), each in its own folder.
+        SWEPT.call_once(|| {
+            let _ = fs::remove_dir_all(root);
+        });
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
         let read = READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dir = root.join(format!("{stamp}-{read}"));

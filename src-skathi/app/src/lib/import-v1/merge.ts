@@ -184,6 +184,8 @@ export const RULES: Record<string, Rule> = {
 };
 
 const HISTORY_KEY = `${PREFIX}history`;
+/** This player's per-video stores that nothing is brought into, and that an excluded folder still empties. */
+const PURGED_ONLY = ['pins'];
 
 function object(raw: string | null | undefined): Json | null {
   if (!raw) return null;
@@ -412,9 +414,12 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
   }
   // The stores nothing came into are purged too: an excluded folder travels with any group.
   if (added.length) {
-    for (const [name, rule] of Object.entries(RULES)) {
+    const perVideo = Object.entries(RULES)
+      .filter(([, rule]) => rule.kind === 'stamped' || (rule.kind === 'map' && rule.watched))
+      .map(([name]) => name);
+    for (const name of [...perVideo, ...PURGED_ONLY]) {
       const key = PREFIX + name;
-      if (key in writes || !(rule.kind === 'stamped' || (rule.kind === 'map' && rule.watched))) continue;
+      if (key in writes) continue;
       const target = object(ours(key));
       if (target && purge(target)) writes[key] = JSON.stringify(target);
     }
