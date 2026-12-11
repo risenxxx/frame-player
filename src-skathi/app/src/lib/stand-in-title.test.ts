@@ -31,4 +31,10 @@ describe('isStandInTitle', () => {
     expect(isStandInTitle('watch', null)).toBe(false);
     expect(isStandInTitle('watch', '')).toBe(false);
   });
+
+  it('answers a long run of "=" after the name at once, not by backtracking', () => {
+    const started = performance.now();
+    expect(isStandInTitle('clip.mkv?' + '='.repeat(50_000) + ' x', 'clip.mkv')).toBe(false);
+    expect(performance.now() - started).toBeLessThan(200);
+  });
 });

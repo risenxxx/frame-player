@@ -13,5 +13,5 @@ export function isStandInTitle(title: string, name: string | null | undefined): 
   const base = name.split(/[?#]/)[0];
   if (!title.startsWith(base)) return false;
   const tail = title.slice(base.length);
-  return tail === '' || /^(\?[^\s#]*=[^\s#]*)?(#\S*)?$/.test(tail);
+  return tail === '' || /^(\?[^\s#=]*=[^\s#]*)?(#\S*)?$/.test(tail);
 }
