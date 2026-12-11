@@ -195,6 +195,9 @@ describe('the indexer', () => {
     expect(into({ [k('indexerApiKey')]: 'mine' }, theirs).result.writes).toEqual({});
     expect(into({ [k('indexer')]: 'https://mine.example' }, theirs).result.writes).toEqual({});
   });
+  it('does not bring a key without the address it is for', () => {
+    expect(into({}, { [k('indexerApiKey')]: 'theirs' }).result.writes).toEqual({});
+  });
 });
 
 describe('a store with a limit', () => {
