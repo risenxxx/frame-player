@@ -4,6 +4,8 @@ import { IMPORTED_KEY, applyPending, lastImport, stashPending } from './pending'
 
 beforeEach(() => localStorage.clear());
 
+const here = (key: string) => localStorage.getItem(key);
+
 describe('an import kept for the next start', () => {
   const theirs = {
     'frameplayer.volume': '70',
@@ -12,7 +14,7 @@ describe('an import kept for the next start', () => {
   };
 
   it('holds only the keys that may come over, and is merged into the stores as they are then', () => {
-    stashPending('installed', theirs, new Set<Group>(GROUPS));
+    stashPending('installed', theirs, new Set<Group>(GROUPS), here);
     expect(localStorage.getItem('frameplayer.importPending')).not.toContain('secret');
     // Chosen here between the import and the restart: it stands.
     localStorage.setItem('frameplayer.volume', '40');
@@ -24,8 +26,29 @@ describe('an import kept for the next start', () => {
     expect(lastImport()).toEqual(record);
   });
 
+  it('holds nothing about a video under a folder excluded here or there, or anything watched while the history is off', () => {
+    localStorage.setItem('frameplayer.history', '{"excluded":["/Private"]}');
+    const watched = {
+      'frameplayer.history': '{"excluded":["/Elsewhere"]}',
+      'frameplayer.positions': '{"/Private/a.mkv":{"pos":1,"dur":2,"ts":3},"/Elsewhere/b.mkv":{"pos":1,"dur":2,"ts":3},"/Films/c.mkv":{"pos":1,"dur":2,"ts":3}}',
+      'frameplayer.titles': '{"/Private/a.mkv":"A","/Films/c.mkv":"C"}',
+      'frameplayer.subs': '["/Private/a.srt","/Films/c.srt"]',
+    };
+    stashPending('installed', watched, new Set<Group>(GROUPS), here);
+    const kept = localStorage.getItem('frameplayer.importPending') ?? '';
+    expect(kept).toContain('/Films/c.mkv');
+    expect(kept).toContain('/Films/c.srt');
+    expect(kept).not.toContain('a.mkv');
+    expect(kept).not.toContain('a.srt');
+    expect(kept).not.toContain('b.mkv');
+
+    localStorage.setItem('frameplayer.history', '{"enabled":false}');
+    stashPending('installed', watched, new Set<Group>(GROUPS), here);
+    expect(localStorage.getItem('frameplayer.importPending')).not.toContain('.mkv');
+  });
+
   it('is applied once', () => {
-    stashPending('portable', theirs, new Set<Group>(['keys']));
+    stashPending('portable', theirs, new Set<Group>(['keys']), here);
     expect(applyPending()?.groups).toEqual(['keys']);
     expect(applyPending()).toBeNull();
     expect(localStorage.getItem('frameplayer.volume')).toBeNull();

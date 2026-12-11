@@ -521,7 +521,7 @@
       {:else if section === 'general'}
         <GeneralTab onImport={() => onOnboarding('import')} />
       {:else if section === 'look'}
-        <LookTab {onOnboarding} />
+        <LookTab onOnboarding={() => onOnboarding()} />
       {:else if section === 'torrents'}
         <TorrentsTab
           {onToggleSeeding}

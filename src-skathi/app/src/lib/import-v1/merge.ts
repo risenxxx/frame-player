@@ -230,6 +230,39 @@ export function takenBy(merge: Merge, group: Group): number {
 }
 
 /**
+ * Version 1's entries without what the privacy settings of either side keep out, as they stand now:
+ * what is kept in this player's storage until the next start (`pending.ts`) must not hold a video
+ * under an excluded folder, or anything watched while the history is off. The merge at that start
+ * asks again, with the settings as they are then.
+ */
+export function screened(theirs: Stored, ours: (key: string) => string | null): Stored {
+  const theirPrefs = object(theirs[HISTORY_KEY]) ?? {};
+  const ourPrefs = object(ours(HISTORY_KEY)) ?? {};
+  const roots = [...strings(ourPrefs.excluded), ...strings(theirPrefs.excluded)];
+  const historyOn = ourPrefs.enabled !== false && theirPrefs.enabled !== false;
+  const forgotten = parseForgotten(ours(FORGOTTEN_KEY));
+  const out: Stored = { ...theirs };
+  for (const [name, rule] of Object.entries(RULES)) {
+    const key = PREFIX + name;
+    const raw = theirs[key];
+    if (typeof raw !== 'string') continue;
+    const perVideo = rule.kind === 'stamped' || (rule.kind === 'map' && rule.watched);
+    if (rule.kind === 'list' && rule.watched) {
+      if (!historyOn || forgotten.cleared) delete out[key];
+    } else if (perVideo) {
+      const value = parsed(raw);
+      if (!historyOn) delete out[key];
+      // Version 1's list of downloaded subtitles is a list of the videos' own neighbours.
+      else if (Array.isArray(value)) out[key] = JSON.stringify(value.filter((id) => typeof id === 'string' && !roots.some((root) => pathUnder(id, root))));
+      else if (value && typeof value === 'object') {
+        out[key] = JSON.stringify(Object.fromEntries(Object.entries(value as Json).filter(([id]) => !roots.some((root) => pathUnder(id, root)))));
+      } else delete out[key];
+    }
+  }
+  return out;
+}
+
+/**
  * Version 1's values (`theirs`) against what is here (`ours`, read by full key), for these groups.
  * Nothing is written by this: the answer is what to write.
  */
@@ -296,16 +329,18 @@ export function merge(theirs: Stored, ours: (key: string) => string | null, grou
         const source = object(raw);
         if (!source) break;
         const target = object(mine) ?? {};
-        let n = 0;
+        const came: string[] = [];
         for (const [id, entry] of Object.entries(source)) {
           const ts = stamp(entry);
           if (!mayCome(id, ts)) continue;
           // An entry without a time is taken only where there is none.
           if (id in target && ts <= stamp(target[id])) continue;
           target[id] = entry;
-          n++;
+          came.push(id);
         }
-        put(name, rule.limit ? newest(target, rule.limit) : target, n);
+        // Counted after the limit: an entry older than everything kept here has not come.
+        const kept = rule.limit ? newest(target, rule.limit) : target;
+        put(name, kept, came.filter((id) => id in kept).length);
         break;
       }
       case 'map': {

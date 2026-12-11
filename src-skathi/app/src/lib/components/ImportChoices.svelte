@@ -39,6 +39,9 @@
       <p class="im-wait" role="status">{t('onb.import_failed')}</p>
     {:else if !importV1.offered.length}
       <p class="im-line">{t('onb.import_nothing_new')}</p>
+      {#if importV1.torrents}
+        <p class="im-note">{t('onb.import_torrents_stay', { n: importV1.torrents })}</p>
+      {/if}
     {:else}
       <div class="im-switches">
         {#each importV1.offered as pick (pick)}

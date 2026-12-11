@@ -47,9 +47,12 @@ class ImportV1 {
 export const importV1 = new ImportV1();
 
 let watch: ReturnType<typeof setTimeout> | undefined;
+/** Which selection is the current one: a read or a look that began under another is dropped. */
+let selection = 0;
 
 /** Stop looking at a running version 1 (the screen is gone). */
 export function unwatchVersion1() {
+  selection++;
   clearTimeout(watch);
   watch = undefined;
 }
@@ -62,10 +65,13 @@ async function take(source: Version1 | null) {
   importV1.torrents = 0;
   importV1.failed = false;
   importV1.kept = false;
+  const mine = selection;
   if (!source) return;
   if (!source.running) {
     try {
       const data = await readVersion1(source.id);
+      // Another copy was chosen while this one was read: its entries are not that copy's.
+      if (mine !== selection) return;
       importV1.data = data;
       importV1.counts = planOf(data.entries, data.files, (key) => localStorage.getItem(key));
       importV1.torrents = torrentsOf(data.entries);
@@ -73,6 +79,7 @@ async function take(source: Version1 | null) {
       console.info(`import: version 1 (${source.kind}) would bring ${PICKS.map((pick) => `${pick} ${importV1.counts[pick]}`).join(', ')}; torrents left ${importV1.torrents}`);
       return;
     } catch (e) {
+      if (mine !== selection) return;
       // It started between the look and the read.
       if (e === 'running') importV1.source = { ...source, running: true };
       else {
@@ -86,7 +93,7 @@ async function take(source: Version1 | null) {
   watch = setTimeout(() => {
     // A portable copy is asked for by its folder: one the viewer chose is not among those found.
     const again = source.kind === 'portable' ? version1At(source.folder) : findVersion1().then((found) => found.find((s) => s.id === source.id) ?? null);
-    void again.then(take).catch(() => {});
+    void again.then((found) => (mine === selection ? take(found) : undefined)).catch(() => {});
   }, WATCH_MS);
 }
 
@@ -120,18 +127,28 @@ export async function runImport(): Promise<'restarting' | 'kept' | 'nothing'> {
   if (!source || !data || !importV1.ready) return 'nothing';
   importV1.busy = true;
   const wanted = (pick: Pick) => importV1.picked[pick] && importV1.counts[pick] > 0;
+  // The files first: a copy that has gone (a portable one's drive) fails here, with nothing kept
+  // and nothing announced, and the viewer can ask again. A single font that is already here or is
+  // not a font is not a failure (`copy_files`).
+  const files = { fonts: wanted('fonts'), options: wanted('settings') && data.files.options > 0, apiKey: wanted('settings') && data.files.apiKey };
+  if (files.fonts || files.options || files.apiKey) {
+    try {
+      await copyVersion1Files(source.id, files);
+    } catch (e) {
+      console.warn('import: files not copied:', e);
+      importV1.busy = false;
+      importV1.failed = true;
+      return 'nothing';
+    }
+  }
   try {
-    stashPending(source.kind, data.entries, new Set(GROUPS.filter(wanted)));
+    stashPending(source.kind, data.entries, new Set(GROUPS.filter(wanted)), (key) => localStorage.getItem(key));
   } catch (e) {
     console.warn('import: could not be kept for the next start:', e);
     importV1.busy = false;
     importV1.failed = true;
     return 'nothing';
   }
-  // A file that did not come over is not a reason to leave the rest behind.
-  await copyVersion1Files(source.id, { fonts: wanted('fonts'), options: wanted('settings'), apiKey: wanted('settings') }).catch((e) =>
-    console.warn('import: files not copied:', e),
-  );
   unwatchVersion1();
   try {
     await restartApp();

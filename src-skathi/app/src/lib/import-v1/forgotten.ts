@@ -10,14 +10,20 @@
  */
 export const FORGOTTEN_KEY = 'frameplayer.forgotten';
 
-/** As many single videos as the track memory holds. */
-const LIMIT = 300;
+/** How many single videos are remembered by name; older removals are covered by `before`. */
+const LIMIT = 2000;
 
 export interface Forgotten {
   /** When the history was last cleared, ms; 0 for never. */
   cleared: number;
   /** A video's mark → when it was forgotten, ms. */
   ids: Record<string, number>;
+  /**
+   * The time of the newest mark that was dropped for room, ms; 0 for none. Which videos those were
+   * is no longer known, so nothing version 1 wrote up to then comes over: an old entry lost is the
+   * lesser harm against a forgotten one coming back.
+   */
+  before: number;
 }
 
 /** FNV-1a, twice with different offsets: 64 bits, which is plenty for a few hundred marks. */
@@ -33,10 +39,10 @@ export function markOf(id: string): string {
 }
 
 export function parseForgotten(raw: string | null | undefined): Forgotten {
-  const none: Forgotten = { cleared: 0, ids: {} };
+  const none: Forgotten = { cleared: 0, ids: {}, before: 0 };
   if (!raw) return none;
   try {
-    const stored = JSON.parse(raw) as { cleared?: unknown; ids?: unknown } | null;
+    const stored = JSON.parse(raw) as { cleared?: unknown; ids?: unknown; before?: unknown } | null;
     if (!stored || typeof stored !== 'object') return none;
     const ids: Record<string, number> = {};
     if (stored.ids && typeof stored.ids === 'object') {
@@ -45,7 +51,8 @@ export function parseForgotten(raw: string | null | undefined): Forgotten {
       }
     }
     const cleared = typeof stored.cleared === 'number' && Number.isFinite(stored.cleared) ? Math.max(0, stored.cleared) : 0;
-    return { cleared, ids };
+    const before = typeof stored.before === 'number' && Number.isFinite(stored.before) ? Math.max(0, stored.before) : 0;
+    return { cleared, ids, before };
   } catch {
     return none;
   }
@@ -53,17 +60,17 @@ export function parseForgotten(raw: string | null | undefined): Forgotten {
 
 /** When this video was forgotten here, ms: by itself or with everything; 0 for never. */
 export function forgottenAt(forgotten: Forgotten, id: string): number {
-  return Math.max(forgotten.cleared, forgotten.ids[markOf(id)] ?? 0);
+  return Math.max(forgotten.cleared, forgotten.before, forgotten.ids[markOf(id)] ?? 0);
 }
 
 function update(change: (forgotten: Forgotten) => void) {
   try {
     const forgotten = parseForgotten(localStorage.getItem(FORGOTTEN_KEY));
     change(forgotten);
-    const kept = Object.entries(forgotten.ids)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, LIMIT);
-    localStorage.setItem(FORGOTTEN_KEY, JSON.stringify({ cleared: forgotten.cleared, ids: Object.fromEntries(kept) }));
+    const marks = Object.entries(forgotten.ids).sort((a, b) => b[1] - a[1]);
+    const before = Math.max(forgotten.before, marks[LIMIT]?.[1] ?? 0);
+    const stored: Forgotten = { cleared: forgotten.cleared, ids: Object.fromEntries(marks.slice(0, LIMIT)), before };
+    localStorage.setItem(FORGOTTEN_KEY, JSON.stringify(stored));
   } catch {
     // localStorage unavailable: a later import may bring the entry back, which is the lesser loss.
   }
@@ -84,5 +91,6 @@ export function noteCleared(now = Date.now()) {
   update((f) => {
     f.cleared = now;
     f.ids = {};
+    f.before = 0;
   });
 }

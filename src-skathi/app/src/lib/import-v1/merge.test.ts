@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FORGOTTEN_KEY, markOf } from './forgotten';
+import { FORGOTTEN_KEY, forgottenAt, markOf, noteForgotten, parseForgotten } from './forgotten';
 import { GROUPS, PREFIX, allowed, merge, takenBy, unknownKeys, type Group, type Stored } from './merge';
 import { planOf } from './plan';
 
@@ -179,5 +179,26 @@ describe('what the screen counts', () => {
     };
     const files = { fonts: 3, fontBytes: 1000, options: 2, apiKey: true };
     expect(planOf(theirs, files, () => null)).toEqual({ history: 2, tracks: 1, keys: 2, settings: 4, fonts: 3 });
+  });
+});
+
+describe('a store with a limit', () => {
+  it('counts only what stays after it: an entry older than everything kept here has not come', () => {
+    const mine = Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`/Films/${i}.mkv`, { aid: 1, ts: 1000 + i }]));
+    const { result } = into({ [k('tracks')]: json(mine) }, { [k('tracks')]: json({ '/Old/x.mkv': { aid: 2, ts: 5 } }) });
+    expect(result.taken.tracks).toBeUndefined();
+    expect(result.writes[k('tracks')]).toBeUndefined();
+  });
+});
+
+describe('more forgotten videos than are remembered by name', () => {
+  it('leave a time before which nothing comes back', () => {
+    localStorage.clear();
+    for (let i = 0; i <= 2000; i++) noteForgotten(`/Films/${i}.mkv`, 1000 + i);
+    const forgotten = parseForgotten(localStorage.getItem(FORGOTTEN_KEY));
+    expect(Object.keys(forgotten.ids)).toHaveLength(2000);
+    // The first one's mark went for room: it is still forgotten, as of its time.
+    expect(forgottenAt(forgotten, '/Films/0.mkv')).toBe(1000);
+    expect(forgottenAt(forgotten, '/Films/2000.mkv')).toBe(3000);
   });
 });

@@ -399,6 +399,11 @@ export async function startOnboarding(only?: 'import'): Promise<boolean> {
   // has not, so after an import it is gone by itself. The settings' own way in (`only`) shows the
   // step whatever was found, and says what was not.
   const canImport = await lookForVersion1().catch(() => false);
+  // A file opened while version 1 was looked at: the demo would replace it.
+  if (player.hasFile) {
+    unwatchVersion1();
+    return false;
+  }
   onboarding.steps = only ? [only] : stepsFor({ canImport, looks: appearance.caps.panel });
   onboarding.index = only ? 0 : Math.max(0, onboarding.steps.indexOf(takeResume() as OnboardingStep));
   dressBar();
@@ -490,7 +495,8 @@ export function importReady(): boolean {
 
 export function nextStep() {
   if (onboarding.last) {
-    if (onboarding.takeVideos && offersDefaultApp()) void makeDefault(false);
+    // Asked on the last step of the whole set-up, where its switch is: not by an import opened alone.
+    if (onboarding.step === 'done' && onboarding.takeVideos && offersDefaultApp()) void makeDefault(false);
     void finishOnboarding();
   } else goTo(moveStep(onboarding.steps, onboarding.index, 1));
 }

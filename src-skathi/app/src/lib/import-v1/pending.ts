@@ -10,7 +10,7 @@
  *
  * A leaf: nothing here, or under it, reads a store while it is evaluated.
  */
-import { GROUPS, allowed, merge, takenBy, unknownKeys, type Group, type Stored } from './merge';
+import { GROUPS, allowed, merge, screened, takenBy, unknownKeys, type Group, type Stored } from './merge';
 
 const PENDING_KEY = 'frameplayer.importPending';
 /** The last import: when, from what kind of copy, which groups, how much. No value of version 1's. */
@@ -34,9 +34,12 @@ interface Pending {
   left: string[];
 }
 
-/** Keep version 1's entries for the next start: only the keys that may come over, for these groups. */
-export function stashPending(kind: string, theirs: Stored, groups: ReadonlySet<Group>) {
-  const pending: Pending = { kind, groups: GROUPS.filter((g) => groups.has(g)), entries: allowed(theirs, groups), left: unknownKeys(theirs) };
+/**
+ * Keep version 1's entries for the next start: only the keys that may come over, for these groups,
+ * and nothing the privacy settings keep out (`screened`): this is this player's storage already.
+ */
+export function stashPending(kind: string, theirs: Stored, groups: ReadonlySet<Group>, ours: (key: string) => string | null) {
+  const pending: Pending = { kind, groups: GROUPS.filter((g) => groups.has(g)), entries: screened(allowed(theirs, groups), ours), left: unknownKeys(theirs) };
   localStorage.setItem(PENDING_KEY, JSON.stringify(pending));
 }
 
