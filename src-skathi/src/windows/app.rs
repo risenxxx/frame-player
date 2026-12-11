@@ -817,7 +817,9 @@ pub fn main() {
     let mute = std::env::var("FPUI_MUTE").is_ok_and(|v| v == "1");
     let files: Vec<String> = std::env::args()
         .skip(1)
-        .filter(|a| !a.starts_with("--") && !commands::is_fullscreen_flag(a))
+        // A link to the player (`frameplayer2://`, after Skathi's `--sk-protocol-launch --`) is the
+        // page's to offer through `appLaunch`, never a file to play.
+        .filter(|a| !a.starts_with("--") && !commands::is_fullscreen_flag(a) && !commands::is_player_link(a))
         .filter_map(|a| std::fs::canonicalize(&a).ok().map(plain).or_else(|| a.contains("://").then(|| a.clone())))
         .collect();
     let core = Arc::new(mpv::Core::new(dll, mute, mpv::Route::from_env()));

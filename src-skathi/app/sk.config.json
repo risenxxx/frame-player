@@ -7,7 +7,6 @@
   "publicDir": "public",
   "textRendering": "optimized",
   "singleInstance": true,
-  "protocols": ["frameplayer2"],
   "effects": {
     "prewarm": true
   },

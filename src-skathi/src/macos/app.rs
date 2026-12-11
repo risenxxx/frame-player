@@ -806,7 +806,7 @@ pub fn main() {
     let mute = std::env::var("FPUI_MUTE").is_ok_and(|v| v == "1");
     let files: Vec<String> = std::env::args()
         .skip(1)
-        .filter(|a| !commands::is_fullscreen_flag(a))
+        .filter(|a| !commands::is_fullscreen_flag(a) && !commands::is_player_link(a))
         .filter_map(|a| std::fs::canonicalize(&a).ok().or_else(|| a.contains("://").then(|| PathBuf::from(&a))))
         .map(|p| p.to_string_lossy().into_owned())
         .collect();

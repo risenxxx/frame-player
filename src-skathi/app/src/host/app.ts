@@ -3,6 +3,7 @@
 import { call, count } from './calls';
 import { signal } from './events';
 import { app, appLaunch, appShell, hostCall, optional, runtime } from './native';
+import { IS_WINDOWS } from './platform';
 import { notYet } from './unavailable';
 
 /**
@@ -39,27 +40,66 @@ export function revealItemInDir(path: string): Promise<void> {
   return call('app.revealItemInDir', () => appShell.showItemInFolder(String(path ?? '')));
 }
 
+/** The scheme of a link to the player itself; version 1's `frameplayer://` is never declared by this one. */
+const LINK_SCHEME = 'frameplayer2';
+
 /**
- * Links to the player itself: `frameplayer2://join/<code>`, a room's invitation. Version 1's
- * `frameplayer://` is not declared by this player. macOS: the bundle's Info.plist declares the scheme,
- * the system hands a link to the host as it hands a file (`on_open_urls`), and the host keeps it in a
- * list of its own and sends `link`. Windows: `"protocols"` of sk.config.json, which an installed copy
- * registers for the user at each start (Skathi's `appLaunch`); a link that starts the player is
- * `appLaunch.url`, and one that arrives while it runs is the `launch` event's `url`. A portable copy
- * and a development build register nothing and get none. `connect.ts` feeds both in.
+ * Links to the player itself: `frameplayer2://join/<code>`, a room's invitation. macOS: the bundle's
+ * Info.plist declares the scheme, the system hands a link to the host as it hands a file
+ * (`on_open_urls`), and the host keeps it in a list of its own and sends `link`. Windows: an installed
+ * copy registers the scheme for the user at its start (`registerLinkScheme`, Skathi's `appLaunch`); a
+ * link that starts the player is `appLaunch.url`, and one that arrives while it runs is the `launch`
+ * event's `url`. `connect.ts` feeds both in through `linksArrived`.
+ *
+ * The host's events are connected before the page is mounted, and the page listens later still
+ * (`initDeepLinks`): a link that arrives in between waits in `early` and is among `launchUrls`.
  */
-export const linksArrived = signal<string[]>();
+const arrived = signal<string[]>();
+const early: string[] = [];
+let listening = 0;
+
+/** Links from the host, as they come: to the page when it listens, kept for `launchUrls` until then. */
+export function linksArrived(urls: readonly string[]): void {
+  const links = urls.filter((u) => typeof u === 'string' && u.length > 0);
+  if (!links.length) return;
+  if (listening > 0) arrived.emit(links);
+  else early.push(...links);
+}
 
 /** Links that arrive while the player runs. */
 export function onOpenUrl(handler: (urls: string[]) => void): () => void {
-  return linksArrived.on(handler);
+  listening++;
+  const off = arrived.on(handler);
+  return () => {
+    listening--;
+    off();
+  };
 }
-/** The links the process was started with, once on macOS (the host's list is emptied); `null` for none. */
+/**
+ * The links the process was started with and those that came before the page listened, once (the
+ * lists are emptied); `null` for none.
+ */
 export function launchUrls(): Promise<string[] | null> {
   return call('app.launchUrls', () => {
-    const urls = [...(optional.takePendingLinks?.() ?? [])];
+    const urls = [...early.splice(0), ...(optional.takePendingLinks?.() ?? [])];
     if (appLaunch?.url) urls.push(appLaunch.url);
     return urls.length ? urls : null;
+  });
+}
+/**
+ * Windows: the scheme registered for the user, to open this copy. An installed copy only: a
+ * portable one would leave the user's registry naming a folder that can be carried away, and a
+ * development build would take the links of the installed player. Not in `"protocols"` of
+ * sk.config.json for that reason: Skathi registers what is declared there for every packaged copy,
+ * a portable one among them. A scheme another application holds is refused, and the refusal is the
+ * caller's to ignore. macOS needs none of this: the bundle declares the scheme.
+ */
+export function registerLinkScheme(): Promise<void> {
+  return call('app.registerLinkScheme', () => {
+    if (!IS_WINDOWS || !appLaunch) return;
+    const copy = optional.portableState?.();
+    if (!copy?.installed || copy.portable) return;
+    appLaunch.registerProtocol(LINK_SCHEME);
   });
 }
 /**

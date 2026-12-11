@@ -41,7 +41,7 @@
  * `takeLaunchMagnet` answers nothing.
  */
 
-import { launchUrls, onOpenUrl, takeLaunchMagnet } from '$host/app';
+import { launchUrls, onOpenUrl, registerLinkScheme, takeLaunchMagnet } from '$host/app';
 
 import { CODE_LENGTH, normalizeCode } from './protocol';
 
@@ -130,8 +130,10 @@ function offer(urls: readonly string[]) {
  * nothing.
  */
 export async function initDeepLinks() {
-  // Nothing is registered from here: the scheme is declared in the bundle on
-  // macOS and registered by an installed copy's start on Windows (`$host/app`).
+  // An installed copy on Windows registers its scheme here, at each start, so a
+  // link works after an update moved the executable; the bundle declares it on
+  // macOS. A scheme somebody else holds is refused, and that is not an error.
+  await registerLinkScheme().catch(() => {});
 
   // One subscription for both arrivals.
   onOpenUrl((urls) => offer(urls));

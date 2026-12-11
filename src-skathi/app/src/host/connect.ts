@@ -44,12 +44,11 @@ export function connectHostEvents(): void {
   appLaunch?.addEventListener('launch', (e) => {
     const launch = e as Event & { paths?: readonly string[]; url?: string | null };
     fileLaunched(launch.paths ?? []);
-    if (launch.url) linksArrived.emit([launch.url]);
+    if (launch.url) linksArrived([launch.url]);
   });
   // macOS: a link to the player the system handed the host while running (app.rs), in its list.
   mpv.on('link', () => {
-    const urls = optional.takePendingLinks?.() ?? [];
-    if (urls.length) linksArrived.emit(urls);
+    linksArrived(optional.takePendingLinks?.() ?? []);
   });
 }
 

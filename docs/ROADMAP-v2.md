@@ -1851,7 +1851,7 @@ event with `open-file` / `open-url`), which also unblocks the `deepLinks` and
 
 Links are done (2026-12-11), under version 2's own scheme: `frameplayer2://join/<code>`
 (v2-beta-release, "Room invitations"; `frameplayer://` stays version 1's). Declared in the macOS
-bundle and registered by an installed copy on Windows; a link raises the room dialog with its code.
+bundle and registered by an installed copy on Windows (never by a portable one); a link raises the room dialog with its code.
 The invitation the player copies is `/j/<code>?v=2`. Left: the relay's page offering version 2's
 button (it offers version 1's alone today, so a `frameplayer2://` link has no page that makes one
 yet), `magnet:` from a browser, and a run on Windows.

@@ -61,9 +61,8 @@ pub fn opened_path(url: &str) -> Option<String> {
 /// Version 1's `frameplayer://` is not ours and is never declared here.
 pub const LINK_SCHEME: &str = "frameplayer2";
 
-/// Whether a URL the system hands the player is a link to the player itself, for the page to offer,
-/// and not something to play.
-#[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
+/// Whether a URL the system hands the player (an Apple Event on macOS, an argument on Windows) is a
+/// link to the player itself, for the page to offer, and not something to play.
 pub fn is_player_link(url: &str) -> bool {
     url.split_once(':').is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case(LINK_SCHEME))
 }

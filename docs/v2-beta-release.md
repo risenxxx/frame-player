@@ -1387,7 +1387,7 @@ result; nothing reaches viewers before the owner says so.
   not give a self-hosted relay.
 - Done in the player (2026-12-11): the scheme is declared in the macOS bundle
   (`CFBundleURLTypes`) and registered for the user by an installed copy on Windows
-  (Skathi's `"protocols"`; the Velopack uninstall hook takes it out), a link reaches
+  (Skathi's `appLaunch.registerProtocol`, not `"protocols"`, which a portable copy would register too; the Velopack uninstall hook takes it out), a link reaches
   the page on both systems and raises the room dialog, and the invitation copied is
   `/j/<code>?v=2`. The relay's page does not offer version 2's button yet.
 - To research: rooms with both versions in them (the wire contract is

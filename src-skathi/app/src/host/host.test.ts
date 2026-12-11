@@ -196,4 +196,18 @@ describe('a file that arrives while running', () => {
     offFiles();
     offLinks();
   });
+
+  it('a link that comes before the page listens waits for its first ask', async () => {
+    const { connectHostEvents } = await import('./connect');
+    const { launchUrls, onOpenUrl } = await import('./app');
+    connectHostEvents();
+    appLaunch.dispatchEvent(Object.assign(new Event('launch'), { paths: [], url: 'frameplayer2://join/DEF456' }));
+    const got: string[][] = [];
+    const off = onOpenUrl((urls) => got.push(urls));
+    expect(got).toEqual([]);
+    const waiting = await launchUrls();
+    expect(new Set(waiting)).toEqual(new Set(['frameplayer2://join/DEF456']));
+    expect(await launchUrls()).toBeNull();
+    off();
+  });
 });
