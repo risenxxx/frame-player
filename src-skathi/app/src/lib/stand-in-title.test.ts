@@ -14,11 +14,14 @@ describe('isStandInTitle', () => {
     expect(isStandInTitle('watch?v=abc123', name)).toBe(true);
     expect(isStandInTitle('watch?v=abc123&si=x', name)).toBe(true);
     expect(isStandInTitle('watch#t=30', name)).toBe(true);
+    expect(isStandInTitle('watch?v=abc123#t=30', name)).toBe(true);
     expect(isStandInTitle('watch', name)).toBe(true);
   });
 
   it('keeps a real title that begins with the file name', () => {
     expect(isStandInTitle('watch? A documentary', name)).toBe(false);
+    expect(isStandInTitle('watch?Why', name)).toBe(false);
+    expect(isStandInTitle('watch?', name)).toBe(false);
     expect(isStandInTitle('watch me', name)).toBe(false);
     expect(isStandInTitle('watchmen', name)).toBe(false);
     expect(isStandInTitle('A documentary', name)).toBe(false);
