@@ -58,8 +58,10 @@ vs peers connected vs bytes, then per-peer counters (attempts, errors, chunks).
 cd src-tauri && FP_TEST_SWARM='magnet:?xt=…' cargo test --lib torrent::tests::swarm_probe -- --nocapture
 ```
 
-How long a stream waits for its picture — the start, a seek, the stalls, and the bytes fetched
-twice — measured the way mpv reads, in version 2 (librqbit's piece sharing is what it was built for):
+How long a stream waits for its picture — the start, a seek, the stalls, the bytes fetched
+twice, and where the swarm's bytes went in the minute after the seek (past the seek point or
+before it) — measured the way mpv reads, in version 2 (librqbit's piece sharing and its queue
+order after a seek are what it was built for):
 
 ```bash
 cd src-skathi && FP_TEST_STREAM_BENCH=/path/to.torrent cargo test --bin frameplayer torrent::tests::stream_bench -- --nocapture

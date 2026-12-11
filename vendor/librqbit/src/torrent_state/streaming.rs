@@ -111,6 +111,16 @@ impl TorrentStreams {
             .collect()
     }
 
+    /// FramePlayer patch: (file id, piece it is at) for every stream, which orders the rest of a
+    /// streamed file's queue from that point (`PieceTracker::acquire_piece_from`). A stream at the
+    /// file's end has no piece and is left out.
+    pub(crate) fn stream_from(&self, lengths: &Lengths) -> Vec<(usize, usize)> {
+        self.streams
+            .iter()
+            .filter_map(|s| Some((s.file_id, s.current_piece(lengths)?.id.get_usize())))
+            .collect()
+    }
+
     pub(crate) fn wake_streams_on_piece_completed(
         &self,
         piece_id: ValidPieceIndex,
