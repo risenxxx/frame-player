@@ -611,12 +611,17 @@ struct Candidate {
 }
 
 /// Turn a transport failure into the three answers the panel tells apart.
+///
+/// Any other status is the indexer's own `indexer_http_…`, never the bare
+/// `http_…` the metadata proxy answers with: a public instance that is down
+/// (a 502/504 from the front before it) must read as the indexer failing, not
+/// as the whole catalog — the metadata may well be fine.
 fn indexer_status(status: reqwest::StatusCode) -> Result<(), String> {
     match status.as_u16() {
         200..=299 => Ok(()),
         401 | 403 => Err("indexer_key".into()),
         404 => Err("indexer_not_found".into()),
-        n => Err(format!("http_{n}")),
+        n => Err(format!("indexer_http_{n}")),
     }
 }
 
