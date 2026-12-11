@@ -9,6 +9,8 @@
  * `playlist-pos`) and the start screen, neither of which is the bar.
  */
 
+import { untrack } from 'svelte';
+
 import { mainWindow } from '$host/window';
 
 import { APP_NAME } from './app-name';
@@ -47,6 +49,10 @@ class Title {
   /// comparing against it — and by the time this runs the mirror is already the
   /// new value.
   lastPlaylistPos = 0;
+  /// Which file the bar's text was last written for: its path and mpv's
+  /// `filename`, both, because the two arrive as separate events and either
+  /// can be the first sign that another file is opening.
+  barTitleOf: string | null = null;
 }
 
 export const title = new Title();
@@ -64,19 +70,59 @@ export function slideTitle() {
   if (!title.playlistStepped || !title.barTitleText) {
     title.playlistStepped = false;
     title.titleSlide = '';
-    title.barTitleText = title.displayTitle;
+    writeBar();
     return;
   }
   title.playlistStepped = false;
   const dir = title.slideDir;
   title.titleSlide = dir === 'next' ? 'out-next' : 'out-prev';
   slideTimer = setTimeout(() => {
-    title.barTitleText = title.displayTitle;
+    writeBar();
     title.titleSlide = dir === 'next' ? 'prep-next' : 'prep-prev';
     requestAnimationFrame(() => {
       requestAnimationFrame(() => (title.titleSlide = ''));
     });
   }, 260);
+}
+
+function fileKey(): string {
+  return `${player.filePath ?? ''}\n${player.filename ?? ''}`;
+}
+
+function writeBar() {
+  title.barTitleText = title.displayTitle;
+  title.barTitleOf = fileKey();
+}
+
+/// A better name for the file already in the bar: the title yt-dlp resolved
+/// for a link, which arrives seconds after the file opened, or the one the
+/// site gave when it did not (`resolveTitleIfMissing`). `slideTitle` runs once
+/// per file, ~120 ms in, so without this the bar kept the tidied file name —
+/// "watch" for a YouTube link — while the window's title moved on.
+///
+/// Set in place, never slid: the slide means "the playlist moved". And only
+/// for the file the bar already names. Another file opening, or a playlist
+/// step on its way (`playlistStepped`), or a slide still carrying the old
+/// name out, all end in `slideTitle`, which reads `displayTitle` when it
+/// writes; writing here first would show the next file's name before its
+/// slide, or put the new name on the one leaving.
+export function followTitle() {
+  if (demo.on || !title.barTitleText || title.playlistStepped) return;
+  if (title.titleSlide.startsWith('out') || title.barTitleOf !== fileKey()) return;
+  title.barTitleText = title.displayTitle;
+}
+
+/// The playlist position moved but the file did not: the playing entry was
+/// dragged in the queue, or one before it was removed. `playlistStepped` was
+/// set on the chance of a step, and nothing would clear it — `slideTitle`
+/// runs only when a file opens — so the bar stopped following its title until
+/// the next file. Called once the bridge has read that the entry now at the
+/// new position is the file still playing, and only while the bar still names
+/// that file: in a real step the bar names the file leaving.
+export function playlistReordered() {
+  if (!title.playlistStepped || title.barTitleOf !== fileKey()) return;
+  title.playlistStepped = false;
+  followTitle();
 }
 
 /// Debounced on purpose: opening a file changes the title two or three times
@@ -105,6 +151,9 @@ export function initWindowTitle() {
     // The bar's own copy, which follows files and not the language: the setup
     // is where the language is chosen.
     if (demo.on) title.barTitleText = next;
+    // Tracks `displayTitle` (read above); the rest of what it checks is not
+    // a reason to run again.
+    else untrack(followTitle);
     clearTimeout(titleTimer);
     titleTimer = setTimeout(() => {
       void mainWindow.setTitle(next).catch(() => {});

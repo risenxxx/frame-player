@@ -57,6 +57,7 @@ import {
 } from './player.svelte';
 import { queueTorrent } from './playlist.svelte';
 import { isMagnet, isTorrentLink, magnetFor, parseTorrentUrl, torrentId } from './source';
+import { isStandInTitle } from './stand-in-title';
 import {
   findFeedUpdate,
   isFeedLink,
@@ -661,8 +662,16 @@ export function resolveTitleIfMissing() {
   const src = player.filePath;
   if (!src || !isNetworkSource(src) || isDemoSource(src)) return;
   setTimeout(() => {
-    if (player.filePath !== src || player.mediaTitle) return;
-    void resolveTitle(src).then((title) => {
+    // `ownTitle`, not `mediaTitle`: with no title of its own mpv answers the
+    // file name there, which for a link is the video id this is meant to
+    // replace — so the lookup never ran. And only a title that arrived for
+    // this file: the mirror can still hold the previous one's.
+    if (player.filePath !== src || (player.mediaTitleOf === src && player.ownTitle)) return;
+    // Earlier builds remembered mpv's stand-in (the file name) as a link's
+    // title; one of those, read back, is not a title and must not end the
+    // lookup either (`isStandInTitle` says what counts as one).
+    const name = player.filename;
+    void resolveTitle(src, (title) => isStandInTitle(title, name)).then((title) => {
       if (title && player.filePath === src) opening.resolvedTitle = title;
     });
   }, TITLE_LOOKUP_DELAY);
