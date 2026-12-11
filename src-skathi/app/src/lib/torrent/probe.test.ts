@@ -2,7 +2,7 @@
  * The catalog's Tracks look removes a release afterwards only when its own add created the folder
  * and nothing opened it meanwhile; it answers a release it has read before without joining anything.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('$host/torrents', async (orig) => ({
   ...(await orig<typeof import('$host/torrents')>()),
@@ -22,7 +22,7 @@ vi.mock('../player.svelte', async (orig) => ({
 
 import { torrentAdd, torrentForget, torrentList, torrentProbe } from '$host/torrents';
 
-import { probeTorrentTracks } from './probe.svelte';
+import { leaveNothing, probes, probeTorrentTracks } from './probe.svelte';
 import { openedSince } from './session';
 import { type TorrentInfo, torrent } from './state.svelte';
 
@@ -30,12 +30,12 @@ let n = 0;
 /// A fresh hash per test: the module's cache lives for the run.
 const nextHash = () => (++n).toString(16).padStart(40, '0');
 const magnet = (hash: string) => `magnet:?xt=urn:btih:${hash}&dn=x`;
-const info = (hash: string, fresh: boolean): TorrentInfo => ({
+const info = (hash: string, created: boolean): TorrentInfo => ({
   info_hash: hash,
   name: 'x',
   files: [{ index: 0, path: 'Film.mkv', size: 10, url: `http://127.0.0.1:1/t/${hash}/0/Film.mkv` }],
   trackers: [],
-  fresh,
+  created: created ? `/t/${hash}` : null,
 });
 const tracks = { video: null, audio: [], subtitles: [] };
 /// The cleanup runs after the answer, unawaited: let it finish.
@@ -48,6 +48,7 @@ beforeEach(() => {
   vi.mocked(torrentForget).mockClear();
   torrent.info = null;
   torrent.resolving = false;
+  probes.holding = [];
 });
 
 describe('probeTorrentTracks', () => {
@@ -115,6 +116,53 @@ describe('probeTorrentTracks', () => {
     });
     await Promise.all([probeTorrentTracks(magnet(a)), probeTorrentTracks(magnet(b))]);
     expect(most).toBe(1);
+  });
+});
+
+describe('leaveNothing', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('removes only the exact folder the add created', async () => {
+    const h = nextHash();
+    // An older folder of the same torrent, in a root that came back after the add.
+    vi.mocked(torrentList).mockResolvedValue([{ info_hash: h, path: `/old/${h}` }]);
+    await leaveNothing(h, `/t/${h}`, openedSince());
+    expect(torrentForget).not.toHaveBeenCalled();
+  });
+
+  it('waits while another look holds the torrent, then removes it', async () => {
+    vi.useFakeTimers();
+    const h = nextHash();
+    vi.mocked(torrentList).mockResolvedValue([{ info_hash: h, path: `/t/${h}` }]);
+    probes.holding = [h];
+    const done = leaveNothing(h, `/t/${h}`, openedSince());
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(torrentForget).not.toHaveBeenCalled();
+    probes.holding = [];
+    await vi.advanceTimersByTimeAsync(2_000);
+    await done;
+    expect(torrentForget).toHaveBeenCalledWith({ path: `/t/${h}` });
+  });
+
+  it('keeps a release whose Watch began while the disk was being listed', async () => {
+    vi.useFakeTimers();
+    const h = nextHash();
+    const since = openedSince();
+    const { addTorrent } = await import('./session');
+    vi.mocked(torrentList).mockImplementation(async () => {
+      torrent.resolving = true;
+      return [{ info_hash: h, path: `/t/${h}` }];
+    });
+    const done = leaveNothing(h, `/t/${h}`, since);
+    await vi.advanceTimersByTimeAsync(0);
+    // The open resolves to this very release.
+    vi.mocked(torrentAdd).mockResolvedValueOnce(info(h, false));
+    await addTorrent(magnet(h), { player: false });
+    await vi.advanceTimersByTimeAsync(2_000);
+    await done;
+    expect(torrentForget).not.toHaveBeenCalled();
   });
 });
 

@@ -1003,6 +1003,8 @@ export async function toggleReleaseTracks(release: Release) {
     return;
   }
   catalog.tracks[key] = { phase: 'loading' };
+  // Read back rather than kept from the assignment: `$state` stores its own proxy of the object.
+  const attempt = catalog.tracks[key];
   // The title the row belongs to, by identity rather than by object (`pickTitle` replaces the
   // object when the details arrive): closed or swapped meanwhile, the answer has no row to go to,
   // and the row's state was cleared with it.
@@ -1013,7 +1015,9 @@ export async function toggleReleaseTracks(release: Release) {
   } catch (e) {
     shown = { phase: 'failed', error: tracksFailure(e) };
   }
-  if (titleKey(catalog.picked) === title && catalog.tracks[key]?.phase === 'loading') catalog.tracks[key] = shown;
+  // Only this attempt's own row state: one started after it (the title left and opened again)
+  // is a different object, and an earlier failure must not overwrite it.
+  if (titleKey(catalog.picked) === title && catalog.tracks[key] === attempt) catalog.tracks[key] = shown;
 }
 
 /// Answers folded away, by `releaseKey`, for the run: a third click shows them again at once.

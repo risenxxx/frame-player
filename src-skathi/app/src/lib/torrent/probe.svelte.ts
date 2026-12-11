@@ -18,10 +18,11 @@
  *
  * **A release that was only looked at leaves nothing behind.** The start screen lists the torrents
  * on disk, and the head this reads is written to the release's folder — so a look put the release
- * among the viewer's torrents as if it had been watched. Once the read is over, a release whose
- * folder *this add created* (`TorrentInfo.fresh`, decided by the host before librqbit writes
- * anything) and that nothing has opened since the look began is removed the way the start screen's
- * delete removes one (`torrentForget`: out of the session, then the folder). Everything else stays:
+ * among the viewer's torrents as if it had been watched. Once the read is over, the folder *this
+ * add created* (`TorrentInfo.created`, decided by the host before librqbit writes anything, and
+ * only when it could search every download root) is removed by that path, the way the start
+ * screen's delete removes one (`torrentForget`: out of the session, then the folder), unless the
+ * page opened the release at any moment since the look began. Everything else stays:
  * a release already on disk, one the viewer opened meanwhile even if they closed it again, and any
  * case this cannot tell — deleting is the one mistake here that costs the viewer something.
  *
@@ -122,7 +123,7 @@ async function probe(source: string): Promise<ProbeResult> {
     if (!video) throw new ProbeError('read', 'no_video');
     return await read(info, video);
   } finally {
-    if (info.fresh === true) void leaveNothing(hash, since);
+    if (info.created) void leaveNothing(hash, info.created, since);
   }
 }
 
@@ -152,16 +153,13 @@ async function read(info: TorrentInfo, video: { url: string; path: string }): Pr
 }
 
 /// Whether the viewer has gone on to the release itself: mpv plays one of its files, it is the
-/// torrent the page follows (a "Watch" resolved it, the file picker is up), the page opened it at any
-/// moment since the look began (`since`, even if it has been closed again), or an open is resolving
-/// a torrent it cannot yet name — which may be this one.
+/// torrent the page follows (a "Watch" resolved it, the file picker is up), or the page opened it at
+/// any moment since the look began (`since`, even if it has been closed again). Any of these keeps
+/// the release for good.
 function opened(hash: string, since: OpenedSince): boolean {
   const playing = player.filePath ? parseTorrentUrl(player.filePath) : null;
   return (
-    playing?.infoHash.toLowerCase() === hash ||
-    torrent.info?.info_hash.toLowerCase() === hash ||
-    since.has(hash) ||
-    torrent.resolving
+    playing?.infoHash.toLowerCase() === hash || torrent.info?.info_hash.toLowerCase() === hash || since.has(hash)
   );
 }
 
@@ -169,30 +167,46 @@ type OpenedSince = ReturnType<typeof openedSince>;
 
 const held = (hash: string) => probes.holding.some((x) => x.toLowerCase() === hash);
 
-/// How long a cleanup waits for an unrelated open to settle before it asks again, and how often.
+/// Whether the answer has to wait: another look holds the torrent, or an open is resolving a
+/// torrent it cannot yet name — which may be this one.
+const undecided = (hash: string) => held(hash) || torrent.resolving;
+
+/// How long a cleanup waits for the answer to settle before it asks again, and how often.
 const RETRY_MS = 2_000;
 const RETRIES = 90;
 
-/// Remove a looked-at release whose folder the look created, unless something holds it now. An open
-/// resolving an unnamed torrent defers the answer rather than deciding it: asked again once it has
-/// settled, so a look is not left on disk because something else happened to be opening.
-export async function leaveNothing(hash: string, since: OpenedSince, retries = RETRIES): Promise<void> {
-  if (held(hash)) return;
-  if (opened(hash, since)) {
-    if (!torrent.resolving || retries <= 0) return;
+/**
+ * Remove the folder a look created (`folder`, the host's own path for it), unless the viewer opened
+ * the release since. While the answer is undecided — another look holds it, an open is resolving —
+ * the cleanup waits and asks again rather than dropping its duty, before the listing and after it.
+ * A disk that cannot be listed, or a listing without that exact folder, removes nothing.
+ */
+export async function leaveNothing(
+  hash: string,
+  folder: string,
+  since: OpenedSince,
+  retries = RETRIES,
+): Promise<void> {
+  for (;;) {
+    if (opened(hash, since)) return;
+    if (!undecided(hash)) {
+      let rows: TorrentOnDisk[];
+      try {
+        rows = await torrentList<TorrentOnDisk[]>();
+      } catch {
+        return;
+      }
+      if (!rows.some((r) => r.path === folder)) return;
+      // Asked again after the wait: a "Watch" may have come in while the list was read.
+      if (opened(hash, since)) return;
+      if (!undecided(hash)) {
+        await withDeadline(torrentForget<number>({ path: folder })).catch((e) =>
+          console.warn('[catalog] a looked-at release could not be removed:', e),
+        );
+        return;
+      }
+    }
+    if (retries-- <= 0) return;
     await new Promise((r) => setTimeout(r, RETRY_MS));
-    return leaveNothing(hash, since, retries - 1);
   }
-  let rows: TorrentOnDisk[];
-  try {
-    rows = await torrentList<TorrentOnDisk[]>();
-  } catch {
-    return;
-  }
-  const row = rows.find((r) => r.info_hash?.toLowerCase() === hash);
-  // Asked again after the wait: a "Watch" may have come in while the list was read.
-  if (!row || held(hash) || opened(hash, since)) return;
-  await withDeadline(torrentForget<number>({ path: row.path })).catch((e) =>
-    console.warn('[catalog] a looked-at release could not be removed:', e),
-  );
 }

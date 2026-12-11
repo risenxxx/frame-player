@@ -365,6 +365,13 @@ pub(super) fn folder_for(dirs: &Dirs, hash: &str, name: Option<&str>) -> PathBuf
     find_folder(&dirs.roots, hash).unwrap_or_else(|| dirs.root.join(folder_name(hash, name)))
 }
 
+/// Whether every download root can be read now, so that `find_folder` finding nothing means there
+/// is nothing. The current root is created when the session resolves its directories, so only a
+/// root that went away (an unplugged or sleeping drive) answers no.
+pub(super) fn roots_readable(roots: &[PathBuf]) -> bool {
+    roots.iter().all(|dir| std::fs::read_dir(dir).is_ok())
+}
+
 /// The existing folder for an info hash, found by reading the directory.
 ///
 /// A scan rather than a lookup, and cheap enough: a torrent cache holds a
@@ -383,6 +390,16 @@ pub(super) fn find_folder(roots: &[PathBuf], hash: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A root that cannot be read makes a missing folder a doubt rather than a fact.
+    #[test]
+    fn an_unreadable_root_is_a_doubt() {
+        let base = std::env::temp_dir().join(format!("fp-roots-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        assert!(roots_readable(std::slice::from_ref(&base)));
+        assert!(!roots_readable(&[base.clone(), base.join("unplugged")]));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     /// Which directory names count as ours. The folder is the info hash (see
     /// `add`), and this is also what `torrent_forget` validates against, so it

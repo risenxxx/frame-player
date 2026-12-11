@@ -104,9 +104,10 @@ pub struct TorrentInfo {
     /// and on a network where the DHT is filtered that is the difference
     /// between resolving in a second and not resolving at all.
     pub trackers: Vec<String>,
-    /// Whether this add created the torrent's folder: it was not on disk a moment before. The one
-    /// fact a caller that only looked at a release (`lib/torrent/probe.svelte.ts`) may delete on.
-    pub fresh: bool,
+    /// The folder this add created: it was not on disk a moment before, and every download root
+    /// could be searched for it. The one folder a caller that only looked at a release
+    /// (`lib/torrent/probe.svelte.ts`) may delete, and only by this path. `None` whenever in doubt.
+    pub created: Option<String>,
 }
 
 /// A torrent's data as it exists **on disk**, which is deliberately a separate
