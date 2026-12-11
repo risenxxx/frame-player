@@ -13,14 +13,14 @@
   <a href="https://github.com/frameplayer/frame-player/releases/latest"><img src="https://img.shields.io/github/v/release/frameplayer/frame-player?label=release&color=6366f1" alt="最新版本"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-6366f1" alt="Windows 和 macOS">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/frameplayer/frame-player?color=6366f1" alt="许可证：GPL-3.0"></a>
-  <a href="https://github.com/sponsors/risenxxx"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-6366f1?logo=githubsponsors&logoColor=white" alt="在 GitHub 上赞助"></a>
+  <a href="https://frameplayer.app/zh/support"><img src="https://img.shields.io/badge/support-%E2%9D%A4-6366f1" alt="支持这个项目"></a>
 </p>
 
 <p align="center">
   <a href="https://frameplayer.app"><b>官网</b></a> ·
   <a href="https://github.com/frameplayer/frame-player/releases/latest"><b>下载</b></a> ·
   <a href="https://frameplayer.app/updates">更新日志</a> ·
-  <a href="https://github.com/sponsors/risenxxx">♥ 赞助</a>
+  <a href="https://frameplayer.app/zh/support">♥ 支持</a>
 </p>
 
 <p align="center">
@@ -348,7 +348,7 @@ Frame Player 是免费的，并将一直免费：没有付费版，没有广告�
 
 [akbr](https://github.com/ikcv)
 
-如果这个播放器帮到了你，欢迎[赞助它](https://github.com/sponsors/risenxxx)，你的名字也会出现在这里。
+如果这个播放器帮到了你，欢迎[支持它](https://frameplayer.app/zh/support)，你的名字也会出现在这里。
 
 ## 许可证
 

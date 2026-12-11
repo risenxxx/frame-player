@@ -13,14 +13,14 @@
   <a href="https://github.com/frameplayer/frame-player/releases/latest"><img src="https://img.shields.io/github/v/release/frameplayer/frame-player?label=release&color=6366f1" alt="Последний релиз"></a>
   <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS-6366f1" alt="Windows и macOS">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/frameplayer/frame-player?color=6366f1" alt="Лицензия: GPL-3.0"></a>
-  <a href="https://github.com/sponsors/risenxxx"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-6366f1?logo=githubsponsors&logoColor=white" alt="Поддержать на GitHub"></a>
+  <a href="https://frameplayer.app/ru/support"><img src="https://img.shields.io/badge/support-%E2%9D%A4-6366f1" alt="Поддержать проект"></a>
 </p>
 
 <p align="center">
   <a href="https://frameplayer.app"><b>Сайт</b></a> ·
   <a href="https://github.com/frameplayer/frame-player/releases/latest"><b>Скачать</b></a> ·
   <a href="https://frameplayer.app/updates">Что нового</a> ·
-  <a href="https://github.com/sponsors/risenxxx">♥ Поддержать</a>
+  <a href="https://frameplayer.app/ru/support">♥ Поддержать</a>
 </p>
 
 <p align="center">
@@ -587,7 +587,7 @@ Frame Player бесплатный и останется бесплатным: б
 
 [akbr](https://github.com/ikcv)
 
-Если плеер вам пригодился, [поддержите его](https://github.com/sponsors/risenxxx), и ваше имя тоже появится здесь.
+Если плеер вам пригодился, [поддержите его](https://frameplayer.app/ru/support), и ваше имя тоже появится здесь.
 
 ## Лицензия
 

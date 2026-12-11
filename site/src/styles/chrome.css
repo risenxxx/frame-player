@@ -230,6 +230,14 @@
    to four lines at 34em with "together." alone on the last, and three from 36em. */
 .hero .cta { margin-top: 38px; }
 .hero .fine { margin-top: 18px; }
+/* The way to the support page, one quiet line under the facts: it does not
+   compete with the download buttons, and is read by whoever got as far as
+   the facts — the visitor already interested. */
+.hero-sup { margin-top: 12px; font-size: 14px; }
+.hero-sup a { display: inline-flex; align-items: center; gap: 7px; color: var(--fg2); transition: color 0.15s; }
+.hero-sup a span { text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line3); }
+.hero-sup a:hover { color: var(--fg); }
+.hero-sup .ic { width: 15px; height: 15px; color: var(--acc); fill: currentColor; stroke: none; }
 
 @keyframes rise {
   from { opacity: 0.55; transform: translateY(10px); }

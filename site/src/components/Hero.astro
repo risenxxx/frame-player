@@ -5,7 +5,7 @@ import { INSTALLS_BASE, installsLabel } from '../installs.ts'
 import T from '../i18n/T.astro'
 import { useLocale } from '../i18n/index.ts'
 
-const { version, windows, windowsArm, macos } = await downloads()
+const { windows, windowsArm, macos } = await downloads()
 const { lang, s, href } = useLocale(Astro)
 /* The two systems in the facts line lead to their own pages, by position:
    Windows first, the Mac second, as the string has them. */
@@ -32,7 +32,12 @@ const systems = s.download.platforms.split('{sep}').map((label, i) => ({ label, 
         </a>
       </div>
       <p class="fine facts-line mid enter" style="--dl:3">
-        <span class="nb"><T s={s.download.version} p={{ version }} /></span><span class="sep"></span><span class="nb" data-installs={s.download.installs}>{installsLabel(s.download.installs, INSTALLS_BASE, lang)}</span><span class="sep"></span>{systems.map((x, i) => <>{i > 0 && <span class="sep"></span>}<span class="nb"><a class="sys" href={x.to}><T s={x.label} /></a></span></>)}<span class="sep"></span>{windowsArm && <><span class="nb"><a class="dl-arm" href={windowsArm} data-rybbit-event="download" data-rybbit-prop-platform="windows-arm64" data-rybbit-prop-place="hero"><T s={s.download.windowsArm} /></a></span><span class="sep"></span></>}<span class="nb"><T s={s.download.license} /></span>
+        <span class="nb" data-installs={s.download.installs}>{installsLabel(s.download.installs, INSTALLS_BASE, lang)}</span><span class="sep"></span>{systems.map((x, i) => <>{i > 0 && <span class="sep"></span>}<span class="nb"><a class="sys" href={x.to}><T s={x.label} /></a></span></>)}<span class="sep"></span>{windowsArm && <><span class="nb"><a class="dl-arm" href={windowsArm} data-rybbit-event="download" data-rybbit-prop-platform="windows-arm64" data-rybbit-prop-place="hero"><T s={s.download.windowsArm} /></a></span><span class="sep"></span></>}<span class="nb"><T s={s.download.license} /></span>
+      </p>
+      <p class="hero-sup enter" style="--dl:3">
+        <a href={href('/support')} data-rybbit-event="support" data-rybbit-prop-place="hero">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-heart"/></svg><span><T s={s.hero.support} /></span>
+        </a>
       </p>
     </div>
 

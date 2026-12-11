@@ -148,7 +148,7 @@ export function fill(text: string, values: Record<string, string | number> = {})
  * The pages every language carries, by their English address. The guides join
  * page by page as they are translated.
  */
-const EVERY_LANGUAGE = new Set(['/', '/updates'])
+const EVERY_LANGUAGE = new Set(['/', '/updates', '/support'])
 
 /*
   Which guides are translated, known without loading one: a translation is the

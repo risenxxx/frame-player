@@ -42,6 +42,7 @@ export const GET: APIRoute = async ({ site }) => {
 ${[
   url('/'),
   url('/updates', () => (latest ? lastmod(latest.data.date) : '')),
+  url('/support'),
   ...(await Promise.all(
     pages.map(async (p) => {
       const dates = new Map<Locale, Date>()
