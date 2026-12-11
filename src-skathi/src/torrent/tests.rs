@@ -1110,3 +1110,161 @@ fn an_idle_session_stops_and_comes_back() {
         assert!(quick.inner.lock().await.session.is_none());
     });
 }
+
+/// **How long a stream waits for its picture**, measured the way mpv reads:
+/// one Range request at the start of the largest file, read as fast as data
+/// arrives (at most 512 MiB ahead of the playhead), played at
+/// `FP_TEST_BENCH_MBIT` (20 Mbit/s), starting with one second in hand and
+/// resuming with one second after a stall. `FP_TEST_BENCH_SECS` (60) of
+/// that, then a seek to the middle and as long again.
+///
+/// ```bash
+/// FP_TEST_STREAM_BENCH=/path/to/ubuntu.torrent \
+///   cargo test --bin frameplayer torrent::tests::stream_bench -- --nocapture
+/// ```
+///
+/// Off by default, like `sintel_smoke`: it needs the network and a live
+/// swarm. Every run starts from an empty folder of its own, which it deletes
+/// at the end, so runs of two builds can alternate without one inheriting the
+/// other's pieces. The last line is one `BENCH` row: the start, what was
+/// played in each half, the stall after the seek, and how many of the bytes
+/// fetched never became a checked piece — what duplicate requests cost.
+/// Time to resolve a magnet is left out: it is the swarm's, not the stream's.
+#[test]
+fn stream_bench() {
+    let Ok(source) = std::env::var("FP_TEST_STREAM_BENCH") else {
+        return;
+    };
+    let env_num = |name: &str, default: f64| -> f64 {
+        std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    };
+    let rate = env_num("FP_TEST_BENCH_MBIT", 20.0) * 1_000_000.0 / 8.0; // bytes per second
+    let secs = Duration::from_secs_f64(env_num("FP_TEST_BENCH_SECS", 60.0));
+    let label = std::env::var("FP_TEST_BENCH_LABEL").unwrap_or_default();
+    let _session = one_session_at_a_time();
+
+    /// What one half of the run saw: the start (or resume), what was played,
+    /// and how long playback stood still after it had started.
+    struct Half {
+        start: Option<Duration>,
+        played: f64,
+        stalled: Duration,
+        stalls: u32,
+    }
+
+    async fn play(url: &str, offset: u64, rate: f64, secs: Duration) -> Half {
+        const AHEAD: u64 = 512 << 20;
+        let in_hand = rate; // one second
+        let t0 = std::time::Instant::now();
+        let mut res = reqwest::Client::new()
+            .get(url)
+            .header("Range", format!("bytes={offset}-"))
+            .send()
+            .await
+            .expect("request failed");
+        assert_eq!(res.status().as_u16(), 206);
+        let (mut received, mut playhead) = (0u64, 0f64);
+        let mut half = Half { start: None, played: 0.0, stalled: Duration::ZERO, stalls: 0 };
+        let mut playing = false;
+        let mut stalled_since: Option<std::time::Instant> = None;
+        let mut last = t0;
+        while t0.elapsed() < secs {
+            if received.saturating_sub(playhead as u64) < AHEAD {
+                match tokio::time::timeout(Duration::from_millis(20), res.chunk()).await {
+                    Ok(Ok(Some(bytes))) => received += bytes.len() as u64,
+                    Ok(Ok(None)) => break,
+                    Ok(Err(e)) => panic!("body failed: {e}"),
+                    Err(_) => {}
+                }
+            } else {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            let now = std::time::Instant::now();
+            let dt = now.duration_since(last).as_secs_f64();
+            last = now;
+            if playing {
+                playhead = (playhead + rate * dt).min(received as f64);
+                if playhead >= received as f64 {
+                    playing = false;
+                    half.stalls += 1;
+                    stalled_since = Some(now);
+                }
+            } else if received as f64 - playhead >= in_hand {
+                playing = true;
+                if half.start.is_none() {
+                    half.start = Some(now.duration_since(t0));
+                }
+                if let Some(s) = stalled_since.take() {
+                    half.stalled += now.duration_since(s);
+                }
+            }
+        }
+        if let Some(s) = stalled_since {
+            half.stalled += s.elapsed();
+        }
+        half.played = playhead / rate;
+        half
+    }
+
+    crate::net_runtime::block_on(async {
+        let dir = std::env::temp_dir().join(format!(
+            "frameplayer-stream-bench-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let dirs = Dirs::single(dir.clone());
+        let service = Arc::new(TorrentService::default());
+
+        let t = std::time::Instant::now();
+        let info = service
+            .add(&dirs, source, &SessionPrefs::default())
+            .await
+            .expect("resolve failed");
+        let resolve = t.elapsed();
+        let file = info.files.iter().max_by_key(|f| f.size).expect("no files").clone();
+        println!("{:?} [{}] {} bytes, resolved in {resolve:.1?}", info.name, file.index, file.size);
+        // What the page says once mpv loads the file: without it the service
+        // keeps the torrent paused and then lets the idle session go.
+        service.keep(
+            [info.info_hash.clone()].into_iter().collect(),
+            Some((info.info_hash.clone(), file.index)),
+        );
+
+        let first = play(&file.url, 0, rate, secs).await;
+        let second = play(&file.url, file.size / 2, rate, secs).await;
+
+        let handle = {
+            let inner = service.inner.lock().await;
+            inner.torrents[&info.info_hash].handle.clone()
+        };
+        let (fetched, checked) = handle
+            .stats()
+            .live
+            .map(|l| (l.snapshot.fetched_bytes, l.snapshot.downloaded_and_checked_bytes))
+            .unwrap_or_default();
+        service.shutdown_session().await;
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let s = |d: Option<Duration>| d.map_or("never".to_string(), |d| format!("{:.1}", d.as_secs_f64()));
+        println!(
+            "BENCH label={label} resolve={:.1} start={} played={:.1} stalled={:.1} \
+             resume={} played_seek={:.1} stalled_seek={:.1} stalls_seek={} \
+             fetched_mib={:.1} checked_mib={:.1} unused={:.1}%",
+            resolve.as_secs_f64(),
+            s(first.start),
+            first.played,
+            first.stalled.as_secs_f64(),
+            s(second.start),
+            second.played,
+            second.stalled.as_secs_f64(),
+            second.stalls,
+            fetched as f64 / 1048576.0,
+            checked as f64 / 1048576.0,
+            if fetched > 0 { 100.0 * fetched.saturating_sub(checked) as f64 / fetched as f64 } else { 0.0 },
+        );
+    });
+}

@@ -91,7 +91,7 @@ use crate::{
     peer_connection::{
         PeerConnection, PeerConnectionHandler, PeerConnectionOptions, WriterRequest,
     },
-    piece_tracker::{AcquireRequest, AcquireResult, PieceTracker},
+    piece_tracker::{AcquireRequest, AcquireResult, ChunkTurn, PieceTracker},
     session::CheckedIncomingConnection,
     session_stats::SessionStats,
     stream_connect::ConnectionKind,
@@ -1413,7 +1413,7 @@ impl PeerHandler {
     /// Acquire a piece for this peer: try steal (10x) → reserve → steal (3x).
     ///
     /// Returns the piece index to download, or None if no pieces are available.
-    fn acquire_next_piece(&self) -> crate::Result<Option<ValidPieceIndex>> {
+    fn acquire_next_piece(&self) -> crate::Result<Option<(ValidPieceIndex, bool)>> {
         if self.is_choked() {
             debug!("we are choked, can't acquire piece");
             return Ok(None);
@@ -1421,6 +1421,8 @@ impl PeerHandler {
 
         // Steal info to process after releasing the peer lock
         let mut steal_info: Option<(SocketAddr, ValidPieceIndex)> = None;
+        // FramePlayer patch: what the streams read next, read before the locks are taken.
+        let critical = self.state.streams.critical_pieces(&self.state.lengths);
 
         let result = self
             .state
@@ -1436,6 +1438,14 @@ impl PeerHandler {
                     ..
                 } = &mut **g;
                 let pieces = pieces.as_mut().ok_or(Error::ChunkTrackerEmpty)?;
+                // FramePlayer patch: a piece a stream is waiting on, fetched by another peer, is
+                // joined first — the stream gets it at the swarm's rate rather than one peer's.
+                if let Some((piece, from_end)) = pieces.try_join_critical(self.addr, &critical, |p| {
+                    bf.get(p.get() as usize).map(|v| *v) == Some(true)
+                }) {
+                    debug!("joined piece {} a stream is waiting on", piece);
+                    return Ok(Some((piece, from_end)));
+                }
                 let result = pieces.acquire_piece(AcquireRequest {
                     peer: self.addr,
                     peer_avg_time: self.counters.average_piece_download_time(),
@@ -1453,13 +1463,13 @@ impl PeerHandler {
                 match result {
                     AcquireResult::Reserved(piece) => {
                         trace!("reserved piece {}", piece);
-                        Ok(Some(piece))
+                        Ok(Some((piece, false)))
                     }
                     AcquireResult::Stolen { piece, from_peer } => {
                         debug!("stole piece {} from {}", piece, from_peer);
                         // Store steal info to process after releasing peer lock to avoid deadlock
                         steal_info = Some((from_peer, piece));
-                        Ok(Some(piece))
+                        Ok(Some((piece, false)))
                     }
                     AcquireResult::NoneAvailable => Ok(None),
                 }
@@ -1598,6 +1608,17 @@ impl PeerHandler {
         .await;
     }
 
+    /// FramePlayer patch: `PieceTracker::chunk_turn` for this peer, under the state's read lock.
+    fn chunk_turn(
+        &self,
+        piece: ValidPieceIndex,
+        chunk: &ChunkInfo,
+        claim: bool,
+    ) -> crate::Result<ChunkTurn> {
+        let g = self.state.lock_read("chunk turn");
+        Ok(g.get_pieces()?.chunk_turn(piece, self.addr, chunk, claim))
+    }
+
     async fn wait_for_request_slot(&self) {
         loop {
             let Some(notify) = self.request_slots_changed() else {
@@ -1668,7 +1689,7 @@ impl PeerHandler {
 
             // Acquire a piece using the strategy: try steal (10x) → reserve → steal (3x).
             let new_piece_notify = self.state.new_pieces_notify.notified();
-            let next = match self.acquire_next_piece()? {
+            let (next, joined) = match self.acquire_next_piece()? {
                 Some(next) => next,
                 None => {
                     debug!("no pieces to request");
@@ -1686,7 +1707,25 @@ impl PeerHandler {
                 }
             };
 
-            for chunk in self.state.lengths.iter_chunk_infos(next) {
+            // FramePlayer patch: a helper goes through the piece from its far end, so it and the
+            // owner start apart, and every fetcher of a shared piece asks only for chunks nobody
+            // else has asked for recently (`PieceTracker::chunk_turn`), so the piece is split
+            // between them rather than fetched by each of them whole. A piece nobody shares is
+            // requested whole, exactly as before. A chunk skipped here because another fetcher has
+            // it is not lost: if that fetcher goes quiet, `try_join_critical` sends this peer back.
+            let mut chunks: Vec<_> = self.state.lengths.iter_chunk_infos(next).collect();
+            if joined {
+                chunks.reverse();
+            }
+            for chunk in chunks {
+                // Before the waits for a request slot and the rate limit, so a chunk that
+                // will not be asked for spends neither.
+                match self.chunk_turn(next, &chunk, false)? {
+                    ChunkTurn::Leave => break,
+                    ChunkTurn::Skip => continue,
+                    ChunkTurn::Request => {}
+                }
+
                 let request = Request {
                     index: next.get(),
                     begin: chunk.offset,
@@ -1709,6 +1748,15 @@ impl PeerHandler {
 
                 aframe!(self.wait_for_request_slot()).await;
 
+                // And again after them, now recording the request: what changed while this
+                // peer waited (a chunk delivered or asked for by another fetcher, the piece
+                // completed, stolen or released) is seen here.
+                match self.chunk_turn(next, &chunk, true)? {
+                    ChunkTurn::Leave => break,
+                    ChunkTurn::Skip => continue,
+                    ChunkTurn::Request => {}
+                }
+
                 match self
                     .state
                     .peers
@@ -1723,7 +1771,11 @@ impl PeerHandler {
                         // Example:
                         // someone stole a piece from us, and then died, the piece became "needed" again, and we reserved it
                         // all before the piece request was processed by us.
-                        warn!(
+                        //
+                        // FramePlayer patch: and routinely when a fetcher of a shared piece asks
+                        // again for its own chunk once the claim is stale (`Claims::lets`) while
+                        // the request is merely slow — hence debug rather than warn.
+                        debug!(
                             id = self.state.shared.id,
                             info_hash = ?self.state.shared.info_hash,
                             addr = ?self.addr,
@@ -1842,8 +1894,18 @@ impl PeerHandler {
                     .get(piece.index as usize)
                     .map(|l| l.read());
 
-                match g.get_pieces()?.get_inflight(chunk_info.piece_index) {
-                    Some(inflight) if inflight.peer == addr => {}
+                let pieces = g.get_pieces()?;
+                match pieces.get_inflight(chunk_info.piece_index) {
+                    // FramePlayer patch: a helper's chunks count as the owner's. A chunk that has
+                    // already arrived from another fetcher is not written again: a duplicate
+                    // can only replace bytes that are already there, and a bad one would spoil
+                    // a piece that was about to check out.
+                    Some(inflight) if inflight.peer == addr || inflight.helpers.contains(&addr) => {
+                        if pieces.chunks().is_chunk_downloaded(chunk_info) {
+                            debug!(?chunk_info, "chunk already arrived from another peer, ignoring");
+                            return Ok(());
+                        }
+                    }
                     Some(inflight) => {
                         debug!(
                             "in-flight piece {} was stolen by {}, ignoring",
@@ -1890,8 +1952,12 @@ impl PeerHandler {
                 match chunk_marking_result {
                     Some(ChunkMarkingResult::Completed) => {
                         trace!("piece={} done, will write and checksum", piece.index);
+                        let pieces = g.get_pieces_mut()?;
+                        let shared = pieces.is_shared(chunk_info.piece_index);
                         // Remove from inflight to prevent others from stealing it during hash check.
-                        g.get_pieces_mut()?.take_inflight(chunk_info.piece_index)
+                        pieces
+                            .take_inflight(chunk_info.piece_index)
+                            .map(|t| (t, shared))
                     }
                     Some(ChunkMarkingResult::PreviouslyCompleted) => {
                         // TODO: we might need to send cancellations here.
@@ -1912,10 +1978,19 @@ impl PeerHandler {
             // It shouldn't impact perf anyway, but dropping just in case.
             drop(ppl_guard);
 
-            let full_piece_download_time = match full_piece_download_time {
+            let (full_piece_download_time, shared) = match full_piece_download_time {
                 Some(t) => t,
                 None => return Ok(()),
             };
+
+            // FramePlayer patch: another fetcher of a shared piece may still be writing a chunk it
+            // was admitted with before the piece left inflight. Hashing now would check bytes that
+            // can change after HAVE is sent, so wait for every such write to finish. Writers hold
+            // the piece's read lock from the admission check to the end of the write, and new ones
+            // are turned away now that the piece is out of inflight.
+            if shared && let Some(lock) = state.per_piece_locks.get(index as usize) {
+                wait_for_piece_writers(lock);
+            }
 
             match state
                 .file_ops()
@@ -1962,6 +2037,22 @@ impl PeerHandler {
                     state.on_piece_completed(chunk_info.piece_index)?;
 
                     state.transmit_haves(chunk_info.piece_index);
+                }
+                // FramePlayer patch: a piece several peers fetched names nobody: the peer that
+                // happened to send its last chunk is as likely innocent as not. It is requeued for
+                // one peer to fetch alone, and that attempt names the culprit if it fails again.
+                false if shared => {
+                    warn!(
+                        id = state.shared.id,
+                        info_hash = ?state.shared.info_hash,
+                        "checksum for shared piece={} did not validate. refetching it from one peer.",
+                        index
+                    );
+                    state
+                        .lock_write("mark_shared_piece_broken")
+                        .get_pieces_mut()?
+                        .mark_shared_piece_hash_failed(chunk_info.piece_index);
+                    state.new_pieces_notify.notify_waiters();
                 }
                 false => {
                     warn!(
@@ -2093,4 +2184,60 @@ fn format_peer_client_name(value: &ByteBuf<'_>) -> Option<String> {
     }
 
     Some(client_name)
+}
+
+/// FramePlayer patch: wait until nobody holds a piece's lock for reading, without blocking on it.
+///
+/// The writer of a chunk holds its piece's read lock from the check that admits it to the end of
+/// its write. A blocking `write()` here would also stop new readers — and a writer takes this read
+/// lock while holding the state's read lock, which another writer, already inside this one, needs
+/// for writing: a three-way deadlock. `try_write` stops nobody, and the writes it waits for are
+/// one chunk each.
+fn wait_for_piece_writers(lock: &RwLock<()>) {
+    while lock.try_write().is_none() {
+        std::thread::yield_now();
+    }
+}
+
+#[cfg(test)]
+mod frameplayer_patch_tests {
+    use super::*;
+    use std::sync::{Arc, Barrier};
+
+    /// A write that was admitted before the piece completed finishes before the hash check starts.
+    #[test]
+    fn the_hash_check_waits_for_a_write_already_admitted() {
+        let lock = Arc::new(RwLock::new(()));
+        let written = Arc::new(AtomicBool::new(false));
+        let admitted = Arc::new(Barrier::new(2));
+        let writer = {
+            let (lock, written, admitted) = (lock.clone(), written.clone(), admitted.clone());
+            std::thread::spawn(move || {
+                let _guard = lock.read();
+                admitted.wait();
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                written.store(true, Ordering::SeqCst);
+            })
+        };
+        admitted.wait();
+        wait_for_piece_writers(&lock);
+        assert!(written.load(Ordering::SeqCst), "hashed while a chunk was still being written");
+        writer.join().unwrap();
+    }
+
+    /// A writer arriving while the check waits is not stopped by it: the wait never blocks readers.
+    #[test]
+    fn waiting_for_writers_stops_no_new_reader() {
+        let lock = Arc::new(RwLock::new(()));
+        let first = lock.read();
+        let waiter = {
+            let lock = lock.clone();
+            std::thread::spawn(move || wait_for_piece_writers(&lock))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        // A blocking write() queued above would make this fail under parking_lot's fairness.
+        assert!(lock.try_read().is_some(), "a new reader was blocked by the waiting check");
+        drop(first);
+        waiter.join().unwrap();
+    }
 }

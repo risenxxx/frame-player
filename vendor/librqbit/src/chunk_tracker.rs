@@ -289,6 +289,15 @@ impl ChunkTracker {
             .unwrap_or(false)
     }
 
+    /// FramePlayer patch: whether one chunk of a piece has arrived.
+    pub fn is_chunk_downloaded(&self, chunk: &ChunkInfo) -> bool {
+        let range = self.lengths.chunk_range(chunk.piece_index);
+        self.chunk_status
+            .get(range.start + chunk.chunk_index as usize)
+            .map(|b| *b)
+            .unwrap_or(false)
+    }
+
     pub fn get_remaining_bytes(&self) -> u64 {
         self.hns.needed_bytes
     }
