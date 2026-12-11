@@ -624,7 +624,7 @@
           <button class="onb-btn quiet" onclick={nextStep}>{t('onb.import_later')}</button>
         {/if}
         <button class="onb-btn primary" disabled={importV1.busy || (onboarding.step === 'import' && importV1.reading)} onclick={() => void primaryStep()}>
-          {t(importReady() ? 'onb.import_go' : onboarding.last ? 'onb.done' : 'onb.next')}
+          {t(importV1.busy ? 'onb.import_busy' : importReady() ? 'onb.import_go' : onboarding.last ? 'onb.done' : 'onb.next')}
         </button>
       </span>
     </footer>

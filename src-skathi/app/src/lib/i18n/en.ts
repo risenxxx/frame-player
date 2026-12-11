@@ -1015,6 +1015,7 @@ export const en = {
   'onb.import_privacy': 'Version 1’s data is only copied, and nothing leaves this\u00a0computer. Excluded folders stay\u00a0excluded.',
   'onb.import_one_way': 'What you watch here does not go back to the old\u00a0version. The player restarts to\u00a0finish.',
   'onb.import_go': 'Import',
+  'onb.import_busy': 'Importing…',
   'onb.import_later': 'Later',
   'onb.import_choose': 'Choose a folder…',
   'onb.habits_title': 'Habits',

@@ -107,8 +107,22 @@ async function take(source: Version1 | null, again = false) {
   // Running: looked at again until it is gone, and read then. It is never asked to quit.
   watch = setTimeout(() => {
     // A portable copy is asked for by its folder: one the viewer chose is not among those found.
-    const again = source.kind === 'portable' ? version1At(source.folder) : findVersion1().then((found) => found.find((s) => s.id === source.id) ?? null);
-    void again.then((found) => (mine === selection ? take(found, true) : undefined)).catch(() => {});
+    if (source.kind === 'portable') {
+      void version1At(source.folder)
+        .then((found) => (mine === selection ? take(found, true) : undefined))
+        .catch(() => {});
+      return;
+    }
+    void findVersion1()
+      .then((found) => {
+        if (mine !== selection) return;
+        const same = found.find((s) => s.id === source.id);
+        if (same?.running) return take(same, true);
+        // Gone: every copy is looked at as at a start. A portable copy that ran holds the installed
+        // profile's store too, and what there is to bring is in its own.
+        return lookForVersion1().then(() => undefined);
+      })
+      .catch(() => {});
   }, WATCH_MS);
 }
 

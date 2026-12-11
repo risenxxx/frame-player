@@ -245,8 +245,9 @@ Devtools: `cargo build --release --no-default-features --features devtools` with
 | Payload | `Contents/Resources/app.skpk` of an app bundle (macOS), `app.skpk` beside the exe (Windows), else `app/dist/release/.sk/app.skpk`; `FPUI_PAYLOAD` overrides |
 | libmpv | macOS: `MPV_LIB_DIR`, else `Contents/Frameworks`, else beside the exe. Windows: `MPV_DLL`, else `libmpv-2.dll` beside the exe |
 
-Nothing here writes version 1's data (`app.frameplayer`), and one module reads it: the import (`src/import_v1.rs`), when
-the viewer asks for it, from a copy it makes and deletes.
+Nothing here writes version 1's data (`app.frameplayer`), and one module reads it: the import (`src/import_v1.rs`), from
+a copy it makes and deletes — at the first-run setup, to count what an import would bring, and when the viewer asks for
+it in Settings. Nothing read is kept unless the viewer confirms the import.
 
 ## Developer switches
 

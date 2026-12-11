@@ -406,7 +406,7 @@ export async function startOnboarding(only?: 'import'): Promise<boolean> {
     return false;
   }
   onboarding.steps = only ? [only] : stepsFor({ canImport, looks: appearance.caps.panel });
-  onboarding.index = only ? 0 : Math.max(0, onboarding.steps.indexOf(takeResume() as OnboardingStep));
+  onboarding.index = only ? 0 : Math.max(0, onboarding.steps.indexOf(resumeStep() as OnboardingStep));
   dressBar();
   try {
     await startDemo(shader, `${SUN},sun_fps=${sun.fps}${sun.opts ? `,${sun.opts}` : ''}`, await shaderFile(AMBIENCE_FILE));
@@ -426,6 +426,9 @@ export async function startOnboarding(only?: 'import'): Promise<boolean> {
   // A file that arrived meanwhile took the demo down (`yieldToFile`).
   if (!demo.on) return true;
   onboarding.active = true;
+  // Up: the step it came back at is not for the next opening. Not before, or a backdrop that did
+  // not start would leave nothing to come back to.
+  takeResume();
   overlays.onboarding = true;
   void watchPresence();
   return true;
@@ -469,6 +472,15 @@ function resumeWaits(): boolean {
     return (ALL_STEPS as readonly string[]).includes(localStorage.getItem(RESUME_KEY) ?? '');
   } catch {
     return false;
+  }
+}
+
+/** The step to come back at, left where it is: it goes once the screen is up (`takeResume`). */
+function resumeStep(): string | null {
+  try {
+    return localStorage.getItem(RESUME_KEY);
+  } catch {
+    return null;
   }
 }
 

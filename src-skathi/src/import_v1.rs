@@ -257,7 +257,8 @@ pub fn sweep_leftovers() {
     for entry in dir.flatten() {
         let name = entry.file_name();
         let stamp = name.to_str().and_then(|n| n.split('-').next()).and_then(|s| s.parse::<u128>().ok());
-        if stamp.is_none_or(|stamp| now.saturating_sub(stamp) > OLD) {
+        // A folder not named as a read names its own is not this module's to remove.
+        if stamp.is_some_and(|stamp| now.saturating_sub(stamp) > OLD) {
             let _ = fs::remove_dir_all(entry.path());
         }
     }

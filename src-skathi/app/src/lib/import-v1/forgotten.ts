@@ -78,7 +78,11 @@ function update(change: (forgotten: Forgotten) => void) {
 
 /** One video was removed from the history. */
 export function noteForgotten(id: string, now = Date.now()) {
-  update((f) => (f.ids[markOf(id)] = now));
+  update((f) => {
+    const mark = markOf(id);
+    // Never earlier than it was (a clock set back).
+    f.ids[mark] = Math.max(now, f.ids[mark] ?? 0);
+  });
 }
 
 /** The removal was taken back. */
