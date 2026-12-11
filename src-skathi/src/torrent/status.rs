@@ -120,9 +120,8 @@ impl TorrentService {
             Some(live) => (
                 live.snapshot.peer_stats.live,
                 live.snapshot.peer_stats.seen,
-                // librqbit reports megabits per second; the panel wants bytes.
-                live.download_speed.mbps * 125_000.0,
-                live.upload_speed.mbps * 125_000.0,
+                bytes_per_second(live.download_speed.mbps),
+                bytes_per_second(live.upload_speed.mbps),
             ),
             None => (0, 0, 0.0, 0.0),
         };
@@ -236,5 +235,23 @@ mod tests {
         // Degenerate inputs must not panic or divide by zero.
         assert_eq!(file_ranges(&[true], 0, 0, 10), vec![]);
         assert_eq!(file_ranges(&[true], 10, 0, 0), vec![]);
+    }
+}
+
+/// A librqbit speed in bytes per second, which is what the panel shows. Its `mbps` is **mebibytes**
+/// per second (librqbit-core's `SpeedEstimator::mbps` is `bytes / 1024 / 1024`), not megabits:
+/// read as megabits (× 125 000) every rate on screen was 8.4 times too low — 1.2 MB/s said as 150 KB/s.
+fn bytes_per_second(mebibytes_per_second: f64) -> f64 {
+    mebibytes_per_second * 1024.0 * 1024.0
+}
+
+#[cfg(test)]
+mod speed {
+    use super::bytes_per_second;
+
+    #[test]
+    fn a_rate_is_mebibytes_turned_into_bytes() {
+        assert_eq!(bytes_per_second(1.0), 1_048_576.0);
+        assert_eq!(bytes_per_second(0.5), 524_288.0);
     }
 }
