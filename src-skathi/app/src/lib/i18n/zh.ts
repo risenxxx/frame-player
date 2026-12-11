@@ -943,7 +943,7 @@ export const zh = {
   'onb.import_privacy': '第 1 版的数据只会被复制，不会离开此电脑。已排除的文件夹仍保持排除。',
   'onb.import_one_way': '在此观看的进度不会同步回旧版本。播放器将重新启动以完成导入。',
   'onb.import_go': '导入',
-  'onb.import_later': '稍后导入',
+  'onb.import_later': '稍后',
   'onb.import_choose': '选择文件夹…',
   'onb.habits_title': '使用习惯',
   'onb.habits_history_note': '仅保存在这台电脑上。',

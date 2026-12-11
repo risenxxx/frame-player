@@ -270,7 +270,13 @@ export function screened(theirs: Stored, ours: (key: string) => string | null): 
       // Version 1's list of downloaded subtitles is a list of the videos' own neighbours.
       else if (Array.isArray(value)) out[key] = JSON.stringify(value.filter((id) => typeof id === 'string' && !roots.some((root) => pathUnder(id, root))));
       else if (value && typeof value === 'object') {
-        out[key] = JSON.stringify(Object.fromEntries(Object.entries(value as Json).filter(([id]) => !roots.some((root) => pathUnder(id, root)))));
+        // And nothing forgotten here since version 1 wrote it, as the merge will decide again.
+        const stays = ([id, entry]: [string, unknown]) => {
+          if (roots.some((root) => pathUnder(id, root))) return false;
+          const gone = forgottenAt(forgotten, id);
+          return gone === 0 || (rule.kind === 'stamped' ? stamp(entry) : timeOf(theirs, id)) > gone;
+        };
+        out[key] = JSON.stringify(Object.fromEntries(Object.entries(value as Json).filter(stays)));
       } else delete out[key];
     }
   }

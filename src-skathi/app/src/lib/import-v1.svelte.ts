@@ -123,7 +123,11 @@ export async function lookForVersion1(): Promise<boolean> {
   const order = [...found.filter((s) => s.kind === 'installed'), ...found.filter((s) => s.kind !== 'installed')];
   if (!order.length) await take(null);
   for (const source of order) {
-    await take(source);
+    const taking = take(source);
+    const mine = selection;
+    await taking;
+    // Another copy was taken meanwhile (a folder chosen, another look): it is not this look's to replace.
+    if (mine !== selection) return importV1.waiting || importV1.offered.length > 0;
     if (importV1.waiting || importV1.offered.length > 0) return true;
   }
   if (order.length > 1) await take(order[0]);

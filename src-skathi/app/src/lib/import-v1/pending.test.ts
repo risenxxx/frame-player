@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { markOf } from './forgotten';
 import { GROUPS, type Group } from './merge';
 import { IMPORTED_KEY, applyPending, forgetInPending, lastImport, stashPending } from './pending';
 
@@ -74,6 +75,15 @@ describe('an import kept for the next start', () => {
     expect(kept).not.toContain('a.mkv');
     expect(kept).not.toContain('not json');
     expect(kept).toContain('frameplayer.volume');
+  });
+
+  it('holds nothing forgotten here since version 1 wrote it', () => {
+    localStorage.setItem('frameplayer.forgotten', JSON.stringify({ cleared: 0, ids: { [markOf('/Films/a.mkv')]: 600 }, before: 0 }));
+    const watched = { 'frameplayer.positions': '{"/Films/a.mkv":{"pos":1,"dur":2,"ts":500},"/Films/c.mkv":{"pos":1,"dur":2,"ts":500}}' };
+    stashPending('installed', watched, new Set<Group>(GROUPS), here);
+    const kept = localStorage.getItem('frameplayer.importPending') ?? '';
+    expect(kept).not.toContain('a.mkv');
+    expect(kept).toContain('c.mkv');
   });
 
   it('is applied once', () => {

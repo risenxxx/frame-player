@@ -168,6 +168,10 @@ fn source(id: &str) -> Result<Source, String> {
 /// Version 1 has this store open, or is running at all where the store cannot say.
 #[cfg(target_os = "macos")]
 fn in_use(_source: &Source) -> bool {
+    // A test's source is a folder of its own: the player running on this machine is not its.
+    if cfg!(test) {
+        return false;
+    }
     use objc2::rc::autoreleasepool;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
@@ -475,7 +479,7 @@ const MPV_CONF_SKIPPED: [&str; 7] = ["wid", "vo", "gpu-api", "gpu-context", "log
 /// socket, an output file. A copy of version 1 the viewer pointed at is somebody's folder, and
 /// bringing its settings over must not be a way to run its code here. Checked without the list
 /// suffix (`scripts-append`).
-const MPV_CONF_RUNS: [&str; 14] = [
+const MPV_CONF_RUNS: [&str; 15] = [
     "script",
     "scripts",
     "load-scripts",
@@ -488,6 +492,7 @@ const MPV_CONF_RUNS: [&str; 14] = [
     "config-dir",
     "o",
     "stream-record",
+    "stream-dump",
     "record-file",
     "dump-stats",
 ];
@@ -871,6 +876,7 @@ input-ipc-server=/tmp/socket
 ytdl-raw-options=exec=x
 input-commands=run /elsewhere/tool
 o=/elsewhere/out.mkv
+stream-dump=/elsewhere/dump.bin
 volume-max=150
 ";
         assert_eq!(conf_to_take(theirs, &[]), vec![("volume-max".to_string(), "150".to_string())]);

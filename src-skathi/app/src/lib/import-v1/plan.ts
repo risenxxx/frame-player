@@ -22,7 +22,8 @@ export function planOf(theirs: Stored, files: Files, ours: (key: string) => stri
   const result = merge(allowed(theirs, every), ours, every);
   return {
     // Videos to go on with and recent links: the titles and subtitle lists that come with them are theirs, not more.
-    history: (result.taken.positions ?? 0) + (result.taken.links ?? 0),
+    // With none of either, what else the history would bring (a title, a subtitle list) is still something to bring.
+    history: (result.taken.positions ?? 0) + (result.taken.links ?? 0) || takenBy(result, 'history'),
     tracks: takenBy(result, 'tracks'),
     keys: takenBy(result, 'keys'),
     // mpv.conf's options and the viewer's own OpenSubtitles key are settings too.
