@@ -165,11 +165,12 @@ function migratePositions(oldHash: string, info: TorrentInfo): number {
       const map = raw as Record<string, { src?: string }>;
       // Every record of the old torrent goes, moved or not: none of them can be opened any more.
       rekey(map);
-      // A next file offered that the new torrent has already been watched to the end is offered no
-      // more ("Recently watched" is moved first).
+      // A next file offered that the new torrent has already started or watched to the end is offered
+      // no more: its own position, or its end, says what it is ("Recently watched" is moved first).
       if (key === 'frameplayer.upnext') {
         const seen = JSON.parse(localStorage.getItem('frameplayer.seen') ?? '{}') as Record<string, { done?: boolean }>;
-        for (const id of Object.keys(map)) if (seen[id]?.done) delete map[id];
+        const started = positionsLoad();
+        for (const id of Object.keys(map)) if (seen[id]?.done || id in started) delete map[id];
       }
       localStorage.setItem(key, JSON.stringify(map));
     } catch {

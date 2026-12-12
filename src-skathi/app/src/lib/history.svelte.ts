@@ -1475,7 +1475,10 @@ async function posterOf(
  * season, the folder track memory is keyed by the folder, and the downloaded
  * subtitles by their own paths.
  */
-export function forgetRecent(path: string) {
+/// `reload`: read the list again after (a read under way would publish the card again). Off for
+/// `forgetRecents`, which reads it once its way back is registered, so that the read's poster prune
+/// keeps the pictures an undo brings back.
+export function forgetRecent(path: string, reload = true) {
   const id = sourceId(path);
   // The pending position goes too, or the next `flushPosition` writes the entry
   // straight back — which is what forgetting the file that was just sent to the
@@ -1495,7 +1498,7 @@ export function forgetRecent(path: string) {
   }
   dropRecent((r) => r.id === id);
   // A read of the list begun before this must not publish the card again: a new one replaces it.
-  void loadRecent();
+  if (reload) void loadRecent();
   // So that a later import from version 1 does not bring it back; taken back with the removal.
   noteForgotten(id);
   forgetInPending((other) => other === id);
@@ -1520,11 +1523,12 @@ let removedTimer: ReturnType<typeof setTimeout> | undefined;
  * memory, and only to be put back.
  */
 export function forgetRecents(items: readonly RecentItem[], name: string) {
-  const undo = items.map((item) => forgetRecent(item.path));
+  const undo = items.map((item) => forgetRecent(item.path, false));
   forgetUndo();
   removed = { restore: () => undo.forEach((put) => put()), paths: items.map((i) => i.path) };
   history.removedName = name;
   removedTimer = setTimeout(() => forgetUndo(), UNDO_MS);
+  void loadRecent();
 }
 
 /**
