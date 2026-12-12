@@ -1329,11 +1329,13 @@ fn poster_decode(id: &str, path: &str, pos: f64, card: Option<u32>) -> Result<Ve
     // Noted before anything is read: a purge or a clear after this refuses the filing.
     let epoch = cache_epoch();
     let started = std::time::Instant::now();
-    if incomplete_on_disk(path, &meta) {
+    // Only the start screen's posters skip a file with holes unread: a card's frame is any frame, and
+    // a marker remembers the refusal until the download changes the file. The queue's and the stills'
+    // posters ask for one position, which may already be on disk while other parts are not, so they
+    // go to FFmpeg with the read budget as their bound, as before the skip existed.
+    if remember && incomplete_on_disk(path, &meta) {
         eprintln!("[poster] {}: an incomplete download (holes in the file), not decoded", log_name(path));
-        if remember {
-            remember_failure(id, path, &mark, epoch);
-        }
+        remember_failure(id, path, &mark, epoch);
         return Err("no poster: the file is still being downloaded".into());
     }
     let (max_w, max_h) = if remember {
