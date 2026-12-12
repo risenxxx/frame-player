@@ -188,7 +188,30 @@
     untrack(next);
     return () => clearTimeout(timer);
   });
-  const shownValue = $derived(glide ?? seek.value);
+  /// The position the bar draws, held while nothing shows it. mpv reports `time-pos` once per video frame
+  /// and the bridge writes each report into `seek.value`; with the bars away the knob and the played part
+  /// still took every one of them as a new `left` and `width`, and Skathi laid out, restyled and drew the
+  /// whole page for it, once per video frame for the whole film (measured: 24 page frames a second on a
+  /// 24 fps film with the bars hidden, and they were the only writes to the document). Away, the value
+  /// stands where it was and nothing that draws it runs again; the bars coming back take the live one in the same
+  /// pass, before their fade has drawn a frame, so nothing shown is ever stale. A gesture owns the
+  /// position whether or not the bar is up (the wheel and the digit keys move it with the bars away), and
+  /// is followed as before. Only the drawing waits: `seek.value` and `player.timePos` stay exact for
+  /// every reader that is not a picture (the room, the history, the skip offer, the frame step).
+  /// A developer driver can hold the bar shown over the idle state with `data-glass-shown` on the root
+  /// (`FPUI_GLASS_BENCH_PHASES`, the `hold` step, `FPUI_GLASS_SHOWN`; Overrides.svelte draws it then). An
+  /// attribute is not reactive, so the value is still read on every report while away, which costs a
+  /// comparison and no write: the derived value stays `held`, and nothing downstream runs.
+  let held = 0;
+  const barValue = $derived.by(() => {
+    const live = seek.value;
+    const owned = seek.dragging || seek.scrubbing || seek.settling || step.on;
+    const away = (chrome.idle || chrome.oscAway) && !document.documentElement.hasAttribute('data-glass-shown');
+    if (away && !owned) return held;
+    held = live;
+    return held;
+  });
+  const shownValue = $derived(glide ?? barValue);
   const played = $derived(barDuration > 0 ? Math.min(1, Math.max(0, shownValue / barDuration)) : 0);
   /// The piece the playhead is in: the ones before it are played whole, and it
   /// alone has a played part of its own. A number that changes at a boundary,
@@ -337,7 +360,7 @@
 </script>
 
 <div class="seekrow" class:mini style="--track-h: {size.track}px; --knob: {size.knob}px; --hit-pad: {size.pad}px">
-  <span class="time" class:aside={hideTime} style:min-width="{timeWidth}em" bind:this={timeEl}>{formatTime(seek.value)}</span>
+  <span class="time" class:aside={hideTime} style:min-width="{timeWidth}em" bind:this={timeEl}>{formatTime(barValue)}</span>
   <div
     class="seekwrap"
     class:held={seek.dragging}
@@ -519,7 +542,7 @@
     onclick={toggleRemaining}
   >
     {timeReadout.remaining && barDuration > 0
-      ? `−${formatTime(remainingSeconds(barDuration, seek.value, speed))}`
+      ? `−${formatTime(remainingSeconds(barDuration, barValue, speed))}`
       : formatTime(barDuration)}
   </button>
 </div>
