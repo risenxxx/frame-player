@@ -9,12 +9,12 @@ describe("onboarding's steps", () => {
     expect(stepsFor({ canImport: false, looks: true })).toEqual(['look', 'habits', 'done']);
   });
 
-  it('have the import second, once the host can', () => {
-    expect(stepsFor({ canImport: true, looks: true })).toEqual(['look', 'import', 'habits', 'done']);
+  it('have the import after the habits, once the host can', () => {
+    expect(stepsFor({ canImport: true, looks: true })).toEqual(['look', 'habits', 'import', 'done']);
   });
 
   it('have no look where there is one look', () => {
-    expect(stepsFor({ canImport: true, looks: false })).toEqual(['import', 'habits', 'done']);
+    expect(stepsFor({ canImport: true, looks: false })).toEqual(['habits', 'import', 'done']);
     expect(stepsFor({ canImport: false, looks: false })).toEqual(['habits', 'done']);
   });
 

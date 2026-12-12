@@ -2,16 +2,18 @@
  * Onboarding's steps, pure: which of them a run has, and how a run is walked.
  *
  * The look and the accent in one panel (with the language as a small control of
- * its own), the import of version 1's data where there is something to import,
- * the habits people differ on (a click, the wheel, the home screen, the next file, the time left and
- * the history), and what to know before the first film.
+ * its own), the habits people differ on (a click, the wheel, the home screen, the next file, the time
+ * left and the history), the import of version 1's data where there is something to import, and what
+ * to know before the first film. The import comes after the habits: it takes a setting only where this
+ * player still has its default (`import-v1/merge.ts`), so a habit just picked is not overwritten, and
+ * its restart comes back at the last step rather than in the middle of the set-up.
  *
  * The list is decided once, as onboarding opens. A step whose subject the
  * host does not have is not in it at all: a run never stops at a step with
  * nothing to do.
  */
 
-export const ALL_STEPS = ['look', 'import', 'habits', 'done'] as const;
+export const ALL_STEPS = ['look', 'habits', 'import', 'done'] as const;
 export type OnboardingStep = (typeof ALL_STEPS)[number];
 
 export interface StepCaps {
