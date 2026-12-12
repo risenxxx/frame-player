@@ -1499,6 +1499,7 @@ export function forgetRecent(path: string, reload = true) {
   dropRecent((r) => r.id === id);
   // A read of the list begun before this must not publish the card again: a new one replaces it.
   if (reload) void loadRecent();
+  else recentReads.begin();
   // So that a later import from version 1 does not bring it back; taken back with the removal.
   noteForgotten(id);
   forgetInPending((other) => other === id);
