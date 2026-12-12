@@ -337,11 +337,13 @@ impl ThumbSession {
     fn open_fit(path: &str, max_w: u32, max_h: u32) -> Result<Self, String> {
         let guard = ReadGuard::new(STALL_BYTES, None);
         let ictx = open_input(path, &guard).map_err(|e| format!("open: {e}"))?;
-        Self::from_input(ictx, max_w, max_h, guard)
+        Self::from_input(ictx, max_w, max_h, &guard)
     }
 
-    /// A session over a context `open_input` opened with `guard`.
-    fn from_input(ictx: ffmpeg::format::context::Input, max_w: u32, max_h: u32, guard: Arc<ReadGuard>) -> Result<Self, String> {
+    /// A session over a context `open_input` opened with `guard`. Borrowed, and cloned into the
+    /// session only once it is made: on an early error `ictx` closes here while the caller's `guard`
+    /// is still alive, so its interrupt callback never points at a freed guard.
+    fn from_input(ictx: ffmpeg::format::context::Input, max_w: u32, max_h: u32, guard: &Arc<ReadGuard>) -> Result<Self, String> {
         let stream = ictx
             .streams()
             .best(media::Type::Video)
@@ -400,7 +402,7 @@ impl ThumbSession {
             cells: false,
             pq: None,
             pq_rgb: None,
-            guard,
+            guard: Arc::clone(guard),
             read_error: None,
         })
     }
@@ -959,9 +961,24 @@ fn cache_gate() -> MutexGuard<'static, Purges> {
     CACHE_GATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `Purges::count`, mirrored for reading without the gate: a purge holds the gate while it deletes
+/// files (a whole cache, for a clear), and the page reads the count on its own thread as it asks for
+/// a poster (`host/thumbs.ts`), which must not wait for that. Written only under the gate, by
+/// `bump`, before the purge deletes anything: a writer that read the old count is refused at its
+/// commit (which takes the gate, so it comes after the deletions), and one that read the new count
+/// started after the purge, exactly as if it had waited for the gate.
+static PURGE_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// One more purge, under the gate: the count it is known by.
+fn bump(gate: &mut Purges) -> u64 {
+    gate.count += 1;
+    PURGE_COUNT.store(gate.count, Ordering::SeqCst);
+    gate.count
+}
+
 /// What a writer notes when it starts making something for the disk caches.
 pub(crate) fn cache_epoch() -> u64 {
-    cache_gate().count
+    PURGE_COUNT.load(Ordering::SeqCst)
 }
 
 /// The purge count a page request carried (`cache_epoch`, read synchronously when the page asked), as
@@ -1140,8 +1157,7 @@ fn thumbs_dir() -> Option<PathBuf> {
 /// a fingerprint being made, a storyboard handed to its saving thread — is
 /// revoked, not raced: its commit sees this (`commit_cache_write`).
 fn revoke(gate: &mut Purges, what: &str) {
-    gate.count += 1;
-    let at = gate.count;
+    let at = bump(gate);
     gate.forgotten.get_or_insert_with(HashMap::new).insert(what.to_string(), at);
 }
 
@@ -1170,8 +1186,7 @@ pub fn clear_thumb_cache() {
     // wrote and nothing filed yet.
     sweep_poster_frames();
     let mut gate = cache_gate();
-    gate.count += 1;
-    gate.cleared = gate.count;
+    gate.cleared = bump(&mut gate);
     gate.forgotten = None;
     crate::intro::disk::clear();
     if let Some(posters) = posters_dir() {
@@ -1265,7 +1280,7 @@ enum PosterOutcome {
     Frame,
     /// None, and none will come from this file as it is: remembered (`FAILED_EXT`).
     Never,
-    /// None this time (a deadline missed, an error reading the disk): asked again at the next launch.
+    /// None this time (a budget run out, an error reading the disk): asked again at the next launch.
     NotNow,
 }
 
@@ -1273,12 +1288,17 @@ enum PosterOutcome {
 /// file was opened, and if not, whether the error says the file is no video FFmpeg can read (rather
 /// than that the disk could not be read).
 ///
-/// **A frame decoded while the reads stalled is not kept**: the stall is a hole of zeros, and a frame
-/// next to one is a picture of the hole. A frame decoded before the deadline ran out is kept (the
-/// forward decode to the exact time stops there with a frame in hand, `frame_at`).
+/// **A frame decoded while the reads stalled is not kept**: the stall may be a hole of zeros, and a
+/// frame next to one is a picture of the hole. Nor is the stall remembered, as it is not proof of a
+/// hole: a complete Matroska file without cues reads its way to the seek's target, and a long way
+/// into a high-bitrate remux can be more than `POSTER_STALL_BYTES` of real data. Such a file is
+/// skipped for the rest of the run and costs at most the budget once per launch; an incomplete
+/// download is told apart before the decode where the system can tell it (`incomplete_on_disk`)
+/// and remembered there. A frame decoded before the deadline ran out is kept (the forward decode to
+/// the exact time stops there with a frame in hand, `frame_at`).
 fn poster_outcome(decoded: bool, trip: Trip, opened: Result<(), bool>) -> PosterOutcome {
     match (decoded, trip, opened) {
-        (_, Trip::Stalled, _) => PosterOutcome::Never,
+        (_, Trip::Stalled, _) => PosterOutcome::NotNow,
         (true, _, _) => PosterOutcome::Frame,
         (false, Trip::Late, _) => PosterOutcome::NotNow,
         (false, Trip::No, Err(false)) => PosterOutcome::NotNow,
@@ -1324,16 +1344,23 @@ fn open_error_is_the_file(e: &ffmpeg::Error) -> bool {
 /// under `id` as the frames captured during playback are (`file_poster`), and answered fitted to the
 /// card, so the next launch reads it (`poster_saved`) instead of opening the file; and a file that
 /// gives no poster is remembered beside the posters, keyed by its size and mtime (`FailMark`), and not
-/// opened again until it changes. A decode that ran out of time is not remembered (a sleeping disk is
-/// no reason to give up on a file), only for the rest of this run (`POSTER_LATE`), so the small card's
-/// retry after a large card's failure does not spend the budget twice. Without an `id` (the queue's
+/// opened again until it changes. A decode that ran out of its budget is not remembered (a sleeping
+/// disk is no reason to give up on a file, nor a long seek through real data, `poster_outcome`), only
+/// for the rest of this run (`POSTER_LATE`), so the small card's retry after a large card's failure
+/// does not spend the budget twice.
+///
+/// **The deadline is cooperative**: FFmpeg asks the interrupt callback between reads, so it bounds
+/// a slow disk, not a read the system never returns from (a network share that stopped answering).
+/// Such a read holds this task's worker, as the `metadata` call above would before FFmpeg is even
+/// reached; the page asks for one card at a time, so it holds the cards after it too, until the
+/// system gives the read up. Without an `id` (the queue's
 /// and the stills' posters) nothing is remembered, not even for the run.
 fn poster_decode(id: &str, path: &str, pos: f64, card: Option<u32>, asked: Option<u64>) -> Result<Vec<u8>, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("file is gone: {e}"))?;
     let mark = FailMark::of(path, &meta);
     let remember = !id.is_empty();
     if remember && late_this_run(&mark) {
-        return Err("no poster: this file was too slow to read earlier in this run".into());
+        return Err("no poster: this file ran out of its read budget earlier in this run".into());
     }
     if remember && failed_before(id, &mark) {
         return Err("no poster: this file gave none before".into());
@@ -1366,7 +1393,7 @@ fn poster_decode(id: &str, path: &str, pos: f64, card: Option<u32>, asked: Optio
         Err(e) => (Err(format!("open: {e}")), Err(open_error_is_the_file(&e))),
         Ok(ictx) => {
             let mut read_error = None;
-            let frame = ThumbSession::from_input(ictx, max_w, max_h, guard.clone()).and_then(|mut s| {
+            let frame = ThumbSession::from_input(ictx, max_w, max_h, &guard).and_then(|mut s| {
                 let r = s.frame_at(pos.max(0.0), MAX_INTERVAL);
                 read = s.guard.unproductive();
                 read_error = s.read_error.take();
@@ -1404,7 +1431,7 @@ fn poster_decode(id: &str, path: &str, pos: f64, card: Option<u32>, asked: Optio
             Err(frame.err().unwrap_or_else(|| "no poster: the reads found no picture".into()))
         }
         PosterOutcome::NotNow => {
-            if remember && trip == Trip::Late {
+            if remember && trip != Trip::No {
                 POSTER_LATE.lock().unwrap_or_else(|e| e.into_inner()).insert(mark);
             }
             Err(frame.err().unwrap_or_else(|| "no poster this time".into()))
@@ -1412,8 +1439,13 @@ fn poster_decode(id: &str, path: &str, pos: f64, card: Option<u32>, asked: Optio
     }
 }
 
-/// The name a poster's log line goes by: the file's name, never its folder.
+/// The name a poster's log line goes by: the file's name, never its folder, and not even that for a
+/// file the player keeps no traces of (`is_private`): the chapter stills still decode those, and the
+/// log is a file on disk.
 fn log_name(path: &str) -> &str {
+    if is_private(path) {
+        return "(a private file)";
+    }
     Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path)
 }
 
@@ -1439,7 +1471,8 @@ fn file_decoded_poster(id: &str, source: &str, epoch: u64, jpeg: &[u8]) {
     }
 }
 
-/// Files that ran out of time this run (`poster_decode`): not opened again until the next launch.
+/// Files whose decode ran out of its budget this run, time or bytes (`poster_decode`): not opened again
+/// until the next launch.
 static POSTER_LATE: Mutex<std::collections::BTreeSet<FailMark>> = Mutex::new(std::collections::BTreeSet::new());
 
 fn late_this_run(mark: &FailMark) -> bool {
@@ -2196,7 +2229,7 @@ mod tests {
             let opened = started.elapsed();
             let duration = ictx.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE);
             let (w, h) = poster_box(0);
-            let mut s = ThumbSession::from_input(ictx, w, h, guard.clone()).expect("session");
+            let mut s = ThumbSession::from_input(ictx, w, h, &guard).expect("session");
             let r = s.frame_at(duration * at, MAX_INTERVAL);
             let total = guard.bytes_read();
             drop(s);
@@ -2235,10 +2268,11 @@ mod tests {
         // A frame, in time or with the deadline passed during the decode forward: kept.
         assert_eq!(poster_outcome(true, Trip::No, Ok(())), Frame);
         assert_eq!(poster_outcome(true, Trip::Late, Ok(())), Frame);
-        // Reads that stalled: a hole of zeros, whatever came out, and whether it opened at all.
-        assert_eq!(poster_outcome(true, Trip::Stalled, Ok(())), Never);
-        assert_eq!(poster_outcome(false, Trip::Stalled, Ok(())), Never);
-        assert_eq!(poster_outcome(false, Trip::Stalled, Err(false)), Never);
+        // Reads that stalled: maybe a hole of zeros, so no frame is kept, whether it opened or not;
+        // and not proof of one (a long seek through a file without cues), so not remembered.
+        assert_eq!(poster_outcome(true, Trip::Stalled, Ok(())), NotNow);
+        assert_eq!(poster_outcome(false, Trip::Stalled, Ok(())), NotNow);
+        assert_eq!(poster_outcome(false, Trip::Stalled, Err(false)), NotNow);
         // Out of time without a frame: maybe the disk, tried again next launch.
         assert_eq!(poster_outcome(false, Trip::Late, Ok(())), NotNow);
         assert_eq!(poster_outcome(false, Trip::Late, Err(true)), NotNow);
@@ -2272,21 +2306,38 @@ mod tests {
     /// while it decoded stays.
     #[test]
     fn a_decoded_poster_never_replaces_a_filed_one() {
-        use super::{cache_epoch, file_cache};
+        use super::{cache_epoch, file_cache, poster_bytes};
         let dir = std::env::temp_dir().join(format!("fp-poster-fill-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("poster.fpp");
         let source = format!("/fp-test-{}-fill/film.mkv", std::process::id());
         let epoch = cache_epoch();
-        assert!(file_cache(&file, &source, None, epoch, b"captured", true).unwrap());
-        assert!(!file_cache(&file, &source, None, epoch, b"decoded", false).unwrap());
-        assert_eq!(std::fs::read(&file).unwrap(), b"captured");
+        let (captured, decoded) = (poster_bytes(&source, b"captured"), poster_bytes(&source, b"decoded"));
+        assert!(file_cache(&file, &source, None, epoch, &captured, true).unwrap());
+        assert!(!file_cache(&file, &source, None, epoch, &decoded, false).unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), captured);
         // Nothing left over from the refused write.
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::remove_file(&file).unwrap();
-        assert!(file_cache(&file, &source, None, epoch, b"decoded", false).unwrap());
-        assert_eq!(std::fs::read(&file).unwrap(), b"decoded");
+        assert!(file_cache(&file, &source, None, epoch, &decoded, false).unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), decoded);
+        // A file there that is no poster (a torn or foreign header) is a gap the decode fills.
+        std::fs::write(&file, b"FPP?garbage").unwrap();
+        assert!(file_cache(&file, &source, None, epoch, &decoded, false).unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), decoded);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The page reads the purge count while a purge holds the gate (a clear deleting files) without
+    /// waiting for it, and reads the purge's own count: a write that noted it is not refused by it.
+    #[test]
+    fn the_purge_count_is_read_while_a_purge_holds_the_gate() {
+        use super::{bump, cache_epoch, cache_gate};
+        let mut gate = cache_gate();
+        let at = bump(&mut gate);
+        // With the gate's mutex behind it, this read would wait for the guard held just above.
+        assert!(cache_epoch() >= at);
+        drop(gate);
     }
 
     /// A request holds its filing to the count the page read when it asked: the entry removed after
@@ -3151,7 +3202,9 @@ fn file_poster(file: &Path, source: &str, id: Option<&str>, epoch: u64, bytes: &
 
 /// `file_poster`, and with `replace` false only into a gap: a poster the start screen decoded never
 /// takes the place of one captured during playback that was filed while it decoded (the check and the
-/// rename are under the gate, as every poster write is).
+/// rename are under the gate, as every poster write is). A file there that is no poster
+/// (`poster_parse`, the test `poster_saved` reads it by) is a gap too: left, it would send the card
+/// to a decode at every launch.
 fn file_cache(file: &Path, source: &str, id: Option<&str>, epoch: u64, bytes: &[u8], replace: bool) -> Result<bool, String> {
     let dir = file.parent().ok_or("no poster folder")?;
     let tmp = dir.join(tmp_name(source));
@@ -3159,7 +3212,8 @@ fn file_cache(file: &Path, source: &str, id: Option<&str>, epoch: u64, bytes: &[
         let _ = std::fs::remove_file(&tmp);
         return Err(e.to_string());
     }
-    if !commit_write(source, id, epoch, || (replace || !file.exists()) && std::fs::rename(&tmp, file).is_ok()) {
+    let gap = || std::fs::read(file).ok().and_then(|b| poster_parse(&b).map(|_| ())).is_none();
+    if !commit_write(source, id, epoch, || (replace || gap()) && std::fs::rename(&tmp, file).is_ok()) {
         let _ = std::fs::remove_file(&tmp);
         return Ok(false);
     }

@@ -682,6 +682,7 @@ impl MpvModule {
 
     /// The disk caches' purge count, read synchronously as a poster is asked for (`host/thumbs.ts`): the
     /// request's filing is held to it, not to when its task gets a worker (thumbs.rs `cache_epoch`).
+    /// Lock-free, so a purge deleting files meanwhile does not hold the page up.
     pub fn cache_epoch(&self) -> f64 {
         thumbs::cache_epoch() as f64
     }

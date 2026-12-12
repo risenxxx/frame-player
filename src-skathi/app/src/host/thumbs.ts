@@ -138,8 +138,21 @@ export function clearThumbCache(): Promise<void> {
  * this call refuses the filing however long the decode waited in the host's queue.
  */
 export function posterFrame(arg: { path: string; pos: number; id?: string }): Promise<ArrayBuffer> {
-  const epoch = mpv.cacheEpoch();
-  return call('thumbs.posterFrame', () => mpv.posterFrame(String(arg.path ?? ''), Number(arg.pos) || 0, String(arg.id ?? ''), epoch).then(arrayBuffer));
+  const id = String(arg.id ?? '');
+  const epoch = requestEpoch(id);
+  return call('thumbs.posterFrame', () => mpv.posterFrame(String(arg.path ?? ''), Number(arg.pos) || 0, id, epoch).then(arrayBuffer));
+}
+
+/**
+ * The purge count a poster request carries: read only for one that files something (`id`), and
+ * counted under a name of its own, as it is a native call that `call` does not wrap (it has to
+ * happen now, not inside the request's promise chain). A request without an id files nothing, and
+ * the host ignores its count.
+ */
+function requestEpoch(id: string): number {
+  if (!id) return 0;
+  count('thumbs.cacheEpoch');
+  return mpv.cacheEpoch();
 }
 
 /**
@@ -147,9 +160,10 @@ export function posterFrame(arg: { path: string; pos: number; id?: string }): Pr
  * pixels; the frame fits its 16:9 box (0: the widest the host makes). `id` as for `posterFrame`.
  */
 export function posterFrameWide(arg: { path: string; pos: number; width?: number; id?: string }): Promise<ArrayBuffer> {
-  const epoch = mpv.cacheEpoch();
+  const id = String(arg.id ?? '');
+  const epoch = requestEpoch(id);
   return call('thumbs.posterFrameWide', () =>
-    mpv.posterFrameWide(String(arg.path ?? ''), Number(arg.pos) || 0, devicePixels(arg.width), String(arg.id ?? ''), epoch).then(arrayBuffer),
+    mpv.posterFrameWide(String(arg.path ?? ''), Number(arg.pos) || 0, devicePixels(arg.width), id, epoch).then(arrayBuffer),
   );
 }
 

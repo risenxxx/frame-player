@@ -218,4 +218,12 @@ describe('posters without the native module', () => {
     await expect(posterFrame({ path: '/films/a.mkv', pos: 10, id: 'a' })).rejects.toThrow(/no native module/);
     await expect(posterFrameWide({ path: '/films/a.mkv', pos: 10, width: 550, id: 'a' })).rejects.toThrow(/no native module/);
   });
+
+  it('read the purge count only for a request that files, and count it', async () => {
+    const before = calls['thumbs.cacheEpoch'] ?? 0;
+    await expect(posterFrame({ path: '/films/a.mkv', pos: 10 })).rejects.toThrow();
+    expect(calls['thumbs.cacheEpoch'] ?? 0).toBe(before);
+    await expect(posterFrame({ path: '/films/a.mkv', pos: 10, id: 'a' })).rejects.toThrow();
+    expect(calls['thumbs.cacheEpoch']).toBe(before + 1);
+  });
 });
