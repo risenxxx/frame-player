@@ -664,19 +664,27 @@ impl MpvModule {
     }
 
     #[task]
-    pub fn poster_frame(&self, path: String, pos: f64) -> Result<Vec<u8>, String> {
-        thumbs::poster_frame(path, pos)
+    /// `id`: the start screen's entry, empty for any other caller (thumbs.rs `poster_decode`).
+    pub fn poster_frame(&self, path: String, pos: f64, id: String, epoch: f64) -> Result<Vec<u8>, String> {
+        thumbs::poster_frame(path, pos, id, thumbs::request_epoch(epoch))
     }
 
     #[task]
-    pub fn poster_frame_wide(&self, path: String, pos: f64, width: u32) -> Result<Vec<u8>, String> {
-        thumbs::poster_frame_wide(path, pos, width)
+    pub fn poster_frame_wide(&self, path: String, pos: f64, width: u32, id: String, epoch: f64) -> Result<Vec<u8>, String> {
+        thumbs::poster_frame_wide(path, pos, width, id, thumbs::request_epoch(epoch))
     }
 
     /// A `#[task]`: a poster scaled down to a card is a decode and an encode.
     #[task]
     pub fn poster_saved(&self, id: String, width: u32) -> Result<Vec<u8>, String> {
         thumbs::poster_saved(id, width)
+    }
+
+    /// The disk caches' purge count, read synchronously as a poster is asked for (`host/thumbs.ts`): the
+    /// request's filing is held to it, not to when its task gets a worker (thumbs.rs `cache_epoch`).
+    /// Lock-free, so a purge deleting files meanwhile does not hold the page up.
+    pub fn cache_epoch(&self) -> f64 {
+        thumbs::cache_epoch() as f64
     }
 
     /// Where mpv is to write the frame a poster is made from (emptied first).

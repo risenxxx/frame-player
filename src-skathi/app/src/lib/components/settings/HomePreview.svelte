@@ -26,25 +26,31 @@
   const px = (n: number) => Math.max(1, Math.round(n * k * dpr)) / dpr;
   /// The home's lengths (its own pixels), as CSS variables of the picture.
   const LENGTHS = {
-    top: 120, side: 80, bottom: 60, 'col-top': 60, 'col-w': 460, 'col-pad-top': 80, 'col-pad': 48, 'main-top': 40,
+    top: 120, side: 80, bottom: 60, 'center-side': 40, 'center-bottom': 24, 'col-top': 60, 'col-w': 460, 'col-pad-top': 80, 'col-pad': 48, 'main-top': 40,
     'name-gap': 14, 'title-h': 64, 'hint-h': 24, 'ways-gap': 12, 'ways-top': 10, 'way-y': 12, 'way-x': 26,
     'way-h': 24, 'way-r': 10, 'body-top': 70, 'tabs-gap': 22, 'tabs-below': 16, 'head-below': 14, 'head-h': 24,
-    'rail-gap': 16, 'rail-below': 30, 'card-gap': 8, 'name-h': 22, 'pic-r': 9, seen: 5, 'row-h': 64,
-    'row-below': 10, 'row-x': 20, 'row-r': 12, hair: 1,
+    'rail-gap': 16, 'rail-below': 30, 'card-gap': 8, 'name-h': 22, 'pic-r': 9, seen: 3,
+    'tor-h': 108, 'tor-pic': 192, 'tor-gap': 12, 'tor-x': 12, 'tor-r': 12, 'tor-bar': 3, hair: 1,
   } as const;
   /// Type sizes: not rounded, the rasterizer takes any size; their line boxes are lengths above.
   const FONTS = { title: 52, 'title-col': 44, text: 18, small: 16 } as const;
+  /// The width the rails and the torrents share, as the layout has it.
+  const room = $derived(
+    layout === 'columns' ? width - px(460) - 2 * px(48) : width - 2 * px(layout === 'center' ? 40 : 80),
+  );
   /// The cards of a rail, as many as it shows, in whole device pixels across the width they share.
   const cardW = $derived.by(() => {
     const count = layout === 'columns' ? 3 : 5;
-    const room = layout === 'columns' ? width - px(460) - 2 * px(48) : width - 2 * px(80);
     return Math.floor(((room - (count - 1) * px(16)) * dpr) / count) / dpr;
   });
+  /// A torrent's card: two side by side, as on the home, each the home's 340 where that fits.
+  const torW = $derived(Math.min(px(340), Math.floor(((room - px(12)) * dpr) / 2) / dpr));
   const vars = $derived(
     [
       ...Object.entries(LENGTHS).map(([name, n]) => `--hp-${name}: ${px(n)}px`),
       ...Object.entries(FONTS).map(([name, n]) => `--hp-f-${name}: ${(n * k).toFixed(3)}px`),
       `--hp-card-w: ${cardW}px`,
+      `--hp-tor-w: ${torW}px`,
       `--hp-pic-h: ${Math.round(((cardW * 9) / 16) * dpr) / dpr}px`,
     ].join('; '),
   );
@@ -73,7 +79,7 @@
     return `--sky1: ${sky1}; --sky2: ${sky2}; --sun: ${sun}; --hill1: ${hill1}; --hill2: ${hill2}`;
   };
   /// How far a sample has been watched, in whole device pixels of its card.
-  const seen = (i: number) => Math.round(cardW * SEEN[i] * dpr) / dpr;
+  const seen = (i: number, of = cardW) => Math.round(of * SEEN[i] * dpr) / dpr;
   const left = $derived(layout === 'columns');
 </script>
 
@@ -112,11 +118,19 @@
 
 {#snippet list()}
   <div class="hp-head"><span>{t('start.torrents')}</span></div>
-  {#each torrents as row, i (i)}
-    <div class="hp-row">
-      <span class="hp-rowname">{row?.name ?? t(TORRENTS[i])}</span>
-    </div>
-  {/each}
+  <div class="hp-tgrid">
+    {#each torrents as row, i (i)}
+      <div class="hp-tor">
+        {#if row}
+          <span class="hp-tpic"></span>
+        {:else}
+          <span class="hp-tpic hp-sample" style={palette(i)}><span class="hp-sun"></span><span class="hp-hill"></span></span>
+        {/if}
+        <span class="hp-rowname">{row?.name ?? t(TORRENTS[i])}</span>
+        {#if !row}<span class="hp-tbar" style="width: {seen(i, torW - px(192))}px"></span>{/if}
+      </div>
+    {/each}
+  </div>
 {/snippet}
 
 <div class="hp" style="width: {width}px; height: {px(H)}px; {vars}" aria-hidden="true">
@@ -160,6 +174,10 @@
     align-items: center;
     padding: var(--hp-top) var(--hp-side) var(--hp-bottom);
     color: var(--fg);
+  }
+
+  .hp-home.center {
+    padding: var(--hp-top) var(--hp-center-side) var(--hp-center-bottom);
   }
 
   .hp-home.columns {
@@ -336,13 +354,45 @@
     line-height: var(--hp-name-h);
   }
 
-  .hp-row {
+  /* The torrents as the home has them: cards two to a row, a 16:9 picture at the card's height. */
+  .hp-tgrid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--hp-tor-gap);
+  }
+
+  .hp-tor {
+    position: relative;
     display: flex;
     align-items: center;
-    height: var(--hp-row-h);
-    margin-bottom: var(--hp-row-below);
-    padding: 0 var(--hp-row-x);
-    border-radius: var(--hp-row-r);
+    width: var(--hp-tor-w);
+    height: var(--hp-tor-h);
+    overflow: hidden;
+    border-radius: var(--hp-tor-r);
     background: var(--card);
+  }
+
+  .hp-tpic {
+    flex: none;
+    width: var(--hp-tor-pic);
+    height: 100%;
+    border-radius: 0;
+  }
+
+  .hp-tpic:not(.hp-sample) {
+    background: var(--card-hi);
+  }
+
+  .hp-tor .hp-rowname {
+    min-width: 0;
+    padding: 0 var(--hp-tor-x);
+  }
+
+  .hp-tbar {
+    position: absolute;
+    left: var(--hp-tor-pic);
+    bottom: 0;
+    height: var(--hp-tor-bar);
+    background: var(--accent-bar);
   }
 </style>
