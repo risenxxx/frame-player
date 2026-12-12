@@ -699,8 +699,13 @@ export function setPinned(items: readonly RecentItem[], on: boolean) {
   const pins = pinsLoad();
   const positions = positionsLoad();
   for (const item of history.recent) item.pinned = item.id in pins;
-  // An entry that was there for its pin alone.
-  dropRecent((item) => !item.pinned && !(item.id in positions));
+  // An entry that was there for its pin alone leaves, and its saved poster with it, which also
+  // refuses one still being decoded for its card (`dropPoster`). The file playing keeps its own.
+  const alone = (item: RecentItem) => !item.pinned && !(item.id in positions);
+  const playing = player.filePath ? sourceId(player.filePath) : null;
+  const gone = history.recent.filter(alone).map((item) => item.id).filter((id) => id !== playing);
+  dropRecent(alone);
+  for (const id of gone) dropPoster(id);
 }
 
 export function loadHistoryPrefs() {
@@ -1201,7 +1206,13 @@ async function readPoster(ask: PosterAsk): Promise<boolean> {
   const mark = { width: ask.width, wide: ask.wide };
   posterDone.set(id, mark);
   const token = posterToken(id);
-  const buf = await posterOf({ ...item }, ask);
+  // Asked again before each decode starts: one started after a clear or a deletion would file a
+  // poster for an entry that is gone (the host refuses only the writes begun before it).
+  const stillAllowed = () => {
+    const now = history.recent.find((r) => r.id === id);
+    return !!now && posterAllowed(now, token);
+  };
+  const buf = await posterOf({ ...item }, ask, stillAllowed);
   // Asked again at another width meanwhile (a later call; the reads are tasks and land in any
   // order): that read's picture is the one to keep, whichever finishes last.
   const superseded = posterDone.get(id) !== mark;
@@ -1281,7 +1292,11 @@ export async function posterRenewed(id: string) {
   posterDone.set(id, { width: ask.width, wide: true });
 }
 
-async function posterOf(item: RecentItem, ask: { width: number; wide: boolean }): Promise<ArrayBuffer | null> {
+async function posterOf(
+  item: RecentItem,
+  ask: { width: number; wide: boolean },
+  allowed: () => boolean,
+): Promise<ArrayBuffer | null> {
   // A poster captured while the file played beats anything decodable now: it
   // exists for entries whose file is incomplete, gone or unreadable, and it
   // was chosen for looking like a picture rather than for sitting at a
@@ -1290,10 +1305,13 @@ async function posterOf(item: RecentItem, ask: { width: number; wide: boolean })
   if (saved) return saved;
   const source = await posterSource(item);
   // Asked again here: the folder may have been excluded since the list was read.
-  if (!source || isPrivatePath(source)) return null;
-  const small = () => posterFrame({ path: source, pos: item.pos }).catch(() => null);
+  if (!source || isPrivatePath(source) || !allowed()) return null;
+  // With the entry's id the host files what it decodes as this entry's saved poster, read above at
+  // the next launch, and remembers a file that gives none (an incomplete download) until it changes.
+  const small = () =>
+    allowed() ? posterFrame({ path: source, pos: item.pos, id: item.id }).catch(() => null) : Promise.resolve(null);
   if (!ask.wide) return small();
-  return posterFrameWide({ path: source, pos: item.pos, width: ask.width }).catch(small);
+  return posterFrameWide({ path: source, pos: item.pos, width: ask.width, id: item.id }).catch(small);
 }
 
 /**
@@ -1461,8 +1479,13 @@ export function clearRecent() {
       console.warn(`clearing ${key} failed:`, e);
     }
   }
+  // The saved posters were pictures of those entries: each is forgotten as a removed entry's is,
+  // which also refuses a poster still being decoded for its card (`dropPoster`). The file playing
+  // keeps its own (`prunePostersNow`).
+  const playing = player.filePath ? sourceId(player.filePath) : null;
+  const gone = history.recent.map((item) => item.id).filter((id) => id !== playing);
   dropRecent(() => true);
-  // The saved posters were pictures of those entries.
+  for (const id of gone) dropPoster(id);
   prunePostersNow();
   showOsd(t('osd.recent_cleared'));
 }

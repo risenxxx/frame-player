@@ -110,6 +110,163 @@ const PTS_EPS: f64 = 1e-4;
 /// shown in HDR on the preview layer (ROADMAP-v2 V2-12, step 5).
 const CACHE_MAGIC: u32 = 0x4B54_4237;
 
+// ---- A budget for every read outside playback -----------------------------
+//
+// libavformat bounds nothing one call reads. A Matroska file whose seek lands in a hole of an
+// incomplete download (a sparse file: the holes read back as zeros, at memory speed and with no disk
+// I/O) resyncs byte by byte towards the end of the file: measured, ~10.7 GiB read at a full core for
+// ~22 s for one start-screen card, on every launch. Every session here is opened with an interrupt
+// callback (`ReadGuard`) that ends such a read, and a poster's decode has a deadline as well.
+
+/// What a session may read without the demuxer handing over one packet, for the storyboard, the hover
+/// and the black bars: far more than a healthy seek reads (a Matroska file without cues reads its way
+/// to the target: ~100 MB for ten seconds of an 80 Mbit/s remux), while a hole of zeros goes by at
+/// ~500 MiB/s, so this ends one in half a second. Bytes, not time: a slow disk does not cut a hover.
+const STALL_BYTES: i64 = 256 << 20;
+/// The same for a poster, which reads one keyframe from its seek on. Measured (`poster_smoke`, 18
+/// healthy files, 2160p HEVC HDR/DV WEB-DL, an 80 Mbit/s UHD remux, AVI, MP4): 0.9–12 MB read in all,
+/// open included.
+const POSTER_STALL_BYTES: i64 = 64 << 20;
+/// How long a poster's decode may take, open to frame. The same files took 19–197 ms each, cold or
+/// warm alike (NVMe; the 4K HEVC keyframe's decode is most of it), so a slower disk keeps several
+/// times that. A decode past it is not remembered as a failure (`poster_outcome`).
+const POSTER_DEADLINE: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Why a guarded read was stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Trip {
+    No,
+    /// Too many bytes read without a packet: what a hole of zeros looks like (`STALL_BYTES`).
+    Stalled,
+    /// Past the deadline (`POSTER_DEADLINE`): a slow or sleeping disk as much as a bad file.
+    Late,
+}
+
+/// The decision of the interrupt callback, pure: `read` bytes since the last packet against `stall`,
+/// and the clock against the deadline.
+fn read_budget(read: i64, stall: i64, now: std::time::Instant, deadline: Option<std::time::Instant>) -> Trip {
+    if read > stall {
+        Trip::Stalled
+    } else if deadline.is_some_and(|d| now >= d) {
+        Trip::Late
+    } else {
+        Trip::No
+    }
+}
+
+/// The budget of one session's reads: what its interrupt callback (`guard_interrupt`) consults at
+/// every read FFmpeg makes from the file (each `ffurl_read`, about every 32 KB). Once tripped it stays
+/// tripped, so every read after it fails at once and the call under way unwinds.
+struct ReadGuard {
+    /// The context being read, null until `open_input` has allocated it.
+    ctx: std::sync::atomic::AtomicPtr<ffmpeg::ffi::AVFormatContext>,
+    /// `bytes_read` of the context's I/O at the last packet.
+    mark: std::sync::atomic::AtomicI64,
+    stall: i64,
+    deadline: Option<std::time::Instant>,
+    tripped: std::sync::atomic::AtomicU8,
+}
+
+impl ReadGuard {
+    fn new(stall: i64, deadline: Option<std::time::Duration>) -> Arc<Self> {
+        Arc::new(ReadGuard {
+            ctx: std::sync::atomic::AtomicPtr::new(std::ptr::null_mut()),
+            mark: std::sync::atomic::AtomicI64::new(0),
+            stall,
+            deadline: deadline.map(|d| std::time::Instant::now() + d),
+            tripped: std::sync::atomic::AtomicU8::new(0),
+        })
+    }
+
+    /// How many bytes the context's I/O has read in all; 0 before it has one.
+    fn bytes_read(&self) -> i64 {
+        let ctx = self.ctx.load(Ordering::Relaxed);
+        if ctx.is_null() {
+            return 0;
+        }
+        // SAFETY: `ctx` is the context this guard was installed in, set by `open_input` right after
+        // allocating it and read only while it is open: by its own interrupt callback (FFmpeg's thread
+        // reading it) and by its session, which owns it, between calls into it.
+        unsafe {
+            let pb = (*ctx).pb;
+            if pb.is_null() { 0 } else { (*pb).bytes_read }
+        }
+    }
+
+    /// The demuxer handed over a packet: what was read up to here was data.
+    fn progress(&self) {
+        self.mark.store(self.bytes_read(), Ordering::Relaxed);
+    }
+
+    /// Bytes read since the last packet.
+    fn unproductive(&self) -> i64 {
+        self.bytes_read() - self.mark.load(Ordering::Relaxed)
+    }
+
+    fn tripped(&self) -> Trip {
+        match self.tripped.load(Ordering::Relaxed) {
+            0 => Trip::No,
+            1 => Trip::Stalled,
+            _ => Trip::Late,
+        }
+    }
+
+    /// The callback's body: true stops the read under way, and every one after it.
+    fn interrupt(&self) -> bool {
+        if self.tripped() != Trip::No {
+            return true;
+        }
+        match read_budget(self.unproductive(), self.stall, std::time::Instant::now(), self.deadline) {
+            Trip::No => false,
+            trip => {
+                self.tripped.store(if trip == Trip::Stalled { 1 } else { 2 }, Ordering::Relaxed);
+                true
+            }
+        }
+    }
+}
+
+extern "C" fn guard_interrupt(opaque: *mut std::ffi::c_void) -> std::ffi::c_int {
+    // SAFETY: `opaque` is the `ReadGuard` `open_input` installed, which the session keeps alive (an
+    // `Arc` dropped after the context). It does not panic, and a panic must not cross into C anyway.
+    let guard = unsafe { &*(opaque as *const ReadGuard) };
+    std::ffi::c_int::from(guard.interrupt())
+}
+
+/// `ffmpeg::format::input` with `guard` as the context's interrupt callback from before the file is
+/// opened, so probing and reading the header are under it too. The caller keeps `guard` alive for as
+/// long as the context (`ThumbSession::guard`; a local outliving the context in `keyframe_gap`).
+fn open_input(path: &str, guard: &Arc<ReadGuard>) -> Result<ffmpeg::format::context::Input, ffmpeg::Error> {
+    let cpath = std::ffi::CString::new(path).map_err(|_| ffmpeg::Error::InvalidData)?;
+    // SAFETY: the context is allocated here and either handed to `Input`, which closes it, or freed by
+    // `avformat_open_input` on failure (or closed below when the stream info fails). The callback's
+    // opaque pointer stays valid as long as `guard` does (the caller's promise above).
+    unsafe {
+        let mut ps = ffmpeg::ffi::avformat_alloc_context();
+        if ps.is_null() {
+            return Err(ffmpeg::Error::Unknown);
+        }
+        (*ps).interrupt_callback = ffmpeg::ffi::AVIOInterruptCB {
+            callback: Some(guard_interrupt),
+            opaque: Arc::as_ptr(guard) as *mut std::ffi::c_void,
+        };
+        guard.ctx.store(ps, Ordering::Relaxed);
+        let r = ffmpeg::ffi::avformat_open_input(&mut ps, cpath.as_ptr(), std::ptr::null(), std::ptr::null_mut());
+        if r < 0 {
+            guard.ctx.store(std::ptr::null_mut(), Ordering::Relaxed);
+            return Err(ffmpeg::Error::from(r));
+        }
+        let r = ffmpeg::ffi::avformat_find_stream_info(ps, std::ptr::null_mut());
+        if r < 0 {
+            guard.ctx.store(std::ptr::null_mut(), Ordering::Relaxed);
+            ffmpeg::ffi::avformat_close_input(&mut ps);
+            return Err(ffmpeg::Error::from(r));
+        }
+        guard.progress();
+        Ok(ffmpeg::format::context::Input::wrap(ps))
+    }
+}
+
 struct ThumbSession {
     ictx: ffmpeg::format::context::Input,
     decoder: ffmpeg::decoder::Video,
@@ -141,6 +298,12 @@ struct ThumbSession {
     /// The PQ cell of the last frame encoded, when `cells` and the file is HDR: taken by the caller.
     pq: Option<Vec<u8>>,
     pq_rgb: Option<Vec<u8>>,
+    /// The budget of this session's reads (`ReadGuard`): the interrupt callback of `ictx` points
+    /// into it, so it is declared after `ictx` and dropped after the context is closed.
+    guard: Arc<ReadGuard>,
+    /// The last error a packet read ended on, other than the end of the file: the poster tells a disk
+    /// that failed to read from a file that is not what it says (`poster_read_error`).
+    read_error: Option<ffmpeg::Error>,
 }
 
 // SAFETY: the FFmpeg contexts inside hold raw pointers, which is all that
@@ -149,6 +312,15 @@ struct ThumbSession {
 // `ThumbInner`, so a session moves between threads but is never used from
 // two at once.
 unsafe impl Send for ThumbSession {}
+
+impl Drop for ThumbSession {
+    /// The guard may outlive the context (the poster's caller holds it to read why it tripped): it
+    /// must not point into a closed one. Runs before the fields drop, so `ictx` is still open here,
+    /// and a callback made while it closes reads no context at all.
+    fn drop(&mut self) {
+        self.guard.ctx.store(std::ptr::null_mut(), Ordering::Relaxed);
+    }
+}
 
 impl ThumbSession {
     fn open(path: &str) -> Result<Self, String> {
@@ -160,9 +332,18 @@ impl ThumbSession {
         Self::open_fit(path, width, u32::MAX)
     }
 
-    /// A session whose frames fit inside `max_w` × `max_h`, keeping the picture's shape: a poster's box.
+    /// A session whose frames fit inside `max_w` × `max_h`, keeping the picture's shape, under the
+    /// storyboard's and the hover's budget (`STALL_BYTES`, no deadline).
     fn open_fit(path: &str, max_w: u32, max_h: u32) -> Result<Self, String> {
-        let ictx = ffmpeg::format::input(path).map_err(|e| format!("open: {e}"))?;
+        let guard = ReadGuard::new(STALL_BYTES, None);
+        let ictx = open_input(path, &guard).map_err(|e| format!("open: {e}"))?;
+        Self::from_input(ictx, max_w, max_h, &guard)
+    }
+
+    /// A session over a context `open_input` opened with `guard`. Borrowed, and cloned into the
+    /// session only once it is made: on an early error `ictx` closes here while the caller's `guard`
+    /// is still alive, so its interrupt callback never points at a freed guard.
+    fn from_input(ictx: ffmpeg::format::context::Input, max_w: u32, max_h: u32, guard: &Arc<ReadGuard>) -> Result<Self, String> {
         let stream = ictx
             .streams()
             .best(media::Type::Video)
@@ -221,6 +402,8 @@ impl ThumbSession {
             cells: false,
             pq: None,
             pq_rgb: None,
+            guard: Arc::clone(guard),
+            read_error: None,
         })
     }
 
@@ -257,9 +440,15 @@ impl ThumbSession {
 
     fn next_video_packet(&mut self) -> Option<ffmpeg::Packet> {
         for res in self.ictx.packets() {
-            let Ok((stream, packet)) = res else {
-                return None;
+            let (stream, packet) = match res {
+                Ok(read) => read,
+                Err(e) => {
+                    self.read_error = Some(e);
+                    return None;
+                }
             };
+            // A packet of any stream is the demuxer making progress (`ReadGuard`).
+            self.guard.progress();
             if stream.index() == self.stream_index {
                 return Some(packet);
             }
@@ -271,9 +460,9 @@ impl ThumbSession {
         let ts = ((pos + self.start_offset).max(0.0) * ffmpeg::ffi::AV_TIME_BASE as f64) as i64;
         // ..=ts (inclusive!): with an exclusive bound max_ts = ts-1 < ts, and
         // avformat_seek_file rejects the call with EPERM.
-        self.ictx
-            .seek(ts, ..=ts)
-            .map_err(|e| format!("seek: {e}"))?;
+        // A seek that fails reads too: its error is kept as a packet read's is, so a disk that failed
+        // under it is told from a file that cannot be sought (`poster_read_error`).
+        self.ictx.seek(ts, ..=ts).map_err(|e| keep_read_error(&mut self.read_error, e, "seek"))?;
         self.decoder.flush();
         self.eof_sent = false;
         self.cur_pts = None;
@@ -641,7 +830,9 @@ pub struct ThumbState {
 /// at the first seek; MP4's sample table is there from the start) and closed. `None` for a file with no
 /// index to speak of (a raw stream, a transport stream): the preview's Auto then takes it as ordinary.
 pub fn keyframe_gap(path: &str) -> Option<f64> {
-    let mut ictx = ffmpeg::format::input(path).ok()?;
+    // Declared before the context, so dropped after it (`open_input`).
+    let guard = ReadGuard::new(STALL_BYTES, None);
+    let mut ictx = open_input(path, &guard).ok()?;
     let (index, time_base) = {
         let stream = ictx.streams().best(media::Type::Video)?;
         let tb = stream.time_base();
@@ -770,9 +961,30 @@ fn cache_gate() -> MutexGuard<'static, Purges> {
     CACHE_GATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// `Purges::count`, mirrored for reading without the gate: a purge holds the gate while it deletes
+/// files (a whole cache, for a clear), and the page reads the count on its own thread as it asks for
+/// a poster (`host/thumbs.ts`), which must not wait for that. Written only under the gate, by
+/// `bump`, before the purge deletes anything: a writer that read the old count is refused at its
+/// commit (which takes the gate, so it comes after the deletions), and one that read the new count
+/// started after the purge, exactly as if it had waited for the gate.
+static PURGE_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// One more purge, under the gate: the count it is known by.
+fn bump(gate: &mut Purges) -> u64 {
+    gate.count += 1;
+    PURGE_COUNT.store(gate.count, Ordering::SeqCst);
+    gate.count
+}
+
 /// What a writer notes when it starts making something for the disk caches.
 pub(crate) fn cache_epoch() -> u64 {
-    cache_gate().count
+    PURGE_COUNT.load(Ordering::SeqCst)
+}
+
+/// The purge count a page request carried (`cache_epoch`, read synchronously when the page asked), as
+/// the host's methods take numbers: `None` for anything that is not a whole count.
+pub fn request_epoch(at: f64) -> Option<u64> {
+    (at.is_finite() && at >= 0.0 && at.fract() == 0.0).then_some(at as u64)
 }
 
 /// Runs `commit` (the rename that puts a finished file in place) only if
@@ -782,12 +994,26 @@ pub(crate) fn cache_epoch() -> u64 {
 /// before the purge (and the purge removes it) or sees the folder private and
 /// drops itself.
 pub(crate) fn commit_cache_write(source: &str, epoch: u64, commit: impl FnOnce() -> bool) -> bool {
+    commit_write(source, None, epoch, commit)
+}
+
+/// `commit_cache_write` for a saved poster or its failure mark, which also belong to an entry: refused
+/// as well when that entry's poster was forgotten since `epoch` (`forget_poster`), as a capture or a
+/// decode under way when its entry left the list would otherwise file it after the removal.
+fn commit_write(source: &str, id: Option<&str>, epoch: u64, commit: impl FnOnce() -> bool) -> bool {
     let gate = cache_gate();
     let forgotten = gate.forgotten.iter().flatten().any(|(what, at)| *at > epoch && path_under(source, what));
-    if is_private(source) || gate.cleared > epoch || forgotten {
+    let entry_forgotten = id.is_some_and(|id| gate.forgotten.as_ref().and_then(|f| f.get(&poster_revocation(id))).is_some_and(|at| *at > epoch));
+    if is_private(source) || gate.cleared > epoch || forgotten || entry_forgotten {
         return false;
     }
     commit()
+}
+
+/// The key `forget_poster` revokes an entry's poster writes by, in the same table as the paths: no
+/// path starts with a NUL, so `path_under` never matches it against a source.
+fn poster_revocation(id: &str) -> String {
+    format!("\0poster:{id}")
 }
 
 /// A temporary file of a cache write: it holds what the finished file would,
@@ -931,8 +1157,7 @@ fn thumbs_dir() -> Option<PathBuf> {
 /// a fingerprint being made, a storyboard handed to its saving thread — is
 /// revoked, not raced: its commit sees this (`commit_cache_write`).
 fn revoke(gate: &mut Purges, what: &str) {
-    gate.count += 1;
-    let at = gate.count;
+    let at = bump(gate);
     gate.forgotten.get_or_insert_with(HashMap::new).insert(what.to_string(), at);
 }
 
@@ -961,8 +1186,7 @@ pub fn clear_thumb_cache() {
     // wrote and nothing filed yet.
     sweep_poster_frames();
     let mut gate = cache_gate();
-    gate.count += 1;
-    gate.cleared = gate.count;
+    gate.cleared = bump(&mut gate);
     gate.forgotten = None;
     crate::intro::disk::clear();
     if let Some(posters) = posters_dir() {
@@ -1014,7 +1238,11 @@ fn source_hash(path: &str, len: u64, modified: Option<std::time::SystemTime>) ->
 /// would reset it for every file. A ready frame from the storyboard is tried
 /// first (then there is no decoding at all), and only failing that is a single
 /// keyframe decoded: a poster needs speed, not precision.
-pub fn poster_frame(path: String, pos: f64) -> Result<Vec<u8>, String> {
+///
+/// `id` is the start screen's entry the poster is for, empty for any other caller (the queue, the
+/// stills): with one, a decoded poster is filed under it and a file that gives none is remembered
+/// (`poster_decode`).
+pub fn poster_frame(path: String, pos: f64, id: String, epoch: Option<u64>) -> Result<Vec<u8>, String> {
     init();
     {
         if !std::path::Path::new(&path).exists() {
@@ -1030,24 +1258,330 @@ pub fn poster_frame(path: String, pos: f64) -> Result<Vec<u8>, String> {
                 }
             }
         }
-        let mut session = ThumbSession::open(&path)?;
-        let (pts, jpeg) = session.frame_at(pos.max(0.0), MAX_INTERVAL)?;
-        Ok(respond(pts, &jpeg))
+        poster_decode(&id, &path, pos, None, epoch)
     }
 }
 
 /// The frame of one of the home screen's large cards: `poster_frame` decoded wider, to fit the card's
 /// box in device pixels (`width`, 0 for the widest; `poster_box`). The storyboard is not asked, its
-/// frames are the size of a hover preview; nothing is written to disk.
-pub fn poster_frame_wide(path: String, pos: f64, width: u32) -> Result<Vec<u8>, String> {
+/// frames are the size of a hover preview. Filed and remembered as `poster_frame`'s.
+pub fn poster_frame_wide(path: String, pos: f64, width: u32, id: String, epoch: Option<u64>) -> Result<Vec<u8>, String> {
     init();
     if !std::path::Path::new(&path).exists() {
         return Err("file is gone".to_string());
     }
-    let (max_w, max_h) = poster_box(width);
-    let mut session = ThumbSession::open_fit(&path, max_w, max_h)?;
-    let (pts, jpeg) = session.frame_at(pos.max(0.0), MAX_INTERVAL)?;
-    Ok(respond(pts, &jpeg))
+    poster_decode(&id, &path, pos, Some(width), epoch)
+}
+
+/// What became of a poster's decode, for `poster_decode` to act on (pure: `poster_outcome`).
+#[derive(Debug, PartialEq, Eq)]
+enum PosterOutcome {
+    /// A frame: shown, and filed when there is an entry to file it under.
+    Frame,
+    /// None, and none will come from this file as it is: remembered (`FAILED_EXT`).
+    Never,
+    /// None this time (a budget run out, an error reading the disk): asked again at the next launch.
+    NotNow,
+}
+
+/// `decoded`: whether a frame came out; `trip`: the guard's state after it; `opened`: whether the
+/// file was opened, and if not, whether the error says the file is no video FFmpeg can read (rather
+/// than that the disk could not be read).
+///
+/// **A frame decoded while the reads stalled is not kept**: the stall may be a hole of zeros, and a
+/// frame next to one is a picture of the hole. Nor is the stall remembered, as it is not proof of a
+/// hole: a complete Matroska file without cues reads its way to the seek's target, and a long way
+/// into a high-bitrate remux can be more than `POSTER_STALL_BYTES` of real data. Such a file is
+/// skipped for the rest of the run and costs at most the budget once per launch; an incomplete
+/// download is told apart before the decode where the system can tell it (`incomplete_on_disk`)
+/// and remembered there. A frame decoded before the deadline ran out is kept (the forward decode to
+/// the exact time stops there with a frame in hand, `frame_at`).
+fn poster_outcome(decoded: bool, trip: Trip, opened: Result<(), bool>) -> PosterOutcome {
+    match (decoded, trip, opened) {
+        (_, Trip::Stalled, _) => PosterOutcome::NotNow,
+        (true, _, _) => PosterOutcome::Frame,
+        (false, Trip::Late, _) => PosterOutcome::NotNow,
+        (false, Trip::No, Err(false)) => PosterOutcome::NotNow,
+        (false, Trip::No, _) => PosterOutcome::Never,
+    }
+}
+
+/// Keeps a read's error for `poster_read_error` and words it for the caller.
+fn keep_read_error(slot: &mut Option<ffmpeg::Error>, error: ffmpeg::Error, what: &str) -> String {
+    *slot = Some(error);
+    format!("{what}: {error}")
+}
+
+/// What a read that ended with `error` after the file opened says, as `poster_outcome`'s `opened`: a
+/// disk that stopped answering (an I/O error, a drive unplugged) is not the file's fault, and a file
+/// that ends early or reads as garbage is. The guard's own stop (`Exit`) is told by the trip instead.
+fn poster_read_error(error: Option<&ffmpeg::Error>) -> Result<(), bool> {
+    match error {
+        Some(e) if *e != ffmpeg::Error::Exit && !open_error_is_the_file(e) => Err(false),
+        _ => Ok(()),
+    }
+}
+
+/// Whether an open error says what the file is (no container FFmpeg reads, no stream, no decoder):
+/// that does not change until the file does. Anything else may be the disk's (a file held open by
+/// another program, a drive asleep or unplugged).
+fn open_error_is_the_file(e: &ffmpeg::Error) -> bool {
+    matches!(
+        e,
+        ffmpeg::Error::InvalidData
+            | ffmpeg::Error::StreamNotFound
+            | ffmpeg::Error::DecoderNotFound
+            | ffmpeg::Error::DemuxerNotFound
+            | ffmpeg::Error::PatchWelcome
+    )
+}
+
+/// A poster decoded outside playback, under a budget: `POSTER_STALL_BYTES` read without a packet and
+/// `POSTER_DEADLINE` from the open on (`ReadGuard`). `card`: the large card's width (`poster_box`), or
+/// `None` for a small card (a hover preview's width).
+///
+/// With an `id` (the start screen's), the frame is decoded at the width posters are filed at, filed
+/// under `id` as the frames captured during playback are (`file_poster`), and answered fitted to the
+/// card, so the next launch reads it (`poster_saved`) instead of opening the file; and a file that
+/// gives no poster is remembered beside the posters, keyed by its size and mtime (`FailMark`), and not
+/// opened again until it changes. A decode that ran out of its budget is not remembered (a sleeping
+/// disk is no reason to give up on a file, nor a long seek through real data, `poster_outcome`), only
+/// for the rest of this run (`POSTER_LATE`), so the small card's retry after a large card's failure
+/// does not spend the budget twice.
+///
+/// **The deadline is cooperative**: FFmpeg asks the interrupt callback between reads, so it bounds
+/// a slow disk, not a read the system never returns from (a network share that stopped answering).
+/// Such a read holds this task's worker, as the `metadata` call above would before FFmpeg is even
+/// reached; the page asks for one card at a time, so it holds the cards after it too, until the
+/// system gives the read up. Without an `id` (the queue's
+/// and the stills' posters) nothing is remembered, not even for the run.
+fn poster_decode(id: &str, path: &str, pos: f64, card: Option<u32>, asked: Option<u64>) -> Result<Vec<u8>, String> {
+    let meta = std::fs::metadata(path).map_err(|e| format!("file is gone: {e}"))?;
+    let mark = FailMark::of(path, &meta);
+    let remember = !id.is_empty();
+    if remember && late_this_run(&mark) {
+        return Err("no poster: this file ran out of its read budget earlier in this run".into());
+    }
+    if remember && failed_before(id, &mark) {
+        return Err("no poster: this file gave none before".into());
+    }
+    // The page's count from when it asked (`request_epoch`), else now: a purge, a clear or the entry's
+    // removal after it refuses the filing, even one that came while this task waited for a worker.
+    let epoch = asked.map_or_else(cache_epoch, |at| at.min(cache_epoch()));
+    let started = std::time::Instant::now();
+    // Only the start screen's posters skip a file with holes unread: a card's frame is any frame, and
+    // a marker remembers the refusal until the download changes the file. The queue's and the stills'
+    // posters ask for one position, which may already be on disk while other parts are not, so they
+    // go to FFmpeg with the read budget as their bound, as before the skip existed.
+    if remember && incomplete_on_disk(path, &meta) {
+        eprintln!("[poster] {}: an incomplete download (holes in the file), not decoded", log_name(path));
+        remember_failure(id, path, &mark, epoch);
+        return Err("no poster: the file is still being downloaded".into());
+    }
+    let (max_w, max_h) = if remember {
+        poster_box(0)
+    } else {
+        match card {
+            Some(width) => poster_box(width),
+            None => (THUMB_WIDTH, u32::MAX),
+        }
+    };
+    let guard = ReadGuard::new(POSTER_STALL_BYTES, Some(POSTER_DEADLINE));
+    // Bytes read since the last packet, for the log: taken while the session is open.
+    let mut read = 0;
+    let (frame, opened) = match open_input(path, &guard) {
+        Err(e) => (Err(format!("open: {e}")), Err(open_error_is_the_file(&e))),
+        Ok(ictx) => {
+            let mut read_error = None;
+            let frame = ThumbSession::from_input(ictx, max_w, max_h, &guard).and_then(|mut s| {
+                let r = s.frame_at(pos.max(0.0), MAX_INTERVAL);
+                read = s.guard.unproductive();
+                read_error = s.read_error.take();
+                r
+            });
+            (frame, poster_read_error(read_error.as_ref()))
+        }
+    };
+    let trip = guard.tripped();
+    let outcome = poster_outcome(frame.is_ok(), trip, opened);
+    if std::env::var_os("FPUI_POSTER_LOG").is_some() || outcome != PosterOutcome::Frame {
+        eprintln!(
+            "[poster] {}: {:?} in {} ms ({:?}; {:.1} MB read since the last packet) {}",
+            log_name(path),
+            outcome,
+            started.elapsed().as_millis(),
+            trip,
+            read as f64 / 1e6,
+            frame.as_ref().err().map(String::as_str).unwrap_or("")
+        );
+    }
+    match outcome {
+        PosterOutcome::Frame => {
+            let (pts, jpeg) = frame?;
+            if remember {
+                file_decoded_poster(id, path, epoch, &jpeg);
+            }
+            let fitted = if remember { fit_jpeg(&jpeg, card.unwrap_or(THUMB_WIDTH))?.into_owned() } else { jpeg };
+            Ok(respond(pts, &fitted))
+        }
+        PosterOutcome::Never => {
+            if remember {
+                remember_failure(id, path, &mark, epoch);
+            }
+            Err(frame.err().unwrap_or_else(|| "no poster: the reads found no picture".into()))
+        }
+        PosterOutcome::NotNow => {
+            if remember && trip != Trip::No {
+                POSTER_LATE.lock().unwrap_or_else(|e| e.into_inner()).insert(mark);
+            }
+            Err(frame.err().unwrap_or_else(|| "no poster this time".into()))
+        }
+    }
+}
+
+/// The name a poster's log line goes by: the file's name, never its folder, and not even that for a
+/// file the player keeps no traces of (`is_private`): the chapter stills still decode those, and the
+/// log is a file on disk.
+fn log_name(path: &str) -> &str {
+    if is_private(path) {
+        return "(a private file)";
+    }
+    Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path)
+}
+
+/// Files a frame the start screen decoded (`poster_decode`) as a saved poster, if it may be one: the
+/// degenerate frame is refused as it is from playback's (`poster_usable`), and that file is simply
+/// decoded again next time. It only fills a gap: a capture filed meanwhile stays (`file_cache`). Its failure mark, if one was left by an earlier state of the file, goes.
+fn file_decoded_poster(id: &str, source: &str, epoch: u64, jpeg: &[u8]) {
+    let usable = image::load_from_memory_with_format(jpeg, image::ImageFormat::Jpeg)
+        .map(|img| poster_usable(img.to_rgb8().as_raw()))
+        .unwrap_or(false);
+    if !usable {
+        return;
+    }
+    let Some(file) = poster_file(id) else { return };
+    match file_cache(&file, source, Some(id), epoch, &poster_bytes(source, jpeg), false) {
+        Ok(true) => {
+            if let Some(mark) = fail_file(id) {
+                let _ = std::fs::remove_file(mark);
+            }
+        }
+        Ok(false) => {}
+        Err(e) => eprintln!("[poster] filing a decoded poster failed: {e}"),
+    }
+}
+
+/// Files whose decode ran out of its budget this run, time or bytes (`poster_decode`): not opened again
+/// until the next launch.
+static POSTER_LATE: Mutex<std::collections::BTreeSet<FailMark>> = Mutex::new(std::collections::BTreeSet::new());
+
+fn late_this_run(mark: &FailMark) -> bool {
+    POSTER_LATE.lock().unwrap_or_else(|e| e.into_inner()).contains(mark)
+}
+
+/// A file as it was when it gave no poster: its path, size and mtime, the mtime to the nanosecond the
+/// file system keeps (a file rewritten within the same second to the same size is a new file too). A
+/// file rewritten, or a download that went on, is a different mark, and is tried again.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct FailMark {
+    path: String,
+    len: u64,
+    /// Nanoseconds from the Unix epoch, negative before it; `None` where the file system keeps none,
+    /// and then the size alone tells a change.
+    mtime: Option<i128>,
+}
+
+impl FailMark {
+    fn of(path: &str, meta: &std::fs::Metadata) -> Self {
+        let mtime = meta.modified().ok().map(|m| match m.duration_since(std::time::UNIX_EPOCH) {
+            Ok(after) => after.as_nanos() as i128,
+            Err(before) => -(before.duration().as_nanos() as i128),
+        });
+        FailMark { path: path.to_string(), len: meta.len(), mtime }
+    }
+
+    /// The stored form: `FAILED_MAGIC`, the path as a poster's source (`poster_bytes`), then the size,
+    /// whether there is an mtime, and the mtime, little-endian.
+    fn bytes(&self) -> Vec<u8> {
+        let mut out = stored_bytes(FAILED_MAGIC, &self.path, &[]);
+        out.extend_from_slice(&self.len.to_le_bytes());
+        out.push(u8::from(self.mtime.is_some()));
+        out.extend_from_slice(&self.mtime.unwrap_or(0).to_le_bytes());
+        out
+    }
+
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        let (rest, path) = stored_parse(bytes, FAILED_MAGIC)?;
+        if rest.len() != 8 + 1 + 16 {
+            return None;
+        }
+        let len = u64::from_le_bytes(rest[..8].try_into().ok()?);
+        let mtime = match rest[8] {
+            0 => None,
+            1 => Some(i128::from_le_bytes(rest[9..].try_into().ok()?)),
+            _ => return None,
+        };
+        Some(FailMark { path, len, mtime })
+    }
+}
+
+/// "No poster from this file": a few dozen bytes beside the posters, under the entry's hash, so that
+/// everything that removes an entry's poster removes it too (`forget_poster`, `prune_posters`,
+/// `purge_posters`, `clear_thumb_cache`).
+const FAILED_MAGIC: &[u8; 4] = b"FPX1";
+const FAILED_EXT: &str = "fpx";
+
+fn fail_file(id: &str) -> Option<PathBuf> {
+    Some(poster_file(id)?.with_extension(FAILED_EXT))
+}
+
+fn failed_before(id: &str, mark: &FailMark) -> bool {
+    fail_file(id)
+        .and_then(|f| std::fs::read(f).ok())
+        .and_then(|b| FailMark::parse(&b))
+        .is_some_and(|stored| stored == *mark)
+}
+
+/// Remembers that `path` gave no poster, the way a poster is filed: a temporary file renamed under the
+/// gate, refused for a private source or one forgotten or cleared since `epoch` (`file_poster`).
+fn remember_failure(id: &str, path: &str, mark: &FailMark, epoch: u64) {
+    let Some(file) = fail_file(id) else { return };
+    if let Err(e) = file_poster(&file, path, Some(id), epoch, &mark.bytes()) {
+        eprintln!("[poster] remembering a file without a poster failed: {e}");
+    }
+}
+
+/// Whether the file has holes, which read back as zeros: an incomplete download a torrent client
+/// preallocated as a sparse file. Windows only (the sparse attribute and the allocated size); macOS has
+/// no such attribute, and the read budget covers it there. A sparse file that is complete (clients
+/// leave the attribute on) has as much allocated as its length and is decoded as any other.
+#[cfg(windows)]
+fn incomplete_on_disk(path: &str, meta: &std::fs::Metadata) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::{GetCompressedFileSizeW, FILE_ATTRIBUTE_SPARSE_FILE, INVALID_FILE_SIZE};
+    if meta.file_attributes() & FILE_ATTRIBUTE_SPARSE_FILE == 0 {
+        return false;
+    }
+    let wide: Vec<u16> = std::ffi::OsStr::new(path).encode_wide().chain(Some(0)).collect();
+    let mut high = 0u32;
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path and `high` a valid out pointer.
+    let low = unsafe { GetCompressedFileSizeW(wide.as_ptr(), &mut high) };
+    if low == INVALID_FILE_SIZE && std::io::Error::last_os_error().raw_os_error() != Some(0) {
+        return false;
+    }
+    has_holes(meta.len(), (u64::from(high) << 32) | u64::from(low))
+}
+
+#[cfg(not(windows))]
+fn incomplete_on_disk(_path: &str, _meta: &std::fs::Metadata) -> bool {
+    false
+}
+
+/// More than 1 % of the file's length is not on the disk.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn has_holes(len: u64, allocated: u64) -> bool {
+    allocated < len - len / 100
 }
 
 /// How many frames `crop_detect` looks at, spread over 10–90 % of the file.
@@ -1666,6 +2200,226 @@ pub fn thumb_start(path: String, duration: f64) {
 #[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
+    /// `FP_TEST_POSTERS=<file>|<file>…` (and `FP_TEST_POSTER_AT`, a fraction of the duration, 0.3 by
+    /// default): a poster's decode as the start screen makes it, at the filed width, with no deadline,
+    /// timed and with the bytes read, to measure what the budget (`POSTER_DEADLINE`,
+    /// `POSTER_STALL_BYTES`) must leave room for. Run it on files the disk has not read lately for a
+    /// cold figure, then again for a warm one: `cargo test --release poster_smoke -- --nocapture`.
+    /// `FP_TEST_POSTER_BUDGET=1` decodes under the poster's real budget instead, and says what stopped it.
+    #[test]
+    fn poster_smoke() {
+        use super::{open_input, poster_box, ReadGuard, ThumbSession, MAX_INTERVAL, POSTER_DEADLINE, POSTER_STALL_BYTES};
+        let Ok(list) = std::env::var("FP_TEST_POSTERS") else {
+            return;
+        };
+        let _ = ffmpeg::init();
+        let at: f64 = std::env::var("FP_TEST_POSTER_AT").ok().and_then(|v| v.parse().ok()).unwrap_or(0.3);
+        let budget = std::env::var_os("FP_TEST_POSTER_BUDGET").is_some();
+        for path in list.split('|').filter(|p| !p.is_empty()) {
+            let started = std::time::Instant::now();
+            let guard = if budget { ReadGuard::new(POSTER_STALL_BYTES, Some(POSTER_DEADLINE)) } else { ReadGuard::new(i64::MAX, None) };
+            let name = std::path::Path::new(path).file_name().unwrap().to_string_lossy().into_owned();
+            let ictx = match open_input(path, &guard) {
+                Ok(ictx) => ictx,
+                Err(e) => {
+                    println!("{name}: open failed in {} ms: {e} ({:?})", started.elapsed().as_millis(), guard.tripped());
+                    continue;
+                }
+            };
+            let opened = started.elapsed();
+            let duration = ictx.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE);
+            let (w, h) = poster_box(0);
+            let mut s = ThumbSession::from_input(ictx, w, h, &guard).expect("session");
+            let r = s.frame_at(duration * at, MAX_INTERVAL);
+            let total = guard.bytes_read();
+            drop(s);
+            println!(
+                "{name}: open {} ms, poster {} ms, {:.1} MB read in all, {:?}, {}",
+                opened.as_millis(),
+                started.elapsed().as_millis(),
+                total as f64 / 1e6,
+                guard.tripped(),
+                r.map(|(pts, jpeg)| format!("frame at {pts:.1} s, {} B", jpeg.len())).unwrap_or_else(|e| e)
+            );
+        }
+    }
+
+    /// The read budget: bytes without a packet first, then the clock; nothing before either limit.
+    #[test]
+    fn the_read_budget_stops_a_stall_and_a_late_read() {
+        use super::{read_budget, Trip};
+        use std::time::{Duration, Instant};
+        let now = Instant::now();
+        let later = now + Duration::from_millis(1500);
+        assert_eq!(read_budget(0, 64 << 20, now, None), Trip::No);
+        assert_eq!(read_budget(64 << 20, 64 << 20, now, Some(later)), Trip::No);
+        assert_eq!(read_budget((64 << 20) + 1, 64 << 20, now, Some(later)), Trip::Stalled);
+        assert_eq!(read_budget(1, 64 << 20, later, Some(later)), Trip::Late);
+        // Both: the stall is what the file is, the clock may be the disk, so the stall is named.
+        assert_eq!(read_budget(i64::MAX, 64 << 20, later, Some(later)), Trip::Stalled);
+        // No deadline (the storyboard, the hover): never late, however slow.
+        assert_eq!(read_budget(0, 256 << 20, now + Duration::from_secs(3600), None), Trip::No);
+    }
+
+    /// What is kept, remembered or tried again after a poster's decode.
+    #[test]
+    fn a_poster_outcome_remembers_only_what_the_file_is() {
+        use super::{poster_outcome, PosterOutcome::*, Trip};
+        // A frame, in time or with the deadline passed during the decode forward: kept.
+        assert_eq!(poster_outcome(true, Trip::No, Ok(())), Frame);
+        assert_eq!(poster_outcome(true, Trip::Late, Ok(())), Frame);
+        // Reads that stalled: maybe a hole of zeros, so no frame is kept, whether it opened or not;
+        // and not proof of one (a long seek through a file without cues), so not remembered.
+        assert_eq!(poster_outcome(true, Trip::Stalled, Ok(())), NotNow);
+        assert_eq!(poster_outcome(false, Trip::Stalled, Ok(())), NotNow);
+        assert_eq!(poster_outcome(false, Trip::Stalled, Err(false)), NotNow);
+        // Out of time without a frame: maybe the disk, tried again next launch.
+        assert_eq!(poster_outcome(false, Trip::Late, Ok(())), NotNow);
+        assert_eq!(poster_outcome(false, Trip::Late, Err(true)), NotNow);
+        // No frame from a file that opened, or one FFmpeg says it cannot read: remembered.
+        assert_eq!(poster_outcome(false, Trip::No, Ok(())), Never);
+        assert_eq!(poster_outcome(false, Trip::No, Err(true)), Never);
+        // A disk error on open: not the file's fault.
+        assert_eq!(poster_outcome(false, Trip::No, Err(false)), NotNow);
+    }
+
+    /// A read that failed after the file opened: the disk's error is tried again, the file's is not.
+    #[test]
+    fn a_read_error_after_the_open_is_told_by_whose_it_is() {
+        use super::poster_read_error;
+        assert_eq!(poster_read_error(None), Ok(()));
+        assert_eq!(poster_read_error(Some(&ffmpeg::Error::InvalidData)), Ok(()));
+        // The guard's stop is the trip's to tell.
+        assert_eq!(poster_read_error(Some(&ffmpeg::Error::Exit)), Ok(()));
+        assert_eq!(poster_read_error(Some(&ffmpeg::Error::Other { errno: 5 })), Err(false));
+        // A failed seek keeps its error the same way, so a disk error under it is not the file's.
+        let mut slot = None;
+        let words = super::keep_read_error(&mut slot, ffmpeg::Error::Other { errno: 5 }, "seek");
+        assert!(words.starts_with("seek: "));
+        assert_eq!(poster_read_error(slot.as_ref()), Err(false));
+        let mut slot = None;
+        super::keep_read_error(&mut slot, ffmpeg::Error::InvalidData, "seek");
+        assert_eq!(poster_read_error(slot.as_ref()), Ok(()));
+    }
+
+    /// A poster the start screen decoded fills a gap only: one captured during playback and filed
+    /// while it decoded stays.
+    #[test]
+    fn a_decoded_poster_never_replaces_a_filed_one() {
+        use super::{cache_epoch, file_cache, poster_bytes};
+        let dir = std::env::temp_dir().join(format!("fp-poster-fill-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("poster.fpp");
+        let source = format!("/fp-test-{}-fill/film.mkv", std::process::id());
+        let epoch = cache_epoch();
+        let (captured, decoded) = (poster_bytes(&source, b"captured"), poster_bytes(&source, b"decoded"));
+        assert!(file_cache(&file, &source, None, epoch, &captured, true).unwrap());
+        assert!(!file_cache(&file, &source, None, epoch, &decoded, false).unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), captured);
+        // Nothing left over from the refused write.
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_file(&file).unwrap();
+        assert!(file_cache(&file, &source, None, epoch, &decoded, false).unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), decoded);
+        // A file there that is no poster (a torn or foreign header) is a gap the decode fills.
+        std::fs::write(&file, b"FPP?garbage").unwrap();
+        assert!(file_cache(&file, &source, None, epoch, &decoded, false).unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), decoded);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The page reads the purge count while a purge holds the gate (a clear deleting files) without
+    /// waiting for it, and reads the purge's own count: a write that noted it is not refused by it.
+    #[test]
+    fn the_purge_count_is_read_while_a_purge_holds_the_gate() {
+        use super::{bump, cache_epoch, cache_gate};
+        let mut gate = cache_gate();
+        let at = bump(&mut gate);
+        // With the gate's mutex behind it, this read would wait for the guard held just above.
+        assert!(cache_epoch() >= at);
+        drop(gate);
+    }
+
+    /// A request holds its filing to the count the page read when it asked: the entry removed after
+    /// that and before the decode's task ran refuses it, however late the task started.
+    #[test]
+    fn a_poster_asked_before_its_entry_left_is_not_filed() {
+        use super::{cache_epoch, file_cache, forget_poster, request_epoch};
+        let dir = std::env::temp_dir().join(format!("fp-poster-asked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("poster.fpp");
+        let source = format!("/fp-test-{}-asked/film.mkv", std::process::id());
+        let id = format!("fp-test-asked-{}", std::process::id());
+        let asked = request_epoch(cache_epoch() as f64).unwrap();
+        forget_poster(id.clone());
+        // The task takes its own count only now, after the removal: the asked one still governs.
+        let at_task = cache_epoch();
+        assert!(at_task > asked);
+        assert!(!file_cache(&file, &source, Some(&id), asked.min(at_task), b"decoded", false).unwrap());
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(request_epoch(-1.0), None);
+        assert_eq!(request_epoch(f64::NAN), None);
+        assert_eq!(request_epoch(2.5), None);
+        assert_eq!(request_epoch(7.0), Some(7));
+    }
+
+    /// A failure mark reads back as written, and a file that changed is a different mark.
+    #[test]
+    fn a_failure_mark_holds_until_the_file_changes() {
+        use super::{stored_parse, FailMark, FAILED_MAGIC, POSTER_MAGIC};
+        let mark = FailMark { path: "/films/incomplete.mkv".into(), len: 7_939_000_000, mtime: Some(1_786_000_000_123_456_789) };
+        let bytes = mark.bytes();
+        assert_eq!(FailMark::parse(&bytes), Some(mark.clone()));
+        // The purges read its source as they read a poster's.
+        assert_eq!(stored_parse(&bytes, FAILED_MAGIC).map(|(_, s)| s).as_deref(), Some("/films/incomplete.mkv"));
+        assert!(stored_parse(&bytes, POSTER_MAGIC).is_none());
+        assert_ne!(FailMark { len: mark.len + (1 << 20), ..mark.clone() }, mark);
+        // Rewritten within the same second: still a change.
+        assert_ne!(FailMark { mtime: Some(1_786_000_000_623_456_789), ..mark.clone() }, mark);
+        // Before the epoch, and with no mtime at all: kept as they are.
+        for mtime in [Some(-1_000_000_007), None] {
+            let other = FailMark { mtime, ..mark.clone() };
+            assert_eq!(FailMark::parse(&other.bytes()), Some(other.clone()));
+            assert_ne!(other, mark);
+        }
+        // A truncated or foreign file is no mark.
+        assert_eq!(FailMark::parse(&bytes[..bytes.len() - 1]), None);
+        assert_eq!(FailMark::parse(b"FPP3\0\0jpeg"), None);
+    }
+
+    /// Holes: more than 1 % of the length not allocated. A complete sparse file is not incomplete.
+    #[test]
+    fn a_file_with_holes_is_told_from_a_complete_sparse_one() {
+        use super::has_holes;
+        let len = 7_939_000_000;
+        assert!(has_holes(len, 43_000_000));
+        assert!(!has_holes(len, len));
+        assert!(!has_holes(len, len + 4096));
+        assert!(!has_holes(len, len - len / 200));
+        assert!(!has_holes(0, 0));
+    }
+
+    /// A poster write begun before its entry's poster was forgotten is refused; one begun after is let
+    /// in, as is any write for another entry.
+    #[test]
+    fn a_poster_write_is_refused_after_its_entry_is_forgotten() {
+        use super::{cache_epoch, cache_gate, file_poster, poster_revocation, revoke};
+        let dir = std::env::temp_dir().join(format!("fp-poster-entry-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("poster.fpp");
+        let source = format!("/fp-test-{}-entry/film.mkv", std::process::id());
+        let id = format!("torrent:{}/0", std::process::id());
+        let epoch = cache_epoch();
+        revoke(&mut cache_gate(), &poster_revocation(&id));
+        assert!(!file_poster(&file, &source, Some(&id), epoch, b"refused").unwrap());
+        assert!(!file.exists());
+        assert!(file_poster(&file, &source, Some("another entry"), epoch, b"other").unwrap());
+        assert!(file_poster(&file, &source, Some(&id), cache_epoch(), b"kept").unwrap());
+        assert_eq!(std::fs::read(&file).unwrap(), b"kept");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A card's box is its width by 16:9, within the poster's limits; an upright picture stands whole
     /// in it, and nothing is enlarged.
     #[test]
@@ -1703,10 +2457,10 @@ mod tests {
         // Refused: its folder forgotten after the write began.
         let epoch = cache_epoch();
         revoke(&mut cache_gate(), &root);
-        assert!(!file_poster(&file, &source, epoch, b"refused").unwrap());
+        assert!(!file_poster(&file, &source, None, epoch, b"refused").unwrap());
         assert!(listing().is_empty(), "{:?}", listing());
         // Let in: only the poster's own name, with the bytes written.
-        assert!(file_poster(&file, &source, cache_epoch(), b"kept").unwrap());
+        assert!(file_poster(&file, &source, None, cache_epoch(), b"kept").unwrap());
         assert_eq!(listing(), vec!["poster.fpp".to_string()]);
         assert_eq!(std::fs::read(&file).unwrap(), b"kept");
         let _ = std::fs::remove_dir_all(&dir);
@@ -2044,6 +2798,11 @@ pub fn thumb_get(path: String, pos: f64, exact: bool) -> Result<Vec<u8>, String>
 /// The storyboard's and the hover's session for the file of `inner`, opened on first use; whether the
 /// file is HDR is known from here on (`hdr_source`).
 fn open_session(inner: &mut ThumbInner) -> Result<(), String> {
+    // A session whose reads ran out of budget has an input that refuses every read from then on: the
+    // next request opens the file again (a hover elsewhere in a download may well land on data).
+    if inner.session.as_ref().is_some_and(|s| s.guard.tripped() != Trip::No) {
+        inner.session = None;
+    }
     if inner.session.is_none() {
         let session = ThumbSession::open(&inner.path)?.with_cells();
         hdr_source(&inner.path, session.hdr.is_some());
@@ -2283,7 +3042,12 @@ const POSTER_REFIT_QUALITY: u8 = 88;
 
 /// `(jpeg, source path)` out of a stored poster.
 fn poster_parse(bytes: &[u8]) -> Option<(&[u8], String)> {
-    if bytes.len() < 6 || &bytes[..4] != POSTER_MAGIC {
+    stored_parse(bytes, POSTER_MAGIC)
+}
+
+/// `(what follows, source path)` out of a file of the posters' folder that starts with `magic`.
+fn stored_parse<'a>(bytes: &'a [u8], magic: &[u8; 4]) -> Option<(&'a [u8], String)> {
+    if bytes.len() < 6 || &bytes[..4] != magic {
         return None;
     }
     let n = u16::from_le_bytes([bytes[4], bytes[5]]) as usize;
@@ -2417,7 +3181,7 @@ fn save_frame_poster(id: &str, source: &str, frame: &[u8]) -> Result<bool, Strin
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
         .encode(rgb, out_w, out_h, image::ExtendedColorType::Rgb8)
         .map_err(|e| format!("jpeg: {e}"))?;
-    if !file_poster(&file, source, epoch, &poster_bytes(source, &jpeg))? {
+    if !file_poster(&file, source, Some(id), epoch, &poster_bytes(source, &jpeg))? {
         return Ok(false);
     }
     eprintln!("[poster] {id}: saved from the frame on screen");
@@ -2430,15 +3194,26 @@ fn save_frame_poster(id: &str, source: &str, frame: &[u8]) -> Result<bool, Strin
 /// **A saved read never sees a poster that was not let in**: written in place and deleted when the
 /// second check refused it, the file was there in between for any read of it (`poster_saved`).
 /// False when refused; the temporary file goes either way (one an interrupted run left is swept
-/// at start, `sweep_leftovers`).
-fn file_poster(file: &Path, source: &str, epoch: u64, bytes: &[u8]) -> Result<bool, String> {
+/// at start, `sweep_leftovers`). `id`: the entry it is filed for, whose forgetting refuses it too
+/// (`commit_write`). The failure marks of `poster_decode` are put in place the same way.
+fn file_poster(file: &Path, source: &str, id: Option<&str>, epoch: u64, bytes: &[u8]) -> Result<bool, String> {
+    file_cache(file, source, id, epoch, bytes, true)
+}
+
+/// `file_poster`, and with `replace` false only into a gap: a poster the start screen decoded never
+/// takes the place of one captured during playback that was filed while it decoded (the check and the
+/// rename are under the gate, as every poster write is). A file there that is no poster
+/// (`poster_parse`, the test `poster_saved` reads it by) is a gap too: left, it would send the card
+/// to a decode at every launch.
+fn file_cache(file: &Path, source: &str, id: Option<&str>, epoch: u64, bytes: &[u8], replace: bool) -> Result<bool, String> {
     let dir = file.parent().ok_or("no poster folder")?;
     let tmp = dir.join(tmp_name(source));
     if let Err(e) = std::fs::write(&tmp, bytes) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e.to_string());
     }
-    if !commit_cache_write(source, epoch, || std::fs::rename(&tmp, file).is_ok()) {
+    let gap = || std::fs::read(file).ok().and_then(|b| poster_parse(&b).map(|_| ())).is_none();
+    if !commit_write(source, id, epoch, || (replace || gap()) && std::fs::rename(&tmp, file).is_ok()) {
         let _ = std::fs::remove_file(&tmp);
         return Ok(false);
     }
@@ -2458,8 +3233,15 @@ pub fn discard_poster_frame() {
 /// Drops the saved poster of one entry — the poster half of forgetting it. The
 /// storyboard is addressed by path (`forget_thumbs`), a saved poster by source
 /// id, so forgetting one did not reach the other.
+///
+/// Its failure mark goes with it, and a poster or a mark still being made for it is revoked, not
+/// raced (`commit_write`): the page forgets an entry's poster when the entry leaves the list, and a
+/// decode for its card may be under way.
 pub fn forget_poster(id: String) {
+    let mut gate = cache_gate();
+    revoke(&mut gate, &poster_revocation(&id));
     if let Some(file) = poster_file(&id) {
+        let _ = std::fs::remove_file(file.with_extension(FAILED_EXT));
         let _ = std::fs::remove_file(file);
     }
 }
@@ -2485,7 +3267,10 @@ pub fn prune_posters(keep: Vec<String>) -> usize {
     let mut removed = 0;
     for entry in entries.flatten() {
         let p = entry.path();
-        if p.extension().and_then(|s| s.to_str()) == Some("fpp") && !kept.contains(&p) && std::fs::remove_file(&p).is_ok() {
+        // A failure mark is named as its entry's poster is (`fail_file`), and goes when it would.
+        let ext = p.extension().and_then(|s| s.to_str());
+        let named = if ext == Some(FAILED_EXT) { p.with_extension("fpp") } else { p.clone() };
+        if matches!(ext, Some("fpp") | Some(FAILED_EXT)) && !kept.contains(&named) && std::fs::remove_file(&p).is_ok() {
             removed += 1;
         }
     }
@@ -2500,7 +3285,8 @@ fn remove_posters_where(doomed: impl Fn(Option<&str>) -> bool) -> usize {
     for entry in entries.flatten() {
         let p = entry.path();
         let bytes = std::fs::read(&p).ok();
-        let source = bytes.as_deref().and_then(poster_parse).map(|(_, src)| src);
+        // A poster or a failure mark: both carry their source (`stored_bytes`).
+        let source = bytes.as_deref().and_then(|b| stored_parse(b, POSTER_MAGIC).or_else(|| stored_parse(b, FAILED_MAGIC))).map(|(_, src)| src);
         if doomed(source.as_deref()) && std::fs::remove_file(&p).is_ok() {
             removed += 1;
         }
@@ -2522,15 +3308,20 @@ fn is_network_source(source: &str) -> bool {
 /// is a `u16`, so a longer source (a URL with a long query) is cut — on a
 /// character boundary, or `poster_parse` refuses the file as invalid UTF-8.
 fn poster_bytes(source: &str, jpeg: &[u8]) -> Vec<u8> {
+    stored_bytes(POSTER_MAGIC, source, jpeg)
+}
+
+/// A file of the posters' folder: `magic`, the source as `poster_bytes` stores it, then `rest`.
+fn stored_bytes(magic: &[u8; 4], source: &str, rest: &[u8]) -> Vec<u8> {
     let mut n = source.len().min(u16::MAX as usize);
     while !source.is_char_boundary(n) {
         n -= 1;
     }
-    let mut out = Vec::with_capacity(4 + 2 + n + jpeg.len());
-    out.extend_from_slice(POSTER_MAGIC);
+    let mut out = Vec::with_capacity(4 + 2 + n + rest.len());
+    out.extend_from_slice(magic);
     out.extend_from_slice(&(n as u16).to_le_bytes());
     out.extend_from_slice(&source.as_bytes()[..n]);
-    out.extend_from_slice(jpeg);
+    out.extend_from_slice(rest);
     out
 }
 
@@ -2688,7 +3479,7 @@ pub fn selftest(args: &[String]) -> i32 {
 
         // The rest of the surface, once each.
         let t = Instant::now();
-        let poster = poster_frame(path.clone(), duration * 0.3).map(|b| b.len());
+        let poster = poster_frame(path.clone(), duration * 0.3, String::new(), None).map(|b| b.len());
         let tp = t.elapsed();
         let t = Instant::now();
         let rect = crop_detect(path.clone(), None);
