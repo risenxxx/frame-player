@@ -458,9 +458,9 @@ impl ThumbSession {
         let ts = ((pos + self.start_offset).max(0.0) * ffmpeg::ffi::AV_TIME_BASE as f64) as i64;
         // ..=ts (inclusive!): with an exclusive bound max_ts = ts-1 < ts, and
         // avformat_seek_file rejects the call with EPERM.
-        self.ictx
-            .seek(ts, ..=ts)
-            .map_err(|e| format!("seek: {e}"))?;
+        // A seek that fails reads too: its error is kept as a packet read's is, so a disk that failed
+        // under it is told from a file that cannot be sought (`poster_read_error`).
+        self.ictx.seek(ts, ..=ts).map_err(|e| keep_read_error(&mut self.read_error, e, "seek"))?;
         self.decoder.flush();
         self.eof_sent = false;
         self.cur_pts = None;
@@ -1286,9 +1286,12 @@ fn poster_outcome(decoded: bool, trip: Trip, opened: Result<(), bool>) -> Poster
     }
 }
 
-/// Whether an open error says what the file is (no container FFmpeg reads, no stream, no decoder):
-/// that does not change until the file does. Anything else may be the disk's (a file held open by
-/// another program, a drive asleep or unplugged).
+/// Keeps a read's error for `poster_read_error` and words it for the caller.
+fn keep_read_error(slot: &mut Option<ffmpeg::Error>, error: ffmpeg::Error, what: &str) -> String {
+    *slot = Some(error);
+    format!("{what}: {error}")
+}
+
 /// What a read that ended with `error` after the file opened says, as `poster_outcome`'s `opened`: a
 /// disk that stopped answering (an I/O error, a drive unplugged) is not the file's fault, and a file
 /// that ends early or reads as garbage is. The guard's own stop (`Exit`) is told by the trip instead.
@@ -1299,6 +1302,9 @@ fn poster_read_error(error: Option<&ffmpeg::Error>) -> Result<(), bool> {
     }
 }
 
+/// Whether an open error says what the file is (no container FFmpeg reads, no stream, no decoder):
+/// that does not change until the file does. Anything else may be the disk's (a file held open by
+/// another program, a drive asleep or unplugged).
 fn open_error_is_the_file(e: &ffmpeg::Error) -> bool {
     matches!(
         e,
@@ -2252,6 +2258,14 @@ mod tests {
         // The guard's stop is the trip's to tell.
         assert_eq!(poster_read_error(Some(&ffmpeg::Error::Exit)), Ok(()));
         assert_eq!(poster_read_error(Some(&ffmpeg::Error::Other { errno: 5 })), Err(false));
+        // A failed seek keeps its error the same way, so a disk error under it is not the file's.
+        let mut slot = None;
+        let words = super::keep_read_error(&mut slot, ffmpeg::Error::Other { errno: 5 }, "seek");
+        assert!(words.starts_with("seek: "));
+        assert_eq!(poster_read_error(slot.as_ref()), Err(false));
+        let mut slot = None;
+        super::keep_read_error(&mut slot, ffmpeg::Error::InvalidData, "seek");
+        assert_eq!(poster_read_error(slot.as_ref()), Ok(()));
     }
 
     /// A poster the start screen decoded fills a gap only: one captured during playback and filed
