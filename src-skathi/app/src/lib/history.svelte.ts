@@ -1619,7 +1619,9 @@ export function clearRecent() {
   // keeps its own (`prunePostersNow`).
   // Those "Recently watched" holds stay with it.
   const playing = player.filePath ? sourceId(player.filePath) : null;
-  const gone = history.recent.filter((item) => item.seen === undefined).map((item) => item.id).filter((id) => id !== playing);
+  // Read from the store, not the cards: a file may have been recorded since the list was read.
+  const seen = seenLoad();
+  const gone = history.recent.map((item) => item.id).filter((id) => id !== playing && !(id in seen));
   dropRecent(() => true);
   for (const id of gone) dropPoster(id);
   prunePostersNow();

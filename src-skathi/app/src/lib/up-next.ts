@@ -25,10 +25,21 @@ function isMusic(path: string): boolean {
 
 let started = false;
 
+/// The files whose next one was offered in this viewing of them. The finish is heard again with every
+/// position written in the credits, and a card the viewer removed meanwhile (or a list cleared) must
+/// not come back from the same viewing; opening the file again starts a new one (`upNextFileLoaded`).
+const offered = new Set<string>();
+
+/** A file opened: a viewing of it begins, which may offer its next file again. */
+export function upNextFileLoaded(path: string | null) {
+  if (path) offered.delete(path);
+}
+
 export function initUpNext() {
   if (started) return;
   started = true;
   onFinished((path) => {
+    if (offered.has(path)) return;
     // By the queue's own order, not the playhead: the position of a file is written once more as
     // the queue moves on, when the playhead is already on the next one.
     const entries = playlist.entries;
@@ -43,6 +54,7 @@ export function initUpNext() {
     if (origin === 'pending') return;
     const finished = { id: sourceId(path), path };
     if (!nextWorthOffering(finished, { id: sourceId(next.path), path: next.path }, origin === 'folder')) return;
+    offered.add(path);
     rememberUpNext(path, next.path, next.named ? next.title : undefined);
   });
 }
