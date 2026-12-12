@@ -9,6 +9,8 @@
  * and in `nextWorthOffering`.
  */
 
+import { getProperty } from '$host/mpv';
+
 import { extensionOf, samePath } from './format';
 import { onFinished, rememberUpNext } from './history.svelte';
 import { AUDIO_EXTENSIONS, isAudioPath, isNetworkSource } from './player.svelte';
@@ -30,9 +32,16 @@ let started = false;
 /// not come back from the same viewing; opening the file again starts a new one (`upNextFileLoaded`).
 const offered = new Set<string>();
 
-/** A file opened: a viewing of it begins, which may offer its next file again. */
-export function upNextFileLoaded(path: string | null) {
-  if (path) offered.delete(path);
+/**
+ * A file opened: a viewing of it begins, which may offer its next file again. Its path is asked of
+ * mpv: `file-loaded` can arrive before the `path` mirror has moved.
+ */
+export function upNextFileLoaded() {
+  void getProperty('path', 'string')
+    .then((path) => {
+      if (typeof path === 'string' && path) offered.delete(path);
+    })
+    .catch(() => {});
 }
 
 export function initUpNext() {
@@ -54,7 +63,7 @@ export function initUpNext() {
     if (origin === 'pending') return;
     const finished = { id: sourceId(path), path };
     if (!nextWorthOffering(finished, { id: sourceId(next.path), path: next.path }, origin === 'folder')) return;
-    offered.add(path);
-    rememberUpNext(path, next.path, next.named ? next.title : undefined);
+    // Marked once a card is written: one refused now (an exclusion lifted later) may still be offered.
+    if (rememberUpNext(path, next.path, next.named ? next.title : undefined)) offered.add(path);
   });
 }

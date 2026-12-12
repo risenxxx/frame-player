@@ -307,7 +307,7 @@ async function checkReorder(pos: number, path: string | null) {
 
 function onFileLoaded() {
   noteFileOpened();
-  upNextFileLoaded(player.filePath);
+  upNextFileLoaded();
   demoFileLoaded();
   curtainFileLoaded();
   noteOpened();

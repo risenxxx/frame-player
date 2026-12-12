@@ -768,16 +768,18 @@ function upNextLoad(): Record<string, UpNext> {
 }
 
 /** Offer `next` in "continue watching", from its beginning: `finished`, before it in the queue, was watched to its end. */
-export function rememberUpNext(finished: string, next: string, title?: string) {
-  if (isPrivatePath(finished) || isPrivatePath(next) || isDemoSource(next)) return;
+/// True when the card was written.
+export function rememberUpNext(finished: string, next: string, title?: string): boolean {
+  if (isPrivatePath(finished) || isPrivatePath(next) || isDemoSource(next)) return false;
   const id = sourceId(next);
   // Already started: its own position is the card. Already finished: nothing to come back to.
-  if (id in positionsLoad() || seenLoad()[id]?.done) return;
+  if (id in positionsLoad() || seenLoad()[id]?.done) return false;
   const map = upNextLoad();
   // The finished one may have been an offered next file itself.
   delete map[sourceId(finished)];
   map[id] = { ts: Date.now(), title: title || map[id]?.title, src: next };
   entriesSave(UP_NEXT_KEY, map, UP_NEXT_LIMIT);
+  return true;
 }
 
 /// A `Record` kept in localStorage, or an empty one for anything unreadable.
