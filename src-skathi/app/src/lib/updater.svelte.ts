@@ -109,6 +109,20 @@ class Updater {
   blocked = $state<string | null>(null);
   /// Windows: a portable copy.
   portable = $state(false);
+  /// Settings → About: a check asked for by hand is under way, and what the last one answered.
+  checking = $state(false);
+  checked = $state<CheckAnswer | null>(null);
+}
+
+/** What a check asked for by hand says (Settings → About). */
+export type CheckAnswer = 'latest' | 'found' | 'failed';
+
+/** The answer of one check, as the settings row says it: a release found, none, or the feed not read. */
+export function checkAnswer(s: UpdateState | null, available: Waiting | null): CheckAnswer {
+  // The feed was not read by this check: the host was asked during another (`waitChecked`) and it
+  // did not end, or the check itself failed. A release found earlier is still offered by its button.
+  if (!s || s.phase === 'checking' || s.phase === 'failed') return 'failed';
+  return available ? 'found' : 'latest';
 }
 
 export const updater = new Updater();
@@ -142,14 +156,70 @@ export function setAutoDownload(on: boolean) {
 /// [`quietDownload`] allows. Nothing changes while a download runs or one is waiting for the restart:
 /// the host answers with that state instead of checking again.
 export async function checkForUpdate() {
-  let s: UpdateState;
+  const s = await check();
+  if (s) await downloadQuietly(s);
+}
+
+/// The check under way, shared by whoever asks meanwhile: a press during the check at launch gets
+/// that check's own answer of the feed, not a later state of the host's (a download that failed after
+/// it is a `failed` too).
+let inFlight: Promise<UpdateState | null> | null = null;
+
+/// One check of the feed, shown; null when the host could not be asked.
+function check(): Promise<UpdateState | null> {
+  inFlight ??= (async () => {
+    try {
+      const s = await updateCheck();
+      take(s);
+      return s;
+    } catch (e) {
+      console.warn('update check failed:', e);
+      return null;
+    } finally {
+      inFlight = null;
+    }
+  })();
+  return inFlight;
+}
+
+/**
+ * The settings row's button: a check now, answered on the row as soon as the feed is read. A
+ * release found is then downloaded as one found by the check at launch would be.
+ */
+export async function checkNow() {
+  if (updater.checking) return;
+  updater.checking = true;
+  updater.checked = null;
+  let s: UpdateState | null = null;
   try {
-    s = await updateCheck();
-  } catch (e) {
-    console.warn('update check failed:', e);
-    return;
+    s = await waitChecked(await check());
+    updater.checked = checkAnswer(s, updater.available);
+  } finally {
+    updater.checking = false;
   }
-  take(s);
+  if (s) await downloadQuietly(s);
+}
+
+/// How long a press waits for a check already under way (the one at launch) to end.
+const CHECK_WAIT_MS = 30_000;
+
+/// Should the host still answer `checking` (a check it began otherwise), the press waits for that read
+/// to end, so that the row does not say "latest" before the feed has been read.
+async function waitChecked(s: UpdateState | null): Promise<UpdateState | null> {
+  const until = Date.now() + CHECK_WAIT_MS;
+  while (s?.phase === 'checking' && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, POLL_MS));
+    try {
+      s = await updateState();
+    } catch {
+      return null;
+    }
+  }
+  if (s) take(s);
+  return s;
+}
+
+async function downloadQuietly(s: UpdateState) {
   if (s.phase !== 'available' || updater.percent !== null) return;
   if (!quietDownload({ auto: updater.auto, blocked: !!s.blocked, portable: s.portable, costly: costlyConnection() })) return;
   updater.quiet = true;

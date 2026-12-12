@@ -7,7 +7,7 @@
   import { REPO_URL, SITE_URL, supportUrl } from '$lib/links';
   import { locale, t } from '$lib/i18n.svelte';
   import { debugLog, setDebugLog } from '$lib/report.svelte';
-  import { setAutoDownload, updater } from '$lib/updater.svelte';
+  import { checkNow, installUpdate, offered, setAutoDownload, updater } from '$lib/updater.svelte';
   import SettingRow from '$lib/components/settings/SettingRow.svelte';
   import SwitchRow from '$lib/components/settings/SwitchRow.svelte';
 
@@ -34,6 +34,17 @@
     e.preventDefault();
     void openUrl(url).catch(() => {});
   }
+
+  /// What the update row says under its name: the check under way, its answer, or the release found
+  /// (by it, by the check at launch or by the title bar's).
+  const updateLine = $derived.by(() => {
+    if (updater.checking) return t('set.update_checking');
+    // A failed check is said even while a release found earlier keeps its button.
+    if (updater.checked === 'failed') return t('set.update_check_failed');
+    if (updater.available) return t('set.update_found', { version: updater.available.version });
+    if (updater.checked === 'latest') return t('set.update_latest');
+    return undefined;
+  });
 </script>
 
 <!-- The website and the repository are here because nothing else in the player
@@ -89,6 +100,20 @@
       </a>
     </div>
   </div>
+  <!-- The same steps as the title bar's button once a release is found: download, then restart. -->
+  <SettingRow id="set.update_check" hint={updateLine}>
+    {#if updater.ready}
+      <button class="btn-outline btn-sm" onclick={() => void installUpdate()}>{t('bar.update_restart')}</button>
+    {:else if updater.percent !== null}
+      <button class="btn-outline btn-sm" disabled>
+        {updater.preparing ? t('bar.update_preparing') : t('bar.downloading', { percent: updater.percent })}
+      </button>
+    {:else if offered()}
+      <button class="btn-outline btn-sm" onclick={() => void installUpdate()}>{t('set.update_get')}</button>
+    {:else}
+      <button class="btn-outline btn-sm" disabled={updater.checking} onclick={() => void checkNow()}>{t('set.update_check_btn')}</button>
+    {/if}
+  </SettingRow>
   <SwitchRow
     id="set.update_auto"
     hint={t('set.update_auto_hint')}

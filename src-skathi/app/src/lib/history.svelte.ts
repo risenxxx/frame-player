@@ -54,7 +54,12 @@ const TRACKS_KEY = 'frameplayer.tracks';
 /// `linkPosters`: whether a link's card gets a frame taken while it played
 /// (frame-poster.ts). Its own switch because it is the one picture the player
 /// keeps that it did not decode from a file on this disk. Absent means on.
-type HistoryPrefs = { enabled: boolean; excluded: string[]; linkPosters?: boolean };
+/// `seenLimit`: how many files "Recently watched" keeps (`SEEN_LIMITS`). Absent means the default.
+type HistoryPrefs = { enabled: boolean; excluded: string[]; linkPosters?: boolean; seenLimit?: number };
+
+/// What "Recently watched" may keep, in Settings → History; the second is the default.
+export const SEEN_LIMITS = [10, 30, 50, 100] as const;
+const SEEN_DEFAULT = 30;
 
 export type { RecentItem };
 
@@ -404,7 +409,8 @@ function entriesLoad(key: string): Record<string, TrackEntry> {
   }
 }
 
-function entriesSave(key: string, map: Record<string, { ts: number }>, limit: number) {
+/// True when it was written.
+function entriesSave(key: string, map: Record<string, { ts: number }>, limit: number): boolean {
   try {
     const keys = Object.keys(map);
     if (keys.length > limit) {
@@ -412,8 +418,10 @@ function entriesSave(key: string, map: Record<string, { ts: number }>, limit: nu
       for (const k of keys.slice(0, keys.length - limit)) delete map[k];
     }
     localStorage.setItem(key, JSON.stringify(map));
+    return true;
   } catch {
     // localStorage unavailable — not critical
+    return false;
   }
 }
 
@@ -698,14 +706,93 @@ export function setPinned(items: readonly RecentItem[], on: boolean) {
   }
   const pins = pinsLoad();
   const positions = positionsLoad();
-  for (const item of history.recent) item.pinned = item.id in pins;
+  const next = upNextLoad();
+  for (const item of history.recent) {
+    item.pinned = item.id in pins;
+    item.seenOnly = !item.pinned && !(item.id in positions) && !(item.id in next);
+  }
   // An entry that was there for its pin alone leaves, and its saved poster with it, which also
-  // refuses one still being decoded for its card (`dropPoster`). The file playing keeps its own.
-  const alone = (item: RecentItem) => !item.pinned && !(item.id in positions);
+  // refuses one still being decoded for its card (`dropPoster`). The file playing keeps its own, and
+  // one "Recently watched" holds stays there.
+  const alone = (item: RecentItem) => item.seenOnly === true && item.seen === undefined;
   const playing = player.filePath ? sourceId(player.filePath) : null;
   const gone = history.recent.filter(alone).map((item) => item.id).filter((id) => id !== playing);
   dropRecent(alone);
   for (const id of gone) dropPoster(id);
+}
+
+// ---- Recently watched -----------------------------------------------------
+//
+// Every file played past the start, finished ones included, as the list
+// "Recently watched" shows it: one record per source id, the newest
+// `seenLimit` of them and no more. The positions cannot be that list — a
+// finished film's is deleted, which is the point of them. It names what was
+// watched as plainly as a position does, so it is one of `IDENTIFIED_STORES`
+// and nothing private is written to it.
+
+const SEEN_KEY = 'frameplayer.seen';
+
+type Seen = { ts: number; pos: number; dur: number; title?: string; src: string; done?: boolean };
+
+function seenLoad(): Record<string, Seen> {
+  return mapAt(SEEN_KEY) as Record<string, Seen>;
+}
+
+/** How many files "Recently watched" keeps. */
+export function seenLimit(): number {
+  const n = history.prefs.seenLimit;
+  return SEEN_LIMITS.includes(n as (typeof SEEN_LIMITS)[number]) ? (n as number) : SEEN_DEFAULT;
+}
+
+/** Keep this many; what is over it goes now, not at the next write. */
+export function setSeenLimit(n: number) {
+  history.prefs.seenLimit = n;
+  saveHistoryPrefs();
+  entriesSave(SEEN_KEY, seenLoad(), seenLimit());
+  void loadRecent();
+}
+
+// ---- The next file of a queue ---------------------------------------------
+//
+// A file of a queue watched to its end leaves "continue watching" (its
+// position is deleted), and with it the way back to the series: the next file
+// has no position until it has played for a while. This store is that card —
+// the file after the finished one, from its beginning — until the next file
+// is watched past its start (then its own position stands for it), finished,
+// or removed. `up-next.ts` decides which file is the next one.
+
+const UP_NEXT_KEY = 'frameplayer.upnext';
+const UP_NEXT_LIMIT = 30;
+
+type UpNext = { ts: number; title?: string; src: string };
+
+function upNextLoad(): Record<string, UpNext> {
+  return mapAt(UP_NEXT_KEY) as Record<string, UpNext>;
+}
+
+/** Offer `next` in "continue watching", from its beginning: `finished`, before it in the queue, was watched to its end. */
+/// True when the card was written.
+export function rememberUpNext(finished: string, next: string, title?: string): boolean {
+  if (isPrivatePath(finished) || isPrivatePath(next) || isDemoSource(next)) return false;
+  const id = sourceId(next);
+  // Already started: its own position is the card. Already finished: nothing to come back to.
+  if (id in positionsLoad() || seenLoad()[id]?.done) return false;
+  const map = upNextLoad();
+  // The finished one may have been an offered next file itself.
+  delete map[sourceId(finished)];
+  map[id] = { ts: Date.now(), title: title || map[id]?.title, src: next };
+  // Written, and not the one the limit took (a clock set back makes it the oldest).
+  return entriesSave(UP_NEXT_KEY, map, UP_NEXT_LIMIT) && id in map;
+}
+
+/// A `Record` kept in localStorage, or an empty one for anything unreadable.
+function mapAt(key: string): Record<string, unknown> {
+  try {
+    const map: unknown = JSON.parse(localStorage.getItem(key) ?? '{}');
+    return map && typeof map === 'object' && !Array.isArray(map) ? (map as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 export function loadHistoryPrefs() {
@@ -786,6 +873,12 @@ export function finishedAt(
   return (dur > 0 && pos / dur > FINISHED_FRACTION) || (credits !== null && pos >= credits);
 }
 
+/// Whether this place counts as having started watching: the 15 seconds below,
+/// or 5 % of a short file.
+function startedAt(pos: number, dur: number): boolean {
+  return pos >= (dur > 0 ? Math.min(15, dur * 0.05) : 15);
+}
+
 /// Whether `persistPosition` keeps an entry for this place in this file — the
 /// one test, so a poster (frame-poster.ts) is not taken for an entry the
 /// history is about to drop. `credits` is where the closing credits begin,
@@ -802,8 +895,7 @@ export function positionKept(
   // (15 s) and "already finished" (97% = 17 s), and anything under 15.5 s
   // never entered the history at all. Long files are unaffected: 5% of a
   // two-hour film is 6 minutes, so the threshold stays those same 15 s.
-  const startedAt = dur > 0 ? Math.min(15, dur * 0.05) : 15;
-  const watched = pos >= startedAt;
+  const watched = startedAt(pos, dur);
   const finished = finishedAt(path, pos, dur, credits);
   // A song starts from the top every time and is not something to "continue
   // watching": an album played through would otherwise fill the start screen
@@ -824,6 +916,20 @@ export function onFinished(hook: (path: string) => void) {
   finishedHooks.push(hook);
 }
 
+/// Played past its start: on top of "Recently watched", and no longer an offered next file (its own
+/// position, or its end, says what it is now). A song is not something to come back to, as below.
+function noteSeen(id: string, path: string, pos: number, dur: number, title: string | undefined, done: boolean) {
+  const next = upNextLoad();
+  if (id in next) {
+    delete next[id];
+    entriesSave(UP_NEXT_KEY, next, UP_NEXT_LIMIT);
+  }
+  if (isSong(path, dur)) return;
+  const map = seenLoad();
+  map[id] = { ts: Date.now(), pos, dur, title: title || map[id]?.title, src: path, done };
+  entriesSave(SEEN_KEY, map, seenLimit());
+}
+
 export function persistPosition(
   path: string,
   pos: number,
@@ -837,7 +943,9 @@ export function persistPosition(
     const map = positionsLoad();
     const id = sourceId(path);
     const before = Object.keys(map);
-    if (finishedAt(path, pos, dur, credits)) for (const hook of finishedHooks) hook(path);
+    const finished = finishedAt(path, pos, dur, credits);
+    if (finished) for (const hook of finishedHooks) hook(path);
+    if (startedAt(pos, dur)) noteSeen(id, path, pos, dur, title, finished);
     if (!positionKept(path, pos, dur, credits)) delete map[id];
     // The title is only overwritten by a real one: mpv reports `media-title` a
     // beat after the file opens, and a null in the meantime must not erase what
@@ -853,8 +961,9 @@ export function persistPosition(
     // poster with it, unless a pin keeps the card: nothing else would ever ask
     // for that file again.
     const pins = pinsLoad();
+    const seen = seenLoad();
     for (const gone of before) {
-      if (!(gone in map) && !(gone in pins)) dropPoster(gone);
+      if (!(gone in map) && !(gone in pins) && !(gone in seen)) dropPoster(gone);
     }
   } catch {
     // localStorage unavailable — not critical
@@ -891,7 +1000,7 @@ function dropPoster(id: string) {
 /// the positions, the pins, the file playing (its poster may be being taken
 /// right now) and a removal that can still be undone.
 function prunePostersNow() {
-  const keep = [...Object.keys(positionsLoad()), ...Object.keys(pinsLoad())];
+  const keep = [...Object.keys(positionsLoad()), ...Object.keys(pinsLoad()), ...Object.keys(seenLoad()), ...Object.keys(upNextLoad())];
   if (player.filePath) keep.push(sourceId(player.filePath));
   if (removed) keep.push(...removed.paths.map(sourceId));
   void prunePosters({ keep }).catch(() => {});
@@ -1005,8 +1114,9 @@ function dropRecent(gone: (item: RecentItem) => boolean) {
 }
 
 /**
- * Builds the "continue watching" list: everything the history holds and
- * everything pinned, newest first. What stands where on the screen is
+ * Builds the "continue watching" list: everything the history holds, everything
+ * pinned and the next file of a queue finished — and, marked `seenOnly`, what
+ * only "Recently watched" holds. Newest first. What stands where on the screen is
  * recents.ts's.
  *
  * A file that is not there keeps its place, marked as missing: it can be found
@@ -1020,6 +1130,11 @@ export async function loadRecent() {
   }
   const positions = positionsLoad();
   const pins = pinsLoad();
+  const upNext = upNextLoad();
+  const seen = Object.entries(seenLoad())
+    .sort(([, a], [, b]) => b.ts - a.ts)
+    .slice(0, seenLimit());
+  const seenOf = new Map(seen);
   prunePostersNow();
   const was = new Map(history.recent.map((r) => [r.id, r]));
   const entry = (id: string, v: { pos: number; dur: number; ts: number; title?: string; src?: string }): RecentItem => ({
@@ -1035,12 +1150,22 @@ export async function loadRecent() {
     poster: null,
     pinned: id in pins,
     missing: was.get(id)?.missing ?? false,
+    ...(seenOf.has(id) ? { seen: seenOf.get(id)!.ts, done: seenOf.get(id)!.done === true } : {}),
   });
   const next: RecentItem[] = [
     ...Object.entries(positions).map(([id, v]) => entry(id, v)),
     ...Object.entries(pins)
       .filter(([id]) => !(id in positions))
       .map(([id, v]) => entry(id, { ...v, pos: 0 })),
+    // The next file of a queue, from its beginning. Its length is not known until it plays.
+    // One finished since it was offered is in "Recently watched" alone, as what it is.
+    ...Object.entries(upNext)
+      .filter(([id]) => !(id in positions) && !(id in pins) && !seenOf.get(id)?.done)
+      .map(([id, v]) => ({ ...entry(id, { ...v, pos: 0, dur: 0 }), next: true })),
+    // In "Recently watched" alone: finished, or played once and not in the list above.
+    ...seen
+      .filter(([id]) => !(id in positions) && !(id in pins) && !(id in upNext && !seenOf.get(id)?.done))
+      .map(([id, v]) => ({ ...entry(id, v), seenOnly: true })),
   ]
     // Both the identity and how it is opened: either may lie in an excluded folder.
     .filter((r) => !isPrivatePath(r.path) && !isPrivatePath(r.id))
@@ -1049,7 +1174,8 @@ export async function loadRecent() {
   // that turns grey a moment after it appeared is a screen that moves. Only
   // local files can be asked about, and only they need it: a URL does not rot
   // the way a renamed file does.
-  const locals = next.filter((r) => isLocalFile(r.path));
+  // "Continue watching" is looked for first: it is what the screen opens on.
+  const locals = next.filter((r) => isLocalFile(r.path)).sort((a, b) => Number(!!a.seenOnly) - Number(!!b.seenOnly));
   await markMissing(locals.slice(0, CHECK_FIRST));
   if (run.stale) return;
   // Pictures already decoded stay on screen: the list is rebuilt on every
@@ -1062,7 +1188,7 @@ export async function loadRecent() {
     r.poster = old.poster;
     shown.delete(r.id);
     // Another moment of it: the picture stays until the new one is decoded.
-    if (Math.abs(old.pos - r.pos) >= 1) posterDone.delete(r.id);
+    if (Math.abs(posterAt(old) - posterAt(r)) >= 1) posterDone.delete(r.id);
   }
   for (const [id, gone] of shown) {
     posterInvalidated(id);
@@ -1292,6 +1418,17 @@ export async function posterRenewed(id: string) {
   posterDone.set(id, { width: ask.width, wide: true });
 }
 
+/// Where a card's frame is decoded from when no picture was saved: where it was left — but not the
+/// closing credits of a finished one, nor the black first frame of a next file nobody has played.
+function posterAt(item: RecentItem): number {
+  if (item.next) return item.dur > 0 ? Math.min(POSTER_UNSEEN, item.dur / 4) : POSTER_UNSEEN;
+  if (item.done && item.dur > 0) return item.dur * 0.3;
+  return item.pos;
+}
+
+/// As the end screen's card of a file not seen yet (playlist.svelte.ts): past a black frame or a logo.
+const POSTER_UNSEEN = 60;
+
 async function posterOf(
   item: RecentItem,
   ask: { width: number; wide: boolean },
@@ -1308,10 +1445,11 @@ async function posterOf(
   if (!source || isPrivatePath(source) || !allowed()) return null;
   // With the entry's id the host files what it decodes as this entry's saved poster, read above at
   // the next launch, and remembers a file that gives none (an incomplete download) until it changes.
+  const pos = posterAt(item);
   const small = () =>
-    allowed() ? posterFrame({ path: source, pos: item.pos, id: item.id }).catch(() => null) : Promise.resolve(null);
+    allowed() ? posterFrame({ path: source, pos, id: item.id }).catch(() => null) : Promise.resolve(null);
   if (!ask.wide) return small();
-  return posterFrameWide({ path: source, pos: item.pos, width: ask.width, id: item.id }).catch(small);
+  return posterFrameWide({ path: source, pos, width: ask.width, id: item.id }).catch(small);
 }
 
 /**
@@ -1337,7 +1475,10 @@ async function posterOf(
  * season, the folder track memory is keyed by the folder, and the downloaded
  * subtitles by their own paths.
  */
-export function forgetRecent(path: string) {
+/// `reload`: read the list again after (a read under way would publish the card again). Off for
+/// `forgetRecents`, which reads it once its way back is registered, so that the read's poster prune
+/// keeps the pictures an undo brings back.
+export function forgetRecent(path: string, reload = true) {
   const id = sourceId(path);
   // The pending position goes too, or the next `flushPosition` writes the entry
   // straight back — which is what forgetting the file that was just sent to the
@@ -1356,6 +1497,9 @@ export function forgetRecent(path: string) {
       .catch(() => {});
   }
   dropRecent((r) => r.id === id);
+  // A read of the list begun before this must not publish the card again: a new one replaces it.
+  if (reload) void loadRecent();
+  else recentReads.begin();
   // So that a later import from version 1 does not bring it back; taken back with the removal.
   noteForgotten(id);
   forgetInPending((other) => other === id);
@@ -1380,11 +1524,12 @@ let removedTimer: ReturnType<typeof setTimeout> | undefined;
  * memory, and only to be put back.
  */
 export function forgetRecents(items: readonly RecentItem[], name: string) {
-  const undo = items.map((item) => forgetRecent(item.path));
+  const undo = items.map((item) => forgetRecent(item.path, false));
   forgetUndo();
   removed = { restore: () => undo.forEach((put) => put()), paths: items.map((i) => i.path) };
   history.removedName = name;
   removedTimer = setTimeout(() => forgetUndo(), UNDO_MS);
+  void loadRecent();
 }
 
 /**
@@ -1430,7 +1575,7 @@ export async function relocateRecent(item: RecentItem, to: string): Promise<bool
     moves.push(...others.filter((_, i) => there[i]));
   }
   for (const [from, next] of moves) {
-    for (const key of [POSITIONS_KEY, PINS_KEY, TRACKS_KEY, TITLES_KEY]) moveEntry(key, from, next);
+    for (const key of [POSITIONS_KEY, PINS_KEY, SEEN_KEY, UP_NEXT_KEY, TRACKS_KEY, TITLES_KEY]) moveEntry(key, from, next);
   }
   await loadRecent();
   return true;
@@ -1463,16 +1608,18 @@ function moveEntry(key: string, from: string, to: string) {
  * subtitle the player had downloaded.
  */
 /**
- * Only the "Continue watching" list: the positions and the pins it is made of,
- * nothing else. Track choices, delays, picture settings and the previews stay, which is
+ * Only the "Continue watching" list: the positions, the pins and the next files offered that it is
+ * made of, nothing else — "Recently watched" is not that list and stays. Track choices, delays, picture settings and the previews stay, which is
  * the difference from `clearHistory` — a viewer tidying the start screen has
  * not asked to lose the subtitle track picked for every episode of a show.
  */
 export function clearRecent() {
   // The position being played goes too, or the next flush writes it back.
   lastKnownPos = null;
+  // A read of the list begun before this must not publish what is erased.
+  recentReads.begin();
   forgetUndo();
-  for (const key of [POSITIONS_KEY, PINS_KEY]) {
+  for (const key of [POSITIONS_KEY, PINS_KEY, UP_NEXT_KEY]) {
     try {
       localStorage.removeItem(key);
     } catch (e) {
@@ -1482,11 +1629,15 @@ export function clearRecent() {
   // The saved posters were pictures of those entries: each is forgotten as a removed entry's is,
   // which also refuses a poster still being decoded for its card (`dropPoster`). The file playing
   // keeps its own (`prunePostersNow`).
+  // Those "Recently watched" holds stay with it.
   const playing = player.filePath ? sourceId(player.filePath) : null;
-  const gone = history.recent.map((item) => item.id).filter((id) => id !== playing);
+  // Read from the store, not the cards: a file may have been recorded since the list was read.
+  const seen = seenLoad();
+  const gone = history.recent.map((item) => item.id).filter((id) => id !== playing && !(id in seen));
   dropRecent(() => true);
   for (const id of gone) dropPoster(id);
   prunePostersNow();
+  void loadRecent();
   showOsd(t('osd.recent_cleared'));
 }
 
@@ -1509,6 +1660,8 @@ export async function clearHistory() {
 }
 
 async function clearEverything() {
+  // A read of the list begun before this, waiting on its file checks, must not publish what is erased.
+  recentReads.begin();
   forgetUndo();
   lastKnownPos = null;
   forgetLinks();
@@ -1653,6 +1806,9 @@ const IDENTIFIED_STORES: IdentifiedStore[] = [
   // which `persistPosition` never writes.
   mapStore(POSITIONS_KEY),
   mapStore(PINS_KEY),
+  // Everything watched lately, finished files included, and the next file of a queue.
+  mapStore(SEEN_KEY),
+  mapStore(UP_NEXT_KEY),
   // Keyed by the bare info hash, so its identity is spelled the way a torrent's
   // is everywhere else. **It was missing entirely** — "forget everything" left
   // behind a magnet per torrent ever opened, which names what was watched as
@@ -1739,6 +1895,8 @@ export function purgeTorrentHistory(infoHash: string) {
   const mine = (id: string) => id.toLowerCase().startsWith(prefix);
   purgeStores(mine);
   dropRecent((item) => mine(item.id));
+  // A read begun before this would publish the torrent's cards again: a new one replaces it.
+  void loadRecent();
 }
 
 /** Drop a magnet from the recent-links list — part of forgetting a torrent. */

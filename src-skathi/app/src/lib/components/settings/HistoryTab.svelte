@@ -9,6 +9,9 @@
     history,
     linkPostersOn,
     removeExcludedFolder,
+    SEEN_LIMITS,
+    seenLimit,
+    setSeenLimit,
     toggleHistory,
     toggleLinkPosters,
   } from '$lib/history.svelte';
@@ -101,6 +104,14 @@
     disabled={!history.prefs.enabled}
     onclick={() => void toggleLinkPosters()}
   />
+
+  <SettingRow id="set.seen_limit" hint={t('set.seen_limit_hint')} muted={!history.prefs.enabled}>
+    <div class="segmented">
+      {#each SEEN_LIMITS as n (n)}
+        <button class="segopt" class:sel={seenLimit() === n} disabled={!history.prefs.enabled} onclick={() => setSeenLimit(n)}>{n}</button>
+      {/each}
+    </div>
+  </SettingRow>
 </div>
 
 <div class="set-group">{t('sec.clear')}</div>

@@ -24,6 +24,15 @@ export type RecentItem = {
   pinned: boolean;
   /// The file was looked for and is not there.
   missing: boolean;
+  /// The next file of a queue whose file before it was watched to the end, offered from its
+  /// beginning (`rememberUpNext`).
+  next?: boolean;
+  /// When it was last watched, for "Recently watched"; absent when it is not in that list.
+  seen?: number;
+  /// Watched to its end, as "Recently watched" recorded it.
+  done?: boolean;
+  /// In "Recently watched" alone, not in "continue watching".
+  seenOnly?: boolean;
 };
 
 /** One card: a film, a link, or the episodes of one series. */
@@ -138,6 +147,47 @@ export function groupRecents(items: readonly RecentItem[]): RecentGroup[] {
     });
   }
   return [...groups.values()].sort((a, b) => b.head.ts - a.head.ts);
+}
+
+/**
+ * "Recently watched" as cards: one per file, newest first, never a series folded into one card.
+ * The series and the episode are still read, for the card's name and its `S01E04`. The key is its
+ * own, so that a file in both lists is two cards that do not share a menu.
+ */
+export function seenCards(items: readonly RecentItem[], limit: number): RecentGroup[] {
+  return items
+    .filter((item) => item.seen !== undefined)
+    .sort((a, b) => (b.seen ?? 0) - (a.seen ?? 0))
+    .slice(0, limit)
+    .map((item) => {
+      const series = seriesOf(item);
+      return {
+        key: `seen:${item.id}`,
+        items: [item],
+        head: item,
+        series: series?.title ?? null,
+        episode: series?.episode ?? null,
+        pinned: item.pinned,
+        missing: item.missing,
+      };
+    });
+}
+
+/**
+ * Whether the file after a finished one in the queue is worth a "continue watching" card. A queue
+ * the player built from the folder of one opened file holds whatever else is there — a downloads
+ * folder's unrelated films — so there only the next episode of the same series is; a queue the
+ * viewer chose (several files, a torrent's, a playlist) is followed as it is. Music is never.
+ */
+export function nextWorthOffering(
+  finished: Pick<RecentItem, 'id' | 'path'>,
+  next: Pick<RecentItem, 'id' | 'path'>,
+  fromFolder: boolean,
+): boolean {
+  if (!fromFolder) return true;
+  const a = seriesOf(finished);
+  const b = seriesOf(next);
+  return !!a && !!b && a.key === b.key;
 }
 
 /** Pinned ones first, each half as it was. */

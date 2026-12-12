@@ -19,6 +19,8 @@ import {
   searchGroups,
   seriesOf,
   type RecentItem,
+  nextWorthOffering,
+  seenCards,
 } from './recents';
 
 const HASH = 'a'.repeat(40);
@@ -223,4 +225,40 @@ describe('a file that was moved', () => {
 it('names a link by its site', () => {
   expect(linkHost('https://www.example.com/watch?v=1')).toBe('example.com');
   expect(linkHost('not an address')).toBe('');
+});
+
+describe('the next file of a queue', () => {
+  const f = (path: string) => ({ id: path, path });
+
+  it('follows a queue the viewer chose as it is', () => {
+    expect(nextWorthOffering(f('/a/Film One.mkv'), f('/b/Other Film.mkv'), false)).toBe(true);
+  });
+
+  it('takes only the next episode of the same series from a folder the player queued', () => {
+    expect(nextWorthOffering(f('/tv/Show/Show S01E01.mkv'), f('/tv/Show/Show S01E02.mkv'), true)).toBe(true);
+    expect(nextWorthOffering(f('/dl/Film One.mkv'), f('/dl/Film Two.mkv'), true)).toBe(false);
+    expect(nextWorthOffering(f('/dl/Show S01E09.mkv'), f('/dl/Other S03E01.mkv'), true)).toBe(false);
+  });
+});
+
+describe('"Recently watched"', () => {
+  it('is one card per file, newest first, with the series read for its name', () => {
+    const cards = seenCards(
+      [
+        item('/tv/Show/Show S01E01.mkv', 1, { seen: 10 }),
+        item('/tv/Show/Show S01E02.mkv', 2, { seen: 30 }),
+        item('/f/Film.mkv', 3, { seen: 20 }),
+        item('/f/Never.mkv', 4),
+      ],
+      30,
+    );
+    expect(cards.map((c) => c.head.path)).toEqual(['/tv/Show/Show S01E02.mkv', '/f/Film.mkv', '/tv/Show/Show S01E01.mkv']);
+    expect(cards[0]).toMatchObject({ series: 'Show', key: 'seen:/tv/Show/Show S01E02.mkv' });
+    expect(cards[0].items).toHaveLength(1);
+  });
+
+  it('keeps to its limit', () => {
+    const many = Array.from({ length: 12 }, (_, i) => item(`/f/${i}.mkv`, i, { seen: i }));
+    expect(seenCards(many, 10)).toHaveLength(10);
+  });
 });

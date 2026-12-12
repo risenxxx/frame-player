@@ -1,7 +1,7 @@
 import { torrentRelocate } from '$host/torrents';
 
 import { baseName, displayName } from '../format';
-import { history, positionsLoad } from '../history.svelte';
+import { history, loadRecent, positionsLoad } from '../history.svelte';
 import { torrentId } from '../source';
 import { torrentVideos } from './files';
 import {
@@ -122,24 +122,62 @@ export async function updateTorrent(
 function migratePositions(oldHash: string, info: TorrentInfo): number {
   if (!history.prefs.enabled) return 0;
   const prefix = `torrent:${oldHash.toLowerCase()}/`;
-  const byName = new Map(info.files.map((f) => [baseName(f.path).toLowerCase(), f]));
-  let moved = 0;
-  try {
-    const positions = positionsLoad();
-    for (const [id, rec] of Object.entries(positions)) {
+  // A name two files share (`season1/01.mkv`, `season2/01.mkv`) says neither: the stream URL a record
+  // carries ends in the name alone, so such a record is not moved rather than moved onto the wrong one.
+  const byName = new Map<string, (typeof info.files)[number] | null>();
+  for (const f of info.files) {
+    const name = baseName(f.path).toLowerCase();
+    byName.set(name, byName.has(name) ? null : f);
+  }
+  const rekey = (map: Record<string, { src?: string; ts?: number }>): number => {
+    let moved = 0;
+    for (const [id, rec] of Object.entries(map)) {
       if (!id.toLowerCase().startsWith(prefix)) continue;
-      delete positions[id];
+      delete map[id];
       // The name lives in the URL the record already carries — no extra store,
       // and it works for entries written before any of this existed.
       const name = rec.src ? decodeURIComponent(rec.src.split('/').pop() ?? '') : '';
       const file = byName.get(name.toLowerCase());
       if (!file) continue;
-      positions[torrentId(info.info_hash, file.index)] = { ...rec, src: file.url };
+      const to = torrentId(info.info_hash, file.index);
+      // The new torrent may have been played already (one opened before as a torrent of its own): its
+      // own record of the file stands where it is the later one.
+      const own = map[to];
+      if (!own || (own.ts ?? 0) < (rec.ts ?? 0)) map[to] = { ...rec, src: file.url };
       moved++;
     }
+    return moved;
+  };
+  let moved = 0;
+  try {
+    const positions = positionsLoad();
+    moved = rekey(positions);
     localStorage.setItem('frameplayer.positions', JSON.stringify(positions));
   } catch {
     // A failed migration costs the history, not the data.
   }
+  // "Recently watched" and the next file offered are filed the same way, and their cards would open
+  // a torrent that is no longer remembered.
+  for (const key of ['frameplayer.seen', 'frameplayer.upnext']) {
+    try {
+      const raw: unknown = JSON.parse(localStorage.getItem(key) ?? '{}');
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      const map = raw as Record<string, { src?: string }>;
+      // Every record of the old torrent goes, moved or not: none of them can be opened any more.
+      rekey(map);
+      // A next file offered that the new torrent has already started or watched to the end is offered
+      // no more: its own position, or its end, says what it is ("Recently watched" is moved first).
+      if (key === 'frameplayer.upnext') {
+        const seen = JSON.parse(localStorage.getItem('frameplayer.seen') ?? '{}') as Record<string, { done?: boolean }>;
+        const started = positionsLoad();
+        for (const id of Object.keys(map)) if (seen[id]?.done || id in started) delete map[id];
+      }
+      localStorage.setItem(key, JSON.stringify(map));
+    } catch {
+      // as above
+    }
+  }
+  // The cards on the start screen still hold the old torrent's ids, which open nothing now.
+  void loadRecent();
   return moved;
 }

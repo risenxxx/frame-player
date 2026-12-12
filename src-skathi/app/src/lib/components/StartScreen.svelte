@@ -21,18 +21,19 @@
     forgetRecents,
     history,
     relocateRecent,
+    seenLimit,
     setPinned,
     undoForget,
     wantPosters,
     type PosterAsk,
   } from '$lib/history.svelte';
-  import { CAPTION, GAP, HOME_TABS, TORRENT_GAP, TORRENT_H, TORRENT_PICTURE, TORRENT_W, gridCard, homeSize, inView, posterWidth, railLength, tabIn, torrentGrid, type HomeTab } from '$lib/home-layout';
+  import { CAPTION, GAP, TORRENT_GAP, TORRENT_H, TORRENT_PICTURE, TORRENT_W, gridCard, homeSize, inView, listIn, posterWidth, railLength, tabIn, tabsOf, torrentGrid, type HomeTab } from '$lib/home-layout';
   import { endSearch, home, resetHome, setHomeTab } from '$lib/home.svelte';
   import { t } from '$lib/i18n.svelte';
   import { showOsd } from '$lib/osd.svelte';
   import { whatsNewBadge } from '$lib/whats-new.svelte';
   import { IS_MAC } from '$lib/platform';
-  import { answers, groupRecents, groupTitle, homeOrder, ofTorrent, pinnedFirst, searchGroups, searchWords, type RecentGroup } from '$lib/recents';
+  import { answers, groupRecents, groupTitle, homeOrder, ofTorrent, pinnedFirst, searchGroups, searchWords, seenCards, type RecentGroup } from '$lib/recents';
   import { canReveal, revealSource } from '$lib/reveal';
   import {
     torrentIsPlaying,
@@ -107,19 +108,29 @@
   let windowH = $state(window.innerHeight);
   const size = $derived(homeSize(home.layout, windowW, windowH));
 
-  const groups = $derived(groupRecents(history.recent));
+  /// What "continue watching" is made of; the rest of the list is in "Recently watched" alone.
+  const listed = $derived(history.recent.filter((r) => !r.seenOnly));
+  const groups = $derived(groupRecents(listed));
+  /// "Recently watched": one card per file, newest first.
+  const seen = $derived(history.prefs.enabled ? seenCards(history.recent, seenLimit()) : []);
   const ordered = $derived(homeOrder(groups));
   const query = $derived(home.searching ? home.query.trim() : '');
   const hits = $derived(query ? searchGroups(groups, query) : null);
   const rows = $derived(query ? torrentRows.filter((row) => answers(row.name ?? '', searchWords(query))) : torrentRows);
-  const first = $derived(history.prefs.enabled && !groups.length && !torrentRows.length);
+  const first = $derived(history.prefs.enabled && !groups.length && !seen.length && !torrentRows.length);
   const series = $derived(home.series === null ? null : (groups.find((g) => g.key === home.series) ?? null));
 
   /// What is offered at all, whatever a search leaves of it.
-  const has = $derived({ recent: history.prefs.enabled && groups.length > 0, torrents: torrentRows.length > 0 });
-  /// The tab that is up in the centred layout.
+  const has = $derived({ recent: history.prefs.enabled && groups.length > 0, seen: seen.length > 0, torrents: torrentRows.length > 0 });
+  /// The tab that is up in the centred layout, and the tabs it has.
   const tab = $derived(tabIn(home.tab, has));
-  const tabbed = $derived(has.recent && has.torrents);
+  const tabs = $derived(tabsOf(has));
+  const tabbed = $derived(tabs.length > 1);
+  /// The other two layouts: which of the two lists of what was watched is up over their rail.
+  const list = $derived(listIn(home.tab, has));
+  const listTabs = $derived<HomeTab[]>(has.recent && has.seen ? ['recent', 'seen'] : []);
+  /// The list that is up, whichever the layout.
+  const shownList = $derived(size.layout === 'center' ? tab : list);
   /// The centred layout's panel and the rest of the screen are one window's height; the whole list,
   /// and a low window, scroll from the top.
   const paged = $derived(size.layout === 'center' && !home.all && !size.low);
@@ -130,6 +141,7 @@
 
   /// How far the rails are scrolled: what is asked for follows it.
   let recentX = $state(0);
+  let seenX = $state(0);
   let torrentX = $state(0);
 
   /// The torrents that are on the screen. In a column four stand before the rest is asked for.
@@ -137,7 +149,8 @@
   let every = $state(false);
   const torrents = $derived(size.layout === 'center' || every || query ? rows : rows.slice(0, FIRST));
   const torrentsShown = $derived(size.layout === 'center' ? (tab === 'torrents' && !home.all) || !!query : !home.all || !!query);
-  const recentsShown = $derived(size.layout !== 'center' || tab === 'recent' || home.all || !!query);
+  const recentsShown = $derived(shownList === 'recent' || home.all || !!query);
+  const seenShown = $derived(has.seen && shownList === 'seen' && !home.all && !query);
   const grid = $derived(torrentGrid(size.body, torrents.length));
 
   const reach = $derived(inView(recentX, size));
@@ -157,9 +170,10 @@
       if (!had || had.width < width) asks.set(id, { id, width, wide });
     };
     if (has.recent && recentsShown) for (const g of hits || home.all ? cards : cards.slice(0, reach)) ask(g.head.id, card);
+    if (seenShown) for (const g of seen.slice(0, inView(seenX, size))) ask(g.head.id, posterWidth(size.card, scale));
     if (torrentsShown)
       for (const row of torrents) {
-        const id = ofTorrent(history.recent, row.info_hash)?.id;
+        const id = ofTorrent(listed, row.info_hash)?.id;
         if (id) ask(id, picture);
       }
     return [...asks.values()];
@@ -186,16 +200,18 @@
 
   // ---- The tabs ----
 
-  function tabKey(e: KeyboardEvent) {
-    const now = HOME_TABS.indexOf(tab ?? 'recent');
-    const to = { ArrowLeft: now - 1, ArrowRight: now + 1, Home: 0, End: HOME_TABS.length - 1 }[e.key];
+  function tabKey(e: KeyboardEvent, ids: HomeTab[], current: HomeTab | null) {
+    const now = Math.max(0, ids.indexOf(current ?? ids[0]));
+    const to = { ArrowLeft: now - 1, ArrowRight: now + 1, Home: 0, End: ids.length - 1 }[e.key];
     if (to === undefined) return;
     e.preventDefault();
     e.stopPropagation();
-    const next = HOME_TABS[(to + HOME_TABS.length) % HOME_TABS.length];
+    const next = ids[(to + ids.length) % ids.length];
     setHomeTab(next);
     document.getElementById(`home-tab-${next}`)?.focus();
   }
+
+  const TAB_NAMES = { recent: 'start.recent', seen: 'start.seen', torrents: 'start.torrents' } as const;
 
   // ---- What a card does ----
 
@@ -238,10 +254,11 @@
     void tick().then(() => (menu = { key, title, rows, anchor, point: 'anchor' in at ? undefined : at, keyboard }));
   }
 
-  function recentMenu(group: RecentGroup, at: At, keyboard: boolean) {
+  /// `single`: a card of "Recently watched", which is one file even when it is an episode.
+  function recentMenu(group: RecentGroup, at: At, keyboard: boolean, single = false) {
     const list: MenuRow[] = [];
     if (group.missing) list.push({ glyph: 'folder', name: t('start.locate_file'), act: () => void locate(group) });
-    if (group.series && !group.missing) list.push({ glyph: 'list', name: t('start.episodes'), act: () => (home.series = group.key) });
+    if (group.series && !group.missing && !single) list.push({ glyph: 'list', name: t('start.episodes'), act: () => (home.series = group.key) });
     list.push({ glyph: 'pin', name: t(group.pinned ? 'start.unpin' : 'start.pin'), act: () => setPinned(group.items, !group.pinned) });
     if (!group.missing && canReveal(group.head.path)) {
       list.push({
@@ -322,11 +339,57 @@
   <RecentCard {group} {width} {query} open={menu?.key === group.key} onOpen={openGroup} onLocate={(g) => void locate(g)} onMenu={recentMenu} />
 {/snippet}
 
+<!-- "Recently watched": one rail, as long as the list the viewer chose to keep. -->
+{#snippet seenRail(centered: boolean)}
+  <Rail
+    label={t('start.seen')}
+    height={size.rail}
+    view={size.view}
+    length={railLength(seen.length, size.card, GAP, size.railPad)}
+    pad={size.railPad}
+    gap={GAP}
+    arrow={(size.rail - CAPTION) / 2}
+    {centered}
+    bind:x={seenX}
+  >
+    {#each seen as group (group.key)}
+      <RecentCard
+        {group}
+        width={size.card}
+        open={menu?.key === group.key}
+        onOpen={openGroup}
+        onLocate={(g) => void locate(g)}
+        onMenu={(g, at, keyboard) => recentMenu(g, at, keyboard, true)}
+      />
+    {/each}
+  </Rail>
+{/snippet}
+
+{#snippet tabButtons(ids: HomeTab[], current: HomeTab | null)}
+  <div class="tabs" role="tablist" aria-label={t('start.home_lists')}>
+    {#each ids as id (id)}
+      <button
+        class="tab"
+        class:on={current === id}
+        id="home-tab-{id}"
+        role="tab"
+        aria-selected={current === id}
+        aria-controls="home-tabpanel"
+        tabindex={current === id ? 0 : -1}
+        onclick={() => setHomeTab(id)}
+        onkeydown={(e) => tabKey(e, ids, current)}
+      >
+        {t(TAB_NAMES[id])}{#if id === 'torrents'}<span class="tab-size">{fmtSize(torrentTotal)}</span>{/if}
+      </button>
+    {/each}
+  </div>
+{/snippet}
+
 {#snippet torrentCard(row: TorrentRow, width: number)}
   <TorrentCard
     {row}
     {width}
-    poster={ofTorrent(history.recent, row.info_hash)?.poster ?? null}
+    poster={ofTorrent(listed, row.info_hash)?.poster ?? null}
     resume={torrentResume(row)}
     update={(row.info_hash ? feedUpdates[row.info_hash]?.title : null) ?? null}
     opening={torrentOpening === row.folder}
@@ -377,7 +440,7 @@
 {/snippet}
 
 {#snippet allButton()}
-  {#if !home.all && groups.length > 1 && (size.layout !== 'center' || tab === 'recent')}
+  {#if !home.all && groups.length > 1 && shownList === 'recent'}
     <button class="btn-quiet head-all" onclick={() => (home.all = true)}>{t('start.all', { n: groups.length })}</button>
   {/if}
 {/snippet}
@@ -405,30 +468,16 @@
           {@render backButton()}
           <h2 class="head-name">{t('start.all_title')}</h2>
         {:else if tabbed}
-          <div class="tabs" role="tablist" aria-label={t('start.home_lists')}>
-            {#each HOME_TABS as id (id)}
-              <button
-                class="tab"
-                class:on={tab === id}
-                id="home-tab-{id}"
-                role="tab"
-                aria-selected={tab === id}
-                aria-controls="home-tabpanel"
-                tabindex={tab === id ? 0 : -1}
-                onclick={() => setHomeTab(id as HomeTab)}
-                onkeydown={tabKey}
-              >
-                {t(id === 'recent' ? 'start.recent' : 'start.torrents')}{#if id === 'torrents'}<span class="tab-size">{fmtSize(torrentTotal)}</span>{/if}
-              </button>
-            {/each}
-          </div>
+          {@render tabButtons(tabs, tab)}
         {:else if has.recent}
           <h2 class="head-name">{t('start.recent')}</h2>
+        {:else if has.seen}
+          <h2 class="head-name">{t('start.seen')}</h2>
         {:else}
           <h2 class="head-name">{t('start.torrents')}</h2>
           <span class="head-size">{fmtSize(torrentTotal)}</span>
         {/if}
-        {#if has.recent}
+        {#if has.recent && (shownList !== 'seen' || home.all)}
           <div class="head-right">{@render searchButtonOf()}{@render allButton()}</div>
         {/if}
       </div>
@@ -441,6 +490,8 @@
           {@render recentGrid()}
           {#if query && rows.length}{@render torrentGridOf()}{/if}
         </div>
+      {:else if tab === 'seen' && !query}
+        {@render seenRail(false)}
       {:else if tab === 'torrents' && !query}
         <Rail
           label={t('start.torrents')}
@@ -472,18 +523,30 @@
       <div class="sec-head"><SearchField {found} onclose={closeSearch} /></div>
     {:else}
       <div class="sec-head" class:centered>
-        {#if home.all}{@render backButton()}{/if}
-        <h2 class="head-name">{t(home.all ? 'start.all_title' : 'start.recent')}</h2>
-        <div class="head-right">{@render searchButtonOf()}{@render allButton()}</div>
+        {#if home.all}
+          {@render backButton()}
+          <h2 class="head-name">{t('start.all_title')}</h2>
+        {:else if listTabs.length}
+          {@render tabButtons(listTabs, list)}
+        {:else}
+          <h2 class="head-name">{t(list === 'seen' ? 'start.seen' : 'start.recent')}</h2>
+        {/if}
+        {#if has.recent && (list === 'recent' || home.all)}
+          <div class="head-right">{@render searchButtonOf()}{@render allButton()}</div>
+        {/if}
       </div>
     {/if}
-    {#if query && !cards.length && !rows.length}
-      {@render nothing()}
-    {:else if hits || home.all}
-      {@render recentGrid()}
-    {:else}
-      {@render recentRail(false, centered)}
-    {/if}
+    <div id="home-tabpanel" role={listTabs.length && !home.all && !home.searching ? 'tabpanel' : undefined} aria-labelledby={listTabs.length && !home.all && !home.searching ? `home-tab-${list}` : undefined}>
+      {#if query && !cards.length && !rows.length}
+        {@render nothing()}
+      {:else if hits || home.all}
+        {@render recentGrid()}
+      {:else if list === 'seen'}
+        {@render seenRail(centered)}
+      {:else}
+        {@render recentRail(false, centered)}
+      {/if}
+    </div>
   </section>
 {/snippet}
 
@@ -513,7 +576,7 @@
 <div class="overlay start scrollable" onfocusin={keepFocusInView}>
   <!-- The padding lives on the inner wrapper: a scroll container's own bottom padding is not part of
        what scrolls. -->
-  {#if !has.recent && !has.torrents}
+  {#if !has.recent && !has.seen && !has.torrents}
     <div class="home-page alone {size.size}" class:low={size.low}>
       {@render nameBlock(false)}
       {@render offNote()}
@@ -533,7 +596,7 @@
         {@render offNote()}
       </div>
       <div class="main" style="width: {size.body + size.railPad.right}px; padding-right: {size.railPad.right}px">
-        {#if has.recent}{@render recents(false)}{/if}
+        {#if has.recent || has.seen}{@render recents(false)}{/if}
         {@render torrentSection(false)}
       </div>
     </div>
@@ -542,7 +605,7 @@
       {@render nameBlock(false)}
       {@render offNote()}
       <div class="column" style="width: {size.body}px">
-        {#if has.recent}{@render recents(true)}{/if}
+        {#if has.recent || has.seen}{@render recents(true)}{/if}
         {@render torrentSection(true)}
       </div>
     </div>

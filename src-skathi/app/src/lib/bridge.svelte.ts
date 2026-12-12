@@ -60,6 +60,7 @@ import { syncNoteFileLoaded, syncNoteLoadFailed, syncNoteLoadStarting, syncNoteP
 import { noteFileOpened, notePlaying } from './skip-detect.svelte';
 import { maybeStartThumbs } from './thumbs.svelte';
 import { playlistReordered, slideTitle, title } from './title.svelte';
+import { upNextFileLoaded } from './up-next';
 import { attachTorrentSubtitles, releaseTorrent, torrent } from './torrent.svelte';
 import { applyTiming, restoreTrackChoice } from './tracks.svelte';
 import { restoreUpscale, upscaleSourceChanged } from './upscale.svelte';
@@ -306,6 +307,7 @@ async function checkReorder(pos: number, path: string | null) {
 
 function onFileLoaded() {
   noteFileOpened();
+  upNextFileLoaded();
   demoFileLoaded();
   curtainFileLoaded();
   noteOpened();
