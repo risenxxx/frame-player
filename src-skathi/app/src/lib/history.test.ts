@@ -876,6 +876,21 @@ describe('a poster decoded for the start screen', () => {
     // Forgotten as one removed entry's is, which refuses a poster still being decoded for it.
     expect(posterForgotten.mock.calls.map(([arg]) => arg.id).sort()).toEqual(ids);
   });
+
+  it('is forgotten with a card that was there for its pin alone, and kept with one that has a position', async () => {
+    persistPosition('/films/a.mkv', 30, 1000);
+    persistPosition('/films/b.mkv', 30, 1000);
+    await loadRecent();
+    setPinned(history.recent, true);
+    // Finished: the card stays for its pin.
+    persistPosition('/films/a.mkv', 990, 1000);
+    await loadRecent();
+    const pinOnly = history.recent.find((r) => r.path === '/films/a.mkv')!.id;
+    posterForgotten.mockClear();
+    setPinned(history.recent, false);
+    expect(history.recent.map((r) => r.path)).toEqual(['/films/b.mkv']);
+    expect(posterForgotten.mock.calls.map(([arg]) => arg.id)).toEqual([pinOnly]);
+  });
 });
 
 describe('a poster read when its folder is excluded', () => {

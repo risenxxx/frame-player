@@ -699,8 +699,13 @@ export function setPinned(items: readonly RecentItem[], on: boolean) {
   const pins = pinsLoad();
   const positions = positionsLoad();
   for (const item of history.recent) item.pinned = item.id in pins;
-  // An entry that was there for its pin alone.
-  dropRecent((item) => !item.pinned && !(item.id in positions));
+  // An entry that was there for its pin alone leaves, and its saved poster with it, which also
+  // refuses one still being decoded for its card (`dropPoster`). The file playing keeps its own.
+  const alone = (item: RecentItem) => !item.pinned && !(item.id in positions);
+  const playing = player.filePath ? sourceId(player.filePath) : null;
+  const gone = history.recent.filter(alone).map((item) => item.id).filter((id) => id !== playing);
+  dropRecent(alone);
+  for (const id of gone) dropPoster(id);
 }
 
 export function loadHistoryPrefs() {
