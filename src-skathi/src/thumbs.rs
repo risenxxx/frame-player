@@ -964,6 +964,12 @@ pub(crate) fn cache_epoch() -> u64 {
     cache_gate().count
 }
 
+/// The purge count a page request carried (`cache_epoch`, read synchronously when the page asked), as
+/// the host's methods take numbers: `None` for anything that is not a whole count.
+pub fn request_epoch(at: f64) -> Option<u64> {
+    (at.is_finite() && at >= 0.0 && at.fract() == 0.0).then_some(at as u64)
+}
+
 /// Runs `commit` (the rename that puts a finished file in place) only if
 /// `source` is still not private, and neither the caches were cleared nor
 /// `source` forgotten since `epoch`, under the gate the purges hold. The page
@@ -1221,7 +1227,7 @@ fn source_hash(path: &str, len: u64, modified: Option<std::time::SystemTime>) ->
 /// `id` is the start screen's entry the poster is for, empty for any other caller (the queue, the
 /// stills): with one, a decoded poster is filed under it and a file that gives none is remembered
 /// (`poster_decode`).
-pub fn poster_frame(path: String, pos: f64, id: String) -> Result<Vec<u8>, String> {
+pub fn poster_frame(path: String, pos: f64, id: String, epoch: Option<u64>) -> Result<Vec<u8>, String> {
     init();
     {
         if !std::path::Path::new(&path).exists() {
@@ -1237,19 +1243,19 @@ pub fn poster_frame(path: String, pos: f64, id: String) -> Result<Vec<u8>, Strin
                 }
             }
         }
-        poster_decode(&id, &path, pos, None)
+        poster_decode(&id, &path, pos, None, epoch)
     }
 }
 
 /// The frame of one of the home screen's large cards: `poster_frame` decoded wider, to fit the card's
 /// box in device pixels (`width`, 0 for the widest; `poster_box`). The storyboard is not asked, its
 /// frames are the size of a hover preview. Filed and remembered as `poster_frame`'s.
-pub fn poster_frame_wide(path: String, pos: f64, width: u32, id: String) -> Result<Vec<u8>, String> {
+pub fn poster_frame_wide(path: String, pos: f64, width: u32, id: String, epoch: Option<u64>) -> Result<Vec<u8>, String> {
     init();
     if !std::path::Path::new(&path).exists() {
         return Err("file is gone".to_string());
     }
-    poster_decode(&id, &path, pos, Some(width))
+    poster_decode(&id, &path, pos, Some(width), epoch)
 }
 
 /// What became of a poster's decode, for `poster_decode` to act on (pure: `poster_outcome`).
@@ -1316,7 +1322,7 @@ fn open_error_is_the_file(e: &ffmpeg::Error) -> bool {
 /// no reason to give up on a file), only for the rest of this run (`POSTER_LATE`), so the small card's
 /// retry after a large card's failure does not spend the budget twice. Without an `id` (the queue's
 /// and the stills' posters) nothing is remembered, not even for the run.
-fn poster_decode(id: &str, path: &str, pos: f64, card: Option<u32>) -> Result<Vec<u8>, String> {
+fn poster_decode(id: &str, path: &str, pos: f64, card: Option<u32>, asked: Option<u64>) -> Result<Vec<u8>, String> {
     let meta = std::fs::metadata(path).map_err(|e| format!("file is gone: {e}"))?;
     let mark = FailMark::of(path, &meta);
     let remember = !id.is_empty();
@@ -1326,8 +1332,9 @@ fn poster_decode(id: &str, path: &str, pos: f64, card: Option<u32>) -> Result<Ve
     if remember && failed_before(id, &mark) {
         return Err("no poster: this file gave none before".into());
     }
-    // Noted before anything is read: a purge or a clear after this refuses the filing.
-    let epoch = cache_epoch();
+    // The page's count from when it asked (`request_epoch`), else now: a purge, a clear or the entry's
+    // removal after it refuses the filing, even one that came while this task waited for a worker.
+    let epoch = asked.map_or_else(cache_epoch, |at| at.min(cache_epoch()));
     let started = std::time::Instant::now();
     // Only the start screen's posters skip a file with holes unread: a card's frame is any frame, and
     // a marker remembers the refusal until the download changes the file. The queue's and the stills'
@@ -2266,6 +2273,30 @@ mod tests {
         assert!(file_cache(&file, &source, None, epoch, b"decoded", false).unwrap());
         assert_eq!(std::fs::read(&file).unwrap(), b"decoded");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A request holds its filing to the count the page read when it asked: the entry removed after
+    /// that and before the decode's task ran refuses it, however late the task started.
+    #[test]
+    fn a_poster_asked_before_its_entry_left_is_not_filed() {
+        use super::{cache_epoch, file_cache, forget_poster, request_epoch};
+        let dir = std::env::temp_dir().join(format!("fp-poster-asked-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("poster.fpp");
+        let source = format!("/fp-test-{}-asked/film.mkv", std::process::id());
+        let id = format!("fp-test-asked-{}", std::process::id());
+        let asked = request_epoch(cache_epoch() as f64).unwrap();
+        forget_poster(id.clone());
+        // The task takes its own count only now, after the removal: the asked one still governs.
+        let at_task = cache_epoch();
+        assert!(at_task > asked);
+        assert!(!file_cache(&file, &source, Some(&id), asked.min(at_task), b"decoded", false).unwrap());
+        assert!(!file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(request_epoch(-1.0), None);
+        assert_eq!(request_epoch(f64::NAN), None);
+        assert_eq!(request_epoch(2.5), None);
+        assert_eq!(request_epoch(7.0), Some(7));
     }
 
     /// A failure mark reads back as written, and a file that changed is a different mark.
@@ -3380,7 +3411,7 @@ pub fn selftest(args: &[String]) -> i32 {
 
         // The rest of the surface, once each.
         let t = Instant::now();
-        let poster = poster_frame(path.clone(), duration * 0.3, String::new()).map(|b| b.len());
+        let poster = poster_frame(path.clone(), duration * 0.3, String::new(), None).map(|b| b.len());
         let tp = t.elapsed();
         let t = Instant::now();
         let rect = crop_detect(path.clone(), None);

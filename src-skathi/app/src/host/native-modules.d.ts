@@ -95,8 +95,10 @@ declare module 'native:mpv' {
   export function forgetThumbs(path: string): Promise<void>;
   export function forgetThumbsUnder(folder: string): Promise<number>;
   export function clearThumbCache(): Promise<void>;
-  export function posterFrame(path: string, pos: number, id: string): Promise<Uint8Array>;
-  export function posterFrameWide(path: string, pos: number, width: number, id: string): Promise<Uint8Array>;
+  export function posterFrame(path: string, pos: number, id: string, epoch: number): Promise<Uint8Array>;
+  export function posterFrameWide(path: string, pos: number, width: number, id: string, epoch: number): Promise<Uint8Array>;
+  /** The disk caches' purge count, read synchronously: what a poster write is held to (thumbs.rs `cache_epoch`). */
+  export function cacheEpoch(): number;
   export function posterSaved(id: string, width: number): Promise<Uint8Array>;
   export function posterFramePath(): string;
   export function posterFromFrame(id: string, source: string): Promise<boolean>;
