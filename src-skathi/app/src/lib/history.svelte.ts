@@ -1481,8 +1481,6 @@ export function forgetRecent(path: string) {
   // straight back — which is what forgetting the file that was just sent to the
   // trash would otherwise come to.
   if (lastKnownPos && sourceId(lastKnownPos.path) === id) lastKnownPos = null;
-  // A read of the list begun before this must not publish the card again.
-  recentReads.begin();
   const restore = purgeStores((other) => other === id);
   // Thumbnails are addressed in Rust by a hash of the file path, so this half
   // is the one thing that legitimately still speaks in paths.
@@ -1496,6 +1494,8 @@ export function forgetRecent(path: string) {
       .catch(() => {});
   }
   dropRecent((r) => r.id === id);
+  // A read of the list begun before this must not publish the card again: a new one replaces it.
+  void loadRecent();
   // So that a later import from version 1 does not bring it back; taken back with the removal.
   noteForgotten(id);
   forgetInPending((other) => other === id);
@@ -1888,9 +1888,10 @@ async function purgeFolder(dir: string) {
 export function purgeTorrentHistory(infoHash: string) {
   const prefix = torrentFolderKey(infoHash);
   const mine = (id: string) => id.toLowerCase().startsWith(prefix);
-  recentReads.begin();
   purgeStores(mine);
   dropRecent((item) => mine(item.id));
+  // A read begun before this would publish the torrent's cards again: a new one replaces it.
+  void loadRecent();
 }
 
 /** Drop a magnet from the recent-links list — part of forgetting a torrent. */
