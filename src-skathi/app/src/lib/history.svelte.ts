@@ -781,7 +781,8 @@ export function rememberUpNext(finished: string, next: string, title?: string): 
   // The finished one may have been an offered next file itself.
   delete map[sourceId(finished)];
   map[id] = { ts: Date.now(), title: title || map[id]?.title, src: next };
-  return entriesSave(UP_NEXT_KEY, map, UP_NEXT_LIMIT);
+  // Written, and not the one the limit took (a clock set back makes it the oldest).
+  return entriesSave(UP_NEXT_KEY, map, UP_NEXT_LIMIT) && id in map;
 }
 
 /// A `Record` kept in localStorage, or an empty one for anything unreadable.
@@ -1480,6 +1481,8 @@ export function forgetRecent(path: string) {
   // straight back — which is what forgetting the file that was just sent to the
   // trash would otherwise come to.
   if (lastKnownPos && sourceId(lastKnownPos.path) === id) lastKnownPos = null;
+  // A read of the list begun before this must not publish the card again.
+  recentReads.begin();
   const restore = purgeStores((other) => other === id);
   // Thumbnails are addressed in Rust by a hash of the file path, so this half
   // is the one thing that legitimately still speaks in paths.
@@ -1885,6 +1888,7 @@ async function purgeFolder(dir: string) {
 export function purgeTorrentHistory(infoHash: string) {
   const prefix = torrentFolderKey(infoHash);
   const mine = (id: string) => id.toLowerCase().startsWith(prefix);
+  recentReads.begin();
   purgeStores(mine);
   dropRecent((item) => mine(item.id));
 }
