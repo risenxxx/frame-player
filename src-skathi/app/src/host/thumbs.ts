@@ -129,17 +129,23 @@ export function clearThumbCache(): Promise<void> {
   return call('thumbs.clearCache', () => mpv.clearThumbCache());
 }
 
-export function posterFrame(arg: { path: string; pos: number }): Promise<ArrayBuffer> {
-  return call('thumbs.posterFrame', () => mpv.posterFrame(String(arg.path ?? ''), Number(arg.pos) || 0).then(arrayBuffer));
+/**
+ * A frame of `path` near `pos`, decoded under a time and reading budget. `id`, the start screen's
+ * entry, files a decoded frame as that entry's saved poster (`posterSaved` then has it at the next
+ * launch) and makes the host remember a file that gives none until the file changes; without it
+ * nothing is written.
+ */
+export function posterFrame(arg: { path: string; pos: number; id?: string }): Promise<ArrayBuffer> {
+  return call('thumbs.posterFrame', () => mpv.posterFrame(String(arg.path ?? ''), Number(arg.pos) || 0, String(arg.id ?? '')).then(arrayBuffer));
 }
 
 /**
- * The same for the home screen's large cards: a wider frame, decoded and not kept. `width` is the
- * card's width in device pixels; the frame fits its 16:9 box (0: the widest the host makes).
+ * The same for the home screen's large cards: a wider frame. `width` is the card's width in device
+ * pixels; the frame fits its 16:9 box (0: the widest the host makes). `id` as for `posterFrame`.
  */
-export function posterFrameWide(arg: { path: string; pos: number; width?: number }): Promise<ArrayBuffer> {
+export function posterFrameWide(arg: { path: string; pos: number; width?: number; id?: string }): Promise<ArrayBuffer> {
   return call('thumbs.posterFrameWide', () =>
-    mpv.posterFrameWide(String(arg.path ?? ''), Number(arg.pos) || 0, devicePixels(arg.width)).then(arrayBuffer),
+    mpv.posterFrameWide(String(arg.path ?? ''), Number(arg.pos) || 0, devicePixels(arg.width), String(arg.id ?? '')).then(arrayBuffer),
   );
 }
 

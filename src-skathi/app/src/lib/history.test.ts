@@ -27,6 +27,12 @@ vi.mock('$host/thumbs', async (orig) => ({
   }),
   purgeLinkPosters: vi.fn(async () => {}),
   clearThumbCache: vi.fn(async () => {}),
+  posterFrame: vi.fn(async () => {
+    throw new Error('no frame');
+  }),
+  posterFrameWide: vi.fn(async () => {
+    throw new Error('no frame');
+  }),
 }));
 vi.mock('$host/files', async (orig) => ({
   ...(await orig<typeof import('$host/files')>()),
@@ -35,12 +41,14 @@ vi.mock('$host/files', async (orig) => ({
 
 import { open } from '$host/dialogs';
 import { pathsExist } from '$host/files';
-import { clearThumbCache, forgetThumbsUnder, posterSaved } from '$host/thumbs';
+import { clearThumbCache, forgetThumbsUnder, posterFrame, posterFrameWide, posterSaved } from '$host/thumbs';
 
 const existing = pathsExist as unknown as ReturnType<typeof vi.fn>;
 const thumbsForgotten = forgetThumbsUnder as unknown as ReturnType<typeof vi.fn>;
 const savedPoster = posterSaved as unknown as ReturnType<typeof vi.fn>;
 const thumbCacheCleared = clearThumbCache as unknown as ReturnType<typeof vi.fn>;
+const framePoster = posterFrame as unknown as ReturnType<typeof vi.fn>;
+const wideFramePoster = posterFrameWide as unknown as ReturnType<typeof vi.fn>;
 
 import {
   addExcludedFolder,
@@ -821,6 +829,23 @@ describe('link posters switched off', () => {
     land(new ArrayBuffer(64));
     await reading;
     expect(history.recent.find((r) => r.id === id)?.poster ?? null).toBeNull();
+  });
+});
+
+describe('a poster decoded for the start screen', () => {
+  // With the entry's id the host files the frame as the entry's saved poster and remembers a file
+  // that gives none, so the next launch reads one file per card instead of opening the video.
+  it('is asked for under its entry, large card and small', async () => {
+    persistPosition('/films/decoded.mkv', 30, 600);
+    existing.mockImplementationOnce(async (args: { paths: string[] }) => args.paths.map(() => true));
+    await loadRecent();
+    const id = history.recent[0].id;
+    framePoster.mockClear();
+    wideFramePoster.mockClear();
+    await wantPosters([{ id, width: 640, wide: true }]);
+    expect(wideFramePoster).toHaveBeenCalledWith({ path: '/films/decoded.mkv', pos: 30, width: 640, id });
+    // The large card's decode failed: the small one is asked under the same entry.
+    expect(framePoster).toHaveBeenCalledWith({ path: '/films/decoded.mkv', pos: 30, id });
   });
 });
 

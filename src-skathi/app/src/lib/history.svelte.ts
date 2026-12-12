@@ -1291,9 +1291,11 @@ async function posterOf(item: RecentItem, ask: { width: number; wide: boolean })
   const source = await posterSource(item);
   // Asked again here: the folder may have been excluded since the list was read.
   if (!source || isPrivatePath(source)) return null;
-  const small = () => posterFrame({ path: source, pos: item.pos }).catch(() => null);
+  // With the entry's id the host files what it decodes as this entry's saved poster, read above at
+  // the next launch, and remembers a file that gives none (an incomplete download) until it changes.
+  const small = () => posterFrame({ path: source, pos: item.pos, id: item.id }).catch(() => null);
   if (!ask.wide) return small();
-  return posterFrameWide({ path: source, pos: item.pos, width: ask.width }).catch(small);
+  return posterFrameWide({ path: source, pos: item.pos, width: ask.width, id: item.id }).catch(small);
 }
 
 /**

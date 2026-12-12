@@ -664,13 +664,14 @@ impl MpvModule {
     }
 
     #[task]
-    pub fn poster_frame(&self, path: String, pos: f64) -> Result<Vec<u8>, String> {
-        thumbs::poster_frame(path, pos)
+    /// `id`: the start screen's entry, empty for any other caller (thumbs.rs `poster_decode`).
+    pub fn poster_frame(&self, path: String, pos: f64, id: String) -> Result<Vec<u8>, String> {
+        thumbs::poster_frame(path, pos, id)
     }
 
     #[task]
-    pub fn poster_frame_wide(&self, path: String, pos: f64, width: u32) -> Result<Vec<u8>, String> {
-        thumbs::poster_frame_wide(path, pos, width)
+    pub fn poster_frame_wide(&self, path: String, pos: f64, width: u32, id: String) -> Result<Vec<u8>, String> {
+        thumbs::poster_frame_wide(path, pos, width, id)
     }
 
     /// A `#[task]`: a poster scaled down to a card is a decode and an encode.
