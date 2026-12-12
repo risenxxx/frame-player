@@ -409,7 +409,8 @@ function entriesLoad(key: string): Record<string, TrackEntry> {
   }
 }
 
-function entriesSave(key: string, map: Record<string, { ts: number }>, limit: number) {
+/// True when it was written.
+function entriesSave(key: string, map: Record<string, { ts: number }>, limit: number): boolean {
   try {
     const keys = Object.keys(map);
     if (keys.length > limit) {
@@ -417,8 +418,10 @@ function entriesSave(key: string, map: Record<string, { ts: number }>, limit: nu
       for (const k of keys.slice(0, keys.length - limit)) delete map[k];
     }
     localStorage.setItem(key, JSON.stringify(map));
+    return true;
   } catch {
     // localStorage unavailable — not critical
+    return false;
   }
 }
 
@@ -778,8 +781,7 @@ export function rememberUpNext(finished: string, next: string, title?: string): 
   // The finished one may have been an offered next file itself.
   delete map[sourceId(finished)];
   map[id] = { ts: Date.now(), title: title || map[id]?.title, src: next };
-  entriesSave(UP_NEXT_KEY, map, UP_NEXT_LIMIT);
-  return true;
+  return entriesSave(UP_NEXT_KEY, map, UP_NEXT_LIMIT);
 }
 
 /// A `Record` kept in localStorage, or an empty one for anything unreadable.
