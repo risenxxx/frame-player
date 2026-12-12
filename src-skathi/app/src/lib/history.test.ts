@@ -27,6 +27,7 @@ vi.mock('$host/thumbs', async (orig) => ({
   }),
   purgeLinkPosters: vi.fn(async () => {}),
   clearThumbCache: vi.fn(async () => {}),
+  forgetPoster: vi.fn(async () => {}),
   posterFrame: vi.fn(async () => {
     throw new Error('no frame');
   }),
@@ -41,7 +42,7 @@ vi.mock('$host/files', async (orig) => ({
 
 import { open } from '$host/dialogs';
 import { pathsExist } from '$host/files';
-import { clearThumbCache, forgetThumbsUnder, posterFrame, posterFrameWide, posterSaved } from '$host/thumbs';
+import { clearThumbCache, forgetPoster, forgetThumbsUnder, posterFrame, posterFrameWide, posterSaved } from '$host/thumbs';
 
 const existing = pathsExist as unknown as ReturnType<typeof vi.fn>;
 const thumbsForgotten = forgetThumbsUnder as unknown as ReturnType<typeof vi.fn>;
@@ -49,6 +50,7 @@ const savedPoster = posterSaved as unknown as ReturnType<typeof vi.fn>;
 const thumbCacheCleared = clearThumbCache as unknown as ReturnType<typeof vi.fn>;
 const framePoster = posterFrame as unknown as ReturnType<typeof vi.fn>;
 const wideFramePoster = posterFrameWide as unknown as ReturnType<typeof vi.fn>;
+const posterForgotten = forgetPoster as unknown as ReturnType<typeof vi.fn>;
 
 import {
   addExcludedFolder,
@@ -846,6 +848,33 @@ describe('a poster decoded for the start screen', () => {
     expect(wideFramePoster).toHaveBeenCalledWith({ path: '/films/decoded.mkv', pos: 30, width: 640, id });
     // The large card's decode failed: the small one is asked under the same entry.
     expect(framePoster).toHaveBeenCalledWith({ path: '/films/decoded.mkv', pos: 30, id });
+  });
+
+  it('is not decoded small once the list was cleared during the large decode', async () => {
+    persistPosition('/films/cleared.mkv', 30, 600);
+    existing.mockImplementationOnce(async (args: { paths: string[] }) => args.paths.map(() => true));
+    await loadRecent();
+    const id = history.recent[0].id;
+    framePoster.mockClear();
+    let fail!: (e: Error) => void;
+    wideFramePoster.mockImplementationOnce(() => new Promise<ArrayBuffer>((_, reject) => (fail = reject)));
+    const reading = wantPosters([{ id, width: 640, wide: true }]);
+    await vi.waitFor(() => expect(fail).toBeTypeOf('function'));
+    clearRecent();
+    fail(new Error('no frame'));
+    await reading;
+    expect(framePoster).not.toHaveBeenCalled();
+  });
+
+  it('is forgotten with every entry a clear of the list removes', async () => {
+    persistPosition('/films/a.mkv', 30, 600);
+    persistPosition('/films/b.mkv', 30, 600);
+    await loadRecent();
+    const ids = history.recent.map((r) => r.id).sort();
+    posterForgotten.mockClear();
+    clearRecent();
+    // Forgotten as one removed entry's is, which refuses a poster still being decoded for it.
+    expect(posterForgotten.mock.calls.map(([arg]) => arg.id).sort()).toEqual(ids);
   });
 });
 
